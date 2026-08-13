@@ -75,6 +75,15 @@ pub trait VmHost {
     // 对象分配 / 字符串创建
     fn alloc_object(&mut self, obj: JsObject) -> *mut JsObject;
     fn new_string(&mut self, s: &str) -> JsValue;
+    /// move 接收 `String` 创建会话字符串，避免一次整串克隆。
+    fn new_string_owned(&mut self, s: String) -> JsValue;
+    /// 借出字符串值的文本内容，生命周期绑定到 `&self` 借用。
+    ///
+    /// perm 字符串由内核持有、永不释放；session 字符串只在 `&mut self` 路径
+    /// （`new_string`/`new_string_owned`/`maybe_collect_session_gc`）释放，`&self`
+    /// 借用与 `&mut` 互斥由编译器强制，借用期内该字符串不会回收。实现内部
+    /// `unsafe` 解引用，调用方须保证 `val` 为字符串值。
+    fn string_ref(&self, val: JsValue) -> &str;
     /// 分配 BigInt 值（num_bigint::BigInt box 登记到 VM，返回携带指针的 `JsValue`）。
     fn new_bigint(&mut self, v: num_bigint::BigInt) -> JsValue;
     /// 读取 BigInt 值；调用方须保证 `val.is_bigint()`。
@@ -147,12 +156,15 @@ pub fn format_error_message(name: &str, msg: &str) -> String {
     }
 }
 
-/// 借出字符串值的文本内容。
+/// 借出字符串值的文本内容，生命周期为 `'static`。仅限同一函数内即时消费。
 ///
 /// # Safety
-/// `val` 必须是字符串 `JsValue`，且其 `JsString` 指针存活。
+/// 调用方必须保证：从取用返回值到最后一次使用之间，不发生任何可能释放该字符串
+/// 的操作（分配、GC、`full_reset`）——session 字符串在执行期 GC 或 reset 时会被
+/// 释放，跨分配点持有引用即悬垂。需要跨分配点消费的场景改用 [`VmHost::string_ref`]
+/// 或公开的 [`to_string`] owned 路径。
 #[inline]
-pub unsafe fn string_data(val: JsValue) -> &'static str {
+pub(crate) unsafe fn string_data(val: JsValue) -> &'static str {
     (*val.as_string_ptr()).as_str()
 }
 
@@ -245,15 +257,16 @@ fn parse_js_number(s: &str) -> f64 {
     if t.is_empty() {
         return 0.0;
     }
-    let lower = t.to_ascii_lowercase();
-    if let Some(digits) = lower.strip_prefix("0x") {
-        return parse_radix_int(digits, 16);
+    let b = t.as_bytes();
+    // 前缀探测按字节直接比较（ASCII 大小写不敏感），避免每次转换分配 lowercase。
+    if b.len() >= 2 && b[0] == b'0' && (b[1] == b'x' || b[1] == b'X') {
+        return parse_radix_int(&t[2..], 16);
     }
-    if let Some(digits) = lower.strip_prefix("0o") {
-        return parse_radix_int(digits, 8);
+    if b.len() >= 2 && b[0] == b'0' && (b[1] == b'o' || b[1] == b'O') {
+        return parse_radix_int(&t[2..], 8);
     }
-    if let Some(digits) = lower.strip_prefix("0b") {
-        return parse_radix_int(digits, 2);
+    if b.len() >= 2 && b[0] == b'0' && (b[1] == b'b' || b[1] == b'B') {
+        return parse_radix_int(&t[2..], 2);
     }
     if t == "Infinity" || t == "+Infinity" {
         return f64::INFINITY;
@@ -263,9 +276,9 @@ fn parse_js_number(s: &str) -> f64 {
     }
     // 十进制语法仅允许数字、符号、小数点与指数 e；含其它字符的令牌（如
     // inf/nan 变体）不是合法 StringNumericLiteral，一律 NaN。
-    if !t
-        .chars()
-        .all(|c| c.is_ascii_digit() || c == '+' || c == '-' || c == '.' || c == 'e' || c == 'E')
+    if !b
+        .iter()
+        .all(|&c| c.is_ascii_digit() || c == b'+' || c == b'-' || c == b'.' || c == b'e' || c == b'E')
     {
         return f64::NAN;
     }
