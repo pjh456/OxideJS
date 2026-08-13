@@ -1,12 +1,14 @@
 use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
 use oxide_types::object::JsObject;
-use oxide_types::private_key::make_well_known_symbol_key;
+use oxide_types::private_key::{make_int_key, make_well_known_symbol_key};
 use oxide_types::value::JsValue;
 
 use oxide_runtime_api::{to_object, NativeResult, VmHost};
 
 const INNER_PROP: &str = "__inner__";
 const INDEX_PROP: &str = "__index__";
+/// 字符串迭代的字节游标（`next` 增量推进的当前位置），避免每步整串复制 + 从头重扫。
+const BYTEOFF_PROP: &str = "__byteoff__";
 
 /// 占位构造函数：`Iterator` 不是构造函数，任何调用都抛 TypeError。
 pub fn iterator_constructor<H: VmHost>(vm: &mut H, _args: &[u8]) -> NativeResult {
@@ -287,8 +289,8 @@ fn next_array_like<H: VmHost>(
         let arr = unsafe { &*inner.as_js_object_ptr() };
         if index < arr.prop_count() as usize {
             // 数组元素读取走 GetValue：普通数据属性返回槽值，访问器属性
-            // （defineProperty getter）触发 getter 并透传异常。
-            let key_si = vm.kernel_core().perm_interner().intern(&index.to_string()).0;
+            // （defineProperty getter）触发 getter 并透传异常。整数键免 intern。
+            let key_si = make_int_key(index as u32);
             let value = match vm.ordinary_get(arr, key_si, inner) {
                 Ok(v) => v,
                 Err(err) => {
@@ -304,9 +306,13 @@ fn next_array_like<H: VmHost>(
 
     if inner.is_string() {
         let index = current_index(vm, wrapper, index_si);
-        let source = oxide_runtime_api::to_string(inner);
-        let mut chars = source.chars();
-        if let Some(ch) = chars.nth(index) {
+        let byteoff_si = vm.kernel_core().perm_interner().intern(BYTEOFF_PROP).0;
+        let byteoff = current_index(vm, wrapper, byteoff_si);
+        // 源串裸指针借用压缩到单个表达式：ch 是 Copy 的 char，不携带借用，
+        // 之后对 VM 状态的可变访问不再与源串借用共存。
+        let ch = unsafe { &*inner.as_string_ptr() }.as_str()[byteoff..].chars().next();
+        if let Some(ch) = ch {
+            vm.set_or_create_prop_value(wrapper, byteoff_si, JsValue::int((byteoff + ch.len_utf8()) as i32));
             vm.set_or_create_prop_value(wrapper, index_si, JsValue::int((index + 1) as i32));
             let value = vm.new_string(&ch.to_string());
             return Ok(Some(make_iter_result(vm, value, false)));
