@@ -5,6 +5,7 @@ members = [
     "crates/oxide_bytecode",
     "crates/oxide_code_cache",
     "crates/oxide_log",
+    "crates/oxide_net",
     "crates/oxide_compiler",
     "crates/oxide_emit",
     "crates/oxide_ir",
