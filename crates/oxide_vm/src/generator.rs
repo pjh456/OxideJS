@@ -837,7 +837,7 @@ pub(crate) fn init_generator_intrinsics(vm: &mut Vm) {
         kenv,
         &mut gen_proto,
         iter_key,
-        "@@iterator",
+        "[Symbol.iterator]",
         unsafe { oxide_types::object::NativeFnPtr::from_raw(generator_symbol_iterator as *const ()) },
         0,
         gen_label,
