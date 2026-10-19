@@ -1839,7 +1839,7 @@ pub fn object_get_own_property_descriptors<H: VmHost>(vm: &mut H, args: &[u8]) -
 }
 
 /// 代理链的终极 target（沿 ProxyState 递归，非代理对象原样返回）。
-fn ultimate_target(obj: &JsObject) -> &JsObject {
+pub(crate) fn ultimate_target(obj: &JsObject) -> &JsObject {
     let mut cur = obj;
     while cur.is_proxy_obj() {
         let target = crate::proxy::proxy_state_ref(cur).expect("状态盒").target;
