@@ -1745,7 +1745,7 @@ pub(crate) fn init_async_generator_intrinsics(vm: &mut Vm) {
         kenv,
         &mut ag_proto,
         aiter_key,
-        "@@asyncIterator",
+        "[Symbol.asyncIterator]",
         unsafe { oxide_types::object::NativeFnPtr::from_raw(async_generator_symbol_async_iterator as *const ()) },
         0,
         ag_label,

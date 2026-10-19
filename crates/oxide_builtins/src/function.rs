@@ -398,7 +398,25 @@ pub fn throw_type_error<H: VmHost>(vm: &mut H, _args: &[u8]) -> NativeResult {
 }
 
 /// `Function.prototype.toString`：返回 `function name() { [native code] }`
-/// 或 `[bytecode]` 形式；函数名取自 `name` 属性或字节码子模块名。
+/// 形态的实现依赖表示；函数名取自 `name` 属性（传播读，缺失回退字节码
+/// 子模块名）。
+///
+/// # 步骤
+/// 1. this 非对象 → TypeError
+/// 2. this 为代理 → 沿代理链解包到终极 target，可调用性按 target 判定
+/// 3. 终极 target 非函数 → TypeError
+/// 4. 读 `name`（代理经 get trap 路由，缺省落穿 target 的 name），非字符串
+///    或缺失 → 回退终极 target 的字节码子模块名
+/// 5. 函数名位置渲染：`@@description` 符号具名渲染为计算形态
+///    `[Symbol.description]`；`get`/`set` 前缀的访问器名拆为前缀加
+///    名两段；非标识符名（私有名、计算键占位名、含特殊字符的键名等）
+///    渲染为匿名，保证输出形态恒合法
+/// 6. 拼 `function name() { [native code] }`（无名形态省略 name）
+///
+/// # 边界与前提
+/// - 唯一抛错点：this 非对象、终极 target 非函数、`name` getter 抛错
+///   （原值经 uncaught 侧通道恢复投递）
+/// - 本引擎不保留字节码源文本，函数体统一为 `[native code]` 占位体
 pub fn function_to_string<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     if !this_val.is_object() {
@@ -408,7 +426,10 @@ pub fn function_to_string<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         ));
     }
 
-    let func = unsafe { &*this_val.as_js_object_ptr() };
+    // 代理的 [[ScriptOrData]] 检查等价于 target 的可调用性检查：沿代理链
+    // 解包到终极 target 判定，非代理对象原样返回。
+    let this_obj = unsafe { &*this_val.as_js_object_ptr() };
+    let func = crate::object::ultimate_target(this_obj);
     if !func.is_function() {
         return NativeResult::Err(crate::error::create_type_error(
             vm,
@@ -416,24 +437,72 @@ pub fn function_to_string<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         ));
     }
 
+    // name 传播读：代理经 get trap 路由（缺省 trap 落穿 target 的 name），
+    // getter 抛错原值传播；缺失或非字符串回退终极 target 的字节码子模块名。
     let name_si = vm.perm_intern("name");
-    let name = vm
-        .resolve_property(func, name_si)
-        .and_then(|v| vm.lookup_str(v))
-        .unwrap_or_else(|| {
-            let sub_idx = func.sub_module_index();
-            if sub_idx > 0 {
-                vm.sub_module_function_name(func.table_gen(), (sub_idx - 1) as u16)
-            } else {
-                String::new()
-            }
-        });
+    let name = match vm.ordinary_get(this_obj, name_si, this_val) {
+        Ok(v) => vm.lookup_str(v),
+        Err(e) => return NativeResult::Err(to_string_error_value(vm, &e)),
+    }
+    .unwrap_or_else(|| {
+        let sub_idx = func.sub_module_index();
+        if sub_idx > 0 {
+            vm.sub_module_function_name(func.table_gen(), (sub_idx - 1) as u16)
+        } else {
+            String::new()
+        }
+    });
 
-    let body = if func.native_fn().is_some() { "[native code]" } else { "[bytecode]" };
-    let result = if name.is_empty() {
-        format!("function () {{ {body} }}")
+    // native 形态的函数名位置须是合法标识符或 `[...]` 计算形态：
+    // `@@description` 符号具名渲染为计算形态 `[Symbol.description]`；
+    // `get`/`set` 前缀的访问器名拆为前缀加名两段；其余非标识符（私有
+    // 名 `#` 前缀、计算键占位名 `<` 前缀、含特殊字符的键名等）渲染为
+    // 匿名，保证输出形态恒合法。
+    let (accessor, name_part) = match name.split_once(' ') {
+        Some((acc, rest)) if acc == "get" || acc == "set" => (acc, rest),
+        _ => ("", name.as_str()),
+    };
+    let name = if let Some(desc) = name_part.strip_prefix("@@") {
+        if desc.contains(['[', ']']) {
+            String::new()
+        } else {
+            format!("[Symbol.{desc}]")
+        }
+    } else if is_identifier_name(name_part)
+        || (name_part.starts_with('[')
+            && name_part.ends_with(']')
+            && !name_part[1..name_part.len() - 1].contains(['[', ']']))
+    {
+        name_part.to_string()
     } else {
-        format!("function {name}() {{ {body} }}")
+        String::new()
+    };
+
+    let result = if name.is_empty() {
+        if accessor.is_empty() {
+            "function () { [native code] }".to_string()
+        } else {
+            format!("function {accessor}() {{ [native code] }}")
+        }
+    } else if accessor.is_empty() {
+        format!("function {name}() {{ [native code] }}")
+    } else {
+        format!("function {accessor} {name}() {{ [native code] }}")
     };
     NativeResult::Ok(vm.new_string_owned(result))
+}
+
+/// 判断字符串是否为 ASCII 标识符名（首字符字母、下划线或美元符，其余
+/// 为字母数字、下划线或美元符）。
+///
+/// # 注意事项
+/// - 只收 ASCII 子集：非 ASCII 标识符按非标识符处理，调用方将其渲染
+///   为匿名，输出形态仍合法。
+fn is_identifier_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    match chars.next() {
+        Some(c) if c.is_ascii_alphabetic() || c == '_' || c == '$' => {}
+        _ => return false,
+    }
+    chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$')
 }

@@ -512,6 +512,93 @@ fn dynamic_function_prototype_descriptor_not_configurable() {
 }
 
 #[test]
+fn function_to_string_bytecode_function_native_form() {
+    // 字节码函数的 toString 返回 native 形态（体为 [native code]，
+    // 不出现非标准占位体）。
+    let mut vm = Vm::new();
+    let result = eval(&mut vm, "function f(a, b) { return a + b; } f.toString()").unwrap();
+    assert_eq!(vm.lookup_str(result).unwrap_or_default(), "function f() { [native code] }");
+    let result = eval(&mut vm, "(() => 1).toString()").unwrap();
+    assert_eq!(vm.lookup_str(result).unwrap_or_default(), "function () { [native code] }");
+}
+
+#[test]
+fn function_to_string_proxy_function_target_no_throw() {
+    // 函数代理的 toString 落穿到终极 target：不抛 TypeError，返回 native 形态。
+    let mut vm = Vm::new();
+    let result = eval(
+        &mut vm,
+        "function f() { return 1; } new Proxy(f, {}).toString()",
+    )
+    .unwrap();
+    assert_eq!(vm.lookup_str(result).unwrap_or_default(), "function f() { [native code] }");
+    // 带 apply trap 的代理：读 .apply 属性经 get trap 落穿到 Function.prototype.apply。
+    let result = eval(&mut vm, "new Proxy(function() {}, { apply() {} }).apply.toString()").unwrap();
+    assert_eq!(vm.lookup_str(result).unwrap_or_default(), "function apply() { [native code] }");
+}
+
+#[test]
+fn function_to_string_proxy_non_function_target_throws() {
+    // 非函数对象的代理：可调用性检查落穿到 target（非函数），抛 TypeError。
+    let mut vm = Vm::new();
+    let name = eval(&mut vm, "try { Function.prototype.toString.call(new Proxy({}, {})) } catch (e) { e.name }").unwrap();
+    assert_eq!(vm.lookup_str(name).unwrap_or_default(), "TypeError");
+}
+
+#[test]
+fn function_to_string_symbol_named_builtin() {
+    // 符号具名内建渲染为计算形态 [Symbol.description]：native 函数语法
+    // 要求函数名位置是标识符或 [ ... ] 计算键。
+    let mut vm = Vm::new();
+    let result = eval(
+        &mut vm,
+        "Object.getOwnPropertyDescriptor(RegExp, Symbol.species).get.toString()",
+    )
+    .unwrap();
+    assert_eq!(
+        vm.lookup_str(result).unwrap_or_default(),
+        "function get [Symbol.species]() { [native code] }"
+    );
+    let result = eval(
+        &mut vm,
+        "Function.prototype.toString.call(AsyncGeneratorFunction.prototype.prototype[Symbol.asyncIterator])",
+    )
+    .unwrap();
+    assert_eq!(
+        vm.lookup_str(result).unwrap_or_default(),
+        "function [Symbol.asyncIterator]() { [native code] }"
+    );
+}
+
+#[test]
+fn function_to_string_invalid_name_renderings() {
+    // 非标识符名渲染为匿名或裸访问器前缀，保证 native 形态恒合法：
+    // 计算键占位名与私有名匿名，get/set 前缀的占位名只留前缀，
+    // 含特殊字符的键名匿名，普通访问器名保留前缀加名。
+    let mut vm = Vm::new();
+    let result = eval(&mut vm, "let x = 'h'; ({ [x]() {} })[x].toString()").unwrap();
+    assert_eq!(vm.lookup_str(result).unwrap_or_default(), "function () { [native code] }");
+    let result = eval(
+        &mut vm,
+        "let x = 'h'; class C { get [x]() {} } Object.getOwnPropertyDescriptor(C.prototype, 'h').get.toString()",
+    )
+    .unwrap();
+    assert_eq!(vm.lookup_str(result).unwrap_or_default(), "function get() { [native code] }");
+    let result = eval(
+        &mut vm,
+        "let x = 'h'; class C { set [x](v) {} } Object.getOwnPropertyDescriptor(C.prototype, 'h').set.toString()",
+    )
+    .unwrap();
+    assert_eq!(vm.lookup_str(result).unwrap_or_default(), "function set() { [native code] }");
+    // 含特殊字符的键名匿名：get $& 渲染为裸 get。
+    let result = eval(&mut vm, "Object.getOwnPropertyDescriptor(RegExp, '$&').get.toString()").unwrap();
+    assert_eq!(vm.lookup_str(result).unwrap_or_default(), "function get() { [native code] }");
+    // 普通访问器名保留前缀加名。
+    let result = eval(&mut vm, "Object.getOwnPropertyDescriptor(RegExp.prototype, 'flags').get.toString()").unwrap();
+    assert_eq!(vm.lookup_str(result).unwrap_or_default(), "function get flags() { [native code] }");
+}
+
+#[test]
 fn function_call_generator_param_default_throw_keeps_catch_value() {
     // 生成器目标带抛错的参数默认值，经 call/apply/bind 调用且调用点在 try/catch 内：
     // catch 参数须是抛出的原值 42，不得被占位迭代器对象覆盖。
