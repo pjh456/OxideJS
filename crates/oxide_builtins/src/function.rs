@@ -437,12 +437,17 @@ pub fn function_to_string<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         ));
     }
 
-    // name 传播读：代理经 get trap 路由（缺省 trap 落穿 target 的 name），
-    // getter 抛错原值传播；缺失或非字符串回退终极 target 的字节码子模块名。
+    // name 读取：代理经 get trap 路由（缺省 trap 落穿 target 的 name），
+    // getter 抛错原值传播；非代理走快速直查；缺失或非字符串回退终极
+    // target 的字节码子模块名。
     let name_si = vm.perm_intern("name");
-    let name = match vm.ordinary_get(this_obj, name_si, this_val) {
-        Ok(v) => vm.lookup_str(v),
-        Err(e) => return NativeResult::Err(to_string_error_value(vm, &e)),
+    let name = if this_obj.is_proxy_obj() {
+        match vm.ordinary_get(this_obj, name_si, this_val) {
+            Ok(v) => vm.lookup_str(v),
+            Err(e) => return NativeResult::Err(to_string_error_value(vm, &e)),
+        }
+    } else {
+        vm.resolve_property(this_obj, name_si).and_then(|v| vm.lookup_str(v))
     }
     .unwrap_or_else(|| {
         let sub_idx = func.sub_module_index();
