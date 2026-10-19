@@ -526,11 +526,7 @@ fn function_to_string_bytecode_function_native_form() {
 fn function_to_string_proxy_function_target_no_throw() {
     // 函数代理的 toString 落穿到终极 target：不抛 TypeError，返回 native 形态。
     let mut vm = Vm::new();
-    let result = eval(
-        &mut vm,
-        "function f() { return 1; } new Proxy(f, {}).toString()",
-    )
-    .unwrap();
+    let result = eval(&mut vm, "function f() { return 1; } new Proxy(f, {}).toString()").unwrap();
     assert_eq!(vm.lookup_str(result).unwrap_or_default(), "function f() { [native code] }");
     // 带 apply trap 的代理：读 .apply 属性经 get trap 落穿到 Function.prototype.apply。
     let result = eval(&mut vm, "new Proxy(function() {}, { apply() {} }).apply.toString()").unwrap();
@@ -541,7 +537,11 @@ fn function_to_string_proxy_function_target_no_throw() {
 fn function_to_string_proxy_non_function_target_throws() {
     // 非函数对象的代理：可调用性检查落穿到 target（非函数），抛 TypeError。
     let mut vm = Vm::new();
-    let name = eval(&mut vm, "try { Function.prototype.toString.call(new Proxy({}, {})) } catch (e) { e.name }").unwrap();
+    let name = eval(
+        &mut vm,
+        "try { Function.prototype.toString.call(new Proxy({}, {})) } catch (e) { e.name }",
+    )
+    .unwrap();
     assert_eq!(vm.lookup_str(name).unwrap_or_default(), "TypeError");
 }
 
@@ -550,11 +550,7 @@ fn function_to_string_symbol_named_builtin() {
     // 符号具名内建渲染为计算形态 [Symbol.description]：native 函数语法
     // 要求函数名位置是标识符或 [ ... ] 计算键。
     let mut vm = Vm::new();
-    let result = eval(
-        &mut vm,
-        "Object.getOwnPropertyDescriptor(RegExp, Symbol.species).get.toString()",
-    )
-    .unwrap();
+    let result = eval(&mut vm, "Object.getOwnPropertyDescriptor(RegExp, Symbol.species).get.toString()").unwrap();
     assert_eq!(
         vm.lookup_str(result).unwrap_or_default(),
         "function get [Symbol.species]() { [native code] }"
