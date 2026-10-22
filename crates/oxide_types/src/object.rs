@@ -246,6 +246,9 @@ impl JsObject {
     /// Proxy 撤销函数（`Proxy.revocable` 的 revoke）：被撤销代理指针存于
     /// `native_data`（GC 边），保证仅持撤销函数时代理不被回收。
     pub const OBJ_TYPE_PROXY_REVOKER: u8 = 40;
+    /// WeakSet 对象：条目表（弱键集合）存于 `native_data`。成员为弱边
+    /// （GC mark 不产边），无强值边。
+    pub const OBJ_TYPE_WEAK_SET: u8 = 41;
     /// `is_session_epoch` 字段中的 session 标记位。
     pub const SESSION_EPOCH_BIT: u8 = 0x01;
     /// `is_session_epoch` 字段中的 GC 标记位。
@@ -317,6 +320,11 @@ impl JsObject {
     #[inline]
     pub fn is_weak_map_obj(&self) -> bool {
         self.type_tag == Self::OBJ_TYPE_WEAK_MAP
+    }
+    /// 是否 WeakSet 对象（条目表存于 `native_data`）。
+    #[inline]
+    pub fn is_weak_set_obj(&self) -> bool {
+        self.type_tag == Self::OBJ_TYPE_WEAK_SET
     }
     /// 是否 Raw JSON 对象（`JSON.rawJSON` 产物，序列化时直接输出原始文本）。
     #[inline]

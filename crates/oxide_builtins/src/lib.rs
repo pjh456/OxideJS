@@ -90,3 +90,5 @@ pub mod to_source;
 pub mod typed_array;
 /// WeakMap 条目表实现（弱键 → 强值盒与 GC 六站点接线函数族）。
 pub mod weak_map;
+/// WeakSet 条目表实现（弱键集合盒与 GC 四站点接线函数族）。
+pub mod weak_set;
