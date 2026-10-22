@@ -534,7 +534,10 @@ pub fn weak_map_get_or_insert_computed<H: VmHost>(vm: &mut H, args: &[u8]) -> Na
     let key_val = vm.reg(if args.len() > 1 { args[1] } else { 0 });
     let callbackfn = vm.reg(if args.len() > 2 { args[2] } else { 0 });
     if !crate::iterator::is_callable(callbackfn) {
-        return NativeResult::Err(crate::error::create_type_error(vm, "WeakMap.prototype.getOrInsertComputed callbackfn is not callable"));
+        return NativeResult::Err(crate::error::create_type_error(
+            vm,
+            "WeakMap.prototype.getOrInsertComputed callbackfn is not callable",
+        ));
     }
     let Some(key) = held_weak_key(vm, key_val) else {
         return NativeResult::Err(crate::error::create_type_error(vm, "WeakMap key must be an object"));
