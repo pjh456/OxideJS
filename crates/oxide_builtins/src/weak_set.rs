@@ -401,7 +401,10 @@ pub fn weak_set_get_or_insert<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResul
     let value = vm.reg(if args.len() > 1 { args[1] } else { 0 });
     let callbackfn = vm.reg(if args.len() > 2 { args[2] } else { 0 });
     if !crate::iterator::is_callable(callbackfn) {
-        return NativeResult::Err(crate::error::create_type_error(vm, "WeakSet.prototype.getOrInsert callbackfn is not callable"));
+        return NativeResult::Err(crate::error::create_type_error(
+            vm,
+            "WeakSet.prototype.getOrInsert callbackfn is not callable",
+        ));
     }
     let Some(value_key) = held_weak_key(vm, value) else {
         return NativeResult::Err(crate::error::create_type_error(vm, "WeakSet value must be an object"));
