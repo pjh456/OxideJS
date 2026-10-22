@@ -12,11 +12,11 @@
 use std::collections::HashMap;
 
 use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
-use oxide_runtime_api::{NativeResult, VmHost};
+use oxide_runtime_api::{NativeResult, ProtoKind, VmHost};
 use oxide_types::object::JsObject;
 use oxide_types::value::JsValue;
 
-use crate::weak_map::{weak_key_of, WeakKey};
+use crate::weak_map::{held_weak_key, weak_key_of, WeakKey};
 
 /// WeakSet 内部槽 [[WeakSetData]]：`HashMap` 免迭代序需求（弱族无迭代器
 /// 协议），无墓碑槽复杂度。
@@ -296,22 +296,6 @@ pub fn weak_set_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
     NativeResult::Ok(set_val)
 }
 
-/// 可弱持弱键判定：`weak_key_of` 基础上再排除注册 symbol（`Symbol.for`
-/// 产物，全局注册表按字符串键可寻址，非弱持有语义）。不可弱持返 `None`。
-///
-/// 注册表按局部下标（20 位）登记，`WeakKey::Symbol` 存的是含 realm 位的全局
-/// 下标，须取局部下标查表。
-fn held_weak_key<H: VmHost>(vm: &H, value: JsValue) -> Option<WeakKey> {
-    let key = weak_key_of(value)?;
-    if let WeakKey::Symbol(_) = key {
-        // value 必为 symbol（weak_key_of 的 symbol 臂），取局部下标查注册表。
-        if vm.symbol_key_for_id(value.as_symbol_local_index()).is_some() {
-            return None;
-        }
-    }
-    Some(key)
-}
-
 /// 品牌守卫只读核：receiver 为带条目盒的 WeakSet 时返回盒指针，其余形态
 /// （非对象 / 无 [[WeakSetData]] 内部槽 / 盒缺失）返回 `None`，三方法一律
 /// 按 `RequireInternalSlot` 抛 TypeError（仅值类型检查存在抛静差异）。
@@ -388,4 +372,107 @@ pub fn weak_set_delete<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     };
     // SAFETY: 盒指针由构造路径写入，本调用内独占。
     unsafe { NativeResult::Ok(JsValue::bool((*inner).remove(&key))) }
+}
+
+/// `WeakSet.prototype.getOrInsert(value, callbackfn)`：成员已存在返其本身
+/// （不评估 callbackfn），否则 `newValue = Call(callbackfn, undefined, « value »)`
+/// 后二次扫描——回调若已 add 同值则替换为 newValue，否则追加 newValue，返
+/// newValue。步序与 WeakMap.getOrInsertComputed 同构，但接收者为集合、值为成员
+/// 本身（键存在检查即成员检查）。
+///
+/// # 步骤
+/// 1. 品牌三分枝守卫（RequireInternalSlot 抛面）。
+/// 2. callbackfn 不可调用抛 TypeError（先于成员存在检查）。
+/// 3. 值不可弱持抛 TypeError。
+/// 4. 值为成员返其本身（不评估 callbackfn）。
+/// 5. `newValue = Call(callbackfn, undefined, « value »)`（this 为 undefined、
+///    恰一参）；回调抛错原样透传且不回写。
+/// 6. newValue 不可弱持抛 TypeError（成员本身须可弱持）。
+/// 7. 二次扫描：值为成员（回调 add 过同值）则替换为 newValue 并返 newValue。
+/// 8. 未命中则追加 newValue 返 newValue。
+pub fn weak_set_get_or_insert<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let Some(inner) = weak_set_brand_inner(this_val) else {
+        return NativeResult::Err(crate::error::create_type_error(
+            vm,
+            "WeakSet.prototype.getOrInsert called on non-WeakSet object",
+        ));
+    };
+    let value = vm.reg(if args.len() > 1 { args[1] } else { 0 });
+    let callbackfn = vm.reg(if args.len() > 2 { args[2] } else { 0 });
+    if !crate::iterator::is_callable(callbackfn) {
+        return NativeResult::Err(crate::error::create_type_error(vm, "WeakSet.prototype.getOrInsert callbackfn is not callable"));
+    }
+    let Some(value_key) = held_weak_key(vm, value) else {
+        return NativeResult::Err(crate::error::create_type_error(vm, "WeakSet value must be an object"));
+    };
+    // SAFETY: 盒指针由构造路径写入，本调用内独占。
+    unsafe {
+        if (*inner).contains(&value_key) {
+            return NativeResult::Ok(value);
+        }
+    }
+    let new_value = match vm.call_function_sync(callbackfn, JsValue::undefined(), &[value]) {
+        Ok(v) => v,
+        Err(err) => return NativeResult::Err(crate::iterator::engine_error(vm, &err)),
+    };
+    let Some(new_key) = held_weak_key(vm, new_value) else {
+        return NativeResult::Err(crate::error::create_type_error(vm, "WeakSet value must be an object"));
+    };
+    // 二次扫描：回调若已 add 同值则替换为 newValue，否则追加；insert 本身即
+    // 两态（命中覆写、缺失追加），无需分支。
+    // SAFETY: 盒指针由构造路径写入，本调用内独占。
+    unsafe {
+        (*inner).remove(&value_key);
+        (*inner).insert(new_key);
+    }
+    NativeResult::Ok(new_value)
+}
+
+/// 弱族空迭代器：entries/keys/values 返回的迭代器对象，next() 恒返
+/// `{ value: undefined, done: true }`。弱族不可迭代，无实际元素产出。
+fn weak_empty_iterator<H: VmHost>(vm: &mut H, this_val: JsValue) -> JsValue {
+    let proto_ptr = vm.builtin_proto(ProtoKind::MapIteratorProto);
+    crate::iterator::make_collection_iterator(
+        vm,
+        this_val,
+        JsValue::from_js_object(proto_ptr),
+        crate::iterator::MapSetMode::WeakEmpty,
+    )
+}
+
+/// `WeakSet.prototype.entries()`：返回空迭代器（弱族不可迭代）。
+pub fn weak_set_entries<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let Some(_inner) = weak_set_brand_inner(this_val) else {
+        return NativeResult::Err(crate::error::create_type_error(
+            vm,
+            "WeakSet.prototype.entries called on non-WeakSet object",
+        ));
+    };
+    NativeResult::Ok(weak_empty_iterator(vm, this_val))
+}
+
+/// `WeakSet.prototype.values()`：返回空迭代器（弱族不可迭代）。
+pub fn weak_set_values<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let Some(_inner) = weak_set_brand_inner(this_val) else {
+        return NativeResult::Err(crate::error::create_type_error(
+            vm,
+            "WeakSet.prototype.values called on non-WeakSet object",
+        ));
+    };
+    NativeResult::Ok(weak_empty_iterator(vm, this_val))
+}
+
+/// `WeakSet.prototype.keys()`：别名 `values()`，返回同样的空迭代器。
+pub fn weak_set_keys<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let Some(_inner) = weak_set_brand_inner(this_val) else {
+        return NativeResult::Err(crate::error::create_type_error(
+            vm,
+            "WeakSet.prototype.keys called on non-WeakSet object",
+        ));
+    };
+    NativeResult::Ok(weak_empty_iterator(vm, this_val))
 }

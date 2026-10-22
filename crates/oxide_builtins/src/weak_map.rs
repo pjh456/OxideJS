@@ -12,7 +12,7 @@
 use std::collections::HashMap;
 
 use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
-use oxide_runtime_api::{NativeResult, VmHost};
+use oxide_runtime_api::{NativeResult, ProtoKind, VmHost};
 use oxide_types::object::JsObject;
 use oxide_types::value::JsValue;
 
@@ -96,6 +96,22 @@ pub fn weak_key_of(key: JsValue) -> Option<WeakKey> {
     } else {
         None
     }
+}
+
+/// 可弱持弱键判定：`weak_key_of` 基础上再排除注册 symbol（`Symbol.for`
+/// 产物，全局注册表按字符串键可寻址，非弱持有语义）。不可弱持返 `None`。
+///
+/// 注册表按局部下标（20 位）登记，`WeakKey::Symbol` 存的是含 realm 位的全局
+/// 下标，须取局部下标查表。
+pub(crate) fn held_weak_key<H: VmHost>(vm: &H, value: JsValue) -> Option<WeakKey> {
+    let key = weak_key_of(value)?;
+    if let WeakKey::Symbol(_) = key {
+        // value 必为 symbol（weak_key_of 的 symbol 臂），取局部下标查注册表。
+        if vm.symbol_key_for_id(value.as_symbol_local_index()).is_some() {
+            return None;
+        }
+    }
+    Some(key)
 }
 
 /// 读出 WeakMap 对象的条目表指针；非 WeakMap 或盒缺失返回空指针。
@@ -460,4 +476,132 @@ pub fn weak_map_delete<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     };
     // SAFETY: 盒指针由构造路径写入，本调用内独占。
     unsafe { NativeResult::Ok(JsValue::bool((*inner).remove(&key))) }
+}
+
+/// `WeakMap.prototype.getOrInsert(key, value)`：键已存在返其现值，否则插入
+/// `{ key, value }` 并返 value。键不可弱持（非对象非 symbol、HTML DDA、注册
+/// symbol）抛 TypeError，receiver 非 WeakMap 抛 TypeError。
+///
+/// # 步骤
+/// 1. 品牌三分枝守卫（RequireInternalSlot 抛面）。
+/// 2. 键不可弱持抛 TypeError。
+/// 3. 键存在返现值。
+/// 4. 追加 `{ key, value }` 返 value。
+pub fn weak_map_get_or_insert<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let Some(inner) = weak_map_brand_inner(this_val) else {
+        return NativeResult::Err(crate::error::create_type_error(
+            vm,
+            "WeakMap.prototype.getOrInsert called on non-WeakMap object",
+        ));
+    };
+    let key = vm.reg(if args.len() > 1 { args[1] } else { 0 });
+    let value = vm.reg(if args.len() > 2 { args[2] } else { 0 });
+    let Some(key) = held_weak_key(vm, key) else {
+        return NativeResult::Err(crate::error::create_type_error(vm, "WeakMap key must be an object"));
+    };
+    // SAFETY: 盒指针由构造路径写入，本调用内独占。
+    unsafe {
+        if let Some(existing) = (*inner).get(&key) {
+            return NativeResult::Ok(existing);
+        }
+        (*inner).insert(key, value);
+    }
+    NativeResult::Ok(value)
+}
+
+/// `WeakMap.prototype.getOrInsertComputed(key, callbackfn)`：键已存在返其现值
+/// （不评估 callbackfn），否则 `value = Call(callbackfn, undefined, « key »)` 后
+/// 二次扫描——回调若已 set 同键则覆写其值，否则追加 `{ key, value }`，返 value。
+///
+/// # 步骤
+/// 1. 品牌三分枝守卫（RequireInternalSlot 抛面）。
+/// 2. callbackfn 不可调用抛 TypeError（先于键存在检查）。
+/// 3. 键不可弱持抛 TypeError。
+/// 4. 键存在返现值（不评估 callbackfn）。
+/// 5. `value = Call(callbackfn, undefined, « key »)`（this 为 undefined、恰一参）；
+///    回调抛错原样透传且不回写。
+/// 6. 二次扫描：键存在（回调 set 过同键）则覆写其值为 value 并返 value。
+/// 7. 未命中则追加 `{ key, value }` 返 value。
+pub fn weak_map_get_or_insert_computed<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let Some(inner) = weak_map_brand_inner(this_val) else {
+        return NativeResult::Err(crate::error::create_type_error(
+            vm,
+            "WeakMap.prototype.getOrInsertComputed called on non-WeakMap object",
+        ));
+    };
+    let key_val = vm.reg(if args.len() > 1 { args[1] } else { 0 });
+    let callbackfn = vm.reg(if args.len() > 2 { args[2] } else { 0 });
+    if !crate::iterator::is_callable(callbackfn) {
+        return NativeResult::Err(crate::error::create_type_error(vm, "WeakMap.prototype.getOrInsertComputed callbackfn is not callable"));
+    }
+    let Some(key) = held_weak_key(vm, key_val) else {
+        return NativeResult::Err(crate::error::create_type_error(vm, "WeakMap key must be an object"));
+    };
+    // SAFETY: 盒指针由构造路径写入，本调用内独占。
+    unsafe {
+        if let Some(existing) = (*inner).get(&key) {
+            return NativeResult::Ok(existing);
+        }
+    }
+    let value = match vm.call_function_sync(callbackfn, JsValue::undefined(), &[key_val]) {
+        Ok(v) => v,
+        Err(err) => return NativeResult::Err(crate::iterator::engine_error(vm, &err)),
+    };
+    // 二次扫描：回调若已 set 同键则覆写其值，否则追加；insert 本身即两态
+    // （命中覆写、缺失追加），无需分支。
+    // SAFETY: 盒指针由构造路径写入，本调用内独占。
+    unsafe {
+        (*inner).insert(key, value);
+    }
+    NativeResult::Ok(value)
+}
+
+/// 弱族空迭代器：entries/keys/values 返回的迭代器对象，next() 恒返
+/// `{ value: undefined, done: true }`。弱族不可迭代，无实际元素产出。
+fn weak_empty_iterator<H: VmHost>(vm: &mut H, this_val: JsValue) -> JsValue {
+    let proto_ptr = vm.builtin_proto(ProtoKind::MapIteratorProto);
+    crate::iterator::make_collection_iterator(
+        vm,
+        this_val,
+        JsValue::from_js_object(proto_ptr),
+        crate::iterator::MapSetMode::WeakEmpty,
+    )
+}
+
+/// `WeakMap.prototype.entries()`：返回空迭代器（弱族不可迭代）。
+pub fn weak_map_entries<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let Some(_inner) = weak_map_brand_inner(this_val) else {
+        return NativeResult::Err(crate::error::create_type_error(
+            vm,
+            "WeakMap.prototype.entries called on non-WeakMap object",
+        ));
+    };
+    NativeResult::Ok(weak_empty_iterator(vm, this_val))
+}
+
+/// `WeakMap.prototype.values()`：返回空迭代器（弱族不可迭代）。
+pub fn weak_map_values<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let Some(_inner) = weak_map_brand_inner(this_val) else {
+        return NativeResult::Err(crate::error::create_type_error(
+            vm,
+            "WeakMap.prototype.values called on non-WeakMap object",
+        ));
+    };
+    NativeResult::Ok(weak_empty_iterator(vm, this_val))
+}
+
+/// `WeakMap.prototype.keys()`：返回空迭代器（弱族不可迭代）。
+pub fn weak_map_keys<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let Some(_inner) = weak_map_brand_inner(this_val) else {
+        return NativeResult::Err(crate::error::create_type_error(
+            vm,
+            "WeakMap.prototype.keys called on non-WeakMap object",
+        ));
+    };
+    NativeResult::Ok(weak_empty_iterator(vm, this_val))
 }
