@@ -131,6 +131,42 @@ pub fn bind_weak_set(core: &Arc<KernelCore>, session: &mut KernelSession, global
         oxide_builtins::weak_set::weak_set_delete::<crate::vm::Vm> as *const (),
         1,
     );
+    bind_labeled_method(
+        world,
+        &mut proto,
+        core,
+        label,
+        "getOrInsert",
+        oxide_builtins::weak_set::weak_set_get_or_insert::<crate::vm::Vm> as *const (),
+        2,
+    );
+    bind_labeled_method(
+        world,
+        &mut proto,
+        core,
+        label,
+        "entries",
+        oxide_builtins::weak_set::weak_set_entries::<crate::vm::Vm> as *const (),
+        0,
+    );
+    bind_labeled_method(
+        world,
+        &mut proto,
+        core,
+        label,
+        "keys",
+        oxide_builtins::weak_set::weak_set_keys::<crate::vm::Vm> as *const (),
+        0,
+    );
+    bind_labeled_method(
+        world,
+        &mut proto,
+        core,
+        label,
+        "values",
+        oxide_builtins::weak_set::weak_set_values::<crate::vm::Vm> as *const (),
+        0,
+    );
     let proto_ptr = Box::into_raw(Box::new(proto));
     world.track_leaked_object(proto_ptr);
 
@@ -253,6 +289,51 @@ pub fn bind_weak_map(core: &Arc<KernelCore>, session: &mut KernelSession, global
         "delete",
         oxide_builtins::weak_map::weak_map_delete::<crate::vm::Vm> as *const (),
         1,
+    );
+    bind_labeled_method(
+        world,
+        &mut proto,
+        core,
+        label,
+        "getOrInsert",
+        oxide_builtins::weak_map::weak_map_get_or_insert::<crate::vm::Vm> as *const (),
+        2,
+    );
+    bind_labeled_method(
+        world,
+        &mut proto,
+        core,
+        label,
+        "getOrInsertComputed",
+        oxide_builtins::weak_map::weak_map_get_or_insert_computed::<crate::vm::Vm> as *const (),
+        2,
+    );
+    bind_labeled_method(
+        world,
+        &mut proto,
+        core,
+        label,
+        "entries",
+        oxide_builtins::weak_map::weak_map_entries::<crate::vm::Vm> as *const (),
+        0,
+    );
+    bind_labeled_method(
+        world,
+        &mut proto,
+        core,
+        label,
+        "keys",
+        oxide_builtins::weak_map::weak_map_keys::<crate::vm::Vm> as *const (),
+        0,
+    );
+    bind_labeled_method(
+        world,
+        &mut proto,
+        core,
+        label,
+        "values",
+        oxide_builtins::weak_map::weak_map_values::<crate::vm::Vm> as *const (),
+        0,
     );
     let proto_ptr = Box::into_raw(Box::new(proto));
     world.track_leaked_object(proto_ptr);

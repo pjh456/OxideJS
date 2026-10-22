@@ -3053,7 +3053,7 @@ fn make_map_set_pair<H: VmHost>(vm: &mut H, a: JsValue, b: JsValue) -> JsValue {
 /// Map/Set 迭代器模式编码：创建时存 wrapper `__mode__` 槽，%MapIteratorPrototype%/
 /// %SetIteratorPrototype% 的单一 next 读槽后按模式推进（值含家族区分，
 /// 分发不依赖具体原型）。判别值稳定，改动须同步 `from_i32`。
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 #[repr(i32)]
 pub(crate) enum MapSetMode {
     MapEntries = 0,
@@ -3061,6 +3061,7 @@ pub(crate) enum MapSetMode {
     MapKeys = 2,
     SetValues = 3,
     SetEntries = 4,
+    WeakEmpty = 5,
 }
 
 impl MapSetMode {
@@ -3071,6 +3072,7 @@ impl MapSetMode {
             2 => Self::MapKeys,
             3 => Self::SetValues,
             4 => Self::SetEntries,
+            5 => Self::WeakEmpty,
             _ => Self::MapEntries,
         }
     }
@@ -3083,6 +3085,11 @@ impl MapSetMode {
 /// 跨越 `vm` 调用保持。下标由调用方传入并回传（快路径存条目、慢路径写回
 /// `__index__` 槽），本核心不触碰包装器属性槽。
 fn map_set_step_core<H: VmHost>(vm: &mut H, inner: JsValue, cursor: usize, mode: MapSetMode) -> (JsValue, bool, usize) {
+    // 弱族空迭代器：弱族不可迭代，next() 恒返 done。提前短路，不触碰弱族
+    // native 数据（严禁把 WeakMapInner/WeakSetInner 按 MapInner/SetInner 解读）。
+    if mode == MapSetMode::WeakEmpty {
+        return (JsValue::undefined(), true, i32::MAX as usize);
+    }
     let index = cursor;
     let is_map = matches!(mode, MapSetMode::MapEntries | MapSetMode::MapValues | MapSetMode::MapKeys);
     let (entry, next_index): (Option<(JsValue, JsValue)>, usize) = unsafe {
@@ -3131,6 +3138,8 @@ fn map_set_step_core<H: VmHost>(vm: &mut H, inner: JsValue, cursor: usize, mode:
                 MapSetMode::MapEntries | MapSetMode::SetEntries => make_map_set_pair(vm, a, b),
                 MapSetMode::MapValues => b,
                 MapSetMode::MapKeys | MapSetMode::SetValues => a,
+                // 弱族空迭代器已在函数顶部短路返 done，此臂不可达。
+                MapSetMode::WeakEmpty => unreachable!(),
             };
             (value, false, next_index)
         }
