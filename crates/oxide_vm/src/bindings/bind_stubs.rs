@@ -11,17 +11,11 @@ use crate::bindings::{bind_global_value, configure_native_constructor};
 /// 未实现内置的 stub 表：（全局名、native 函数项指针、形参个数、
 /// 原型 @@toStringTag、是否安装原型对象）。
 ///
-/// 弱族 stub（WeakSet/WeakRef/FinalizationRegistry）各取族名作 @@toStringTag，
-/// 各装带 constructor 回指的原型对象。Proxy 已落地真构造器（`bind_proxy`），
-/// 不在此表。
-const STUBS: [(&str, *const (), u8, Option<&str>, bool); 3] = [
-    (
-        "WeakSet",
-        oxide_builtins::stubs::weakset_stub::<crate::vm::Vm> as *const (),
-        0,
-        Some("WeakSet"),
-        true,
-    ),
+/// 弱族 stub（WeakRef/FinalizationRegistry）各取族名作 @@toStringTag，
+/// 各装带 constructor 回指的原型对象。WeakSet/WeakMap 已落地真构造器
+/// （`bind_weak_set` / `bind_weak_map`），Proxy 已落地真构造器
+/// （`bind_proxy`），均不在此表。
+const STUBS: [(&str, *const (), u8, Option<&str>, bool); 2] = [
     (
         "WeakRef",
         oxide_builtins::stubs::weakref_stub::<crate::vm::Vm> as *const (),
@@ -48,9 +42,9 @@ fn set_data_property(core: &Arc<KernelCore>, obj: &mut JsObject, si: u32, value:
     obj.bump_generation();
 }
 
-/// 把未实现内置（WeakSet/WeakRef/FinalizationRegistry）的 stub 构造器
-/// 绑定到 global，并登记到 `stub_objects` 供快照跟踪。WeakMap 与 Proxy 已落地
-/// 真构造器，走 `bind_weak` / `bind_proxy` 绑定面，不在此表。
+/// 把未实现内置（WeakRef/FinalizationRegistry）的 stub 构造器
+/// 绑定到 global，并登记到 `stub_objects` 供快照跟踪。WeakSet/WeakMap 与
+/// Proxy 已落地真构造器，走 `bind_weak` / `bind_proxy` 绑定面，不在此表。
 ///
 /// # 副作用
 /// 每个 stub 按规范补装构造器面属性：`length`、`name`（三族全装）；弱族 stub
