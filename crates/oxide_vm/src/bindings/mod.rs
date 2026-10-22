@@ -981,16 +981,17 @@ fn bind_iterator_global(env: BindEnv<'_>, global: &mut JsObject) {
 }
 
 fn bind_stub_globals(env: BindEnv<'_>, global: &mut JsObject) {
-    // 索引 3 = WeakMap 真构造器、索引 4 = Proxy 真构造器（bind_weak / bind_proxy
-    // 留存 stub_objects 末两位），global 重建时原位重绑；三 stub 族索引 0-2 紧随其后。
+    // 索引 0-1 = stub 族（WeakRef/FinalizationRegistry）、索引 2 = WeakSet 真构造器、
+    // 索引 3 = WeakMap 真构造器、索引 4 = Proxy 真构造器（bind_stubs / bind_weak /
+    // bind_proxy 按此序留存 stub_objects），global 重建时原位重绑。
     for (index, (name, native_fn, arg_count)) in [
-        ("WeakSet", oxide_builtins::stubs::weakset_stub::<crate::vm::Vm> as *const (), 0),
         ("WeakRef", oxide_builtins::stubs::weakref_stub::<crate::vm::Vm> as *const (), 1),
         (
             "FinalizationRegistry",
             oxide_builtins::stubs::finalization_registry_stub::<crate::vm::Vm> as *const (),
             1,
         ),
+        ("WeakSet", oxide_builtins::weak_set::weak_set_constructor::<crate::vm::Vm> as *const (), 0),
         ("WeakMap", oxide_builtins::weak_map::weak_map_constructor::<crate::vm::Vm> as *const (), 0),
         ("Proxy", oxide_builtins::proxy::proxy_constructor::<crate::vm::Vm> as *const (), 2),
     ]
@@ -1430,11 +1431,14 @@ pub fn rebind_dirty_builtins(
     if dirty.map_or(true, |d| d.intl) {
         bind_intl::bind_intl(env, global);
     }
-    // 独占函数（bind_stubs / bind_weak_map）需要 session 的可变借用，与 env
-    // 的共享借用冲突；env 的最后一次使用在上面的 temporal 分支，独占调用
-    // 之后重建 env 供后续分支使用。
+    // 独占函数（bind_stubs / bind_weak_set / bind_weak_map）需要 session 的可变
+    // 借用，与 env 的共享借用冲突；env 的最后一次使用在上面的 temporal 分支，
+    // 独占调用之后重建 env 供后续分支使用。
     if dirty.map_or(true, |d| d.stubs) {
         bind_stubs::bind_stubs(core, session, global, realm_id);
+        // WeakSet 真构造器面与 stub 族同脏位：原型对象经 leaked 登记表迁移，
+        // 重绑时全局槽原位更新，不占 BuiltinWorld 槽。
+        bind_weak::bind_weak_set(core, session, global, realm_id);
         // WeakMap 真构造器面与 stub 族同脏位：原型对象经 leaked 登记表迁移，
         // 重绑时全局槽原位更新，不占 BuiltinWorld 槽。
         bind_weak::bind_weak_map(core, session, global, realm_id);
