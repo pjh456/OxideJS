@@ -12,7 +12,7 @@ use crate::vm::RootGroup;
 use crate::vm::Vm;
 use oxide_builtins::{
     array_buffer, broadcast_channel, data_view, disposable_stack, event, map, message_channel, module, regexp, set,
-    typed_array, weak_map,
+    typed_array, weak_map, weak_set,
 };
 
 /// session 级 mark-sweep GC 的状态与统计。
@@ -130,6 +130,7 @@ impl SessionGc {
         bytes += crate::async_func::async_native_size(obj);
         bytes += crate::async_generator::async_generator_native_size(obj);
         bytes += weak_map::weak_map_native_size(obj);
+        bytes += weak_set::weak_set_native_size(obj);
         bytes += message_channel::message_port_native_size(obj);
         bytes += broadcast_channel::broadcast_channel_native_size(obj);
         bytes += event::event_native_size(obj);
@@ -330,6 +331,13 @@ impl SessionGc {
         }
         if obj.is_weak_map_obj() {
             for value in weak_map::weak_map_native_edges(obj) {
+                if value.is_string() {
+                    Self::mark_string_live(live, value.as_string_ptr_mut());
+                }
+            }
+        }
+        if obj.is_weak_set_obj() {
+            for value in weak_set::weak_set_native_edges(obj) {
                 if value.is_string() {
                     Self::mark_string_live(live, value.as_string_ptr_mut());
                 }
@@ -593,6 +601,7 @@ impl SessionGc {
             freed_bytes += crate::async_func::drop_async_native(obj);
             freed_bytes += crate::async_generator::drop_async_generator_native(obj);
             freed_bytes += weak_map::drop_weak_map_native(obj);
+            freed_bytes += weak_set::drop_weak_set_native(obj);
             freed_bytes += message_channel::drop_message_port_native(obj);
             freed_bytes += broadcast_channel::drop_broadcast_channel_native(obj);
             freed_bytes += event::drop_event_native(obj);
@@ -700,6 +709,12 @@ impl SessionGc {
                 // SAFETY: 弱表 native 盒独占，整表重建在定夺期间无并发读者。
                 unsafe {
                     weak_map::rewrite_weak_map_native(&mut *ptr, resolve_weak_key_sweep, |value| value);
+                }
+            }
+            if obj.is_gc_marked() && obj.is_weak_set_obj() {
+                // SAFETY: 弱表 native 盒独占，整表重建在定夺期间无并发读者。
+                unsafe {
+                    weak_set::rewrite_weak_set_native(&mut *ptr, resolve_weak_key_sweep);
                 }
             }
         }
