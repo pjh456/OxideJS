@@ -22,9 +22,7 @@ pub(crate) struct WeakSetInner {
 
 impl WeakSetInner {
     pub(crate) fn new() -> Self {
-        Self {
-            members: HashMap::new(),
-        }
+        Self { members: HashMap::new() }
     }
 
     /// 按活条目数构造：原地重写整表重建时不缩容量口径。
@@ -105,8 +103,7 @@ pub fn weak_set_native_size(obj: &JsObject) -> u64 {
     }
     unsafe {
         let inner = &*inner;
-        (std::mem::size_of::<WeakSetInner>() + inner.members.capacity() * std::mem::size_of::<(WeakKey, ())>())
-            as u64
+        (std::mem::size_of::<WeakSetInner>() + inner.members.capacity() * std::mem::size_of::<(WeakKey, ())>()) as u64
     }
 }
 
