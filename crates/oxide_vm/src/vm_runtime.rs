@@ -479,9 +479,7 @@ impl Vm {
 
         // 只零填 callee 读区 regs[0..n_registers]；高位残留调用方旧值无害
         // （callee 字节码只访问自身 n_registers 内）。
-        for r in 0..sub.n_registers as usize {
-            self.regs[r] = JsValue::undefined();
-        }
+        self.regs[..sub.n_registers as usize].fill(JsValue::undefined());
         self.pc = 0;
         self.bytecode = Arc::clone(&sub.bytecode);
         self.activate_immutables(gen, sub_idx, &sub);
