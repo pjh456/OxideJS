@@ -9,6 +9,8 @@
     python3 scripts/where.py file <文件路径>     # 行数、pub 项、测试数、所属 crate
     python3 scripts/where.py ra <名字>           # 打印 RA MCP 的 definition/references 坐标
     python3 scripts/where.py pos <文件> <行> <符号>  # 打印 0-based line/character
+    python3 scripts/where.py impls <Trait>       # 列出 impl ... for 行
+    python3 scripts/where.py path <A> <B>        # crate 依赖路径（正向与反向）
 
 依赖 `.w1mer/codebase/deps.json`（由 scripts/arch_map.py 生成）。缺文件时提示先跑
 生成器。所有源码查询走 `git grep`，只覆盖已跟踪文件，不读工作树未跟踪内容。
@@ -26,7 +28,7 @@ DEPS = DOC_DIR / "deps.json"
 
 DEF_PAT = (r"(^|[^A-Za-z0-9_])((pub(\([^)]*\))?\s+)?(async\s+)?(unsafe\s+)?"
            r"(fn|struct|enum|trait|type|const|static|macro_rules!)\s+{name}\b"
-           r"|impl\s+[^\n]*\b{name}\b|mod\s+{name}\b)")
+           r"|impl\s+.*\b{name}\b|mod\s+{name}\b)")
 
 
 def load():
@@ -178,6 +180,45 @@ def cmd_ra(d, name):
     print(f'ra_rust_analyzer_references(file_path="{path}", line={int(lineno) - 1}, character={col})')
 
 
+def cmd_impls(d, trait):
+    hits = git_grep(rf"impl.*\b{re.escape(trait)}\b.*for\b")
+    hits = [h for h in hits if not h.split(":", 2)[2].lstrip().startswith("//")]
+    print(f"impl {trait}：{len(hits)} 处")
+    for h in hits[:20]:
+        print("  " + fmt_hit(h))
+
+
+def cmd_path(d, args):
+    if len(args) < 2:
+        sys.exit("用法: where.py path <from-crate> <to-crate>")
+    src, dst = args[0], args[1]
+    crates = d["crates"]
+
+    def bfs(a, b):
+        if a not in crates or b not in crates:
+            return None
+        prev = {a: None}
+        q = [a]
+        while q:
+            cur = q.pop(0)
+            if cur == b:
+                path = []
+                while cur is not None:
+                    path.append(cur)
+                    cur = prev[cur]
+                return list(reversed(path))
+            for nxt in crates.get(cur, {}).get("deps", {}).get("normal", []):
+                if nxt not in prev:
+                    prev[nxt] = cur
+                    q.append(nxt)
+        return None
+
+    fwd = bfs(src, dst)
+    rev = bfs(dst, src)
+    print(f"{src} -> {dst}: {' -> '.join(fwd) if fwd else '无直接依赖路径'}")
+    print(f"{dst} -> {src}: {' -> '.join(rev) if rev else '无反向依赖路径'}")
+
+
 def main():
     if len(sys.argv) < 3:
         print(__doc__.strip())
@@ -201,6 +242,10 @@ def main():
             print("用法: where.py pos <文件> <行号> <符号>")
             return 2
         cmd_pos(sys.argv[2], int(sys.argv[3]), sys.argv[4])
+    elif cmd == "impls":
+        cmd_impls(d, arg)
+    elif cmd == "path":
+        cmd_path(d, sys.argv[2:])
     else:
         print(__doc__.strip())
         return 2
