@@ -1,6 +1,6 @@
 #![allow(clippy::arc_with_non_send_sync)]
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
@@ -87,6 +87,26 @@ struct WorkerParams {
     kernel_batch: usize,
     harness_cache: Arc<RwLock<HarnessPrefixCache>>,
     harness_module_cache: Arc<RwLock<HarnessModuleCache>>,
+    /// 进程启动时的初始工作目录，用于把相对测试路径解析成绝对路径。
+    /// 必须在任何 worker 线程切换工作目录之前固定，否则不同 worker 会以
+    /// 彼此测试目录为基准拼接相对路径，读文件报「不存在」而整窗被跳过。
+    base_dir: PathBuf,
+}
+
+/// 把测试路径解析成绝对路径。
+///
+/// # 参数
+/// - `base_dir`：进程启动时的初始工作目录，已在此之前固定。
+/// - `path`：发现阶段得到的测试路径，可为绝对或相对。
+///
+/// # 返回值
+/// 绝对测试路径；`path` 本身为绝对路径时原样克隆。
+fn resolve_test_path(base_dir: &Path, path: &Path) -> PathBuf {
+    if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        base_dir.join(path)
+    }
 }
 
 /// 在窗口 `[start, end)` 上顺序执行测试，返回窗口聚合统计。
@@ -103,21 +123,16 @@ fn run_worker_window(
     let harness_sources = HARNESS.get_or_init(HarnessSources::new);
     let mut stats = RunStats::default();
     let mut tests_since_kernel_reset = 0usize;
-    // test262 宿主约定：每测试以测试文件所在目录为工作目录（importValue 等
-    // 按相对路径解析 fixture 的 API 依赖此约定）。相对路径以初始工作目录为
-    // 基准转绝对：cwd 随测试切换，基准必须在循环前固定。
-    let base_dir = std::env::current_dir().unwrap_or_default();
 
     for i in start..end {
         let path_str = params.paths[i].display().to_string();
         // 始终记录当前测试路径，使 panic hook 能标识 Rust panic。
         // 诊断需要最后一行 stderr 的 OS 级崩溃时设置 OXIDE_TEST262_RUNNING_LOG=1。
         CURRENT_TEST_PATH.with(|p| *p.borrow_mut() = path_str.clone());
-        let test_path = if params.paths[i].is_absolute() {
-            params.paths[i].clone()
-        } else {
-            base_dir.join(&params.paths[i])
-        };
+        // test262 宿主约定：每测试以测试文件所在目录为工作目录（importValue 等
+        // 按相对路径解析 fixture 的 API 依赖此约定）。相对路径以 params.base_dir
+        // 为基准转绝对：该基准在 worker 线程启动前固定，不随 cwd 切换漂移。
+        let test_path = resolve_test_path(&params.base_dir, &params.paths[i]);
         if let Some(dir) = test_path.parent() {
             let _ = std::env::set_current_dir(dir);
         }
@@ -353,6 +368,8 @@ fn run_tests() -> bool {
         kernel_batch,
         harness_cache: Arc::new(RwLock::new(HarnessPrefixCache::new())),
         harness_module_cache: Arc::new(RwLock::new(HarnessModuleCache::new())),
+        // 在派生 worker 前固定基准目录：worker 运行中会把 cwd 切到各测试目录。
+        base_dir: std::env::current_dir().unwrap_or_default(),
     };
     let heartbeat_ref = &heartbeat_path;
 
@@ -471,8 +488,32 @@ fn run_tests() -> bool {
     }
     println!("═══════════════════════════════════════");
 
-    if stats.fail > 0 && !allow_fail_exit {
-        return false;
+    // 无失败，或显式允许失败退出时，运行结果视为通过。
+    stats.fail == 0 || allow_fail_exit
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_test_path;
+    use std::path::{Path, PathBuf};
+
+    /// 相对路径必须以固定基准拼接，不受运行中工作目录切换影响。
+    #[test]
+    fn relative_test_path_joins_fixed_base() {
+        let base = Path::new("/repo");
+        assert_eq!(
+            resolve_test_path(base, Path::new("tests/test262/test/a.js")),
+            PathBuf::from("/repo/tests/test262/test/a.js")
+        );
     }
-    true
+
+    /// 绝对路径原样返回，不做二次拼接。
+    #[test]
+    fn absolute_test_path_is_kept() {
+        let base = Path::new("/repo");
+        assert_eq!(
+            resolve_test_path(base, Path::new("/data/test262/test/a.js")),
+            PathBuf::from("/data/test262/test/a.js")
+        );
+    }
 }
