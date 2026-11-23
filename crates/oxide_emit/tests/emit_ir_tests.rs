@@ -702,6 +702,35 @@ fn with_param_shadows_env_not_dynamized() {
     assert_eq!(count_op(&f.insts, OpCode::IN), 0, "形参 p 应走静态解析，不发对 with 对象的 in 查询");
 }
 
+/// 面 22（P0-1 回归钉）：function 形参与外层继承名同名——形参声明覆写继承绑定后，
+/// 该名不再是「继承外层名」而是本函数局部绑定，须判 with 内部绑定走静态解析
+/// （形参环境先于 with 对象解析）。修复前排除臂按名排除把它误动态化，读 with 对象
+/// 同名属性（得 9 而非 2）。语料必须带外层同名 var 前态——无外层 var 时继承集为
+/// 空、排除臂不触发，正是既有 `with_param_shadows_env_not_dynamized` 静默的原因。
+#[test]
+fn with_function_param_same_name_as_inherited_not_dynamized() {
+    let ir = emit_ir("var p = 1; with({p: 9}) { function f(p) { return p; } }");
+    let f = find_fn_by_name(&ir, "f");
+    assert_eq!(
+        count_op(&f.insts, OpCode::IN),
+        0,
+        "与继承名同名的形参应走静态解析，不发对 with 对象的 in 查询"
+    );
+}
+
+/// 面 22（P0-1 回归钉，箭头形参形态）：箭头形参与外层继承名同名，与 function 形参
+/// 同缺陷面、同走单点排除臂。箭头无名，按嵌套数组取唯一闭包。
+#[test]
+fn with_arrow_param_same_name_as_inherited_not_dynamized() {
+    let ir = emit_ir("var q = 1; with({q: 9}) { var a = []; a[0] = (q) => q; }");
+    let arrow = &ir.nested[0];
+    assert_eq!(
+        count_op(&arrow.insts, OpCode::IN),
+        0,
+        "与继承名同名的箭头形参应走静态解析，不发对 with 对象的 in 查询"
+    );
+}
+
 /// 面 22（深度重锚）：子局部 let 的 TDZ 不被 with 对象遮蔽——继承条目 depth 重锚
 /// 到 0 使子内 let 是 with 内部绑定走静态解析，TDZ 由 cell 守卫抛 ReferenceError；
 /// 不重锚会把 let 误动态化读 with 对象属性，漏抛 TDZ。

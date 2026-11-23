@@ -597,6 +597,10 @@ impl Emitter {
             let name = spec.register_name();
             let reg = ctx.alloc_reg();
             ctx.declare_initialized(name, reg, VariableDeclarationKind::Var)?;
+            // 形参遮蔽与继承同名外层绑定：声明覆写继承绑定后，该名字不再是「继承
+            // 外层名」而是本函数局部绑定，须同步移出继承名集，with 内部判定才把它
+            // 判为内部绑定走静态解析（形参环境先于 with 对象解析，不查对象属性）。
+            ctx.inherited_outer_names.remove(name);
         }
 
         // 闭包捕获分析（AST 级，emit 前确定）：须在参数默认值 emit 之前，
