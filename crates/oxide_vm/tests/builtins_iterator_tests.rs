@@ -3215,8 +3215,8 @@ fn iterator_concat_construction_validation() {
 #[test]
 fn iterator_concat_step_family() {
     // 内层 next 零参调用；结果非对象 TypeError；done 先读、done 为真不读 value
-    // getter；value/done getter 抛错或 next 抛错均为骤发（只关当前内层、原值
-    // 胜出、return 自身抛错被吞）；方法结果非对象 TypeError。
+    // getter；value/done getter 抛错或 next 抛错均为骤发（原值直接传播、不关
+    // 内层）；方法结果非对象 TypeError。
     let mut vm = Vm::new();
     let bool_cases = [
         (
@@ -3252,7 +3252,7 @@ fn iterator_concat_step_family() {
                return { next() { return { done: false, get value() { throw new RangeError('v'); } }; }, \
                          return() { ++returnCount; throw new Error('swallowed'); } }; } }); \
              try { it.next(); } catch (e) { threw = e instanceof RangeError; } \
-             return threw && returnCount === 1; \
+             return threw && returnCount === 0; \
            })()",
             true,
         ),
@@ -3263,7 +3263,7 @@ fn iterator_concat_step_family() {
                return { next() { throw new RangeError('n'); }, \
                          return() { ++returnCount; throw new Error('swallowed'); } }; } }); \
              try { it.next(); } catch (e) { threw = e instanceof RangeError; } \
-             return threw && returnCount === 1; \
+             return threw && returnCount === 0; \
            })()",
             true,
         ),
