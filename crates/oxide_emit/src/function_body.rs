@@ -306,6 +306,10 @@ impl Emitter {
         // 一并继承——读侧登记的全局槽与写侧同属一个槽，写判定跨嵌套函数一致。
         ctx.implicit_global_writes = parent_ctx.implicit_global_writes.clone();
         ctx.implicit_global_reads = parent_ctx.implicit_global_reads.clone();
+        // 继承父 with 作用域栈的休眠快照：子侧自身 with_stack 保持为空，子函数
+        // 体内的动态门看不到 with，行为不翻转。快照为闭包捕获接线留存——闭包捕获
+        // with 环境时把快照唤醒为活 with 条目并接 upvalue，不在此处直接种入。
+        ctx.with_env_snapshot = parent_ctx.with_stack.clone();
         // 顶层已声明 var 名集随作用域继承：嵌套函数裸读/写顶层 var 直连全局对象
         // （经继承的 scope-0 绑定 + 作用域索引判定，不被局部同名遮蔽误判）。
         ctx.global_tier_names = parent_ctx.global_tier_names.clone();

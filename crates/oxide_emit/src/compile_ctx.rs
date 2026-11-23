@@ -157,9 +157,15 @@ pub struct CompileCtx {
     /// callee 形态（数据属性 vs 受限访问器）按 strict ‖ !simple 分流。
     pub(crate) has_simple_params: bool,
     pub(crate) const_overflow: bool,
-    /// with 语句作用域栈：元素为 (with 对象寄存器, 打开时的作用域深度)。
+    /// with 语句作用域栈：元素为 (with 对象寄存器, 环境 cell 索引, 打开时的作用域深度)。
     /// 非空时 with 体内的自由标识符需动态解析（先查对象属性，回退外层）。
-    pub(crate) with_stack: Vec<(u32, usize)>,
+    /// cell 索引指向本帧 own cell 表中物化的 with 对象（MAKE_CELL 写入），
+    /// 子函数闭包捕获时经 upvalue 指同一 cell。
+    pub(crate) with_stack: Vec<(u32, u8, usize)>,
+    /// 子函数继承的 with 作用域栈休眠快照：编译子函数体时把父栈原样拷入，
+    /// 子侧自身 with_stack 保持为空，故本层动态门看不到 with、行为不翻转。
+    /// 后续闭包捕获接线时把快照唤醒为活 with 条目并接 upvalue 消费。
+    pub(crate) with_env_snapshot: Vec<(u32, u8, usize)>,
     /// 打开中（尚未 emit 对应 END）的 try handler 栈，自底向上镜像运行时
     /// try_stack 组成。每项标记是否为纯 catch handler（TRY_BEGIN，由 TRY_END
     /// 弹出）：return 逃出 try 域时据此弹出栈顶连续纯 catch，防 handler 泄漏。
@@ -321,6 +327,7 @@ impl CompileCtx {
             has_simple_params: false,
             const_overflow: false,
             with_stack: Vec::new(),
+            with_env_snapshot: Vec::new(),
             open_try_handlers: Vec::new(),
             completion_frames: Vec::new(),
             register_update_names: Vec::new(),
@@ -968,10 +975,10 @@ impl CompileCtx {
         self.is_eval_script && !self.is_strict && self.block_fn_suppressed.contains(name)
     }
 
-    /// 进入 with 语句体：记录对象寄存器与当前作用域深度，供动态标识符解析。
-    pub(crate) fn push_with(&mut self, obj_reg: u32) {
+    /// 进入 with 语句体：记录对象寄存器、环境 cell 索引与当前作用域深度，供动态标识符解析。
+    pub(crate) fn push_with(&mut self, obj_reg: u32, cell_idx: u8) {
         let depth = self.scopes.symbols.scopes.len();
-        self.with_stack.push((obj_reg, depth));
+        self.with_stack.push((obj_reg, cell_idx, depth));
     }
 
     /// 离开 with 语句体。
@@ -981,13 +988,13 @@ impl CompileCtx {
 
     /// 最内层 with 对象寄存器；无 with 时为 None。
     pub(crate) fn innermost_with_obj(&self) -> Option<u32> {
-        self.with_stack.last().map(|&(reg, _)| reg)
+        self.with_stack.last().map(|&(reg, _, _)| reg)
     }
 
     /// 指定名字是否在 with 语句体**内**（with 打开之后的块作用域）声明。
     /// with 内声明优先于对象属性；with 之前的外层声明被对象遮蔽。
     pub(crate) fn is_with_internal_binding(&self, name: &str) -> bool {
-        let Some(&(_, depth)) = self.with_stack.last() else {
+        let Some(&(_, _, depth)) = self.with_stack.last() else {
             return false;
         };
         matches!(self.scopes.symbols.lookup_any_binding(name), Some((_, idx)) if idx >= depth)

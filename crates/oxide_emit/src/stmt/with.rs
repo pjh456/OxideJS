@@ -15,11 +15,15 @@ impl Emitter {
             return Ok(None);
         };
 
-        // 求值 with 对象并 ToObject（对象环境记录要求）；压入动态作用域栈，
-        // body 编译完成后弹出。
+        // 求值 with 对象并 ToObject（对象环境记录要求）。
         let obj_reg = self.emit_expression(&with.object, ctx)?;
         ctx.inst(Inst::new(OpCode::TO_OBJECT, Operand::Reg(obj_reg), Operand::None, Operand::None));
-        ctx.push_with(obj_reg);
+        // 把 ToObject 后的对象物化进本帧一个环境 cell：闭包捕获 with 环境时
+        // 经 upvalue 指同一 cell，对象寿命随闭包延长（与规范一致）。
+        let cell_idx = ctx.alloc_cell_idx();
+        ctx.inst(Inst::new(OpCode::MAKE_CELL, Operand::Reg(obj_reg), Operand::Imm(cell_idx as u16), Operand::None));
+        // 压入动态作用域栈，body 编译完成后弹出。
+        ctx.push_with(obj_reg, cell_idx);
         // with 体是 `UpdateEmpty(_, undefined)` 站点：压边界帧，体内空体
         // break/continue 穿越时携值物化 undefined。
         ctx.push_completion_boundary();
