@@ -272,3 +272,30 @@ fn assignment_target_member_names_distinguished() {
     // 属性名在两种哈希粒度下都计入。
     assert_ne!(structural("a.x = 1"), structural("a.y = 1"));
 }
+
+#[test]
+fn statement_list_boundary_distinguished() {
+    // 语句列表结束边界不入键时，`with(o){a;b}` 与 `with(o){a}b` 同流异码：
+    // 块末语句与块后语句在哈希流里合并，跨文件复用缓存即同键异码（B200）。
+    assert_ne!(
+        compiled("with(o){ a(); b(); }"),
+        compiled("with(o){ a(); } b();"),
+        "with 块体结束边界须入键"
+    );
+    // 块语句的同类边界：`if` 块末句与块后句合并。
+    assert_ne!(compiled("if (c) { a(); b(); }"), compiled("if (c) { a(); } b();"));
+    // try 块体边界：try 块末句与 catch 前句合并。
+    assert_ne!(compiled("try { a(); b(); } catch (e) {}"), compiled("try { a(); } catch (e) {} b();"));
+    // switch 分支体边界：分支末句与 switch 后顶层句合并。
+    assert_ne!(compiled("switch (x) { case 1: a(); b(); }"), compiled("switch (x) { case 1: a(); } b();"));
+    // default 分支无判别符，分支末句与 default 首句合并。
+    assert_ne!(
+        compiled("switch (x) { case 1: a(); b(); }"),
+        compiled("switch (x) { case 1: a(); default: b(); }")
+    );
+    // 边界哨兵在两种哈希粒度下都计入（非绑定名输入）。
+    assert_ne!(structural("with(o){ a(); b(); }"), structural("with(o){ a(); } b();"));
+    // 同源等价回归。
+    assert_eq!(compiled("with(o){ a(); b(); }"), compiled("with(o){ a(); b(); }"));
+    assert_eq!(compiled("try { a(); b(); } catch (e) {}"), compiled("try { a(); b(); } catch (e) {}"));
+}

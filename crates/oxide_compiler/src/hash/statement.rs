@@ -33,6 +33,9 @@ pub(super) fn hash_statement(stmt: &Statement, h: &mut rustc_hash::FxHasher, inc
             for s in &block.body {
                 hash_statement(s, h, include_binding_names);
             }
+            // 块体结束哨兵：标记语句列表边界。缺它时 `with(o){a;b}` 与
+            // `with(o){a}b` 的哈希流相同（块末语句与块后语句合并），同键异码。
+            0xFFu8.hash(h);
         }
         Statement::BreakStatement(b) => {
             if let Some(label) = &b.label {
@@ -82,6 +85,9 @@ pub(super) fn hash_statement(stmt: &Statement, h: &mut rustc_hash::FxHasher, inc
                 for s in &case.consequent {
                     hash_statement(s, h, include_binding_names);
                 }
+                // 分支体结束哨兵：区分「本分支末句」与「下一分支（default 无判别符）
+                // 或 switch 后的顶层语句」，缺它时两类程序同流异码。
+                0xFFu8.hash(h);
             }
         }
         Statement::FunctionDeclaration(fd) => {
@@ -276,6 +282,8 @@ fn hash_try_statement(ts: &oxide_parser::TryStatement<'_>, h: &mut rustc_hash::F
     for s in &ts.block.body {
         hash_statement(s, h, include_binding_names);
     }
+    // try 块体结束哨兵：与块语句同理，标记语句列表边界防同键异码。
+    0xFFu8.hash(h);
     if let Some(catch) = &ts.handler {
         // catch 参数标识名与函数/类名同理，两种哈希粒度下恒计入；解构形态
         // 不贡献哈希，故两个分支各模式走到同一结论。
@@ -289,10 +297,14 @@ fn hash_try_statement(ts: &oxide_parser::TryStatement<'_>, h: &mut rustc_hash::F
         for s in &catch.body.body {
             hash_statement(s, h, include_binding_names);
         }
+        // catch 块体结束哨兵。
+        0xFFu8.hash(h);
     }
     if let Some(finally) = &ts.finalizer {
         for s in &finally.body {
             hash_statement(s, h, include_binding_names);
         }
+        // finally 块体结束哨兵。
+        0xFFu8.hash(h);
     }
 }
