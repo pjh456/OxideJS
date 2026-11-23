@@ -645,9 +645,7 @@ fn with_entry_materializes_fresh_cell() {
         .position(|i| i.op == OpCode::MAKE_CELL_FRESH)
         .expect("with 入口应发替换式 MAKE_CELL_FRESH");
     assert!(to_obj < make_fresh, "TO_OBJECT 应先于 MAKE_CELL_FRESH");
-    let Operand::Imm(idx) = ir.insts[make_fresh].a else {
-        unreachable!()
-    };
+    let Operand::Imm(idx) = ir.insts[make_fresh].a else { unreachable!() };
     assert_eq!(idx, 0, "首个 with 环境 cell 应取分配索引 0");
 }
 
@@ -665,7 +663,10 @@ fn with_closure_captures_env_upvalue() {
         .expect("with 环境捕获应存在");
     assert_eq!(env.cell_idx, 0, "环境捕获应指父帧 with 对象 cell");
     assert!(env.parent_uv_idx.is_none(), "直子的环境捕获应取父帧自身 cell");
-    assert!(count_op(&f.insts, OpCode::LOAD_UPVALUE) >= 1, "闭包体动态读应先 LOAD_UPVALUE 取 with 对象");
+    assert!(
+        count_op(&f.insts, OpCode::LOAD_UPVALUE) >= 1,
+        "闭包体动态读应先 LOAD_UPVALUE 取 with 对象"
+    );
     assert!(count_op(&f.insts, OpCode::IN) >= 1, "闭包体动态读应对 with 对象发 in 查属性");
 }
 
