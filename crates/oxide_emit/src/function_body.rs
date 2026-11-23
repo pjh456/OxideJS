@@ -18,7 +18,7 @@ use oxide_parser::{Expression, Statement, VariableDeclarationKind};
 use crate::capture::{
     collect_binding_pattern_names, collect_captures_and_upvalues, collect_fn_scope_names, FnScopeNames,
 };
-use crate::compile_ctx::{CompileCtx, FieldBuffer};
+use crate::compile_ctx::{CompileCtx, FieldBuffer, WithSrc};
 use crate::symbol_table::{Binding, ScopeKind};
 use crate::Emitter;
 
@@ -258,6 +258,9 @@ impl Emitter {
         // 标签模板 site 序号继承：整棵编译树全局唯一（跨嵌套函数递增），
         // 运行时以 (flat_id, site_no) 缓存模板对象，跨函数不冲突。
         ctx.next_template_site = parent_ctx.next_template_site;
+        // with 环境标识继承：整棵编译树全局唯一（跨嵌套函数递增），闭包捕获
+        // 合成名 `@@with_{env_id}` 与子侧按名回查 with 条目据此不跨层撞名。
+        ctx.next_with_env_id = parent_ctx.next_with_env_id;
 
         // 传递 enclosing_this_reg：嵌套箭头函数捕获正确的 `this`。
         ctx.enclosing_this_reg = parent_ctx.enclosing_this_reg;
@@ -282,9 +285,12 @@ impl Emitter {
             ctx.in_static_method = false;
         }
 
-        // 继承父全局作用域条目：先前声明的函数名在函数体内可见。
+        // 继承父全局作用域条目：先前声明的函数名在函数体内可见。继承名同步记入
+        // 外层名集：它们与子函数形参同住作用域 0 但语义在 with 环境之外，
+        // with 内部判定须把它们排除（否则顶层 var 被误判 with 内部而漏查对象）。
         let mut inherited_reg_start = 1u32.max(ctx.builtin_reg_floor());
         for (name, binding) in &parent_ctx.scopes.symbols.scopes[0].bindings {
+            ctx.inherited_outer_names.insert(name.clone());
             ctx.scopes.symbols.scopes[0].bindings.insert(
                 name.clone(),
                 Binding {
@@ -825,6 +831,42 @@ impl Emitter {
                     (*brand_id, 0, Some(pos as u8))
                 })
                 .collect();
+            // with 环境隐式捕获：创建点父栈非空时，每在活 with 层追加一条合成
+            // upvalue，闭包经 upvalue 指定义帧物化的 with 对象 cell，对象寿命
+            // 随闭包延长（规范保留整个环境对象，无法静态判定自由标识符引用）。
+            // 父条目是本帧 cell 时取其 cell 索引；父条目自身是继承层（upvalue）
+            // 时按 brand 链同形态透传 parent_uv_idx，曾孙逐层位置拷贝。
+            for (env_id, src, cell_idx, _) in &parent_ctx.with_stack {
+                let name = format!("@@with_{env_id}");
+                if !ctx.own_bindings.contains(&name)
+                    && !ctx.current_upvalue_captures.iter().any(|u| u.name == name)
+                {
+                    let (cell, parent_uv) = match src {
+                        WithSrc::Frame { .. } => (*cell_idx, None),
+                        WithSrc::Upvalue { pos } => (0, Some(*pos)),
+                    };
+                    ctx.current_upvalue_captures.push(UpvalueCapture {
+                        name,
+                        enclosing_reg: 0,
+                        cell_idx: cell,
+                        parent_uv_idx: parent_uv,
+                    });
+                }
+            }
+            // 唤醒休眠快照为子侧活 with 条目：对象来源换成子捕获表中的 upvalue
+            // 位置，深度重锚为 0（子作用域整栈压在 with 环境之上，子内可解析名
+            // 恒走静态，形参遮蔽类用例据此走静态正确）。唤醒后快照清空，子侧自身
+            // with 语句照常压入更内层。
+            for (env_id, _, _, _) in &ctx.with_env_snapshot {
+                let name = format!("@@with_{env_id}");
+                let pos = ctx
+                    .current_upvalue_captures
+                    .iter()
+                    .position(|u| u.name == name)
+                    .expect("with 环境捕获已追加或已存在捕获列表");
+                ctx.with_stack.push((*env_id, WithSrc::Upvalue { pos: pos as u8 }, 0, 0));
+            }
+            ctx.with_env_snapshot.clear();
         }
 
         // 创建 arguments 对象：指令须在默认参数求值前发出（默认参数可引用 arguments）。

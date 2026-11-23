@@ -3,6 +3,7 @@
 //! with 语句体内，自由标识符（非 with 内部声明的绑定）编译为动态解析：
 //! 运行时先查 with 对象是否有该属性，命中则取属性值，否则回退静态解析。
 
+use crate::compile_ctx::WithSrc;
 use crate::{CompileCtx, Emitter};
 use oxide_bytecode::module::Constant;
 use oxide_bytecode::opcode::OpCode;
@@ -93,13 +94,31 @@ impl Emitter {
         Ok(r)
     }
 
+    /// 最内层 with 对象寄存器：本帧直接取稳定寄存器；子帧继承的 with 对象
+    /// 先 LOAD_UPVALUE 取捕获 cell 现值落临时寄存器再返回。`with_stack` 须非空。
+    pub(crate) fn with_obj_reg(&self, ctx: &mut CompileCtx) -> u32 {
+        match ctx.innermost_with_obj().expect("with stack non-empty") {
+            WithSrc::Frame { reg } => reg,
+            WithSrc::Upvalue { pos } => {
+                let tmp = ctx.alloc_reg();
+                ctx.inst(Inst::new(
+                    OpCode::LOAD_UPVALUE,
+                    Operand::Reg(tmp),
+                    Operand::Imm(pos as u16),
+                    Operand::None,
+                ));
+                tmp
+            }
+        }
+    }
+
     /// with 内动态读取：先查 with 对象属性，无则回退静态解析。
     ///
     /// # 边界与前提
     /// - 仅在 `with_stack` 非空且名字非 with 内部绑定时调用。
     /// - 对象属性存在性用 `in` 判定（含原型链），与对象环境记录的 HasBinding 一致。
     fn emit_with_dynamic_read(&self, name: &str, ctx: &mut CompileCtx) -> Result<u32, String> {
-        let obj_reg = ctx.innermost_with_obj().expect("with stack non-empty");
+        let obj_reg = self.with_obj_reg(ctx);
         let key_idx = ctx.add_constant(Constant::String(name.to_string()));
         let key_reg = ctx.alloc_reg();
         ctx.inst(Inst::load_const(Operand::Reg(key_reg), key_idx));
@@ -317,7 +336,7 @@ impl Emitter {
     /// - 回退目标未在静态作用域声明时落隐式全局（sloppy 物化全局属性，
     ///   strict 抛 ReferenceError），与静态写路径同形。
     pub(crate) fn emit_with_dynamic_write(&self, name: &str, val_reg: u32, ctx: &mut CompileCtx) -> Result<(), String> {
-        let obj_reg = ctx.innermost_with_obj().expect("with stack non-empty");
+        let obj_reg = self.with_obj_reg(ctx);
         let key_idx = ctx.add_constant(Constant::String(name.to_string()));
         let key_reg = ctx.alloc_reg();
         ctx.inst(Inst::load_const(Operand::Reg(key_reg), key_idx));

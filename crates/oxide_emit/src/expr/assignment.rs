@@ -689,7 +689,7 @@ impl Emitter {
                     // with 体内自由标识符的复合赋值走动态路径：对象有属性则读对象、
                     // 运算后写回对象，否则回退外层静态复合。
                     if with_dynamic {
-                        let obj_reg = ctx.innermost_with_obj().expect("with stack non-empty");
+                        let obj_reg = self.with_obj_reg(ctx);
                         let key_idx = ctx.add_constant(Constant::String(name.to_string()));
                         let key_reg = ctx.alloc_reg();
                         ctx.inst(Inst::load_const(Operand::Reg(key_reg), key_idx));

@@ -24,6 +24,16 @@ pub(crate) struct FieldBuffer {
     pub(crate) labels: Vec<(LabelId, usize)>,
 }
 
+/// with 对象来源：本帧物化的稳定寄存器，或子帧继承快照经 upvalue 指向的定义帧 cell。
+/// 本帧读直接取寄存器；子帧读须先 LOAD_UPVALUE 取 cell 现值落临时寄存器。
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum WithSrc {
+    /// 本帧 with 对象：ToObject 后的稳定本地寄存器。
+    Frame { reg: u32 },
+    /// 子帧继承 with 对象：本帧 upvalue 表下标（LOAD_UPVALUE 取 cell 现值）。
+    Upvalue { pos: u8 },
+}
+
 /// 单函数编译上下文：执行流 + 作用域 + 闭包捕获的聚合状态。
 /// 指令、常量池、寄存器分配平铺于此，作用域/绑定见 `ScopeCtx`，跳转见 `LabelCtx`。
 pub struct CompileCtx {
@@ -157,15 +167,21 @@ pub struct CompileCtx {
     /// callee 形态（数据属性 vs 受限访问器）按 strict ‖ !simple 分流。
     pub(crate) has_simple_params: bool,
     pub(crate) const_overflow: bool,
-    /// with 语句作用域栈：元素为 (with 对象寄存器, 环境 cell 索引, 打开时的作用域深度)。
+    /// with 语句作用域栈：元素为 (环境标识, 对象来源, 环境 cell 索引, 打开时的作用域深度)。
     /// 非空时 with 体内的自由标识符需动态解析（先查对象属性，回退外层）。
-    /// cell 索引指向本帧 own cell 表中物化的 with 对象（MAKE_CELL 写入），
-    /// 子函数闭包捕获时经 upvalue 指同一 cell。
-    pub(crate) with_stack: Vec<(u32, u8, usize)>,
+    /// 环境标识是编译树全局计数器，子帧继承条目与子自身新开层不撞名。
+    /// 对象来源 Frame 时 cell 索引指向本帧 own cell 表物化的 with 对象（MAKE_CELL 写入），
+    /// 子函数闭包捕获时经 upvalue 指同一 cell；Upvalue 时对象经 upvalue 取现值。
+    pub(crate) with_stack: Vec<(u32, WithSrc, u8, usize)>,
     /// 子函数继承的 with 作用域栈休眠快照：编译子函数体时把父栈原样拷入，
     /// 子侧自身 with_stack 保持为空，故本层动态门看不到 with、行为不翻转。
-    /// 后续闭包捕获接线时把快照唤醒为活 with 条目并接 upvalue 消费。
-    pub(crate) with_env_snapshot: Vec<(u32, u8, usize)>,
+    /// 闭包捕获接线时把快照唤醒为活 with 条目（对象来源换 upvalue 槽位）并消费。
+    pub(crate) with_env_snapshot: Vec<(u32, WithSrc, u8, usize)>,
+    /// 从父函数作用域 0 继承来的外层绑定名：它们与本子函数形参同住作用域 0，
+    /// 但语义上是 with 环境**之外**的词法绑定（先查 with 对象再回退到它们），
+    /// 不属 with 内部绑定。`is_with_internal_binding` 据此把继承名排除出静态面，
+    /// 只把子函数自身声明（形参/局部）判为 with 内部。
+    pub(crate) inherited_outer_names: HashSet<String>,
     /// 打开中（尚未 emit 对应 END）的 try handler 栈，自底向上镜像运行时
     /// try_stack 组成。每项标记是否为纯 catch handler（TRY_BEGIN，由 TRY_END
     /// 弹出）：return 逃出 try 域时据此弹出栈顶连续纯 catch，防 handler 泄漏。
@@ -238,6 +254,9 @@ pub struct CompileCtx {
     /// 运行时与模块 flat_id 组成模板对象缓存键，保证同一编译树同 site 恒返回
     /// 同一对象、不同编译树（eval 每次编译）互不共享。
     pub(crate) next_template_site: u32,
+    /// with 环境标识计数器：本编译树内全局唯一（子 ctx 继承父值继续递增）。
+    /// 闭包捕获合成名 `@@with_{env_id}` 与子侧按名回查 with 条目据此不跨层撞名。
+    pub(crate) next_with_env_id: u32,
     /// 本函数登记的函数名（非抑制面）：`assemble_ir` 回写到 IR 供调试与
     /// 帧槽写入判定。抑制面（形参/var 同名）不登记名绑定，此字段仍记名
     /// 供 `instantiate_var_bindings` 排除入口 undefined 写。
@@ -328,6 +347,7 @@ impl CompileCtx {
             const_overflow: false,
             with_stack: Vec::new(),
             with_env_snapshot: Vec::new(),
+            inherited_outer_names: HashSet::new(),
             open_try_handlers: Vec::new(),
             completion_frames: Vec::new(),
             register_update_names: Vec::new(),
@@ -348,6 +368,7 @@ impl CompileCtx {
             module_self_aliases: HashMap::new(),
             module_alias_pairs: Vec::new(),
             next_template_site: 0,
+            next_with_env_id: 0,
             function_name: None,
             function_name_reg: None,
         }
@@ -975,10 +996,13 @@ impl CompileCtx {
         self.is_eval_script && !self.is_strict && self.block_fn_suppressed.contains(name)
     }
 
-    /// 进入 with 语句体：记录对象寄存器、环境 cell 索引与当前作用域深度，供动态标识符解析。
+    /// 进入 with 语句体：取环境标识、记录对象寄存器与环境 cell 索引及当前作用域深度，
+    /// 供动态标识符解析与闭包捕获合成名。
     pub(crate) fn push_with(&mut self, obj_reg: u32, cell_idx: u8) {
         let depth = self.scopes.symbols.scopes.len();
-        self.with_stack.push((obj_reg, cell_idx, depth));
+        let env_id = self.next_with_env_id;
+        self.next_with_env_id = self.next_with_env_id.saturating_add(1);
+        self.with_stack.push((env_id, WithSrc::Frame { reg: obj_reg }, cell_idx, depth));
     }
 
     /// 离开 with 语句体。
@@ -986,17 +1010,22 @@ impl CompileCtx {
         self.with_stack.pop();
     }
 
-    /// 最内层 with 对象寄存器；无 with 时为 None。
-    pub(crate) fn innermost_with_obj(&self) -> Option<u32> {
-        self.with_stack.last().map(|&(reg, _, _)| reg)
+    /// 最内层 with 对象来源；无 with 时为 None。
+    pub(crate) fn innermost_with_obj(&self) -> Option<WithSrc> {
+        self.with_stack.last().map(|entry| entry.1)
     }
 
     /// 指定名字是否在 with 语句体**内**（with 打开之后的块作用域）声明。
-    /// with 内声明优先于对象属性；with 之前的外层声明被对象遮蔽。
+    /// with 内声明优先于对象属性；with 之前的外层声明被对象遮蔽。子函数内，
+    /// 从父作用域继承的外层绑定名与形参同住作用域 0，但语义上在 with 环境
+    /// 之外，须排除出 with 内部判定（否则顶层 var 被误静态化、漏查 with 对象）。
     pub(crate) fn is_with_internal_binding(&self, name: &str) -> bool {
-        let Some(&(_, _, depth)) = self.with_stack.last() else {
+        let Some(&(_, _, _, depth)) = self.with_stack.last() else {
             return false;
         };
+        if self.inherited_outer_names.contains(name) {
+            return false;
+        }
         matches!(self.scopes.symbols.lookup_any_binding(name), Some((_, idx)) if idx >= depth)
     }
 

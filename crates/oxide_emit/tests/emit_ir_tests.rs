@@ -627,3 +627,86 @@ fn static_block_this_reads_ctor_vreg_beyond_u8() {
         "静态块 this 不应走 this 槽"
     );
 }
+
+/// 面 22：with 入口发 TO_OBJECT 后紧跟替换式 MAKE_CELL_FRESH 物化对象进环境
+/// cell——循环体重入换 cell，跨迭代旧闭包经 upvalue 仍指旧 cell（每轮独立环境，
+/// 与循环词法头 fresh cell 先例同形）。发射序与 cell 分配索引在此钉死。
+#[test]
+fn with_entry_materializes_fresh_cell() {
+    let ir = emit_ir("with({x: 42}) { x }");
+    let to_obj = ir
+        .insts
+        .iter()
+        .position(|i| i.op == OpCode::TO_OBJECT)
+        .expect("with 入口应发 TO_OBJECT");
+    let make_fresh = ir
+        .insts
+        .iter()
+        .position(|i| i.op == OpCode::MAKE_CELL_FRESH)
+        .expect("with 入口应发替换式 MAKE_CELL_FRESH");
+    assert!(to_obj < make_fresh, "TO_OBJECT 应先于 MAKE_CELL_FRESH");
+    let Operand::Imm(idx) = ir.insts[make_fresh].a else {
+        unreachable!()
+    };
+    assert_eq!(idx, 0, "首个 with 环境 cell 应取分配索引 0");
+}
+
+/// 面 22：with 体内创建的闭包为 with 环境追加一条合成 upvalue
+/// （`@@with_0`，取父帧 cell 源），闭包体自由标识符经动态读先 LOAD_UPVALUE
+/// 取 with 对象再 `in` 查属性。
+#[test]
+fn with_closure_captures_env_upvalue() {
+    let ir = emit_ir("with({x: 42}) { f = function() { return x; } }");
+    let f = &ir.nested[0];
+    let env = f
+        .upvalue_captures
+        .iter()
+        .find(|c| c.name == "@@with_0")
+        .expect("with 环境捕获应存在");
+    assert_eq!(env.cell_idx, 0, "环境捕获应指父帧 with 对象 cell");
+    assert!(env.parent_uv_idx.is_none(), "直子的环境捕获应取父帧自身 cell");
+    assert!(count_op(&f.insts, OpCode::LOAD_UPVALUE) >= 1, "闭包体动态读应先 LOAD_UPVALUE 取 with 对象");
+    assert!(count_op(&f.insts, OpCode::IN) >= 1, "闭包体动态读应对 with 对象发 in 查属性");
+}
+
+/// 面 22：曾孙闭包透传 with 环境——孙闭包的环境捕获经 parent_uv_idx 从父闭包
+/// upvalue 数组取 cell（位置透传），cell 恒为定义帧 with 入口建的那个。
+#[test]
+fn with_grandchild_passthroughs_env() {
+    let ir = emit_ir("with({x: 7}) { function o() { return function() { return x; }; } }");
+    let o = find_fn_by_name(&ir, "o");
+    let o_env = o
+        .upvalue_captures
+        .iter()
+        .find(|c| c.name == "@@with_0")
+        .expect("o 的环境捕获应存在");
+    assert_eq!(o_env.cell_idx, 0, "o 的环境捕获应取父帧 with 对象 cell");
+    assert!(o_env.parent_uv_idx.is_none(), "o 的环境捕获应取父帧自身 cell");
+    let grand = &o.nested[0];
+    let g_env = grand
+        .upvalue_captures
+        .iter()
+        .find(|c| c.name == "@@with_0")
+        .expect("曾孙的环境捕获应存在");
+    assert_eq!(g_env.parent_uv_idx, Some(0), "曾孙环境捕获应透传取 o 的 upvalues[0]");
+}
+
+/// 面 22（深度重锚）：with 对象属性不遮蔽闭包形参——继承条目 depth 重锚到子函数
+/// 作用域基深（0），子内可解析名（形参）是 with 内部绑定，走静态解析；不重锚
+/// 会把形参误动态化读 with 对象属性。
+#[test]
+fn with_param_shadows_env_not_dynamized() {
+    let ir = emit_ir("with({p: 9}) { function f(p) { return p; } }");
+    let f = find_fn_by_name(&ir, "f");
+    assert_eq!(count_op(&f.insts, OpCode::IN), 0, "形参 p 应走静态解析，不发对 with 对象的 in 查询");
+}
+
+/// 面 22（深度重锚）：子局部 let 的 TDZ 不被 with 对象遮蔽——继承条目 depth 重锚
+/// 到 0 使子内 let 是 with 内部绑定走静态解析，TDZ 由 cell 守卫抛 ReferenceError；
+/// 不重锚会把 let 误动态化读 with 对象属性，漏抛 TDZ。
+#[test]
+fn with_let_tdz_not_dynamized() {
+    let ir = emit_ir("with({x: 1}) { function f() { let x; return x; } }");
+    let f = find_fn_by_name(&ir, "f");
+    assert_eq!(count_op(&f.insts, OpCode::IN), 0, "TDZ let x 应走静态解析，不发对 with 对象的 in 查询");
+}
