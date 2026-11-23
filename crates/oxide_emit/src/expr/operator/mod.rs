@@ -171,7 +171,7 @@ impl Emitter {
                 // with 体内自由标识符：对象有该属性则删除对象属性（返回删除结果），
                 // 对象无该属性则回退外层绑定，按其可删除性定值。
                 if !ctx.with_stack.is_empty() && !ctx.is_with_internal_binding(name) {
-                    let obj_reg = ctx.innermost_with_obj().expect("with stack non-empty");
+                    let obj_reg = self.with_obj_reg(ctx);
                     let key_idx = ctx.add_constant(Constant::String(name.to_string()));
                     let key_reg = ctx.alloc_reg();
                     ctx.inst(Inst::load_const(Operand::Reg(key_reg), key_idx));
@@ -568,7 +568,7 @@ impl Emitter {
                 let name = id.name.as_str();
                 // with 体内自由标识符的自增/自减：对象有属性则读写对象，否则回退外层。
                 if !ctx.with_stack.is_empty() && !ctx.is_with_internal_binding(name) {
-                    let obj_reg = ctx.innermost_with_obj().expect("with stack non-empty");
+                    let obj_reg = self.with_obj_reg(ctx);
                     let key_idx = ctx.add_constant(Constant::String(name.to_string()));
                     let key_reg = ctx.alloc_reg();
                     ctx.inst(Inst::load_const(Operand::Reg(key_reg), key_idx));

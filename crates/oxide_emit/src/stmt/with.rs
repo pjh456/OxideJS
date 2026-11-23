@@ -19,9 +19,17 @@ impl Emitter {
         let obj_reg = self.emit_expression(&with.object, ctx)?;
         ctx.inst(Inst::new(OpCode::TO_OBJECT, Operand::Reg(obj_reg), Operand::None, Operand::None));
         // 把 ToObject 后的对象物化进本帧一个环境 cell：闭包捕获 with 环境时
-        // 经 upvalue 指同一 cell，对象寿命随闭包延长（与规范一致）。
+        // 经 upvalue 指同一 cell，对象寿命随闭包延长（与规范一致）。循环体内
+        // with 重入发替换式 MAKE_CELL_FRESH（每轮独立对象环境，与循环词法头
+        // 绑定同形）：跨迭代旧闭包经 upvalue 仍指旧 cell，见旧对象；原位
+        // MAKE_CELL 会让旧闭包观察到本轮新对象，偏离规范。
         let cell_idx = ctx.alloc_cell_idx();
-        ctx.inst(Inst::new(OpCode::MAKE_CELL, Operand::Reg(obj_reg), Operand::Imm(cell_idx as u16), Operand::None));
+        ctx.inst(Inst::new(
+            OpCode::MAKE_CELL_FRESH,
+            Operand::Reg(obj_reg),
+            Operand::Imm(cell_idx as u16),
+            Operand::None,
+        ));
         // 压入动态作用域栈，body 编译完成后弹出。
         ctx.push_with(obj_reg, cell_idx);
         // with 体是 `UpdateEmpty(_, undefined)` 站点：压边界帧，体内空体
