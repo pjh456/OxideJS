@@ -838,9 +838,7 @@ impl Emitter {
             // 时按 brand 链同形态透传 parent_uv_idx，曾孙逐层位置拷贝。
             for (env_id, src, cell_idx, _) in &parent_ctx.with_stack {
                 let name = format!("@@with_{env_id}");
-                if !ctx.own_bindings.contains(&name)
-                    && !ctx.current_upvalue_captures.iter().any(|u| u.name == name)
-                {
+                if !ctx.own_bindings.contains(&name) && !ctx.current_upvalue_captures.iter().any(|u| u.name == name) {
                     let (cell, parent_uv) = match src {
                         WithSrc::Frame { .. } => (*cell_idx, None),
                         WithSrc::Upvalue { pos } => (0, Some(*pos)),
