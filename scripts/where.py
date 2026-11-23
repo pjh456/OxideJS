@@ -11,6 +11,7 @@
     python3 scripts/where.py pos <文件> <行> <符号>  # 打印 0-based line/character
     python3 scripts/where.py impls <Trait>       # 列出 impl ... for 行
     python3 scripts/where.py path <A> <B>        # crate 依赖路径（正向与反向）
+    python3 scripts/where.py tests <crate> [词]  # 静态测试索引，不编译
 
 依赖 `.w1mer/codebase/deps.json`（由 scripts/arch_map.py 生成）。缺文件时提示先跑
 生成器。所有源码查询走 `git grep`，只覆盖已跟踪文件，不读工作树未跟踪内容。
@@ -180,6 +181,26 @@ def cmd_ra(d, name):
     print(f'ra_rust_analyzer_references(file_path="{path}", line={int(lineno) - 1}, character={col})')
 
 
+def cmd_tests(d, crate, keyword=None):
+    base = ROOT / "crates" / crate
+    if not base.exists():
+        sys.exit(f"未知 crate: {crate}")
+    pat = re.compile(r"#\[(?:[a-zA-Z_]+::)?test\]\s*(?:async\s+)?fn\s+(\w+)")
+    hits = []
+    for p in list((base / "src").rglob("*.rs")) + list((base / "tests").glob("*.rs")):
+        text = p.read_text(encoding="utf-8", errors="ignore")
+        for m in pat.finditer(text):
+            name = m.group(1)
+            if keyword and keyword not in name and keyword not in str(p):
+                continue
+            hits.append((p.relative_to(ROOT).as_posix(), name))
+    print(f"{crate} 测试 {len(hits)} 个（静态索引，不编译）")
+    for f, n in hits[:80]:
+        print(f"  {f}: {n}")
+    if len(hits) > 80:
+        print(f"  ... 其余 {len(hits) - 80} 个，用关键词过滤")
+
+
 def cmd_impls(d, trait):
     hits = git_grep(rf"impl.*\b{re.escape(trait)}\b.*for\b")
     hits = [h for h in hits if not h.split(":", 2)[2].lstrip().startswith("//")]
@@ -246,6 +267,8 @@ def main():
         cmd_impls(d, arg)
     elif cmd == "path":
         cmd_path(d, sys.argv[2:])
+    elif cmd == "tests":
+        cmd_tests(d, arg, sys.argv[3] if len(sys.argv) > 3 else None)
     else:
         print(__doc__.strip())
         return 2
