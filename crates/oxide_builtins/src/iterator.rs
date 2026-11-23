@@ -2099,8 +2099,8 @@ fn helper_step_concat<H: VmHost>(
                 vm.set_or_create_prop_value(helper, seg_si, JsValue::int((seg + 1) as i32));
             }
             Err(v) => {
-                // 骤发：只关当前内层（throw 完成，原值恒胜出），透传原值。
-                let _ = iterator_close_record(vm, current, Some(v));
+                // 骤发：内层 next/value/done getter 抛错时原值直接传播，
+                // 不调用内层 return。
                 return Err(v);
             }
         }
