@@ -20,7 +20,7 @@
 
 set -u
 
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 2
 
 command -v python3 >/dev/null 2>&1 || {
   echo "缺 python3，无法校验依赖边" >&2
@@ -158,6 +158,7 @@ for manifest in crates/*/Cargo.toml; do
     fail lints "$(basename "$(dirname "$manifest")") 未继承 workspace lints"
   fi
 done
+# shellcheck disable=SC2016  # 反引号是字面量，不做命令替换
 if grep -qF '`[lints] workspace = true`' "$stack"; then
   ok lints-inherit "$lints_ok/$actual_crates"
 else
@@ -165,7 +166,7 @@ else
 fi
 
 # ---------- 7. 依赖方向与 thiserror/anyhow ----------
-python3 - "$actual_crates" <<'PY'
+if ! python3 - "$actual_crates" <<'PY'
 import glob, sys, tomllib
 fails = 0
 def fail(msg):
@@ -197,7 +198,9 @@ if fails == 0:
     print(f"ok   dependency{'':<21} {edges} 条 workspace 依赖边，无禁止边")
 sys.exit(1 if fails else 0)
 PY
-[ $? -eq 0 ] || fails=$((fails + 1))
+then
+  fails=$((fails + 1))
+fi
 
 # ---------- 8. STRUCTURE 覆盖与 CONVENTIONS 口径 ----------
 missing_struct=()
