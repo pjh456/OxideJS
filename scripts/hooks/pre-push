@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# OxideJS pre-push 守门：确保推往远端的提交满足格式、clippy、文档一致性与路线图硬约束。
+set -euo pipefail
+
+export PATH="$HOME/.cargo/bin:$HOME/.local/bin:$HOME/.opencode/bin:$PATH"
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+cd "$REPO_ROOT"
+
+# 1. 绝不推送任何已跟踪的 AI 辅助文件
+tracked_ai="$(git ls-files .w1mer AGENTS.md w1mer.yaml .opencode .claude .planning)"
+if [ -n "$tracked_ai" ]; then
+  printf 'pre-push 拒绝：仓库已跟踪 AI 辅助文件：\n%s\n' "$tracked_ai" >&2
+  exit 1
+fi
+
+# 2. 格式检查
+if ! cargo fmt --all -- --check; then
+  printf 'pre-push 拒绝：cargo fmt --all -- --check 失败。\n' >&2
+  exit 1
+fi
+
+# 3. Clippy 检查（与 CI 一致）
+if ! cargo clippy --all-targets -- -D warnings; then
+  printf 'pre-push 拒绝：cargo clippy 存在错误或告警。\n' >&2
+  exit 1
+fi
+
+# 4. 稳定层文档与依赖方向校验（仅当本地存在 .w1mer/codebase 时执行）
+if [ -x "scripts/check_docs.sh" ] && [ -d ".w1mer/codebase" ]; then
+  if ! bash scripts/check_docs.sh >/dev/null; then
+    printf 'pre-push 拒绝：scripts/check_docs.sh 未通过。\n' >&2
+    bash scripts/check_docs.sh >&2 || true
+    exit 1
+  fi
+fi
+
+# 5. 路线图结构硬错误校验（仅当本地存在 check_roadmap.py 时执行）
+if [ -f ".w1mer/scripts/check_roadmap.py" ]; then
+  if ! python3 .w1mer/scripts/check_roadmap.py --quiet; then
+    printf 'pre-push 拒绝：.w1mer/scripts/check_roadmap.py 存在硬错误。\n' >&2
+    exit 1
+  fi
+fi
+
+exit 0
