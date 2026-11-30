@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# OxideJS commit 主题与正文守门：
+#   - 强制 <type>: <一句中文，≤60 字>
+#   - 禁止 scope 前缀、｜、内部编号、数字哈希、测试计数、黑名单词汇
+#   - 正文禁止内部编号与 AI 过程噪声
+set -euo pipefail
+
+msg_file="${1:-}"
+[ -n "$msg_file" ] && [ -f "$msg_file" ] || exit 0
+
+clean_msg="$(grep -v '^#' "$msg_file" || true)"
+subject="$(printf '%s\n' "$clean_msg" | sed '/^[[:space:]]*$/d' | head -n1 || true)"
+[ -n "$subject" ] || exit 0
+
+case "$subject" in
+  Merge*|Revert*|fixup!*|squash!*|amend!*|Initial\ commit*) exit 0 ;;
+esac
+
+GUIDE='主题规范：<type>: <一句中文，≤60 字>
+  type ∈ fix|feat|perf|refactor|test|docs|chore|style|bench|build|ci
+  禁止 scope 前缀（emit/vm:）、禁止 ｜ 分隔、禁止内部编号/哈希/测试计数/黑话。
+  好：fix: 孤立代理对字符串不再被替换为 U+FFFD
+  坏：emit/kernel/vm/builtins: 常量池键编码 + 16 回归钉——…'
+
+fail() {
+  printf 'commit-msg 拒绝：%s\n\n%s\n' "$1" "$GUIDE" >&2
+  exit 1
+}
+
+if printf '%s' "$subject" | grep -qE '^[a-z_]+(/[a-z_]+)+: '; then
+  fail "禁止 scope 前缀"
+fi
+
+if ! printf '%s' "$subject" | grep -qE '^(fix|feat|perf|refactor|test|docs|chore|style|bench|build|ci): '; then
+  fail "缺失或非法的 type 前缀"
+fi
+
+len="$(printf '%s' "$subject" | python3 -c 'import sys; print(len(sys.stdin.read().rstrip("\n")))')"
+if [ "$len" -gt 60 ]; then
+  fail "主题过长（${len} 字 > 60）"
+fi
+
+if ! err_msg="$(printf '%s' "$clean_msg" | python3 -c '
+import re, sys
+
+lines = sys.stdin.read().splitlines()
+subject = next((l for l in lines if l.strip()), "")
+body = "\n".join(lines[lines.index(subject) + 1:]) if subject in lines else ""
+
+ID_RE = re.compile(r"\b(?:B0[0-9]+|B[1-9][0-9]{2,}|D-[0-9]+)\b")
+HASH_RE = re.compile(r"\b(?=[0-9a-f]*[0-9])[0-9a-f]{7,40}\b")
+COUNT_RE = re.compile(r"[0-9]+/[0-9]+/[0-9]+")
+JARGON_RE = re.compile(
+    r"转绿|转红|收口|残面|锚点|锚核|恒等锚|关卡|解锁点|逐位|放行|同形|止血|落盘|门禁|"
+    r"红单|误红|口径|对表|拍板|拆单|史诗|可开工卡|勘探卡|施工定稿|全谱|接线|透传|"
+    r"拍平|锁死|钉住|钉死|四门禁|"
+    r"(?<![方页表平全正反侧界版封前内外])面(?=[，。；、\s/|）)]|$)|"
+    r"(?<!家)(?<!民)(?<!种)(?<!贵)(?<!王)(?<!氏)族"
+)
+BODY_NOISE_RE = re.compile(r"(?im)^Co-Authored-By:|工作树干净|工作区干净|版本从\s*\d+\.\d+")
+
+if "｜" in subject or ID_RE.search(subject) or HASH_RE.search(subject) or COUNT_RE.search(subject):
+    print("含内部记号（编号/哈希/测试计数/｜分隔）")
+    sys.exit(1)
+m = JARGON_RE.search(subject)
+if m:
+    print(f"含私有词汇（{m.group(0)}）")
+    sys.exit(1)
+if ID_RE.search(body) or JARGON_RE.search(body) or BODY_NOISE_RE.search(body):
+    print("提交正文含内部编号、私有词汇或 AI 过程噪声")
+    sys.exit(1)
+')"; then
+  fail "$err_msg"
+fi
+
+exit 0
