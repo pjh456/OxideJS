@@ -182,6 +182,9 @@ pub struct CompileCtx {
     /// `is_with_internal_binding` 据此把继承名按父帧下标与父帧 with 深度比较，
     /// 父帧下标 >= 父帧 with 深度时判为 with 内部（静态读），否则排除出静态面（动态读）。
     pub(crate) inherited_outer_names: HashMap<String, usize>,
+    /// 本帧自声明绑定的作用域下标下界：脚本帧为 0，函数帧为函数作用域下标。
+    /// 继承拷贝与内置镜像槽恒在作用域 0，低于此下界，据此排除出自声明判定。
+    pub(crate) own_scope_floor: usize,
     /// 打开中（尚未 emit 对应 END）的 try handler 栈，自底向上镜像运行时
     /// try_stack 组成。每项标记是否为纯 catch handler（TRY_BEGIN，由 TRY_END
     /// 弹出）：return 逃出 try 域时据此弹出栈顶连续纯 catch，防 handler 泄漏。
@@ -348,6 +351,7 @@ impl CompileCtx {
             with_stack: Vec::new(),
             with_env_snapshot: Vec::new(),
             inherited_outer_names: HashMap::new(),
+            own_scope_floor: 0,
             open_try_handlers: Vec::new(),
             completion_frames: Vec::new(),
             register_update_names: Vec::new(),
@@ -1022,19 +1026,35 @@ impl CompileCtx {
     }
 
     /// 指定名字是否在 with 语句体**内**（with 打开之后的块作用域）声明。
-    /// with 内声明优先于对象属性；with 之前的外层声明被对象遮蔽。子函数内，
-    /// 从父作用域继承的外层绑定名与形参同住作用域 0，但语义上在 with 环境
-    /// 之外，须排除出 with 内部判定（否则顶层 var 被误静态化、漏查 with 对象）。
-    /// 继承名按父帧作用域下标与父帧 with 深度比较：下标 >= 深度时判为 with 内部
-    /// （静态读），否则排除出静态面（动态读）。
+    /// with 内声明优先于对象属性；with 之前的外层声明被对象遮蔽。
+    /// 判定按对象层区间与声明位置分流：
+    /// 1) 本帧自声明（下标 >= own_scope_floor）：Frame 层同空间比较下标与深度，
+    ///    Upvalue 层整条环境链都在继承对象之前，恒判内部。
+    /// 2) 祖先继承名：Frame 层祖先绑定一律排在子帧自开对象之后，判外部；
+    ///    Upvalue 层在来源帧空间内比较父帧下标与深度。
+    /// 3) 既非自声明也非继承名（内置镜像槽或隐式全局登记）：一律动态。
     pub(crate) fn is_with_internal_binding(&self, name: &str) -> bool {
-        let Some(&(_, _, _, depth)) = self.with_stack.last() else {
+        let Some(&(_, src, _, depth)) = self.with_stack.last() else {
             return false;
         };
-        if let Some(&parent_idx) = self.inherited_outer_names.get(name) {
-            return parent_idx >= depth;
+        // 1) 本帧自声明：继承拷贝与镜像槽在作用域 0，被 own_scope_floor 排除。
+        if let Some((_, idx)) = self.scopes.symbols.lookup_any_binding(name) {
+            if idx >= self.own_scope_floor {
+                return match src {
+                    WithSrc::Frame { .. } => idx >= depth,
+                    WithSrc::Upvalue { .. } => true,
+                };
+            }
         }
-        matches!(self.scopes.symbols.lookup_any_binding(name), Some((_, idx)) if idx >= depth)
+        // 2) 祖先继承名：映射值是它在父帧空间的下标。
+        if let Some(&parent_idx) = self.inherited_outer_names.get(name) {
+            return match src {
+                WithSrc::Frame { .. } => false,
+                WithSrc::Upvalue { .. } => parent_idx >= depth,
+            };
+        }
+        // 3) 内置镜像槽或隐式全局登记：一律动态。
+        false
     }
 
     pub(crate) fn builtin_reg_floor(&self) -> u32 {
