@@ -603,6 +603,9 @@ impl Emitter {
     ) -> Result<u32, String> {
         ctx.push_scope_with_kind(ScopeKind::FunctionScope);
         let param_base = ctx.next_reg;
+        // 本帧自声明下标下界：函数作用域下标。继承拷贝与内置镜像槽恒在作用域 0，
+        // 低于此下界，据此排除出自声明判定（with 内部判定按对象层区间分流）。
+        ctx.own_scope_floor = ctx.scopes.symbols.scopes.len() - 1;
 
         // 发参数声明（分配寄存器；分析用 register_name 引用）。
         for spec in param_specs {
