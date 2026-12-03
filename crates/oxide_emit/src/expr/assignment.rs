@@ -670,7 +670,6 @@ impl Emitter {
                     if !with_dynamic {
                         self.emit_identifier_tdz_guard(name, ctx)?;
                     }
-                    let rhs = self.emit_expression(&assign.right, ctx)?;
                     let op = match assign.operator {
                         AssignmentOperator::Addition => OpCode::COMPOUND_ADD,
                         AssignmentOperator::Subtraction => OpCode::COMPOUND_SUB,
@@ -686,26 +685,29 @@ impl Emitter {
                         AssignmentOperator::ShiftRightZeroFill => OpCode::COMPOUND_USHR,
                         _ => return Err(format!("compound assignment operator {:?} not supported", assign.operator)),
                     };
-                    // with 体内自由标识符的复合赋值走动态路径：对象有属性且未被
-                    // `Symbol.unscopables` 阻塞则读对象、运算后写回对象，否则回退外层静态复合。
+                    // with 体内自由标识符的复合赋值走动态路径：先解析引用（WITH_HAS
+                    // 与 IN 复查），再读对象属性、求值 RHS、运算、写回对象（写前再
+                    // 复查一次），否则回退外层静态复合。
                     if with_dynamic {
+                        // 规范先解析引用（WITH_HAS）再求值 RHS，故 WITH_HAS 先于 RHS 发射。
+                        let (key_reg, has_reg) = self.emit_with_has(name, ctx);
                         let obj_reg = self.with_obj_reg(ctx);
-                        let key_idx = ctx.add_constant(Constant::String(name.to_string()));
-                        let key_reg = ctx.alloc_reg();
-                        ctx.inst(Inst::load_const(Operand::Reg(key_reg), key_idx));
-
-                        let has_reg = ctx.alloc_reg();
-                        ctx.inst(Inst::new(
-                            OpCode::WITH_HAS,
-                            Operand::Reg(has_reg),
-                            Operand::Reg(key_reg),
-                            Operand::Reg(obj_reg),
-                        ));
                         let fallback_label = ctx.next_label_id();
                         let end_label = ctx.next_label_id();
                         ctx.inst(Inst::jmp_if_false(has_reg, fallback_label));
+                        // GetBindingValue 第 2 步：复查属性存在性，复查为假时 strict
+                        // 抛 ReferenceError、sloppy 回退外层。
+                        let recheck_reg = ctx.alloc_reg();
+                        ctx.inst(Inst::new(
+                            OpCode::IN,
+                            Operand::Reg(recheck_reg),
+                            Operand::Reg(key_reg),
+                            Operand::Reg(obj_reg),
+                        ));
+                        let recheck_false_label = ctx.next_label_id();
+                        ctx.inst(Inst::jmp_if_false(recheck_reg, recheck_false_label));
 
-                        // 对象有该属性：读对象属性 → 运算 → 写回对象。
+                        // 对象有该属性：读对象属性 → 求值 RHS → 运算 → 写回对象。
                         let val_reg = ctx.alloc_reg();
                         ctx.inst(Inst::new(
                             OpCode::GET_PROP_DYNAMIC,
@@ -713,12 +715,51 @@ impl Emitter {
                             Operand::Reg(key_reg),
                             Operand::Reg(val_reg),
                         ));
+                        let rhs = self.emit_expression(&assign.right, ctx)?;
                         ctx.inst(Inst::new(op, Operand::Reg(val_reg), Operand::Reg(rhs), Operand::None));
+                        // SetMutableBinding 第 2 步：写前复查属性存在性。
+                        let recheck2_reg = ctx.alloc_reg();
+                        ctx.inst(Inst::new(
+                            OpCode::IN,
+                            Operand::Reg(recheck2_reg),
+                            Operand::Reg(key_reg),
+                            Operand::Reg(obj_reg),
+                        ));
+                        let recheck2_false_label = ctx.next_label_id();
+                        ctx.inst(Inst::jmp_if_false(recheck2_reg, recheck2_false_label));
                         self.emit_put_prop_dynamic(obj_reg, key_reg, val_reg, ctx);
+                        ctx.inst(Inst::jmp(end_label));
+
+                        // SetMutableBinding 第 2 步复查为假：strict 抛 ReferenceError，
+                        // sloppy 仍写（物化属性）。
+                        ctx.labels.set_label_pos(recheck2_false_label, ctx.insts.len());
+                        if ctx.is_strict {
+                            let _ = self.emit_tdz_throw(&format!("{name} is not defined"), ctx);
+                        } else {
+                            self.emit_put_prop_dynamic(obj_reg, key_reg, val_reg, ctx);
+                        }
+                        ctx.inst(Inst::jmp(end_label));
+
+                        // GetBindingValue 第 2 步复查为假：strict 抛 ReferenceError，
+                        // sloppy 回退外层。
+                        ctx.labels.set_label_pos(recheck_false_label, ctx.insts.len());
+                        if ctx.is_strict {
+                            let _ = self.emit_tdz_throw(&format!("{name} is not defined"), ctx);
+                        } else {
+                            let rhs = self.emit_expression(&assign.right, ctx)?;
+                            let fallback_val = self.emit_compound_identifier_static(name, op, rhs, ctx)?;
+                            ctx.inst(Inst::new(
+                                OpCode::LOAD_VAR,
+                                Operand::Reg(val_reg),
+                                Operand::Reg(fallback_val),
+                                Operand::None,
+                            ));
+                        }
                         ctx.inst(Inst::jmp(end_label));
 
                         // 对象无该属性：回退静态复合赋值，结果写入同一 val_reg。
                         ctx.labels.set_label_pos(fallback_label, ctx.insts.len());
+                        let rhs = self.emit_expression(&assign.right, ctx)?;
                         let fallback_val = self.emit_compound_identifier_static(name, op, rhs, ctx)?;
                         ctx.inst(Inst::new(
                             OpCode::LOAD_VAR,
@@ -729,6 +770,7 @@ impl Emitter {
                         ctx.labels.set_label_pos(end_label, ctx.insts.len());
                         return Ok(val_reg);
                     }
+                    let rhs = self.emit_expression(&assign.right, ctx)?;
                     self.emit_compound_identifier_static(name, op, rhs, ctx)
                 } else {
                     Err(format!("compound assignment operator {:?} not supported", assign.operator))
