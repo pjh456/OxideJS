@@ -745,3 +745,14 @@ fn with_let_tdz_not_dynamized() {
 // 1. 唤醒条目的深度取来源帧作用域层的打开深度，不再置 0；
 // 2. 继承层之下本帧自声明的名字走静态解析，发射序列零 IN；
 // 3. 本帧自开层之下的继承名出现一次对象现取与一条 IN。
+
+/// 面 22（唤醒深度）：子帧唤醒 with 快照时，唤醒条目的深度取来源帧作用域层的
+/// 打开深度，不再置 0。父帧下标浅于该深度的继承名判外部走动态读（发 in 查询）；
+/// 深度若置 0 则比较恒真，名字被误判内部走静态读，漏掉 in 查询。
+#[test]
+fn with_wake_entry_depth_takes_source_open_depth() {
+    let ir = emit_ir("var x = 1; with({x: 9}) { function f() { return x; } f(); }");
+    let f = find_fn_by_name(&ir, "f");
+    assert_eq!(count_op(&f.insts, OpCode::IN), 1, "继承名 x 应判外部走动态读，发一条 in 查询");
+    assert!(count_op(&f.insts, OpCode::LOAD_UPVALUE) >= 1, "动态读应先经 upvalue 现取 with 对象");
+}
