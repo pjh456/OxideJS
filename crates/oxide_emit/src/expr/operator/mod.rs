@@ -168,8 +168,9 @@ impl Emitter {
         match operand {
             Expression::Identifier(ident) => {
                 let name = ident.name.as_str();
-                // with 体内自由标识符：对象有该属性则删除对象属性（返回删除结果），
-                // 对象无该属性则回退外层绑定，按其可删除性定值。
+                // with 体内自由标识符：引用先按 HasBinding 解析，对象有该属性且未被
+                // `Symbol.unscopables` 阻塞则删除对象属性（返回删除结果），否则回退
+                // 外层绑定，按其可删除性定值。
                 if !ctx.with_stack.is_empty() && !ctx.is_with_internal_binding(name) {
                     let obj_reg = self.with_obj_reg(ctx);
                     let key_idx = ctx.add_constant(Constant::String(name.to_string()));
@@ -177,7 +178,7 @@ impl Emitter {
                     ctx.inst(Inst::load_const(Operand::Reg(key_reg), key_idx));
                     let has_reg = ctx.alloc_reg();
                     ctx.inst(Inst::new(
-                        OpCode::IN,
+                        OpCode::WITH_HAS,
                         Operand::Reg(has_reg),
                         Operand::Reg(key_reg),
                         Operand::Reg(obj_reg),
