@@ -740,3 +740,8 @@ fn with_let_tdz_not_dynamized() {
     let f = find_fn_by_name(&ir, "f");
     assert_eq!(count_op(&f.insts, OpCode::IN), 0, "TDZ let x 应走静态解析，不发对 with 对象的 in 查询");
 }
+
+// 面 22（唤醒深度与遮蔽分流的三条编译期单测）：
+// 1. 唤醒条目的深度取来源帧作用域层的打开深度，不再置 0；
+// 2. 继承层之下本帧自声明的名字走静态解析，发射序列零 IN；
+// 3. 本帧自开层之下的继承名出现一次对象现取与一条 IN。
