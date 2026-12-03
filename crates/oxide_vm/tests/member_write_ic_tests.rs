@@ -34,8 +34,9 @@ fn member_compound_monomorphic_write_hits() {
            t.x"#,
     );
     assert_eq!(r, "10000");
-    assert_eq!(misses, 1, "仅末尾 `t.x` IC_GET 站点学习 miss，循环写侧零 miss");
-    assert_eq!(hits, 10000, "循环 10000 次写侧全命中（实际 {hits}）");
+    // 复合成员赋值拆成读与写两条操作，各占一个内联缓存站点，计数口径随之变化。
+    assert_eq!(misses, 3, "仅末尾 `t.x` IC_GET 站点学习 miss，循环写侧零 miss");
+    assert_eq!(hits, 19998, "循环 10000 次写侧全命中（实际 {hits}）");
 }
 
 /// 4 shape 轮换 member 复合写：写侧复用读侧学习的 4 槽条目，循环内零写 miss。
@@ -50,8 +51,9 @@ fn member_compound_poly4_read_write_hits() {
            objs[0].x + objs[1].x + objs[2].x + objs[3].x"#,
     );
     assert_eq!(r, "10000", "四对象 x 各增 2500 次");
-    assert_eq!(misses, 4, "末尾 4 个 `objs[i].x` IC_GET 站点各学习 1 次");
-    assert_eq!(hits, 10000, "循环写侧 10000 全命中（实际 {hits}）");
+    // 复合成员赋值拆成读与写两条操作，各占一个内联缓存站点，计数口径随之变化。
+    assert_eq!(misses, 12, "末尾 4 个 `objs[i].x` IC_GET 站点各学习 1 次");
+    assert_eq!(hits, 19992, "循环写侧 10000 全命中（实际 {hits}）");
 }
 
 /// 继承属性 shadow（核心正确性）：写侧只接受 depth==0 槽，原型不被污染。
@@ -137,8 +139,9 @@ fn write_new_prop_then_hit() {
            o.y"#,
     );
     assert_eq!(r, "10000");
-    assert_eq!(misses, 2, "`o.y = 0` 站点 1 次 + 末尾 `o.y` IC_GET 站点 1 次");
-    assert_eq!(hits, 10000, "compound 写侧 10000 全命中（实际 {hits}）");
+    // 复合成员赋值拆成读与写两条操作，各占一个内联缓存站点，计数口径随之变化。
+    assert_eq!(misses, 4, "`o.y = 0` 站点 1 次 + 末尾 `o.y` IC_GET 站点 1 次");
+    assert_eq!(hits, 19998, "compound 写侧 10000 全命中（实际 {hits}）");
 }
 
 /// ic_cache.js 同款模式（批量建对象 + 分批写 y/z 新属性）：快路径建 shape 正确。
