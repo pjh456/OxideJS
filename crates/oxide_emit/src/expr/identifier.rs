@@ -134,10 +134,20 @@ impl Emitter {
 
     /// with 内动态读取：先查 with 对象属性，无则回退静态解析。
     ///
+    /// # 步骤
+    /// 1. 用 `in` 探对象属性（含原型链），命中即发动态读并返回。
+    /// 2. 未命中走静态解析回退臂：形参 TDZ、upvalue、被捕获 cell、顶层已声明 var、
+    ///    已有符号绑定、全局词法环境。
+    ///
     /// # 边界与前提
     /// - 仅在 `with_stack` 非空且名字非 with 内部绑定时调用。
     /// - 对象属性存在性用 `in` 判定（含原型链），与对象环境记录的 HasBinding 一致。
-    fn emit_with_dynamic_read(&self, name: &str, ctx: &mut CompileCtx) -> Result<u32, String> {
+    /// - `typeof_guard` 为真时，最后一支改用不抛的全局值读：`typeof` 对解析不到的引用
+    ///   求值 `"undefined"`，不得走抛 ReferenceError 的那条路。普通读取必须抛，
+    ///   所以只有 `typeof` 的操作数求值传真。
+    pub(crate) fn emit_with_dynamic_read(
+        &self, name: &str, ctx: &mut CompileCtx, typeof_guard: bool,
+    ) -> Result<u32, String> {
         let obj_reg = self.with_obj_reg(ctx);
         let key_idx = ctx.add_constant(Constant::String(name.to_string()));
         let key_reg = ctx.alloc_reg();
@@ -162,7 +172,12 @@ impl Emitter {
         ctx.inst(Inst::jmp(end_label));
 
         ctx.labels.set_label_pos(fallback_label, ctx.insts.len());
-        // 回退：形参名 TDZ / upvalue / 被捕获 cell / 静态绑定 / 未定义五选一。
+        // 回退：形参名 TDZ / upvalue / 被捕获 cell / 顶层已声明 var / 已有符号绑定 /
+        // 全局词法环境六选一。
+        // 读全局词法环境用哪条指令由 `typeof_guard` 决定：typeof 对解析不到的引用求值
+        // "undefined" 不得抛，用 `LOAD_GLOBAL_TYPEOF`（缺失属性求值 undefined）；
+        // 普通读要按规范抛 ReferenceError，用 `LOAD_GLOBAL_LEX`。
+        let global_read_op = if typeof_guard { OpCode::LOAD_GLOBAL_TYPEOF } else { OpCode::LOAD_GLOBAL_LEX };
         // 对象无该属性时才走此处，语义与静态解析一致。TDZ 判定置于回退入口最前：
         // 被捕获参数经 visible_cell 回退命中 CELL_GET，判定后置即漏判。
         if ctx.param_tdz_names.contains(name) {
@@ -190,7 +205,7 @@ impl Emitter {
             // 未命中回退全局对象属性）。
             let key_idx = ctx.add_constant(Constant::String(name.to_string()));
             ctx.inst(Inst::new(
-                OpCode::LOAD_GLOBAL_LEX,
+                global_read_op,
                 Operand::Reg(result_reg),
                 Operand::Const(key_idx),
                 Operand::None,
@@ -202,7 +217,7 @@ impl Emitter {
             if ctx.is_implicit_global_reg(reg) || (ctx.is_builtin(name) && !ctx.is_local_shadowing_builtin(name)) {
                 let key_idx = ctx.add_constant(Constant::String(name.to_string()));
                 ctx.inst(Inst::new(
-                    OpCode::LOAD_GLOBAL_LEX,
+                    global_read_op,
                     Operand::Reg(result_reg),
                     Operand::Const(key_idx),
                     Operand::None,
@@ -224,7 +239,7 @@ impl Emitter {
                 {
                     let key_idx = ctx.add_constant(Constant::String(name.to_string()));
                     ctx.inst(Inst::new(
-                        OpCode::LOAD_GLOBAL_LEX,
+                        global_read_op,
                         Operand::Reg(result_reg),
                         Operand::Const(key_idx),
                         Operand::None,
@@ -416,7 +431,7 @@ impl Emitter {
 
         // with 体内的自由标识符走动态解析（对象属性优先，回退外层）。
         if !ctx.with_stack.is_empty() && !ctx.is_with_internal_binding(name) {
-            return self.emit_with_dynamic_read(name, ctx);
+            return self.emit_with_dynamic_read(name, ctx, false);
         }
 
         self.emit_static_identifier_read(name, ctx)
