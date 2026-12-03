@@ -765,3 +765,13 @@ fn with_self_declared_under_inherited_layer_static() {
     let f = find_fn_by_name(&ir, "f");
     assert_eq!(count_op(&f.insts, OpCode::IN), 0, "自声明名 x 应走静态解析，不发对 with 对象的 in 查询");
 }
+
+/// 面 22（自开层下继承名）：本帧自开的 with 层之下的继承名判外部，走动态读——
+/// 出现一次对象现取（CELL_GET 从环境 cell 取现值）与一条 in 查询。
+#[test]
+fn with_inherited_under_self_opened_layer_dynamic() {
+    let ir = emit_ir("var x = 1; function f() { with({x: 9}) { return x; } }");
+    let f = find_fn_by_name(&ir, "f");
+    assert_eq!(count_op(&f.insts, OpCode::CELL_GET), 1, "继承名 x 应走动态读，对象现取一次");
+    assert_eq!(count_op(&f.insts, OpCode::IN), 1, "动态读应发一条 in 查询");
+}
