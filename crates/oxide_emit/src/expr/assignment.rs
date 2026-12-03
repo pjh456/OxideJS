@@ -686,8 +686,8 @@ impl Emitter {
                         AssignmentOperator::ShiftRightZeroFill => OpCode::COMPOUND_USHR,
                         _ => return Err(format!("compound assignment operator {:?} not supported", assign.operator)),
                     };
-                    // with 体内自由标识符的复合赋值走动态路径：对象有属性则读对象、
-                    // 运算后写回对象，否则回退外层静态复合。
+                    // with 体内自由标识符的复合赋值走动态路径：对象有属性且未被
+                    // `Symbol.unscopables` 阻塞则读对象、运算后写回对象，否则回退外层静态复合。
                     if with_dynamic {
                         let obj_reg = self.with_obj_reg(ctx);
                         let key_idx = ctx.add_constant(Constant::String(name.to_string()));
@@ -696,7 +696,7 @@ impl Emitter {
 
                         let has_reg = ctx.alloc_reg();
                         ctx.inst(Inst::new(
-                            OpCode::IN,
+                            OpCode::WITH_HAS,
                             Operand::Reg(has_reg),
                             Operand::Reg(key_reg),
                             Operand::Reg(obj_reg),
