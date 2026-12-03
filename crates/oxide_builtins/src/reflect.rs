@@ -438,7 +438,8 @@ fn call_setter<H: VmHost>(vm: &mut H, setter: JsValue, receiver: JsValue, value:
 }
 
 /// 写 receiver：自身 accessor / 不可写数据 → false；无自身且不可扩展 →
-/// false；其余直写（既有槽保留原属性，新属性 w/e/c 全开）。
+/// false；其余直写（既有槽保留原属性，新属性 w/e/c 全开）。receiver 为代理时
+/// 直写会跳过 gOPD 与 defineProperty 两步，级联改走 ordinary_set 的 receiver 分支。
 ///
 /// # 副作用
 /// - 可能写 receiver 属性存储 / 形状。
