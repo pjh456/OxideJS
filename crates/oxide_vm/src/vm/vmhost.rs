@@ -254,6 +254,11 @@ impl oxide_runtime_api::VmHost for Vm {
         // builtin 调用边界：写失败返回格式化 Err，不就地展开（见 ordinary_set_builtin）。
         self.ordinary_set_builtin(obj, prop_name_si, val, receiver, strict)
     }
+    fn proxy_set_via_receiver(&mut self, receiver: &JsObject, prop_name_si: u32, val: JsValue) -> Result<bool, String> {
+        // receiver 数据分支 consult：sloppy 口径（访问器 / 不可写数据静默返
+        // false，不抛错），供 Reflect.set 的 receiver 臂投影为 false。
+        self.proxy_set_via_receiver(receiver, prop_name_si, val, false, false)
+    }
     fn proxy_call_trap(
         &mut self, proxy: &JsObject, trap_name_si: u32, args: &[JsValue],
     ) -> Result<Option<JsValue>, String> {

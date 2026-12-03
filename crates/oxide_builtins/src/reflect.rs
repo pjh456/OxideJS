@@ -439,10 +439,12 @@ fn call_setter<H: VmHost>(vm: &mut H, setter: JsValue, receiver: JsValue, value:
 
 /// 写 receiver：自身 accessor / 不可写数据 → false；无自身且不可扩展 →
 /// false；其余直写（既有槽保留原属性，新属性 w/e/c 全开）。receiver 为代理时
-/// 直写会跳过 gOPD 与 defineProperty 两步，级联改走 ordinary_set 的 receiver 分支。
+/// 级联走 ordinary_set 的 receiver 分支（gOPD trap 判既有描述符，缺失走
+/// CreateDataProperty，可写数据走 defineProperty）。
 ///
 /// # 副作用
-/// - 可能写 receiver 属性存储 / 形状。
+/// - 可能写 receiver 属性存储 / 形状；receiver 为代理时可能执行 gOPD 与
+///   defineProperty trap 代码。
 fn set_on_receiver<H: VmHost>(vm: &mut H, receiver: JsValue, key_si: u32, value: JsValue) -> NativeResult {
     let receiver_ptr = receiver.as_js_object_ptr();
     if receiver_ptr.is_null() {
@@ -452,6 +454,16 @@ fn set_on_receiver<H: VmHost>(vm: &mut H, receiver: JsValue, key_si: u32, value:
     // SAFETY: receiver_ptr 为 receiver 值携带的非空对象指针，对象在会话内
     // 存活；写路径不移动对象。
     let receiver_obj = unsafe { &*receiver_ptr };
+    // receiver 为代理：直写会跳过 gOPD 与 defineProperty 两步，级联走
+    // ordinary_set 的 receiver 分支（gOPD trap 判既有描述符，缺失走
+    // CreateDataProperty，可写数据走 defineProperty）。
+    if receiver_obj.is_proxy_obj() {
+        return match vm.proxy_set_via_receiver(receiver_obj, key_si, value) {
+            Ok(true) => NativeResult::Ok(JsValue::bool(true)),
+            Ok(false) => NativeResult::Ok(JsValue::bool(false)),
+            Err(msg) => NativeResult::Err(from_engine_error(vm, &msg)),
+        };
+    }
     if let Some(pos) = vm.get_own_property_slot(receiver_obj, key_si) {
         if let Some(meta) = receiver_obj.prop_meta_at(pos) {
             if meta.is_accessor || !meta.attributes.writable() {
