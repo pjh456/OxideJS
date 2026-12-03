@@ -101,3 +101,47 @@ fn with_recheck_write_strict_throws_reference_error() {
         "复查为假严格模式应抛 ReferenceError，实际 {s}"
     );
 }
+
+// 嵌套 with 读路：内层域对象无该属性，名字应回退到外层域对象。
+#[test]
+fn nested_with_read_falls_back_to_outer_domain_object() {
+    assert_eq!(
+        eval("var o1={n:1},o2={}; with(o1){ with(o2){ n } }"),
+        "1",
+        "内层域对象未命中，名字回退到外层域对象"
+    );
+}
+
+// 嵌套 with 读路：内层域对象被 Symbol.unscopables 阻塞的名字，
+// 同样回退到外层域对象。
+#[test]
+fn nested_with_read_blocked_name_falls_back_to_outer_domain_object() {
+    assert_eq!(
+        eval(
+            "var o1={n:1},o2={n:2,get [Symbol.unscopables](){return {n:true};}}; \
+             with(o1){ with(o2){ n } }"
+        ),
+        "1",
+        "被 unscopables 阻塞的名字回退到外层域对象"
+    );
+}
+
+// 嵌套 with 读路：域对象全部未命中时回退到全局名（既有行为，钉住不动）。
+#[test]
+fn nested_with_read_falls_back_to_global_name() {
+    assert_eq!(
+        eval("var n=7; var o1={n:1},o2={}; with(o1){ with(o2){ n } }"),
+        "7",
+        "域对象全部未命中时回退到全局名"
+    );
+}
+
+// 嵌套 with 写路：内层域对象无该属性，写回退到外层域对象。
+#[test]
+fn nested_with_write_falls_back_to_outer_domain_object() {
+    assert_eq!(
+        eval("var o1={n:1},o2={}; with(o1){ with(o2){ n = 5; } } o1.n === 5 && !('n' in o2)"),
+        "true",
+        "写回退到外层域对象，内层域对象不多出属性"
+    );
+}
