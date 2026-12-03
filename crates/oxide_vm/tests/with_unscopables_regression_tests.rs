@@ -52,3 +52,52 @@ fn three_layer_closure_reads_middle_local_name() {
         "三层闭包读中间层局部名当前得 from-object（期望 mid-local，缺陷另立）"
     );
 }
+
+// 复查为假的四条出口：with 对象确有该属性，第一次存在性判定为真；
+// Symbol.unscopables 的取值器返回一个对象，它的该名字取值器在被读时先把
+// with 对象上的那个属性删掉再返回 false。过滤判「不阻塞」，命中臂之后的
+// 第 2 次 IN 复查就落到「属性已经没了」。四条出口分别钉住读路非严格、
+// 读路严格、写路非严格、写路严格。
+const UNSCOPABLES_DELETE: &str = "var o={x:1,get [Symbol.unscopables](){return {get x(){delete o.x;return false;}};}};";
+
+// 读路非严格：复查为假读回 undefined，不向外层查找。
+#[test]
+fn with_recheck_read_nonstrict_returns_undefined() {
+    assert_eq!(
+        eval(&format!("{UNSCOPABLES_DELETE} var r; with(o){{ r = x; }} r === undefined")),
+        "true",
+        "复查为假读回 undefined，不向外层查找"
+    );
+}
+
+// 读路严格：with 语句须在非严格代码里（严格模式禁止 with），读取落在
+// with 块内的严格函数里；复查为假抛 ReferenceError。
+#[test]
+fn with_recheck_read_strict_throws_reference_error() {
+    let s = eval(&format!("{UNSCOPABLES_DELETE} with(o){{ (function(){{ 'use strict'; return x; }})() }}"));
+    assert!(
+        s.contains("ReferenceError") && s.contains("x is not defined"),
+        "复查为假严格模式应抛 ReferenceError，实际 {s}"
+    );
+}
+
+// 写路非严格：复查为假仍 Set（物化属性），不向外层查找。
+#[test]
+fn with_recheck_write_nonstrict_still_sets() {
+    assert_eq!(
+        eval(&format!("{UNSCOPABLES_DELETE} with(o){{ x = 123; }} o.x === 123")),
+        "true",
+        "复查为假非严格仍写对象属性并物化"
+    );
+}
+
+// 写路严格：with 语句在非严格代码里，赋值落在 with 块内的严格函数里；
+// 复查为假抛 ReferenceError。
+#[test]
+fn with_recheck_write_strict_throws_reference_error() {
+    let s = eval(&format!("{UNSCOPABLES_DELETE} with(o){{ (function(){{ 'use strict'; x = 123; }})() }}"));
+    assert!(
+        s.contains("ReferenceError") && s.contains("x is not defined"),
+        "复查为假严格模式应抛 ReferenceError，实际 {s}"
+    );
+}
