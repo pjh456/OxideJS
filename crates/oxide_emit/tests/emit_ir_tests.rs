@@ -756,3 +756,12 @@ fn with_wake_entry_depth_takes_source_open_depth() {
     assert_eq!(count_op(&f.insts, OpCode::IN), 1, "继承名 x 应判外部走动态读，发一条 in 查询");
     assert!(count_op(&f.insts, OpCode::LOAD_UPVALUE) >= 1, "动态读应先经 upvalue 现取 with 对象");
 }
+
+/// 面 22（继承层下自声明）：本帧自声明的名字在继承 with 层之下判 with 内部
+/// 绑定，走静态解析；发射序列零对 with 对象的 in 查询。
+#[test]
+fn with_self_declared_under_inherited_layer_static() {
+    let ir = emit_ir("with({x: 9}) { function f() { var x = 1; return x; } }");
+    let f = find_fn_by_name(&ir, "f");
+    assert_eq!(count_op(&f.insts, OpCode::IN), 0, "自声明名 x 应走静态解析，不发对 with 对象的 in 查询");
+}
