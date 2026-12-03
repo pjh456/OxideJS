@@ -110,16 +110,24 @@ impl Emitter {
             } else {
                 OpCode::MAKE_CELL
             };
-            ctx.inst(Inst::new(op, Operand::Reg(src_reg), Operand::Imm(cell_idx as u16), Operand::None));
-            // C 风格 for 头绑定：cell 之外补写绑定寄存器——循环体/test/update 读寄存器，
-            // 每迭代 fresh 拷贝的源也是寄存器（见 `CompileCtx::for_head_store_registers`）。
-            if ctx.for_head_store_registers.contains(name) {
-                ctx.inst(Inst::new(
-                    OpCode::STORE_VAR,
-                    Operand::Reg(target_reg),
-                    Operand::Reg(src_reg),
-                    Operand::Imm(0),
-                ));
+            // with 内 var 初始化：建槽与初始化写拆开——槽位先写 undefined，
+            // 初始值经动态序写对象（对象有该属性则写对象，否则回退写槽位）。
+            if !ctx.with_stack.is_empty() && !ctx.is_with_internal_binding(name) {
+                let undef_reg = self.emit_undefined(ctx);
+                ctx.inst(Inst::new(op, Operand::Reg(undef_reg), Operand::Imm(cell_idx as u16), Operand::None));
+                self.emit_with_dynamic_write(name, src_reg, ctx)?;
+            } else {
+                ctx.inst(Inst::new(op, Operand::Reg(src_reg), Operand::Imm(cell_idx as u16), Operand::None));
+                // C 风格 for 头绑定：cell 之外补写绑定寄存器——循环体/test/update 读寄存器，
+                // 每迭代 fresh 拷贝的源也是寄存器（见 `CompileCtx::for_head_store_registers`）。
+                if ctx.for_head_store_registers.contains(name) {
+                    ctx.inst(Inst::new(
+                        OpCode::STORE_VAR,
+                        Operand::Reg(target_reg),
+                        Operand::Reg(src_reg),
+                        Operand::Imm(0),
+                    ));
+                }
             }
         } else if !ctx.with_stack.is_empty() && !ctx.is_with_internal_binding(name) {
             // with 内 var 初始化：对象有该属性则写对象，否则写提升槽（动态解析）；
@@ -144,7 +152,12 @@ impl Emitter {
         self.emit_global_lex_mirror_write(name, src_reg, ctx);
         ctx.init_var(name);
         // 脚本顶层 var：同步写全局对象，使 globalThis.x 反射声明值。
-        if ctx.is_global_scope && matches!(kind, VariableDeclarationKind::Var) {
+        // with 体内 var 初始化已走动态序（对象属性优先），全局写由动态序回退臂
+        // 承担，此处不重复写。
+        if ctx.is_global_scope
+            && matches!(kind, VariableDeclarationKind::Var)
+            && (ctx.with_stack.is_empty() || ctx.is_with_internal_binding(name))
+        {
             if CompileCtx::is_known_builtin(name) {
                 // 内置名经同一声明写点落值：普通脚本经顶层 This 的
                 // `DEFINE_GLOBAL_PROP`、eval 经 `DEFINE_GLOBAL_PROP_C`；既有可写

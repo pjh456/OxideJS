@@ -286,11 +286,12 @@ impl Emitter {
         }
 
         // 继承父全局作用域条目：先前声明的函数名在函数体内可见。继承名同步记入
-        // 外层名集：它们与子函数形参同住作用域 0 但语义在 with 环境之外，
-        // with 内部判定须把它们排除（否则顶层 var 被误判 with 内部而漏查对象）。
+        // 外层名集及其父帧作用域下标：它们与子函数形参同住作用域 0 但语义在 with 环境之外，
+        // with 内部判定按父帧下标与父帧 with 深度比较（父帧下标 >= 父帧 with 深度时判为
+        // with 内部，否则排除出静态面）。
         let mut inherited_reg_start = 1u32.max(ctx.builtin_reg_floor());
         for (name, binding) in &parent_ctx.scopes.symbols.scopes[0].bindings {
-            ctx.inherited_outer_names.insert(name.clone());
+            ctx.inherited_outer_names.insert(name.clone(), 0);
             ctx.scopes.symbols.scopes[0].bindings.insert(
                 name.clone(),
                 Binding {
@@ -306,6 +307,13 @@ impl Emitter {
                 },
             );
             inherited_reg_start = inherited_reg_start.max(binding.reg.saturating_add(1));
+        }
+        // 父帧作用域 1+ 的绑定不继承到子帧作用域 0，但 `is_with_internal_binding`
+        // 需要它们的父帧下标来判断是否被 with 对象遮蔽。逐作用域记录。
+        for (scope_idx, scope) in parent_ctx.scopes.symbols.scopes.iter().enumerate().skip(1) {
+            for name in scope.bindings.keys() {
+                ctx.inherited_outer_names.insert(name.clone(), scope_idx);
+            }
         }
         // 隐式全局登记集合随继承绑定传入：父层未声明名已登记全局作用域，子层解析
         // 命中继承绑定时须同样补全局对象属性写（或严格模式抛错）。读写两侧登记
@@ -859,7 +867,7 @@ impl Emitter {
             // 位置，深度重锚为 0（子作用域整栈压在 with 环境之上，子内可解析名
             // 恒走静态，形参遮蔽类用例据此走静态正确）。唤醒后快照清空，子侧自身
             // with 语句照常压入更内层。
-            for (env_id, _, _, _) in &ctx.with_env_snapshot {
+            for (env_id, _, _, _depth) in &ctx.with_env_snapshot {
                 let name = format!("@@with_{env_id}");
                 let pos = ctx
                     .current_upvalue_captures

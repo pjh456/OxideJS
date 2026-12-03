@@ -177,11 +177,11 @@ pub struct CompileCtx {
     /// 子侧自身 with_stack 保持为空，故本层动态门看不到 with、行为不翻转。
     /// 闭包捕获接线时把快照唤醒为活 with 条目（对象来源换 upvalue 槽位）并消费。
     pub(crate) with_env_snapshot: Vec<(u32, WithSrc, u8, usize)>,
-    /// 从父函数作用域 0 继承来的外层绑定名：它们与本子函数形参同住作用域 0，
-    /// 但语义上是 with 环境**之外**的词法绑定（先查 with 对象再回退到它们），
-    /// 不属 with 内部绑定。`is_with_internal_binding` 据此把继承名排除出静态面，
-    /// 只把子函数自身声明（形参/局部）判为 with 内部。
-    pub(crate) inherited_outer_names: HashSet<String>,
+    /// 从父函数继承的外层绑定名及其父帧作用域下标：它们与本子函数形参同住作用域 0，
+    /// 但语义上是 with 环境**之外**的词法绑定（先查 with 对象再回退到它们）。
+    /// `is_with_internal_binding` 据此把继承名按父帧下标与父帧 with 深度比较，
+    /// 父帧下标 >= 父帧 with 深度时判为 with 内部（静态读），否则排除出静态面（动态读）。
+    pub(crate) inherited_outer_names: HashMap<String, usize>,
     /// 打开中（尚未 emit 对应 END）的 try handler 栈，自底向上镜像运行时
     /// try_stack 组成。每项标记是否为纯 catch handler（TRY_BEGIN，由 TRY_END
     /// 弹出）：return 逃出 try 域时据此弹出栈顶连续纯 catch，防 handler 泄漏。
@@ -347,7 +347,7 @@ impl CompileCtx {
             const_overflow: false,
             with_stack: Vec::new(),
             with_env_snapshot: Vec::new(),
-            inherited_outer_names: HashSet::new(),
+            inherited_outer_names: HashMap::new(),
             open_try_handlers: Vec::new(),
             completion_frames: Vec::new(),
             register_update_names: Vec::new(),
@@ -1025,12 +1025,14 @@ impl CompileCtx {
     /// with 内声明优先于对象属性；with 之前的外层声明被对象遮蔽。子函数内，
     /// 从父作用域继承的外层绑定名与形参同住作用域 0，但语义上在 with 环境
     /// 之外，须排除出 with 内部判定（否则顶层 var 被误静态化、漏查 with 对象）。
+    /// 继承名按父帧作用域下标与父帧 with 深度比较：下标 >= 深度时判为 with 内部
+    /// （静态读），否则排除出静态面（动态读）。
     pub(crate) fn is_with_internal_binding(&self, name: &str) -> bool {
         let Some(&(_, _, _, depth)) = self.with_stack.last() else {
             return false;
         };
-        if self.inherited_outer_names.contains(name) {
-            return false;
+        if let Some(&parent_idx) = self.inherited_outer_names.get(name) {
+            return parent_idx >= depth;
         }
         matches!(self.scopes.symbols.lookup_any_binding(name), Some((_, idx)) if idx >= depth)
     }
