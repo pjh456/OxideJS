@@ -184,6 +184,8 @@ impl Vm {
     /// - 操作数与 `IN` 相同（rd 写布尔、a 名字、b with 对象），不带 ext 字。
     /// - has trap 与两次 getter 调用都可能就地展开异常（pc 被处理器接管），
     ///   按 pc 是否变化停行，不重复写结果寄存器。
+    /// - 第二次属性读前把 unscopables 对象压入 save_stack 根集，getter 重入
+    ///   期间对垃圾回收可达，读完截断释放；异常展开时帧恢复同点截断。
     ///
     /// # 返回值
     /// - `Ok(true)`：异常在途，pc 已接管，不得续行。
@@ -221,10 +223,15 @@ impl Vm {
             return Ok(false);
         }
         // 读 Get(unscopables, 名字)：receiver 传 unscopables 对象本体。
+        // 对象压入 save_stack 根集：getter 重入期间 Rust 局部不是根，不登记
+        // 会被回收；读完截断释放，异常展开时帧恢复同点截断。
         let unsc_ptr = unsc_val.as_js_object_ptr();
         let unsc = unsafe { &*unsc_ptr };
+        let root_len = self.save_stack.len();
+        self.save_stack.push(unsc_val);
         let pc_before = self.pc;
         let flag = self.ordinary_get(unsc, si, unsc_val)?;
+        self.save_stack.truncate(root_len);
         if self.pc != pc_before {
             return Ok(true);
         }
