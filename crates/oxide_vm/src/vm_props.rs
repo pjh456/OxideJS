@@ -1243,7 +1243,7 @@ impl Vm {
     /// 使 `[[Set]]` 返 false（严格抛错 / sloppy 静默）；可写数据走
     /// Receiver[[DefineOwnProperty]](P, {value: V})（部分描述符）。返 `Ok(false)`
     /// 表示 `[[Set]]` 应返 false。
-    fn proxy_set_via_receiver(
+    pub(crate) fn proxy_set_via_receiver(
         &mut self, receiver_proxy: &JsObject, prop_name_si: u32, val: JsValue, strict: bool, builtin: bool,
     ) -> Result<bool, String> {
         let existing = self.proxy_receiver_own_descriptor(receiver_proxy, prop_name_si)?;

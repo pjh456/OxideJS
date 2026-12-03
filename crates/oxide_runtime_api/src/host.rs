@@ -312,6 +312,23 @@ pub trait VmHost {
     fn ordinary_set(
         &mut self, obj: &mut JsObject, prop_name_si: u32, val: JsValue, receiver: JsValue, strict: bool,
     ) -> Result<(), String>;
+    /// `[[Set]]` 的 receiver 数据分支 consult（OrdinarySetWithOwnDescriptor 步
+    /// 2.c–h）：receiver 为代理时经 gOPD trap 判既有描述符——缺失走
+    /// CreateDataProperty（defineProperty trap 携完整描述符），可写数据走
+    /// Receiver[[DefineOwnProperty]](P, {value: V})（部分描述符），访问器 /
+    /// 不可写数据使 `[[Set]]` 返 false。
+    ///
+    /// # 返回值
+    /// - `Ok(true)` 成功；`Ok(false)` `[[Set]]` 应返 false（sloppy 静默）；
+    ///   `Err` 为 TypeError（trap 调用失败或不变量检查不符）。
+    ///
+    /// # 边界与前提
+    /// - `receiver` 须为带状态盒的 Proxy 对象（调用方以 `is_proxy_obj` 保证入口）。
+    ///
+    /// # 副作用
+    /// - 可能执行用户 trap 代码（gOPD / defineProperty，含分配与 GC）；可能写
+    ///   receiver 的 target 属性存储。
+    fn proxy_set_via_receiver(&mut self, receiver: &JsObject, prop_name_si: u32, val: JsValue) -> Result<bool, String>;
 
     /// Proxy trap 调用：从 handler 读 trap 值并同步调用（this 为 handler）。
     ///
