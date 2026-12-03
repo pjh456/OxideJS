@@ -158,11 +158,28 @@ impl Emitter {
         ctx.inst(Inst::load_const(Operand::Reg(key_reg), key_idx));
 
         let has_reg = ctx.alloc_reg();
-        ctx.inst(Inst::new(OpCode::IN, Operand::Reg(has_reg), Operand::Reg(key_reg), Operand::Reg(obj_reg)));
+        ctx.inst(Inst::new(
+            OpCode::WITH_HAS,
+            Operand::Reg(has_reg),
+            Operand::Reg(key_reg),
+            Operand::Reg(obj_reg),
+        ));
 
         let fallback_label = ctx.next_label_id();
         let end_label = ctx.next_label_id();
         ctx.inst(Inst::jmp_if_false(has_reg, fallback_label));
+
+        // 命中臂补第 2 次 IN 复查：@@unscopables 的 getter 可能已删掉属性，
+        // 复查为假落到回退臂（sloppy 读回 undefined，strict 未声明名抛
+        // ReferenceError，与回退臂同口径）。
+        let recheck_reg = ctx.alloc_reg();
+        ctx.inst(Inst::new(
+            OpCode::IN,
+            Operand::Reg(recheck_reg),
+            Operand::Reg(key_reg),
+            Operand::Reg(obj_reg),
+        ));
+        ctx.inst(Inst::jmp_if_false(recheck_reg, fallback_label));
 
         // obj_reg 每次现取自环境 cell，本就是新鲜槽，可直接被 `GET_PROP_DYNAMIC`
         // 的结果覆写，不必再拷一份。
