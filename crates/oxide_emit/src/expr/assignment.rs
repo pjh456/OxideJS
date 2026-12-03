@@ -17,8 +17,10 @@ impl Emitter {
     /// - upvalue / cell 场景忽略 const 语义（共享单元由闭包机制保证）。
     /// - 不可写全局内置槽：值照算（表达式值 = 运算结果）但跳过槽写；strict 抛
     ///   TypeError。局部遮蔽绑定不受影响。
+    /// - 求值序：旧值读取先于 RHS 发射（规范：赋值引用解析并取左值，然后才
+    ///   求值右侧表达式），RHS 副作用改写同一绑定不影响被运算的旧值。
     fn emit_compound_identifier_static(
-        &self, name: &str, op: OpCode, rhs: u32, ctx: &mut CompileCtx,
+        &self, name: &str, op: OpCode, rhs: &Expression, ctx: &mut CompileCtx,
     ) -> Result<u32, String> {
         // const 复合赋值恒抛 TypeError（编译期拦截，值无关）；检查在读旧值之前。
         // 循环 update 段的 let/const 循环变量是 per-iteration 可变绑定，复合写同样合法，豁免。
@@ -47,7 +49,8 @@ impl Emitter {
                     let var_reg = ctx.lookup_or_global(name);
                     ctx.inst(Inst::new(OpCode::LOAD_VAR, Operand::Reg(val_reg), Operand::Reg(var_reg), Operand::None));
                 }
-                ctx.inst(Inst::new(op, Operand::Reg(val_reg), Operand::Reg(rhs), Operand::None));
+                let rhs_reg = self.emit_expression(rhs, ctx)?;
+                ctx.inst(Inst::new(op, Operand::Reg(val_reg), Operand::Reg(rhs_reg), Operand::None));
                 return Ok(val_reg);
             }
         }
@@ -63,10 +66,12 @@ impl Emitter {
                     // 全局不可写内置：值照算（表达式值 = 运算结果），跳过槽写。
                     let val_reg = ctx.alloc_reg();
                     ctx.inst(Inst::new(OpCode::LOAD_VAR, Operand::Reg(val_reg), Operand::Reg(reg), Operand::None));
-                    ctx.inst(Inst::new(op, Operand::Reg(val_reg), Operand::Reg(rhs), Operand::None));
+                    let rhs_reg = self.emit_expression(rhs, ctx)?;
+                    ctx.inst(Inst::new(op, Operand::Reg(val_reg), Operand::Reg(rhs_reg), Operand::None));
                     return Ok(val_reg);
                 }
-                ctx.inst(Inst::new(op, Operand::Reg(reg), Operand::Reg(rhs), Operand::None));
+                let rhs_reg = self.emit_expression(rhs, ctx)?;
+                ctx.inst(Inst::new(op, Operand::Reg(reg), Operand::Reg(rhs_reg), Operand::None));
                 // 可写内置名：RMW 新值同步落全局对象属性。
                 if ctx.targets_writable_builtin(name, reg) {
                     self.emit_global_put_write(name, reg, ctx);
@@ -84,7 +89,8 @@ impl Emitter {
                 Operand::Imm(uv as u16),
                 Operand::None,
             ));
-            ctx.inst(Inst::new(op, Operand::Reg(val_reg), Operand::Reg(rhs), Operand::None));
+            let rhs_reg = self.emit_expression(rhs, ctx)?;
+            ctx.inst(Inst::new(op, Operand::Reg(val_reg), Operand::Reg(rhs_reg), Operand::None));
             ctx.inst(Inst::new(
                 OpCode::STORE_UPVALUE,
                 Operand::Imm(const_flag),
@@ -102,7 +108,8 @@ impl Emitter {
                 Operand::Reg(binding_reg),
                 Operand::Imm(cell_idx as u16),
             ));
-            ctx.inst(Inst::new(op, Operand::Reg(val_reg), Operand::Reg(rhs), Operand::None));
+            let rhs_reg = self.emit_expression(rhs, ctx)?;
+            ctx.inst(Inst::new(op, Operand::Reg(val_reg), Operand::Reg(rhs_reg), Operand::None));
             ctx.inst(Inst::new(
                 OpCode::CELL_SET,
                 Operand::None,
@@ -122,7 +129,8 @@ impl Emitter {
                 }
                 let val_reg = ctx.alloc_reg();
                 ctx.inst(Inst::new(OpCode::LOAD_VAR, Operand::Reg(val_reg), Operand::Reg(var_reg), Operand::None));
-                ctx.inst(Inst::new(op, Operand::Reg(val_reg), Operand::Reg(rhs), Operand::None));
+                let rhs_reg = self.emit_expression(rhs, ctx)?;
+                ctx.inst(Inst::new(op, Operand::Reg(val_reg), Operand::Reg(rhs_reg), Operand::None));
                 return Ok(val_reg);
             }
             let is_tier = self.is_global_tier_name(ctx, name);
@@ -153,7 +161,8 @@ impl Emitter {
                     Operand::None,
                 ));
             }
-            ctx.inst(Inst::new(op, Operand::Reg(var_reg), Operand::Reg(rhs), Operand::None));
+            let rhs_reg = self.emit_expression(rhs, ctx)?;
+            ctx.inst(Inst::new(op, Operand::Reg(var_reg), Operand::Reg(rhs_reg), Operand::None));
             if is_tier {
                 // 顶层已声明 var 复合赋值：新值写入全局对象属性（顶层 var 的唯一存储，
                 // 引擎侧不保留镜像副本）。
@@ -267,32 +276,43 @@ impl Emitter {
                 return Ok(result_reg);
             }
             let obj_reg = self.emit_expression(&member.object, ctx)?;
-            let val_reg = self.emit_expression(&assign.right, ctx)?;
             let prop_name = member.property.name.as_str();
             let idx = ctx.add_constant(Constant::String(prop_name.to_string()));
             let key_reg = ctx.alloc_reg();
             ctx.inst(Inst::load_const(Operand::Reg(key_reg), idx));
             if assign.operator != AssignmentOperator::Assign {
-                let obj = Operand::Reg(obj_reg);
-                let val = Operand::Reg(val_reg);
-                let key = Operand::Reg(key_reg);
-                match assign.operator {
-                    AssignmentOperator::Addition => ctx.inst(Inst::compound_member_add(obj, val, key)),
-                    AssignmentOperator::Subtraction => ctx.inst(Inst::compound_member_sub(obj, val, key)),
-                    AssignmentOperator::Multiplication => ctx.inst(Inst::compound_member_mul(obj, val, key)),
-                    AssignmentOperator::Division => ctx.inst(Inst::compound_member_div(obj, val, key)),
-                    AssignmentOperator::Remainder => ctx.inst(Inst::compound_member_mod(obj, val, key)),
-                    AssignmentOperator::Exponential => ctx.inst(Inst::compound_member_exp(obj, val, key)),
-                    AssignmentOperator::BitwiseAnd => ctx.inst(Inst::compound_member_bit_and(obj, val, key)),
-                    AssignmentOperator::BitwiseOR => ctx.inst(Inst::compound_member_bit_or(obj, val, key)),
-                    AssignmentOperator::BitwiseXOR => ctx.inst(Inst::compound_member_bit_xor(obj, val, key)),
-                    AssignmentOperator::ShiftLeft => ctx.inst(Inst::compound_member_shl(obj, val, key)),
-                    AssignmentOperator::ShiftRight => ctx.inst(Inst::compound_member_shr(obj, val, key)),
-                    AssignmentOperator::ShiftRightZeroFill => ctx.inst(Inst::compound_member_ushr(obj, val, key)),
+                // 复合赋值保规范求值序：先读属性（ic_get）再求值 RHS——RHS 副作用
+                // 可能改写同一属性，后求值才能读到旧值。
+                let val_reg = ctx.alloc_reg();
+                ctx.inst(Inst::new(OpCode::LOAD_VAR, Operand::Reg(val_reg), Operand::Reg(obj_reg), Operand::None));
+                ctx.inst(Inst::ic_get(Operand::Reg(val_reg), Operand::Reg(key_reg)));
+                let rhs = self.emit_expression(&assign.right, ctx)?;
+                let op = match assign.operator {
+                    AssignmentOperator::Addition => OpCode::ADD,
+                    AssignmentOperator::Subtraction => OpCode::SUB,
+                    AssignmentOperator::Multiplication => OpCode::MUL,
+                    AssignmentOperator::Division => OpCode::DIV,
+                    AssignmentOperator::Remainder => OpCode::MOD,
+                    AssignmentOperator::Exponential => OpCode::COMPOUND_EXP,
+                    AssignmentOperator::BitwiseAnd => OpCode::BIT_AND,
+                    AssignmentOperator::BitwiseOR => OpCode::BIT_OR,
+                    AssignmentOperator::BitwiseXOR => OpCode::BIT_XOR,
+                    AssignmentOperator::ShiftLeft => OpCode::SHL,
+                    AssignmentOperator::ShiftRight => OpCode::SHR,
+                    AssignmentOperator::ShiftRightZeroFill => OpCode::USHR,
                     _ => return Err(format!("compound assignment operator {:?} not supported", assign.operator)),
+                };
+                if assign.operator == AssignmentOperator::Exponential {
+                    // 指数无独立二元指令，COMPOUND_EXP 语义 rd=rd^a：rhs 放 a 操作数槽
+                    // （指令的三个操作数槽依次为 rd、a、b，a 槽紧随 rd）。
+                    ctx.inst(Inst::new(op, Operand::Reg(val_reg), Operand::Reg(rhs), Operand::None));
+                } else {
+                    ctx.inst(Inst::new(op, Operand::Reg(val_reg), Operand::Reg(val_reg), Operand::Reg(rhs)));
                 }
+                ctx.inst(Inst::ic_set(Operand::Reg(obj_reg), Operand::Reg(val_reg), Operand::Reg(key_reg)));
                 Ok(val_reg)
             } else {
+                let val_reg = self.emit_expression(&assign.right, ctx)?;
                 ctx.inst(Inst::ic_set(Operand::Reg(obj_reg), Operand::Reg(val_reg), Operand::Reg(key_reg)));
                 Ok(val_reg)
             }
@@ -746,8 +766,7 @@ impl Emitter {
                         if ctx.is_strict {
                             let _ = self.emit_tdz_throw(&format!("{name} is not defined"), ctx);
                         } else {
-                            let rhs = self.emit_expression(&assign.right, ctx)?;
-                            let fallback_val = self.emit_compound_identifier_static(name, op, rhs, ctx)?;
+                            let fallback_val = self.emit_compound_identifier_static(name, op, &assign.right, ctx)?;
                             ctx.inst(Inst::new(
                                 OpCode::LOAD_VAR,
                                 Operand::Reg(val_reg),
@@ -759,8 +778,7 @@ impl Emitter {
 
                         // 对象无该属性：回退静态复合赋值，结果写入同一 val_reg。
                         ctx.labels.set_label_pos(fallback_label, ctx.insts.len());
-                        let rhs = self.emit_expression(&assign.right, ctx)?;
-                        let fallback_val = self.emit_compound_identifier_static(name, op, rhs, ctx)?;
+                        let fallback_val = self.emit_compound_identifier_static(name, op, &assign.right, ctx)?;
                         ctx.inst(Inst::new(
                             OpCode::LOAD_VAR,
                             Operand::Reg(val_reg),
@@ -770,8 +788,7 @@ impl Emitter {
                         ctx.labels.set_label_pos(end_label, ctx.insts.len());
                         return Ok(val_reg);
                     }
-                    let rhs = self.emit_expression(&assign.right, ctx)?;
-                    self.emit_compound_identifier_static(name, op, rhs, ctx)
+                    self.emit_compound_identifier_static(name, op, &assign.right, ctx)
                 } else {
                     Err(format!("compound assignment operator {:?} not supported", assign.operator))
                 }
