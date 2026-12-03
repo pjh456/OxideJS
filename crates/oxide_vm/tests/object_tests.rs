@@ -92,7 +92,7 @@ fn eval_computed_compound_assign_preserves_read_before_rhs() {
     assert_eq!(eval("var o={a:5}; var hit=0; o[\"a\"]??=(hit=1), hit"), "0");
     assert_eq!(eval("var p={a:null}; p[\"a\"]??=5, p.a"), "5");
     assert_eq!(eval("var q={a:0}; q[\"a\"]||=9, q.a"), "9");
-    // 静态成员复合赋值行为不变（pre-existing 求值序偏差不在本次修复范围）。
+    // 静态成员复合赋值同为先读旧值再求值 RHS（与计算常量键同序）。
     assert_eq!(eval("var o={a:5}; o.a += 1, o.a"), "6");
 }
 
