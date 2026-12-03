@@ -323,7 +323,11 @@ impl Emitter {
         // 继承父 with 作用域栈的休眠快照：子侧自身 with_stack 保持为空，子函数
         // 体内的动态门看不到 with，行为不翻转。快照为闭包捕获接线留存——闭包捕获
         // with 环境时把快照唤醒为活 with 条目并接 upvalue，不在此处直接种入。
-        ctx.with_env_snapshot = parent_ctx.with_stack.clone();
+        // 只在闭包编译位置位于 with 体内时才追加快照：父帧 with_stack 为空时
+        // 不拷贝，快照保持空，唤醒点据此绝不唤醒（显式不变量）。
+        if !parent_ctx.with_stack.is_empty() {
+            ctx.with_env_snapshot = parent_ctx.with_stack.clone();
+        }
         // 顶层已声明 var 名集随作用域继承：嵌套函数裸读/写顶层 var 直连全局对象
         // （经继承的 scope-0 绑定 + 作用域索引判定，不被局部同名遮蔽误判）。
         ctx.global_tier_names = parent_ctx.global_tier_names.clone();
@@ -864,17 +868,18 @@ impl Emitter {
                 }
             }
             // 唤醒休眠快照为子侧活 with 条目：对象来源换成子捕获表中的 upvalue
-            // 位置，深度重锚为 0（子作用域整栈压在 with 环境之上，子内可解析名
-            // 恒走静态，形参遮蔽类用例据此走静态正确）。唤醒后快照清空，子侧自身
-            // with 语句照常压入更内层。
-            for (env_id, _, _, _depth) in &ctx.with_env_snapshot {
+            // 位置，深度保留快照条目自带的来源帧打开深度（不重锚为 0）。来源帧
+            // 深度与继承名父帧下标同属来源帧作用域空间，is_with_internal_binding
+            // 据此在同空间内比较遮蔽关系。唤醒后快照清空，子侧自身 with 语句
+            // 照常压入更内层。
+            for (env_id, _, _, depth) in &ctx.with_env_snapshot {
                 let name = format!("@@with_{env_id}");
                 let pos = ctx
                     .current_upvalue_captures
                     .iter()
                     .position(|u| u.name == name)
                     .expect("with 环境捕获已追加或已存在捕获列表");
-                ctx.with_stack.push((*env_id, WithSrc::Upvalue { pos: pos as u8 }, 0, 0));
+                ctx.with_stack.push((*env_id, WithSrc::Upvalue { pos: pos as u8 }, 0, *depth));
             }
             ctx.with_env_snapshot.clear();
         }
