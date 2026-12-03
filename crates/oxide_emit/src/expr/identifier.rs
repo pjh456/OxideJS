@@ -94,11 +94,31 @@ impl Emitter {
         Ok(r)
     }
 
-    /// 最内层 with 对象寄存器：本帧直接取稳定寄存器；子帧继承的 with 对象
-    /// 先 LOAD_UPVALUE 取捕获 cell 现值落临时寄存器再返回。`with_stack` 须非空。
+    /// 最内层 with 对象寄存器：本帧每次发一条 `CELL_GET` 从环境 cell 取现值；
+    /// 子帧继承的 with 对象先 LOAD_UPVALUE 取捕获 cell 现值落临时寄存器再返回。
+    /// `with_stack` 须非空。
+    ///
+    /// # 注意事项
+    /// - 本帧不复用 `TO_OBJECT` 的寄存器：寄存器分配看不到这条跨分支活性，会把
+    ///   域内动态读的结果槽映射到同一物理槽，把域对象覆写成读回的值，域内后续
+    ///   名字探测全毁。环境 cell 是本帧内的稳定家，每次现取即免疫该复用；
+    ///   循环体每轮重入 with 时替换式 `MAKE_CELL_FRESH` 换对象，现取也自然跟随。
+    /// - 取回值必然存在：`with` 入口先执行 `MAKE_CELL_FRESH` 建立本 cell，
+    ///   `CELL_GET` 的补建分支不会触发。
     pub(crate) fn with_obj_reg(&self, ctx: &mut CompileCtx) -> u32 {
-        match ctx.innermost_with_obj().expect("with stack non-empty") {
-            WithSrc::Frame { reg } => reg,
+        let src = ctx.innermost_with_obj().expect("with stack non-empty");
+        let cell_idx = ctx.innermost_with_cell_idx().expect("with stack non-empty");
+        match src {
+            WithSrc::Frame { reg } => {
+                let tmp = ctx.alloc_reg();
+                ctx.inst(Inst::new(
+                    OpCode::CELL_GET,
+                    Operand::Reg(tmp),
+                    Operand::Reg(reg),
+                    Operand::Imm(cell_idx as u16),
+                ));
+                tmp
+            }
             WithSrc::Upvalue { pos } => {
                 let tmp = ctx.alloc_reg();
                 ctx.inst(Inst::new(
@@ -130,6 +150,8 @@ impl Emitter {
         let end_label = ctx.next_label_id();
         ctx.inst(Inst::jmp_if_false(has_reg, fallback_label));
 
+        // obj_reg 每次现取自环境 cell，本就是新鲜槽，可直接被 `GET_PROP_DYNAMIC`
+        // 的结果覆写，不必再拷一份。
         let result_reg = ctx.alloc_reg();
         ctx.inst(Inst::new(
             OpCode::GET_PROP_DYNAMIC,
@@ -174,9 +196,10 @@ impl Emitter {
                 Operand::None,
             ));
         } else if let Some(reg) = ctx.scopes.symbols.lookup_any(name) {
-            // 已知 builtin 名（非局部遮蔽）读全局词法环境（镜像优先，未命中回退
-            // 全局对象属性），与静态读臂同形；局部遮蔽绑定保持 LOAD_VAR 读局部槽。
-            if ctx.is_builtin(name) && !ctx.is_local_shadowing_builtin(name) {
+            // 与静态读臂同形：隐式全局槽（宿主注入名）与已知 builtin 名（非局部
+            // 遮蔽）都读全局词法环境（镜像优先，未命中回退全局对象属性）；
+            // 局部遮蔽绑定保持 LOAD_VAR 读局部槽。
+            if ctx.is_implicit_global_reg(reg) || (ctx.is_builtin(name) && !ctx.is_local_shadowing_builtin(name)) {
                 let key_idx = ctx.add_constant(Constant::String(name.to_string()));
                 ctx.inst(Inst::new(
                     OpCode::LOAD_GLOBAL_LEX,
@@ -188,8 +211,33 @@ impl Emitter {
                 ctx.inst(Inst::new(OpCode::LOAD_VAR, Operand::Reg(result_reg), Operand::Reg(reg), Operand::None));
             }
         } else {
-            let undef_idx = ctx.add_constant(Constant::Undefined);
-            ctx.inst(Inst::load_const(Operand::Reg(result_reg), undef_idx));
+            // 静态解析回退：与非 with 的静态读臂同一个解析入口。宿主注入名与未声明名
+            // 在符号表里没有绑定，上面几臂都看不到它们，在此登记为隐式全局读槽后读全局
+            // 词法环境（镜像优先，未命中回退全局对象属性），因此能读到宿主注入的
+            // `console` 一类名字；此前直接落 undefined 会把该名字读成 undefined，
+            // 下游按对象取属性即报「IC_GET_PROP on non-object」。
+            // 解析失败保留 undefined 语义：with 回退不在编译期抛未解析引用。
+            match ctx.lookup_or_builtin(name) {
+                Ok(reg)
+                    if ctx.is_implicit_global_reg(reg)
+                        || (ctx.is_builtin(name) && !ctx.is_local_shadowing_builtin(name)) =>
+                {
+                    let key_idx = ctx.add_constant(Constant::String(name.to_string()));
+                    ctx.inst(Inst::new(
+                        OpCode::LOAD_GLOBAL_LEX,
+                        Operand::Reg(result_reg),
+                        Operand::Const(key_idx),
+                        Operand::None,
+                    ));
+                }
+                Ok(reg) => {
+                    ctx.inst(Inst::new(OpCode::LOAD_VAR, Operand::Reg(result_reg), Operand::Reg(reg), Operand::None));
+                }
+                Err(_) => {
+                    let undef_idx = ctx.add_constant(Constant::Undefined);
+                    ctx.inst(Inst::load_const(Operand::Reg(result_reg), undef_idx));
+                }
+            }
         }
         ctx.labels.set_label_pos(end_label, ctx.insts.len());
 

@@ -1015,6 +1015,12 @@ impl CompileCtx {
         self.with_stack.last().map(|entry| entry.1)
     }
 
+    /// 最内层 with 的对象环境 cell 索引；无 with 时为 None。对象读每次从该 cell
+    /// 现取，避免域内动态读的结果槽被寄存器分配复用成对象槽。
+    pub(crate) fn innermost_with_cell_idx(&self) -> Option<u8> {
+        self.with_stack.last().map(|entry| entry.2)
+    }
+
     /// 指定名字是否在 with 语句体**内**（with 打开之后的块作用域）声明。
     /// with 内声明优先于对象属性；with 之前的外层声明被对象遮蔽。子函数内，
     /// 从父作用域继承的外层绑定名与形参同住作用域 0，但语义上在 with 环境
