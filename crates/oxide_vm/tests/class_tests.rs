@@ -667,6 +667,19 @@ fn private_field_compound_assignment_reads_old_value_before_rhs() {
     assert_num(result, 66.0);
 }
 
+// 同型钉法（RHS 赋值同一字段为 10）：旧值 1 先读，1+10=11 写回，表达式值 11。
+#[test]
+fn private_field_compound_assignment_rhs_rewrites_same_field() {
+    let mut vm = Vm::new();
+    let result = eval(
+        &mut vm,
+        "class C { #x = 1; m(){ return this.#x += (this.#x = 10); } } var c = new C(); c.m()",
+    )
+    .unwrap();
+    // 旧值 1 先读，RHS 把 #x 写为 10，1+10=11 再写回 → 结果 11。
+    assert_num(result, 11.0);
+}
+
 // 减法/乘法/除法复合赋值序列，验证三操作数二元运算路径。
 #[test]
 fn private_field_compound_assignment_arithmetic_operators() {

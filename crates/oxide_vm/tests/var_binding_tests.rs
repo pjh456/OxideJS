@@ -43,3 +43,10 @@ fn eval_reassignment() {
 fn eval_multi_var_declaration() {
     assert_eq!(eval("var x = 1; var y = 2; x + y"), "3");
 }
+
+#[test]
+fn eval_compound_assignment_reads_old_value_before_rhs() {
+    // 复合赋值保规范求值序：先解析引用并读出旧值，再求值 RHS。
+    // 右侧副作用把同一变量改写为 10，参与运算的旧值仍是 1，1+10=11。
+    assert_eq!(eval("var x=1; x += (x=10)"), "11");
+}
