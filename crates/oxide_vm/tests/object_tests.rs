@@ -127,6 +127,13 @@ fn eval_computed_compound_assign_getter_order() {
 }
 
 #[test]
+fn eval_static_member_compound_assignment_reads_old_value_before_rhs() {
+    // 静态成员复合赋值保规范求值序：先读出属性旧值，再求值 RHS。
+    // 右侧副作用把同一属性改写为 10，参与运算的旧值仍是 1，1+10=11。
+    assert_eq!(eval("var p={q:1}; p.q += (p.q=10)"), "11");
+}
+
+#[test]
 fn eval_computed_compound_assign_read_error_skips_rhs() {
     // 读取抛错时 RHS 不求值，其副作用不泄漏。
     assert_eq!(eval("var h={get a(){throw 1}}; try{h[\"a\"]+=1}catch(e){e}"), "1");
