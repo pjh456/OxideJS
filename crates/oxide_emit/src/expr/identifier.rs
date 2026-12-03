@@ -449,8 +449,8 @@ impl Emitter {
     ///
     /// # 边界与前提
     /// - 仅在 `with_stack` 非空且名字非 with 内部绑定时调用。
-    /// - 对象属性存在性判定与动态读取一致：先查原型链，再按 `Symbol.unscopables`
-    ///   过滤，被阻塞的名字回退外层绑定。
+    /// - 对象属性存在性判定与动态读取一致（WITH_HAS），但写侧有意不复查属性
+    ///   存在性（读侧命中后会再复查一次）；复查会把写落到隐式全局属性上。
     /// - 回退目标未在静态作用域声明时落隐式全局（sloppy 物化全局属性，
     ///   strict 抛 ReferenceError），与静态写路径同形。
     pub(crate) fn emit_with_dynamic_write(
