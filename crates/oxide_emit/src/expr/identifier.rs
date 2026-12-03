@@ -141,7 +141,7 @@ impl Emitter {
     ///
     /// # 注意事项
     /// - 命中层还需查 `Symbol.unscopables` 过滤：值为对象且 `ToBoolean(Get(unsc, N))`
-    ///   为真时该绑定被阻塞，继续回退臂（231.14.4 施工）。
+    ///   为真时该绑定被阻塞，继续回退臂。
     ///
     /// # 边界与前提
     /// - 仅在 `with_stack` 非空且名字非 with 内部绑定时调用。
@@ -412,11 +412,13 @@ impl Emitter {
         Ok(())
     }
 
-    /// with 内动态写入：对象有该属性则写对象，否则回退静态写入。
+    /// with 内动态写入：对象有该属性且未被 `Symbol.unscopables` 阻塞则写对象，
+    /// 否则回退静态写入。
     ///
     /// # 边界与前提
     /// - 仅在 `with_stack` 非空且名字非 with 内部绑定时调用。
-    /// - 对象属性存在性判定与动态读取一致（`in` 含原型链）。
+    /// - 对象属性存在性判定与动态读取一致：先查原型链，再按 `Symbol.unscopables`
+    ///   过滤，被阻塞的名字回退外层绑定。
     /// - 回退目标未在静态作用域声明时落隐式全局（sloppy 物化全局属性，
     ///   strict 抛 ReferenceError），与静态写路径同形。
     pub(crate) fn emit_with_dynamic_write(&self, name: &str, val_reg: u32, ctx: &mut CompileCtx) -> Result<(), String> {
@@ -426,7 +428,12 @@ impl Emitter {
         ctx.inst(Inst::load_const(Operand::Reg(key_reg), key_idx));
 
         let has_reg = ctx.alloc_reg();
-        ctx.inst(Inst::new(OpCode::IN, Operand::Reg(has_reg), Operand::Reg(key_reg), Operand::Reg(obj_reg)));
+        ctx.inst(Inst::new(
+            OpCode::WITH_HAS,
+            Operand::Reg(has_reg),
+            Operand::Reg(key_reg),
+            Operand::Reg(obj_reg),
+        ));
 
         let fallback_label = ctx.next_label_id();
         let end_label = ctx.next_label_id();
