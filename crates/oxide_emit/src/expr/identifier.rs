@@ -170,8 +170,8 @@ impl Emitter {
         ctx.inst(Inst::jmp_if_false(has_reg, fallback_label));
 
         // 命中臂补第 2 次 IN 复查：@@unscopables 的 getter 可能已删掉属性，
-        // 复查为假落到回退臂（sloppy 读回 undefined，strict 未声明名抛
-        // ReferenceError，与回退臂同口径）。
+        // 复查为假时不向外层查找（规范 GetBindingValue 第 4e 步），sloppy
+        // 直接读回 undefined，strict 抛 ReferenceError。
         let recheck_reg = ctx.alloc_reg();
         ctx.inst(Inst::new(
             OpCode::IN,
@@ -179,7 +179,8 @@ impl Emitter {
             Operand::Reg(key_reg),
             Operand::Reg(obj_reg),
         ));
-        ctx.inst(Inst::jmp_if_false(recheck_reg, fallback_label));
+        let recheck_false_label = ctx.next_label_id();
+        ctx.inst(Inst::jmp_if_false(recheck_reg, recheck_false_label));
 
         // obj_reg 每次现取自环境 cell，本就是新鲜槽，可直接被 `GET_PROP_DYNAMIC`
         // 的结果覆写，不必再拷一份。
@@ -190,6 +191,18 @@ impl Emitter {
             Operand::Reg(key_reg),
             Operand::Reg(result_reg),
         ));
+        ctx.inst(Inst::jmp(end_label));
+
+        // 第 2 次 IN 复查为假：属性已被取值器删掉，不向外层查找。
+        ctx.labels.set_label_pos(recheck_false_label, ctx.insts.len());
+        if ctx.is_strict {
+            // 严格模式抛 ReferenceError（与全局未声明读同形）。
+            let _ = self.emit_tdz_throw(&format!("{name} is not defined"), ctx);
+        } else {
+            // 非严格模式读回 undefined。
+            let undef_idx = ctx.add_constant(Constant::Undefined);
+            ctx.inst(Inst::load_const(Operand::Reg(result_reg), undef_idx));
+        }
         ctx.inst(Inst::jmp(end_label));
 
         ctx.labels.set_label_pos(fallback_label, ctx.insts.len());
