@@ -425,16 +425,10 @@ impl Emitter {
         Ok(())
     }
 
-    /// with 内动态写入：对象有该属性且未被 `Symbol.unscopables` 阻塞则写对象，
-    /// 否则回退静态写入。
-    ///
-    /// # 边界与前提
-    /// - 仅在 `with_stack` 非空且名字非 with 内部绑定时调用。
-    /// - 对象属性存在性判定与动态读取一致：先查原型链，再按 `Symbol.unscopables`
-    ///   过滤，被阻塞的名字回退外层绑定。
-    /// - 回退目标未在静态作用域声明时落隐式全局（sloppy 物化全局属性，
-    ///   strict 抛 ReferenceError），与静态写路径同形。
-    pub(crate) fn emit_with_dynamic_write(&self, name: &str, val_reg: u32, ctx: &mut CompileCtx) -> Result<(), String> {
+    /// 发射 with 动态写的属性存在性判定（WITH_HAS），返回 (key_reg, has_reg)。
+    /// 规范赋值引用解析先于 RHS 副作用，故在 RHS 求值前调用，key_reg 与 has_reg
+    /// 跨 RHS 求值存活。
+    pub(crate) fn emit_with_has(&self, name: &str, ctx: &mut CompileCtx) -> (u32, u32) {
         let obj_reg = self.with_obj_reg(ctx);
         let key_idx = ctx.add_constant(Constant::String(name.to_string()));
         let key_reg = ctx.alloc_reg();
@@ -447,14 +441,54 @@ impl Emitter {
             Operand::Reg(key_reg),
             Operand::Reg(obj_reg),
         ));
+        (key_reg, has_reg)
+    }
+
+    /// with 内动态写入：对象有该属性且未被 `Symbol.unscopables` 阻塞则写对象，
+    /// 否则回退静态写入。
+    ///
+    /// # 边界与前提
+    /// - 仅在 `with_stack` 非空且名字非 with 内部绑定时调用。
+    /// - 对象属性存在性判定与动态读取一致：先查原型链，再按 `Symbol.unscopables`
+    ///   过滤，被阻塞的名字回退外层绑定。
+    /// - 回退目标未在静态作用域声明时落隐式全局（sloppy 物化全局属性，
+    ///   strict 抛 ReferenceError），与静态写路径同形。
+    pub(crate) fn emit_with_dynamic_write(
+        &self, name: &str, key_reg: u32, has_reg: u32, val_reg: u32, ctx: &mut CompileCtx,
+    ) -> Result<(), String> {
+        let obj_reg = self.with_obj_reg(ctx);
 
         let fallback_label = ctx.next_label_id();
         let end_label = ctx.next_label_id();
         ctx.inst(Inst::jmp_if_false(has_reg, fallback_label));
 
+        // 写前补第 2 次 IN 复查：赋值右侧的 delete 或 @@unscopables 的 getter
+        // 可能已删掉属性，复查为假时 strict 抛 ReferenceError、sloppy 仍 Set
+        // （物化属性），不向外层查找。
+        let recheck_reg = ctx.alloc_reg();
+        ctx.inst(Inst::new(
+            OpCode::IN,
+            Operand::Reg(recheck_reg),
+            Operand::Reg(key_reg),
+            Operand::Reg(obj_reg),
+        ));
+        let recheck_false_label = ctx.next_label_id();
+        ctx.inst(Inst::jmp_if_false(recheck_reg, recheck_false_label));
+
         // 写时点 HasProperty 检查（strict 缺失抛 ReferenceError，读侧 getter
         // 副作用可能已删除属性），与复合赋值同形。
         self.emit_put_prop_dynamic(obj_reg, key_reg, val_reg, ctx);
+        ctx.inst(Inst::jmp(end_label));
+
+        // 第 2 次 IN 复查为假：属性已被删除，不向外层查找。
+        ctx.labels.set_label_pos(recheck_false_label, ctx.insts.len());
+        if ctx.is_strict {
+            // 严格模式抛 ReferenceError（与全局未声明写同形）。
+            let _ = self.emit_tdz_throw(&format!("{name} is not defined"), ctx);
+        } else {
+            // 非严格模式仍 Set（物化属性）。
+            self.emit_put_prop_dynamic(obj_reg, key_reg, val_reg, ctx);
+        }
         ctx.inst(Inst::jmp(end_label));
 
         ctx.labels.set_label_pos(fallback_label, ctx.insts.len());
