@@ -68,3 +68,42 @@ fn with_fallback_compound_undeclared_write_throws() {
         "with 回退未声明名复合赋值应抛 ReferenceError，实际 {s}"
     );
 }
+
+// 规范（ECMA-262 `typeof` 对解析不到的引用）：typeof 不抛 ReferenceError，求值
+// "undefined"；with 对象命中的名按属性真实值求类型；普通读取解析不到才抛。
+// with 域内的读改走全局词法环境读之后，typeof 若共用普通读的那条指令就会抛错，
+// 故 typeof 单独走不抛的全局值读。
+#[test]
+fn typeof_in_with_unresolvable_yields_undefined() {
+    assert_eq!(
+        eval("with({a:1}) { typeof noSuchNameAnywhere === 'undefined' }"),
+        "true",
+        "typeof 对解析不到的名求值 undefined，不得抛 ReferenceError"
+    );
+}
+
+#[test]
+fn typeof_in_with_object_property_yields_real_type() {
+    assert_eq!(
+        eval("with({b:1}) { typeof b === 'number' }"),
+        "true",
+        "with 对象命中的名按属性真实值求类型"
+    );
+}
+
+#[test]
+fn typeof_in_with_builtin_name_does_not_throw() {
+    assert_eq!(
+        eval("with({a:1}) { typeof Math === 'object' }"),
+        "true",
+        "with 域内 typeof 读内建名走不抛的全局值读"
+    );
+}
+
+#[test]
+fn plain_read_in_with_unresolvable_throws_reference_error() {
+    assert!(
+        eval("with({a:1}) { noSuchNameAnywhere }").contains("ReferenceError"),
+        "普通读取解析不到须抛 ReferenceError，不因 typeof 的豁免一起改掉"
+    );
+}

@@ -438,7 +438,13 @@ impl Emitter {
             // 已知 builtin 名（非局部遮蔽）同走属性路：delete 真删后缺失 →
             // "undefined" 而非经镜像槽读 undefined 同值巧合。
             let is_builtin_slot = ctx.is_builtin(name) && !ctx.is_local_shadowing_builtin(name);
-            if !in_with_dynamic && !captured && (is_tier || binding.is_none() || implicit_global || is_builtin_slot) {
+            // with 域内的 typeof 走动态读的「不抛」变体：先探 with 对象属性，读不到时经
+            // `LOAD_GLOBAL_TYPEOF` 求值 undefined。落到普通标识符读会拿到抛 ReferenceError
+            // 的那条指令，typeof 因此抛错，偏离「typeof 对解析不到的引用求值 undefined」。
+            if in_with_dynamic {
+                return self.emit_with_dynamic_read(name, ctx, true);
+            }
+            if !captured && (is_tier || binding.is_none() || implicit_global || is_builtin_slot) {
                 let key_idx = ctx.add_constant(Constant::String(name.to_string()));
                 let r = ctx.alloc_reg();
                 ctx.inst(Inst::new(
