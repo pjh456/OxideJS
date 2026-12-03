@@ -626,6 +626,14 @@ define_opcodes! {
     STORE_GLOBAL_LEX = 0xA1 => "STORE_GLOBAL_LEX",
         def = None, uses = [SlotSpec::Slot(Slot::A)],
         pure = false, jump = false, term = false, ic = false,
+    // with 对象读判定：rd 写布尔结果、a 是名字寄存器、b 是 with 对象寄存器，
+    // 操作数与 `IN` 相同。先做 HasProperty，命中后读 `Get(对象, @@unscopables)`，
+    // 值为对象且 `ToBoolean(Get(unscopables, 名字))` 为真时判为阻塞。未命中与被
+    // 阻塞都返回 false，调用点现有的 `JMP_IF_FALSE` 直接落到静态回退分支。
+    // 不带 ext 字，`ext_word_count` 不用登记。
+    WITH_HAS = 0xA2 => "WITH_HAS",
+        def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
+        pure = false, jump = false, term = false, ic = false,
 
     // ── 成员复合赋值：位/移位 (0x64-0x69) ──
     COMPOUND_MEMBER_BIT_AND = 0x64 => "COMPOUND_MEMBER_BIT_AND",
