@@ -6,7 +6,7 @@ use oxide_runtime_api as coercion;
 use oxide_types::arguments_map::ArgumentsMapState;
 use oxide_types::mem::P;
 use oxide_types::object::{JsObject, PropAttributes};
-use oxide_types::private_key::{encode_symbol_key, make_int_key};
+use oxide_types::private_key::{encode_symbol_key, make_int_key, WELL_KNOWN_SYMBOL_UNSCOPABLES};
 use oxide_types::value::{JsType, JsValue};
 
 impl Vm {
@@ -167,6 +167,70 @@ impl Vm {
             self.raise_error_kind("ReferenceError", &format!("{name} is not defined"))?;
             Ok(true)
         }
+    }
+
+    /// with 对象读判定：先 HasProperty，命中后读 `Get(对象, @@unscopables)`，
+    /// 值为对象且 `ToBoolean(Get(unscopables, 名字))` 为真时判为阻塞。未命中与
+    /// 被阻塞都写 false 到 rd。
+    ///
+    /// # 步骤
+    /// 1. a 槽名字解析为属性键 si，b 槽 with 对象做 HasProperty（proxy 走 has trap）。
+    /// 2. 未命中写 false 返回。
+    /// 3. 命中读 `Get(对象, @@unscopables)`（receiver 传对象本体，getter 可再入 JS）。
+    /// 4. unscopables 值非对象写 true 返回；是对象读 `Get(unscopables, 名字)`。
+    /// 5. `ToBoolean` 为真判阻塞写 false，否则写 true。
+    ///
+    /// # 边界与前提
+    /// - 操作数与 `IN` 相同（rd 写布尔、a 名字、b with 对象），不带 ext 字。
+    /// - has trap 与两次 getter 调用都可能就地展开异常（pc 被处理器接管），
+    ///   按 pc 是否变化停行，不重复写结果寄存器。
+    ///
+    /// # 返回值
+    /// - `Ok(true)`：异常在途，pc 已接管，不得续行。
+    /// - `Ok(false)`：正常完成，rd 已写。
+    pub(crate) fn dispatch_with_has(&mut self, rd: usize, a: usize, b: usize) -> Result<bool, String> {
+        vm_trace!("WITH_HAS rd={} r{}={:?} r{}={:?}", rd, a, self.regs[a], b, self.regs[b]);
+        let key_val = self.regs[a];
+        let obj_ptr = self.regs[b].as_js_object_ptr();
+        if obj_ptr.is_null() {
+            return self.raise_type_error("WITH_HAS right-hand side is not an object").map(|_| true);
+        }
+        let obj = unsafe { &*obj_ptr };
+        let si = self.property_key_si(key_val)?;
+        // 第一次 has：HasProperty（proxy 走 has trap），trap 抛错就地展开。
+        let pc_before = self.pc;
+        let found = self.has_property(obj, si)?;
+        if self.pc != pc_before {
+            return Ok(true);
+        }
+        if !found {
+            self.regs[rd] = JsValue::bool(false);
+            return Ok(false);
+        }
+        // 命中读 @@unscopables：receiver 传对象本体，getter 可再入 JS。
+        let unsc_key = encode_symbol_key(self.realm_id(), WELL_KNOWN_SYMBOL_UNSCOPABLES);
+        let obj_val = JsValue::from_js_object(obj_ptr);
+        let pc_before = self.pc;
+        let unsc_val = self.ordinary_get(obj, unsc_key, obj_val)?;
+        if self.pc != pc_before {
+            return Ok(true);
+        }
+        // 非对象跳过过滤，直接判不阻塞。
+        if !unsc_val.is_object() {
+            self.regs[rd] = JsValue::bool(true);
+            return Ok(false);
+        }
+        // 读 Get(unscopables, 名字)：receiver 传 unscopables 对象本体。
+        let unsc_ptr = unsc_val.as_js_object_ptr();
+        let unsc = unsafe { &*unsc_ptr };
+        let pc_before = self.pc;
+        let flag = self.ordinary_get(unsc, si, unsc_val)?;
+        if self.pc != pc_before {
+            return Ok(true);
+        }
+        let blocked = coercion::to_boolean(flag);
+        self.regs[rd] = JsValue::bool(!blocked);
+        Ok(false)
     }
 
     /// 全局词法环境写：把 a 槽值写入镜像对象（顶层 let/const 声明与赋值双写）。

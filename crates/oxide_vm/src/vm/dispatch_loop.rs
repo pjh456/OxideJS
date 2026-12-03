@@ -766,6 +766,12 @@ impl Vm {
                     self.dispatch_in(rd, a, b)?;
                 }
 
+                OpCode::WITH_HAS => match self.dispatch_with_has(rd, a, b) {
+                    Ok(true) => continue,
+                    Ok(false) => {}
+                    Err(e) => return Err(e),
+                },
+
                 OpCode::NOT => {
                     self.dispatch_not(rd, a);
                 }
