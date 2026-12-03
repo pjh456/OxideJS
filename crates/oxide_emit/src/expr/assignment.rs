@@ -741,6 +741,9 @@ impl Emitter {
                 if !with_dynamic {
                     self.emit_identifier_tdz_guard(name, ctx)?;
                 }
+                // with 动态写：规范先解析引用（WITH_HAS）再求值 RHS，故 WITH_HAS
+                // 先于 RHS 发射，key_reg 与 has_reg 跨 RHS 求值存活。
+                let with_has = if with_dynamic { Some(self.emit_with_has(name, ctx)) } else { None };
                 let val_reg = self.emit_expression(&assign.right, ctx)?;
                 // 赋值函数/箭头/class 表达式 → 推断 name。
                 if crate::is_anonymous_function_definition(&assign.right) {
@@ -751,7 +754,8 @@ impl Emitter {
                     }
                 }
                 if with_dynamic {
-                    self.emit_with_dynamic_write(name, val_reg, ctx)?;
+                    let (key_reg, has_reg) = with_has.unwrap();
+                    self.emit_with_dynamic_write(name, key_reg, has_reg, val_reg, ctx)?;
                     return Ok(val_reg);
                 }
                 self.emit_identifier_store(name, val_reg, ctx)?;

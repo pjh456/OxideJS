@@ -115,7 +115,8 @@ impl Emitter {
             if !ctx.with_stack.is_empty() && !ctx.is_with_internal_binding(name) {
                 let undef_reg = self.emit_undefined(ctx);
                 ctx.inst(Inst::new(op, Operand::Reg(undef_reg), Operand::Imm(cell_idx as u16), Operand::None));
-                self.emit_with_dynamic_write(name, src_reg, ctx)?;
+                let (key_reg, has_reg) = self.emit_with_has(name, ctx);
+                self.emit_with_dynamic_write(name, key_reg, has_reg, src_reg, ctx)?;
             } else {
                 ctx.inst(Inst::new(op, Operand::Reg(src_reg), Operand::Imm(cell_idx as u16), Operand::None));
                 // C 风格 for 头绑定：cell 之外补写绑定寄存器——循环体/test/update 读寄存器，
@@ -132,7 +133,8 @@ impl Emitter {
         } else if !ctx.with_stack.is_empty() && !ctx.is_with_internal_binding(name) {
             // with 内 var 初始化：对象有该属性则写对象，否则写提升槽（动态解析）；
             // 未声明名经回退臂落隐式全局，与静态写路径同形。
-            self.emit_with_dynamic_write(name, src_reg, ctx)?;
+            let (key_reg, has_reg) = self.emit_with_has(name, ctx);
+            self.emit_with_dynamic_write(name, key_reg, has_reg, src_reg, ctx)?;
         } else {
             // const 声明路径 STORE_VAR 恒 b=0，不查运行时 guard。
             // guard 读 regs[rd] 判断槽是否已初始化，依赖槽初始为 undefined；
