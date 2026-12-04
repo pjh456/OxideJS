@@ -438,7 +438,8 @@ impl Emitter {
         let hit_label = ctx.next_label_id();
         let miss_label = ctx.next_label_id();
         let last = ctx.with_stack.len() - 1;
-        for level in 0..=last {
+        // 从最内层向外逐层查找：下标越大越靠近内层，reverse 后先内层后外层。
+        for level in (0..=last).rev() {
             let probe_reg = self.fetch_with_obj_at(ctx, level);
             ctx.inst(Inst::new(
                 OpCode::WITH_HAS,
@@ -447,11 +448,11 @@ impl Emitter {
                 Operand::Reg(probe_reg),
             ));
             let next_label = ctx.next_label_id();
-            ctx.inst(Inst::jmp_if_false(has_reg, if level == last { miss_label } else { next_label }));
+            ctx.inst(Inst::jmp_if_false(has_reg, if level == 0 { miss_label } else { next_label }));
             // 命中把域对象拷入稳定寄存器供调用方取属性，跳命中入口；未命中继续向外。
             ctx.inst(Inst::new(OpCode::LOAD_VAR, Operand::Reg(obj_reg), Operand::Reg(probe_reg), Operand::None));
             ctx.inst(Inst::jmp(hit_label));
-            if level < last {
+            if level > 0 {
                 ctx.labels.set_label_pos(next_label, ctx.insts.len());
             }
         }
