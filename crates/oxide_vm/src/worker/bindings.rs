@@ -88,8 +88,8 @@ pub(crate) fn worker_thread() -> bool {
 /// 1. 构造形态校验（HTML 规范只有 `[[Construct]]`，非构造调用抛 TypeError）。
 /// 2. 读 `args[1]` 为 url 字符串（非字符串抛 TypeError）。
 /// 3. 读 `args[2]` 为 options 对象（缺省 undefined）；是对象时经 `ordinary_get`
-///    读 `name` 属性（getter 副作用发生，getter 抛异常时错误被包成 TypeError），
-///    是字符串取之、非字符串取空串。
+///    读 `name` 属性。getter 的副作用照常执行；getter 抛出的异常传不出原始值，
+///    会被包成 TypeError。属性值是字符串则取用，否则取空串。
 /// 4. 主线程侧读 url 文件（`std::fs::read_to_string`），失败抛 TypeError。
 /// 5. `vm.spawn_worker(source, name, url)` 派生 worker，得 worker 编号。
 /// 6. 建 Worker 对象：PLAIN 对象（`[[Prototype]]` → Worker.prototype）加非枚举
