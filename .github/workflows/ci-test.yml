@@ -34,11 +34,11 @@ jobs:
           - name: oxide_vm-5
             args: "-p oxide_vm --lib --test builtins_date_tests --test global_var_binding_tests --test object_tests --test function_tests --test delete_builtin_read_tests --test arithmetic_tests --test tdz_upvalue_capture_tests --test async_gen_delegation_tests --test builtins_atomics_wait_tests --test event_target_tests --test comparison_tests --test builtins_set_tests --test property_write_protection_tests --test for_head_lex_tests --test var_entry_undefined_tests --test member_write_ic_tests --test compiler_alignment_expr_tests --test block_scope_leave_tests --test for_of_builtin_iter_tests --test sloppy_assignment_silent_tests --test loop_closure_binding_tests --test builtins_boolean_tests --test module_namespace_tests --test global_prop_desc_tests --test for_in_ordering_tests --test for_in_array_named_enum_tests --test eval_script_global_tests --test builtins_stubs_tests --test with_delete_result_tests --test module_source_phase_tests --test bare_return_tests --test gc_stress_tests"
           - name: pack-1
-            args: "-p oxide_cli -p oxide_compiler -p oxide_emit -p oxide_types -p oxide_kernel -p oxide_regalloc -p oxide_code_cache -p oxide_bytecode"
+            args: "-p oxide_builtins -p oxide_dce -p oxide_code_cache"
           - name: pack-2
-            args: "-p oxide_builtins -p oxide_dce -p oxide_liveness"
+            args: "-p oxide_cli -p oxide_compiler -p oxide_emit -p oxide_types -p oxide_kernel -p oxide_regalloc -p oxide_liveness"
           - name: pack-3
-            args: "-p oxide_test262 -p oxide_ir -p oxide_parser -p oxide_fold -p oxide_cfg -p oxide_net -p oxide_runtime_api -p oxide_engine"
+            args: "-p oxide_test262 -p oxide_ir -p oxide_parser -p oxide_fold -p oxide_cfg -p oxide_bytecode -p oxide_net -p oxide_runtime_api -p oxide_engine"
 # === END AUTO-GENERATED ===
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
