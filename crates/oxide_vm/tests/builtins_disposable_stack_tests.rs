@@ -455,3 +455,24 @@ fn full_reset_rebuilds_disposable_stack() {
     );
     assert_eq!(text, "true|true|true|true|A");
 }
+
+/// 释放方法体内 using 声明：体内作用域出口的 DISPOSE_POP 不被重入守卫整体跳过，
+/// 体内资源在方法体结束后被释放（重入守卫只拦 unwind 重入的同水位弹出）。
+#[test]
+fn dispose_method_body_using_released() {
+    assert_eq!(
+        eval_str_fresh(
+            "var log = []; var state = 'before'; \
+             class Inner { [Symbol.dispose]() { log.push('inner:' + state); } } \
+             class Outer { [Symbol.dispose]() { \
+               log.push('dispose-start'); \
+               using inner = new Inner(); \
+               state = 'after'; \
+               log.push('dispose-end'); \
+             } } \
+             { using outer = new Outer(); } \
+             JSON.stringify(log)",
+        ),
+        r#"["dispose-start","dispose-end","inner:after"]"#,
+    );
+}
