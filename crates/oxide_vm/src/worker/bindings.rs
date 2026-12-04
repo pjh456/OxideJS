@@ -88,7 +88,8 @@ pub(crate) fn worker_thread() -> bool {
 /// 1. 构造形态校验（HTML 规范只有 `[[Construct]]`，非构造调用抛 TypeError）。
 /// 2. 读 `args[1]` 为 url 字符串（非字符串抛 TypeError）。
 /// 3. 读 `args[2]` 为 options 对象（缺省 undefined）；是对象时经 `ordinary_get`
-///    读 `name` 属性（getter 副作用与异常原值传播），是字符串取之、非字符串取空串。
+///    读 `name` 属性（getter 副作用发生，getter 抛异常时错误被包成 TypeError），
+///    是字符串取之、非字符串取空串。
 /// 4. 主线程侧读 url 文件（`std::fs::read_to_string`），失败抛 TypeError。
 /// 5. `vm.spawn_worker(source, name, url)` 派生 worker，得 worker 编号。
 /// 6. 建 Worker 对象：PLAIN 对象（`[[Prototype]]` → Worker.prototype）加非枚举
@@ -118,8 +119,8 @@ pub(crate) fn worker_constructor(vm: &mut Vm, args: &[u8]) -> NativeResult {
 
     // 读 options 对象（args[2]，缺省 undefined）。
     let options_val = if args.len() > 2 { vm.reg(args[2]) } else { JsValue::undefined() };
-    // name：options 是对象时经 ordinary_get 读 name 属性（getter 副作用与异常
-    // 原值传播），是字符串取之，非字符串或缺省取空串。
+    // name：options 是对象时经 ordinary_get 读 name 属性（getter 副作用发生，
+    // getter 抛异常时错误被包成 TypeError），是字符串取之，非字符串或缺省取空串。
     let name = if options_val.is_object() {
         let opts_ptr = options_val.as_js_object_ptr();
         // SAFETY: opts_ptr 是 options 对象，native 调用期间存活。
