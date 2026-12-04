@@ -126,13 +126,13 @@ fn nested_with_read_blocked_name_falls_back_to_outer_domain_object() {
     );
 }
 
-// 嵌套 with 读路：域对象全部未命中时回退到全局名（既有行为，钉住不动）。
+// 嵌套 with 读路：内层域对象未命中，回退到外层域对象（即使全局有同名 var）。
 #[test]
-fn nested_with_read_falls_back_to_global_name() {
+fn nested_with_read_outer_domain_object_shadows_global_var() {
     assert_eq!(
         eval("var n=7; var o1={n:1},o2={}; with(o1){ with(o2){ n } }"),
-        "7",
-        "域对象全部未命中时回退到全局名"
+        "1",
+        "内层域对象未命中，回退到外层域对象（全局同名 var 被遮蔽）"
     );
 }
 
