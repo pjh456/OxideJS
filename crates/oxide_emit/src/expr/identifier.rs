@@ -205,10 +205,8 @@ impl Emitter {
         let global_read_op = if typeof_guard { OpCode::LOAD_GLOBAL_TYPEOF } else { OpCode::LOAD_GLOBAL_LEX };
         // 对象无该属性时才走此处，语义与静态解析一致。TDZ 判定置于回退入口最前：
         // 被捕获参数经 visible_cell 回退命中 CELL_GET，判定后置即漏判。
-        if ctx.param_tdz_names.contains(name) {
-            let _ = self.emit_tdz_throw(&format!("Cannot access '{name}' before initialization"), ctx);
-        } else if let Some((uv_idx, _)) = ctx.current_upvalue_captures.iter().enumerate().find(|(_, u)| u.name == name)
-        {
+        self.emit_identifier_tdz_guard(name, ctx)?;
+        if let Some((uv_idx, _)) = ctx.current_upvalue_captures.iter().enumerate().find(|(_, u)| u.name == name) {
             ctx.inst(Inst::new(
                 OpCode::LOAD_UPVALUE,
                 Operand::Reg(result_reg),
@@ -510,6 +508,7 @@ impl Emitter {
         ctx.labels.set_label_pos(fallback_label, ctx.insts.len());
         // 回退写静态作用域：已声明绑定走常规写路径；未声明名是隐式全局
         // （sloppy 物化全局属性、strict 抛 ReferenceError），与静态写路径同形。
+        self.emit_identifier_tdz_guard(name, ctx)?;
         self.emit_identifier_store(name, val_reg, ctx)?;
         ctx.labels.set_label_pos(end_label, ctx.insts.len());
         Ok(())
