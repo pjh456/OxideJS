@@ -435,7 +435,7 @@ impl SessionGc {
             }
         });
 
-        // 根数口径是 `for_each_root` 枚举出的根值总数（24 组之和）。
+        // 根数口径是 `for_each_root` 枚举出的根值总数（`RootGroup::COUNT` 组之和）。
         let root_total: u64 = self.root_counts.iter().sum();
         vm_debug!("[GC] mark phase: {} roots", root_total);
         vm_debug!(
