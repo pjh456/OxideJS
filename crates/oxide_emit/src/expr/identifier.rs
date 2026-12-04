@@ -94,54 +94,56 @@ impl Emitter {
         Ok(r)
     }
 
-    /// 最内层 with 对象寄存器：本帧每次发一条 `CELL_GET` 从环境 cell 取现值；
-    /// 子帧继承的 with 对象先 LOAD_UPVALUE 取捕获 cell 现值落临时寄存器再返回。
-    /// `with_stack` 须非空。
+    /// 取 with 栈指定层的域对象寄存器：本帧对象每次发一条 `CELL_GET` 从环境
+    /// cell 取现值；子帧继承的对象先 LOAD_UPVALUE 取捕获 cell 现值落临时寄存器。
     ///
     /// # 注意事项
-    /// - 本帧不复用 `TO_OBJECT` 的寄存器：寄存器分配看不到这条跨分支活性，会把
+    /// - 不复用 `TO_OBJECT` 的寄存器：寄存器分配看不到这条跨分支活性，会把
     ///   域内动态读的结果槽映射到同一物理槽，把域对象覆写成读回的值，域内后续
     ///   名字探测全毁。环境 cell 是本帧内的稳定家，每次现取即免疫该复用；
     ///   循环体每轮重入 with 时替换式 `MAKE_CELL_FRESH` 换对象，现取也自然跟随。
     /// - 取回值必然存在：`with` 入口先执行 `MAKE_CELL_FRESH` 建立本 cell，
     ///   `CELL_GET` 的补建分支不会触发。
-    pub(crate) fn with_obj_reg(&self, ctx: &mut CompileCtx) -> u32 {
-        let src = ctx.innermost_with_obj().expect("with stack non-empty");
-        let cell_idx = ctx.innermost_with_cell_idx().expect("with stack non-empty");
+    pub(crate) fn fetch_with_obj_at(&self, ctx: &mut CompileCtx, level: usize) -> u32 {
+        let entry = &ctx.with_stack[level];
+        let src = entry.1;
+        let cell_idx = entry.2;
+        let tmp = ctx.alloc_reg();
         match src {
             WithSrc::Frame { reg } => {
-                let tmp = ctx.alloc_reg();
                 ctx.inst(Inst::new(
                     OpCode::CELL_GET,
                     Operand::Reg(tmp),
                     Operand::Reg(reg),
                     Operand::Imm(cell_idx as u16),
                 ));
-                tmp
             }
             WithSrc::Upvalue { pos } => {
-                let tmp = ctx.alloc_reg();
                 ctx.inst(Inst::new(
                     OpCode::LOAD_UPVALUE,
                     Operand::Reg(tmp),
                     Operand::Imm(pos as u16),
                     Operand::None,
                 ));
-                tmp
             }
         }
+        tmp
     }
 
-    /// with 内动态读取：先查 with 对象属性，无则回退静态解析。
+    /// with 内动态读取：逐层向外查域对象属性，全部未命中才回退静态解析。
     ///
     /// # 步骤
-    /// 1. 用 `in` 探对象属性（含原型链），命中即发动态读并返回。
-    /// 2. 未命中走静态解析回退臂：形参 TDZ、upvalue、被捕获 cell、顶层已声明 var、
-    ///    已有符号绑定、全局词法环境。
+    /// 1. 用最内层域对象起，逐层向外做 `WITH_HAS` 判定（含原型链与 unscopables 过滤），
+    ///    命中即发动态读并返回。
+    /// 2. 全部域对象未命中走静态解析回退臂：形参 TDZ、upvalue、被捕获 cell、顶层已声明
+    ///    var、已有符号绑定、全局词法环境。
     ///
     /// # 注意事项
     /// - 命中层还需查 `Symbol.unscopables` 过滤：值为对象且 `ToBoolean(Get(unsc, N))`
-    ///   为真时该绑定被阻塞，继续回退臂。
+    ///   为真时该绑定被阻塞，继续向外层域对象查找。
+    /// - 命中后补一次 `IN` 复查：`@@unscopables` 取值器可能已删掉属性，复查为假时
+    ///   不向外层查找（规范 GetBindingValue 第 4e 步），sloppy 直接读回 undefined，
+    ///   strict 抛 ReferenceError。
     ///
     /// # 边界与前提
     /// - 仅在 `with_stack` 非空且名字非 with 内部绑定时调用。
@@ -152,18 +154,7 @@ impl Emitter {
     pub(crate) fn emit_with_dynamic_read(
         &self, name: &str, ctx: &mut CompileCtx, typeof_guard: bool,
     ) -> Result<u32, String> {
-        let obj_reg = self.with_obj_reg(ctx);
-        let key_idx = ctx.add_constant(Constant::String(name.to_string()));
-        let key_reg = ctx.alloc_reg();
-        ctx.inst(Inst::load_const(Operand::Reg(key_reg), key_idx));
-
-        let has_reg = ctx.alloc_reg();
-        ctx.inst(Inst::new(
-            OpCode::WITH_HAS,
-            Operand::Reg(has_reg),
-            Operand::Reg(key_reg),
-            Operand::Reg(obj_reg),
-        ));
+        let (key_reg, has_reg, obj_reg) = self.emit_with_has(name, ctx);
 
         let fallback_label = ctx.next_label_id();
         let end_label = ctx.next_label_id();
@@ -425,27 +416,53 @@ impl Emitter {
         Ok(())
     }
 
-    /// 发射 with 动态写的属性存在性判定（WITH_HAS），返回 (key_reg, has_reg)。
+    /// 发射 with 动态写的属性存在性判定（WITH_HAS），返回 (key_reg, has_reg, obj_reg)。
     /// 规范赋值引用解析先于 RHS 副作用，故在 RHS 求值前调用，key_reg 与 has_reg
     /// 跨 RHS 求值存活。
-    pub(crate) fn emit_with_has(&self, name: &str, ctx: &mut CompileCtx) -> (u32, u32) {
-        let obj_reg = self.with_obj_reg(ctx);
+    ///
+    /// # 步骤
+    /// 1. 逐层向外查找域对象：最内层对象优先，未命中或被 `Symbol.unscopables`
+    ///    阻塞则继续向外。
+    /// 2. 命中把命中对象拷入 obj_reg 且 has_reg 为真；全部域对象未命中时
+    ///    has_reg 为假，调用方回退外层静态路径。
+    ///
+    /// # 注意事项
+    /// - obj_reg 仅在 has_reg 为真时有效，调用方未命中路径不得读它。
+    pub(crate) fn emit_with_has(&self, name: &str, ctx: &mut CompileCtx) -> (u32, u32, u32) {
         let key_idx = ctx.add_constant(Constant::String(name.to_string()));
         let key_reg = ctx.alloc_reg();
         ctx.inst(Inst::load_const(Operand::Reg(key_reg), key_idx));
 
         let has_reg = ctx.alloc_reg();
-        ctx.inst(Inst::new(
-            OpCode::WITH_HAS,
-            Operand::Reg(has_reg),
-            Operand::Reg(key_reg),
-            Operand::Reg(obj_reg),
-        ));
-        (key_reg, has_reg)
+        let obj_reg = ctx.alloc_reg();
+        let hit_label = ctx.next_label_id();
+        let miss_label = ctx.next_label_id();
+        let last = ctx.with_stack.len() - 1;
+        for level in 0..=last {
+            let probe_reg = self.fetch_with_obj_at(ctx, level);
+            ctx.inst(Inst::new(
+                OpCode::WITH_HAS,
+                Operand::Reg(has_reg),
+                Operand::Reg(key_reg),
+                Operand::Reg(probe_reg),
+            ));
+            let next_label = ctx.next_label_id();
+            ctx.inst(Inst::jmp_if_false(has_reg, if level == last { miss_label } else { next_label }));
+            // 命中把域对象拷入稳定寄存器供调用方取属性，跳命中入口；未命中继续向外。
+            ctx.inst(Inst::new(OpCode::LOAD_VAR, Operand::Reg(obj_reg), Operand::Reg(probe_reg), Operand::None));
+            ctx.inst(Inst::jmp(hit_label));
+            if level < last {
+                ctx.labels.set_label_pos(next_label, ctx.insts.len());
+            }
+        }
+        // 全部域对象未命中：has_reg 为假，调用方回退外层静态路径。
+        ctx.labels.set_label_pos(miss_label, ctx.insts.len());
+        ctx.labels.set_label_pos(hit_label, ctx.insts.len());
+        (key_reg, has_reg, obj_reg)
     }
 
-    /// with 内动态写入：对象有该属性且未被 `Symbol.unscopables` 阻塞则写对象，
-    /// 否则回退静态写入。
+    /// with 内动态写入：逐层向外查域对象，命中且未被 `Symbol.unscopables` 阻塞
+    /// 则写命中对象，全部未命中才回退静态写入。
     ///
     /// # 边界与前提
     /// - 仅在 `with_stack` 非空且名字非 with 内部绑定时调用。
@@ -454,10 +471,8 @@ impl Emitter {
     /// - 回退目标未在静态作用域声明时落隐式全局（sloppy 物化全局属性，
     ///   strict 抛 ReferenceError），与静态写路径同形。
     pub(crate) fn emit_with_dynamic_write(
-        &self, name: &str, key_reg: u32, has_reg: u32, val_reg: u32, ctx: &mut CompileCtx,
+        &self, name: &str, key_reg: u32, has_reg: u32, obj_reg: u32, val_reg: u32, ctx: &mut CompileCtx,
     ) -> Result<(), String> {
-        let obj_reg = self.with_obj_reg(ctx);
-
         let fallback_label = ctx.next_label_id();
         let end_label = ctx.next_label_id();
         ctx.inst(Inst::jmp_if_false(has_reg, fallback_label));

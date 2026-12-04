@@ -710,8 +710,7 @@ impl Emitter {
                     // 复查一次），否则回退外层静态复合。
                     if with_dynamic {
                         // 规范先解析引用（WITH_HAS）再求值 RHS，故 WITH_HAS 先于 RHS 发射。
-                        let (key_reg, has_reg) = self.emit_with_has(name, ctx);
-                        let obj_reg = self.with_obj_reg(ctx);
+                        let (key_reg, has_reg, obj_reg) = self.emit_with_has(name, ctx);
                         let fallback_label = ctx.next_label_id();
                         let end_label = ctx.next_label_id();
                         ctx.inst(Inst::jmp_if_false(has_reg, fallback_label));
@@ -813,8 +812,8 @@ impl Emitter {
                     }
                 }
                 if with_dynamic {
-                    let (key_reg, has_reg) = with_has.unwrap();
-                    self.emit_with_dynamic_write(name, key_reg, has_reg, val_reg, ctx)?;
+                    let (key_reg, has_reg, obj_reg) = with_has.unwrap();
+                    self.emit_with_dynamic_write(name, key_reg, has_reg, obj_reg, val_reg, ctx)?;
                     return Ok(val_reg);
                 }
                 self.emit_identifier_store(name, val_reg, ctx)?;
