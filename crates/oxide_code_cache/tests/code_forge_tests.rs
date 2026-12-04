@@ -161,3 +161,34 @@ fn cache_hit_returns_cached_not_recompiled() {
         .unwrap();
     assert!(Arc::ptr_eq(&cached, &result));
 }
+
+/// 解构形态（数组/对象）的判别符必须计入精确键：同形不同形态的两份脚本
+/// 不得撞进同一缓存槽。
+fn compiled_hash(source: &str) -> u64 {
+    let allocator = oxide_parser::Allocator::default();
+    let program = oxide_parser::parse(&allocator, source).expect("parse failed");
+    oxide_compiler::compiler::compiled_module_hash(&program)
+}
+
+#[test]
+fn destructuring_array_vs_object_pattern_distinct_keys() {
+    // 空数组模式与空对象模式结构同形（均无元素/属性），但字节码不同：
+    // 修复前两者哈希相同，缓存命中复用错误字节码。
+    assert_ne!(
+        compiled_hash("var [] = [1, 2]"),
+        compiled_hash("var {} = [1, 2]"),
+        "empty array vs empty object pattern must produce different cache keys"
+    );
+    // 赋值目标侧同形：空数组赋值目标与空对象赋值目标须异键。
+    assert_ne!(
+        compiled_hash("[] = [1, 2]"),
+        compiled_hash("{} = [1, 2]"),
+        "empty array vs empty object assignment target must produce different cache keys"
+    );
+    // 非空同形：两元素数组模式与两属性对象模式须异键。
+    assert_ne!(
+        compiled_hash("var [a, b] = [1, 2]"),
+        compiled_hash("var {a, b} = [1, 2]"),
+        "two-element array vs two-property object pattern must produce different cache keys"
+    );
+}
