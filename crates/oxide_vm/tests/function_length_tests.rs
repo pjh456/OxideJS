@@ -136,3 +136,9 @@ fn length_comes_before_name_in_property_order() {
 fn anonymous_function_name_is_empty_string() {
     assert_eq!(eval_str("(function(){}).name"), "");
 }
+
+#[test]
+fn module_defer_object_length_matches_its_three_arguments() {
+    // __moduleDeferObject(fn, real_ns, path) 是三个形参，length 须为 3。
+    assert_eq!(eval("__moduleDeferObject.length"), JsValue::int(3));
+}
