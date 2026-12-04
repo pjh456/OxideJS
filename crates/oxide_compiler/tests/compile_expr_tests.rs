@@ -504,12 +504,20 @@ fn compile_dyn_member_inc() {
 #[test]
 fn compile_compound_member_add() {
     let module = compile_source("var obj={x:1}; obj.x+=1");
+    let find = |want: OpCode| module.bytecode.iter().position(|&word| opcode::opcode(word) == want);
+    // 复合成员赋值按规范求值序拆成读与写两条操作：旧值读取必须排在写回之前，
+    // 右侧表达式的副作用才能读到旧值。融合指令已不再是这条路的发射形态。
+    let read = find(OpCode::IC_GET_PROP).expect("obj.x+=1 应发射 IC_GET_PROP 读旧值");
+    let write = find(OpCode::IC_SET_PROP).expect("obj.x+=1 应发射 IC_SET_PROP 写回");
     assert!(
-        module
-            .bytecode
-            .iter()
-            .any(|&i| opcode::opcode(i) == OpCode::COMPOUND_MEMBER_ADD),
-        "obj.x+=1 should emit COMPOUND_MEMBER_ADD"
+        read < write,
+        "obj.x+=1 应先发射 IC_GET_PROP 再发射 IC_SET_PROP，实测读在第 {} 槽、写在第 {} 槽",
+        read,
+        write
+    );
+    assert!(
+        find(OpCode::COMPOUND_MEMBER_ADD).is_none(),
+        "obj.x+=1 不应再发射融合指令 COMPOUND_MEMBER_ADD"
     );
 }
 
