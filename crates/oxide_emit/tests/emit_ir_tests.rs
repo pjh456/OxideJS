@@ -775,3 +775,27 @@ fn with_inherited_under_self_opened_layer_dynamic() {
     assert_eq!(count_op(&f.insts, OpCode::CELL_GET), 1, "继承名 x 应走动态读，对象现取一次");
     assert_eq!(count_op(&f.insts, OpCode::IN), 1, "动态读应发一条 in 查询");
 }
+
+/// 面 22（TDZ 读）：with 动态读兜底臂对被 unscopables 阻塞的 let 名应抛
+/// ReferenceError，而非读 undefined。修复前兜底臂用 lookup_any（无 TDZ 检查），
+/// 最终 lookup_or_builtin 的 Err 臂读 undefined 而非抛错。
+#[test]
+fn with_unscopables_let_tdz_read_throws() {
+    let ir = emit_ir("{ var o = { n: 5, [Symbol.unscopables]: { n: true } }; with (o) { n; } let n = 1; }");
+    assert!(
+        count_op(&ir.insts, OpCode::THROW) >= 1,
+        "with 动态读兜底臂应对 TDZ let 名抛 ReferenceError"
+    );
+}
+
+/// 面 22（TDZ 写）：with 动态写兜底臂对被 unscopables 阻塞的 let 名应抛
+/// ReferenceError，而非静默写。修复前兜底臂调 emit_identifier_store，其
+/// lookup_or_global 无 TDZ 检查。
+#[test]
+fn with_unscopables_let_tdz_write_throws() {
+    let ir = emit_ir("{ var o = { n: 5, [Symbol.unscopables]: { n: true } }; with (o) { n = 10; } let n = 1; }");
+    assert!(
+        count_op(&ir.insts, OpCode::THROW) >= 1,
+        "with 动态写兜底臂应对 TDZ let 名抛 ReferenceError"
+    );
+}
