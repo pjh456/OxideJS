@@ -15,9 +15,13 @@ pub(super) fn hash_class_element(element: &ClassElement, h: &mut rustc_hash::FxH
                 property::hash_property_key(&method.key, h, include_binding_names);
             }
             (method.value.params.items.len() as u32).hash(h);
-            if include_binding_names {
-                for param in &method.value.params.items {
+            for param in &method.value.params.items {
+                if include_binding_names {
                     hash_binding_pattern(&param.pattern, h);
+                }
+                // 参数默认值表达式是字节码依赖（发射时求值入池），两种粒度下均计入。
+                if let Some(init) = &param.initializer {
+                    expression::hash_expression(init, h, include_binding_names);
                 }
             }
             if let Some(body) = &method.value.body {
