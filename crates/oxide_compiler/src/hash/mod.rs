@@ -90,6 +90,9 @@ fn hash_program(program: &oxide_parser::Program, include_binding_names: bool) ->
 /// - 数组省略位与 rest 有无须以哨兵区分：位置敏感，`[a, , b]` 与 `[a, b, ]`
 ///   同长不同位，`[a, b]` 与 `[a, b, ...r]` 结构不同。
 fn hash_binding_pattern(pattern: &BindingPattern, h: &mut rustc_hash::FxHasher) {
+    // 变体判别符先行：数组与对象模式同形（同元素/属性数）时字节码不同，
+    // 缺判别符则空模式与空模式、同长模式互相碰撞。
+    std::mem::discriminant(pattern).hash(h);
     match pattern {
         BindingPattern::BindingIdentifier(ident) => {
             ident.name.as_str().hash(h);

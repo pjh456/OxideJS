@@ -56,6 +56,9 @@ pub(super) fn hash_assignment_target(
         hash_simple_assignment_target(simple, h, include_binding_names);
         return;
     }
+    // 变体判别符先行：数组与对象赋值目标同形（同元素/属性数）时字节码不同，
+    // 缺判别符则空目标与空目标、同长目标互相碰撞。
+    std::mem::discriminant(target).hash(h);
     match target {
         AssignmentTarget::ArrayAssignmentTarget(ap) => {
             hash_array_assignment_target(ap, h, include_binding_names);
