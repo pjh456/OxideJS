@@ -451,6 +451,26 @@ fn regexp_escape_table_representatives() {
 }
 
 #[test]
+fn regexp_escape_whitespace_set_boundary() {
+    let mut vm = Vm::new();
+    // Ogham 字母 0x1681 不在 WhiteSpace 集合，原样返回。
+    let result = eval(&mut vm, "RegExp.escape('\\u1681')").unwrap();
+    assert_eq!(to_str(&vm, result), "\u{1681}");
+    // 真白空格仍被转义：扩展 USP 段、窄空格、BOM、不间断空格。
+    let result = eval(&mut vm, "RegExp.escape('\\u1680')").unwrap();
+    assert_eq!(to_str(&vm, result), "\\u1680");
+    let result = eval(&mut vm, "RegExp.escape('\\u202F')").unwrap();
+    assert_eq!(to_str(&vm, result), "\\u202f");
+    let result = eval(&mut vm, "RegExp.escape('\\uFEFF')").unwrap();
+    assert_eq!(to_str(&vm, result), "\\ufeff");
+    let result = eval(&mut vm, "RegExp.escape('\\u00A0')").unwrap();
+    assert_eq!(to_str(&vm, result), "\\xa0");
+    // 行终止符仍被转义。
+    let result = eval(&mut vm, "RegExp.escape('\\u2028\\u2029')").unwrap();
+    assert_eq!(to_str(&vm, result), "\\u2028\\u2029");
+}
+
+#[test]
 fn regexp_escape_surrogates_and_non_bmp() {
     let mut vm = Vm::new();
     // 孤立 surrogate：\uXXXX（4 位小写十六进制）。
