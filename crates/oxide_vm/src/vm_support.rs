@@ -190,6 +190,8 @@ impl Vm {
             dispose_stack: Vec::new(),
             dispose_marks: Vec::new(),
             disposing: false,
+            dispose_depth: 0,
+            active_dispose_mark: None,
             native_overflow_base: 0,
             native_overflow_count: 0,
             try_stack: Vec::new(),
@@ -363,6 +365,8 @@ impl Vm {
             dispose_stack: Vec::new(),
             dispose_marks: Vec::new(),
             disposing: false,
+            dispose_depth: 0,
+            active_dispose_mark: None,
             native_overflow_base: 0,
             native_overflow_count: 0,
             try_stack: Vec::new(),
@@ -615,6 +619,8 @@ impl Vm {
         self.dispose_stack.clear();
         self.dispose_marks.clear();
         self.disposing = false;
+        self.dispose_depth = 0;
+        self.active_dispose_mark = None;
         self.native_overflow_base = 0;
         self.native_overflow_count = 0;
         // native pack 实参区上界与溢出描述符同构：仅一次 native 调用期间有效，

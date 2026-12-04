@@ -298,6 +298,12 @@ pub struct Vm {
     /// 释放循环在飞标记：`dispose_above`/`dispatch_dispose_pop` 期间置位，防释放
     /// 方法抛错触发的嵌套 `unwind` 重入 `dispose_above` 重复释放与合并。
     pub(crate) disposing: bool,
+    /// 在飞的 `dispatch_dispose_pop` 层数：嵌套作用域的 DISPOSE_POP 会重入本函数，
+    /// 层数归零时才复位 `disposing` 与 `active_dispose_mark`。
+    pub(crate) dispose_depth: usize,
+    /// 正在处理的 DISPOSE_POP 水位：弹水位后置位，同水位重入时跳过，
+    /// 不同水位（嵌套作用域）照常弹出。
+    pub(crate) active_dispose_mark: Option<usize>,
     /// 本次 native 调用的 spill 溢出实参区：`spill_stack[base..base+count)`。
     /// 实参数超过寄存器窗口（253）时，窗口外的实参转存 spill 栈（GC 根），
     /// native 侧经 `VmHost::native_arg_count`/`native_arg_at` 读取。仅在一次

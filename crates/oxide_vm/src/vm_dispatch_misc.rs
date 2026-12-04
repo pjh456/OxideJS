@@ -794,9 +794,9 @@ impl Vm {
     ///   嵌套 using 声明会在其内再压释放栈）。
     /// - 有合并错误时改写 `exception_value`/`pending_error_kind` 并触发 `unwind`。
     pub(crate) fn dispatch_dispose_pop(&mut self) -> Result<(), String> {
-        // 重入守卫：释放方法抛错触发的嵌套 unwind 会重入本函数，置位时直接返回，
-        // 防重复释放与合并（先于弹水位，防重入误弹外层水位）。
-        if self.disposing {
+        // 重入守卫：只拦 unwind 重入（同一水位被重复弹出），嵌套作用域的 DISPOSE_POP
+        // 照常执行（弹自己的水位、释放自己的资源）。
+        if self.disposing && self.active_dispose_mark == self.dispose_marks.last().copied() {
             return Ok(());
         }
         let mark = match self.dispose_marks.pop() {
@@ -805,6 +805,8 @@ impl Vm {
         };
         vm_trace!("DISPOSE_POP mark={} depth={}", mark, self.dispose_stack.len());
         self.disposing = true;
+        self.dispose_depth += 1;
+        self.active_dispose_mark = Some(mark);
         let mut completion: Option<JsValue> = None;
         while self.dispose_stack.len() > mark {
             let (value, hint) = self.dispose_stack.pop().expect("水位以上必有条目");
@@ -822,12 +824,20 @@ impl Vm {
                         completion,
                         kind: DisposeResumeKind::Pop,
                     });
-                    self.disposing = false;
+                    self.dispose_depth -= 1;
+                    if self.dispose_depth == 0 {
+                        self.disposing = false;
+                        self.active_dispose_mark = None;
+                    }
                     return Ok(());
                 }
             }
         }
-        self.disposing = false;
+        self.dispose_depth -= 1;
+        if self.dispose_depth == 0 {
+            self.disposing = false;
+            self.active_dispose_mark = None;
+        }
         if let Some(exc) = completion {
             self.exception_value = Some(exc);
             self.pending_error_kind = Some(self.thrown_error_kind(exc));
