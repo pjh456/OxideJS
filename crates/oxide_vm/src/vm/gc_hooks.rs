@@ -8,8 +8,8 @@ use super::frames::Completion;
 use super::Vm;
 use crate::session_gc::SessionGc;
 
-/// GC 根组来源：`for_each_value` 枚举的 30 个根组，变体顺序与根清单
-/// 的枚举顺序一致。
+/// GC 根组来源：`for_each_value` 枚举的根组，变体顺序与根清单的枚举
+/// 顺序一致。组数取自 `COUNT`，注释里不写死数字，新增根组来源时无需改这里。
 ///
 /// 变体下标是逐组计数数组（`SessionGc::root_counts`）的下标；`COUNT` 与
 /// 变体数同源，新增根组须同步加变体并更新 `COUNT`，计数数组长度随之跟随。
