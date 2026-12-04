@@ -1,4 +1,4 @@
-use chrono::{DateTime, Datelike, Local, NaiveDate, NaiveDateTime, Timelike, Utc};
+use chrono::{DateTime, Datelike, Local, LocalResult, NaiveDate, NaiveDateTime, Timelike, Utc};
 
 use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
 use oxide_types::object::JsObject;
@@ -354,8 +354,14 @@ fn civil_from_days(z0: i64) -> (i64, u32, u32) {
 
 /// 用同一 400 年循环内的参考年采样本地偏移（毫秒）。
 ///
-/// 规范将本地时间映射定义为实现定义的近似，取同闰年周期的参考年满足该定义；
-/// 参考时刻落在 DST 空档时返回 None（与范围内路径行为一致）。
+/// 规范将本地时间映射定义为实现定义的近似，取同闰年周期的参考年满足该定义。
+///
+/// # 边界
+/// - 参考时刻落在 DST 空档：规范要求用转换生效前的偏移换算，取空档起点之前
+///   最近的有效时刻再采样一次，本函数的递归深度为一层。
+/// - 参考时刻落在 DST 歧义：取最早的偏移，与把 naive 时刻解释为第一次出现的
+///   语义一致。
+/// - 参考时刻在本地时区完全不可表示时返回 None。
 fn sample_local_offset_ms(naive_ms: i64) -> Option<i64> {
     let days = naive_ms.div_euclid(86_400_000);
     let rem = naive_ms.rem_euclid(86_400_000);
@@ -371,12 +377,18 @@ fn sample_local_offset_ms(naive_ms: i64) -> Option<i64> {
         )
     })?;
     let ref_naive_ms = civil_day_count(ry, rm as i64, rd as i64) * 86_400_000 + rem;
-    let earliest = ref_naive.and_local_timezone(Local).earliest()?;
-    Some(ref_naive_ms - earliest.timestamp_millis())
+    let offset = match ref_naive.and_local_timezone(Local) {
+        // 歧义时刻取第一次出现的偏移，与 earliest 的语义一致。
+        LocalResult::Single(dt) => ref_naive_ms - dt.timestamp_millis(),
+        LocalResult::Ambiguous(earlier, _) => ref_naive_ms - earlier.timestamp_millis(),
+        // 空档：往前找最近的有效时刻，拿转换生效前的偏移。
+        LocalResult::None => sample_local_offset_ms(ref_naive_ms - 3_600_000)?,
+    };
+    Some(offset)
 }
 
-/// naive 时刻按本地时区解释（DST 歧义取最早），映射回真实 UTC 时刻；
-/// 采样失败（DST 空档）返回 None。
+/// naive 时刻按本地时区解释（DST 歧义取最早）；参考时刻落在空档时用转换生效前
+/// 的偏移换算；偏移不可表示时返回 None。
 fn local_offset_sample(naive_ms: i64) -> Option<i64> {
     sample_local_offset_ms(naive_ms).map(|off| naive_ms - off)
 }
