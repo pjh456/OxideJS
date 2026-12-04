@@ -2056,5 +2056,5 @@ fn mark_counts_roots_by_group() {
     }
     // 计数非负：11 个非零组之和恰为 266，总和断言同时钉死其余 13 组为 0。
     let total: u64 = counts.iter().sum();
-    assert_eq!(total, 266, "24 组之和应为根值总数");
+    assert_eq!(total, 266, "`RootGroup::COUNT` 组之和应为根值总数");
 }
