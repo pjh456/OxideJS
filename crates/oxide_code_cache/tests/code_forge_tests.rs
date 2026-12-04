@@ -181,8 +181,8 @@ fn destructuring_array_vs_object_pattern_distinct_keys() {
     );
     // 赋值目标侧同形：空数组赋值目标与空对象赋值目标须异键。
     assert_ne!(
-        compiled_hash("[] = [1, 2]"),
-        compiled_hash("{} = [1, 2]"),
+        compiled_hash("0, [] = [1, 2]"),
+        compiled_hash("0, {} = [1, 2]"),
         "empty array vs empty object assignment target must produce different cache keys"
     );
     // 非空同形：两元素数组模式与两属性对象模式须异键。
