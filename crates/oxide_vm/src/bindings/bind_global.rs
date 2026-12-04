@@ -60,7 +60,7 @@ pub fn bind_global(env: BindEnv<'_>, global: &mut JsObject) {
             (
                 "__moduleDeferObject",
                 oxide_builtins::module::module_defer_object::<crate::vm::Vm> as *const (),
-                2,
+                3,
             ),
             ("__moduleData", oxide_builtins::module::module_data::<crate::vm::Vm> as *const (), 2),
             (
