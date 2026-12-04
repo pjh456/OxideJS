@@ -16,7 +16,6 @@ ryu.workspace = true
 memchr.workspace = true
 regex.workspace = true
 regress.workspace = true
-serde_json.workspace = true
 chrono.workspace = true
 unicode-normalization.workspace = true
 indexmap.workspace = true

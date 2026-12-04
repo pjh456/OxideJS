@@ -48,7 +48,6 @@ ansi_term = "0.12"
 serde = "1"
 serde_json = "1"
 dashmap = "6"
-rayon = "1"
 bumpalo = { version = "3", features = ["collections"] }
 hashbrown = "0.14"
 proptest = "1"
@@ -65,7 +64,6 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 unicode-normalization = "0.1"
 tracing = { version = "0.1.44", features = ["max_level_trace", "release_max_level_debug"] }
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "registry"] }
-tracing-appender = "0.2.5"
 
 # 工作区 lint：各 crate 需在自身 Cargo.toml 写 `[lints] workspace = true` 才继承。
 # rust 表把 rustc 告警升为错误（只作用于 workspace crate，依赖不受影响）；clippy
