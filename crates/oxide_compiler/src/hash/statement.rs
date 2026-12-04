@@ -215,9 +215,13 @@ fn hash_function_declaration(fd: &Function<'_>, h: &mut rustc_hash::FxHasher, in
         id.name.as_str().hash(h);
     }
     (fd.params.items.len() as u32).hash(h);
-    if include_binding_names {
-        for param in &fd.params.items {
+    for param in &fd.params.items {
+        if include_binding_names {
             hash_binding_pattern(&param.pattern, h);
+        }
+        // 参数默认值表达式是字节码依赖（发射时求值入池），两种粒度下均计入。
+        if let Some(init) = &param.initializer {
+            expression::hash_expression(init, h, include_binding_names);
         }
     }
     if let Some(body) = &fd.body {
