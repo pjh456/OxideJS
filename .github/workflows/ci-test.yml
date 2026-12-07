@@ -38,7 +38,7 @@ jobs:
           - name: pack-2
             args: "-p oxide_cli -p oxide_compiler -p oxide_emit -p oxide_types -p oxide_kernel -p oxide_regalloc -p oxide_liveness"
           - name: pack-3
-            args: "-p oxide_test262 -p oxide_ir -p oxide_parser -p oxide_fold -p oxide_cfg -p oxide_bytecode -p oxide_net -p oxide_runtime_api -p oxide_engine"
+            args: "-p oxide_test262 -p oxide_ir -p oxide_parser -p oxide_fold -p oxide_cfg -p oxide_log -p oxide_bytecode -p oxide_net -p oxide_runtime_api -p oxide_engine"
 # === END AUTO-GENERATED ===
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
