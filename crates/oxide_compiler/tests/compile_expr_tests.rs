@@ -701,37 +701,21 @@ fn compile_dynamic_member_ops() {
     );
 }
 
-/// 收集字节码指令序列，跳过 IC 扩展字（IC_EXT_WORDS 字）与其它扩展字，逐指令定位。
+/// 收集字节码指令序列，跳过 IC 扩展字与其它扩展字，逐指令定位。
+///
+/// # 步骤
+/// 1. 读当前字的操作码并入列；
+/// 2. 按 `ext_word_count` 推进 1 + 扩展字个数。
+///
+/// # 边界
+/// 扩展字宽度不在此文件另行维护：本表未登记的操作码按 0 个字处理，扫描继续推进
+/// （与本文件既有断言口径一致：宁可多出噪声条目，也不因宽度未知而 panic）。
 fn scan_opcodes(module: &CompiledModule) -> Vec<OpCode> {
     let mut ops = Vec::new();
     let mut i = 0;
     while i < module.bytecode.len() {
-        let op = opcode::opcode(module.bytecode[i]);
-        ops.push(op);
-        i += 1 + if op.has_ic_ext_words() {
-            opcode::IC_EXT_WORDS
-        } else {
-            match op {
-                OpCode::SPILL
-                | OpCode::UNSPILL
-                | OpCode::CALL
-                | OpCode::CALL_NATIVE
-                | OpCode::NEW_EXPRESSION
-                | OpCode::SUPER_CALL
-                | OpCode::DEFINE_ACCESSOR
-                | OpCode::DEFINE_ACCESSOR_DYNAMIC
-                | OpCode::DEFINE_PROP_ATTRS
-                | OpCode::DELETE_PROP_STATIC
-                | OpCode::REST_OBJECT
-                | OpCode::INIT_PRIVATE => 1,
-                OpCode::DEFINE_ACCESSOR_ATTRS
-                | OpCode::DEFINE_ACCESSOR_ATTRS_DYNAMIC
-                | OpCode::GET_PRIVATE
-                | OpCode::SET_PRIVATE
-                | OpCode::PRIVATE_BRAND_IN => 2,
-                _ => 0,
-            }
-        };
+        ops.push(opcode::opcode(module.bytecode[i]));
+        i += 1 + opcode::ext_word_count(&module.bytecode, i);
     }
     ops
 }
