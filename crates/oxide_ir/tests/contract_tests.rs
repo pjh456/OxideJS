@@ -325,7 +325,6 @@ fn impure_ops_are_not_deletable() {
     assert!(!Inst::new(OpCode::INC_PRE, Operand::Reg(0), Operand::Reg(0), Operand::None).is_pure(&f));
     assert!(!Inst::new(OpCode::COMPOUND_ADD, Operand::Reg(0), Operand::Reg(1), Operand::None).is_pure(&f));
     assert!(!Inst::new(OpCode::MEMBER_INC, Operand::Reg(0), Operand::Reg(1), Operand::Reg(2)).is_pure(&f));
-    assert!(!Inst::new(OpCode::COMPOUND_MEMBER_ADD, Operand::Reg(0), Operand::Reg(1), Operand::Reg(2)).is_pure(&f));
     assert!(!Inst::rest_object(Operand::Reg(0), Operand::Reg(1), 7, None).is_pure(&f));
     assert!(!Inst::new(OpCode::INSTANCEOF, Operand::Reg(0), Operand::Reg(1), Operand::Reg(2)).is_pure(&f));
     assert!(!Inst::new(OpCode::IN, Operand::Reg(0), Operand::Reg(1), Operand::Reg(2)).is_pure(&f));
@@ -382,24 +381,6 @@ fn canonical_inst(op: OpCode) -> Inst {
         OpCode::IC_SET_PROP => Inst::ic_set(Operand::Reg(1), Operand::Reg(2), Operand::Reg(3)),
         OpCode::MEMBER_INC => Inst::member_inc(Operand::Reg(1), Operand::Reg(2), Operand::Reg(3)),
         OpCode::MEMBER_DEC => Inst::member_dec(Operand::Reg(1), Operand::Reg(2), Operand::Reg(3)),
-        OpCode::COMPOUND_MEMBER_ADD => Inst::compound_member_add(Operand::Reg(1), Operand::Reg(2), Operand::Reg(3)),
-        OpCode::COMPOUND_MEMBER_SUB => Inst::compound_member_sub(Operand::Reg(1), Operand::Reg(2), Operand::Reg(3)),
-        OpCode::COMPOUND_MEMBER_MUL => Inst::compound_member_mul(Operand::Reg(1), Operand::Reg(2), Operand::Reg(3)),
-        OpCode::COMPOUND_MEMBER_DIV => Inst::compound_member_div(Operand::Reg(1), Operand::Reg(2), Operand::Reg(3)),
-        OpCode::COMPOUND_MEMBER_MOD => Inst::compound_member_mod(Operand::Reg(1), Operand::Reg(2), Operand::Reg(3)),
-        OpCode::COMPOUND_MEMBER_EXP => Inst::compound_member_exp(Operand::Reg(1), Operand::Reg(2), Operand::Reg(3)),
-        OpCode::COMPOUND_MEMBER_BIT_AND => {
-            Inst::compound_member_bit_and(Operand::Reg(1), Operand::Reg(2), Operand::Reg(3))
-        }
-        OpCode::COMPOUND_MEMBER_BIT_OR => {
-            Inst::compound_member_bit_or(Operand::Reg(1), Operand::Reg(2), Operand::Reg(3))
-        }
-        OpCode::COMPOUND_MEMBER_BIT_XOR => {
-            Inst::compound_member_bit_xor(Operand::Reg(1), Operand::Reg(2), Operand::Reg(3))
-        }
-        OpCode::COMPOUND_MEMBER_SHL => Inst::compound_member_shl(Operand::Reg(1), Operand::Reg(2), Operand::Reg(3)),
-        OpCode::COMPOUND_MEMBER_SHR => Inst::compound_member_shr(Operand::Reg(1), Operand::Reg(2), Operand::Reg(3)),
-        OpCode::COMPOUND_MEMBER_USHR => Inst::compound_member_ushr(Operand::Reg(1), Operand::Reg(2), Operand::Reg(3)),
         OpCode::TEMPLATE_STR => Inst::template_str(Operand::Reg(1), 2, 10, &[0x1234, 0x8000_0000 | 5]),
         OpCode::CONCAT_N => Inst::concat_n(Operand::Reg(1), &[2, 5, 9]),
         OpCode::GET_PRIVATE => Inst::get_private(Operand::Reg(1), Operand::Reg(2), Operand::Reg(3), 7, 99),
@@ -620,25 +601,6 @@ fn opcode_semantics_golden_table() {
     // 成员更新：val 槽原地写（a/b 槽）
     assert_group(&[OpCode::MEMBER_INC, OpCode::MEMBER_DEC], Some(2), &[1, 3], false);
     assert_group(&[OpCode::DYN_MEMBER_INC, OpCode::DYN_MEMBER_DEC], Some(3), &[1, 2], false);
-    assert_group(
-        &[
-            OpCode::COMPOUND_MEMBER_ADD,
-            OpCode::COMPOUND_MEMBER_SUB,
-            OpCode::COMPOUND_MEMBER_MUL,
-            OpCode::COMPOUND_MEMBER_DIV,
-            OpCode::COMPOUND_MEMBER_MOD,
-            OpCode::COMPOUND_MEMBER_EXP,
-            OpCode::COMPOUND_MEMBER_BIT_AND,
-            OpCode::COMPOUND_MEMBER_BIT_OR,
-            OpCode::COMPOUND_MEMBER_BIT_XOR,
-            OpCode::COMPOUND_MEMBER_SHL,
-            OpCode::COMPOUND_MEMBER_SHR,
-            OpCode::COMPOUND_MEMBER_USHR,
-        ],
-        Some(2),
-        &[1, 2, 3],
-        false,
-    );
     // 私有成员：brand_reg 非 0 时产生额外 use
     assert_contract(OpCode::GET_PRIVATE, Some(1), &[2, 3, 7], false);
     assert_contract(OpCode::SET_PRIVATE, None, &[1, 2, 3, 7], false);
