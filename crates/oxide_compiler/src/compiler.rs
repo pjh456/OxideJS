@@ -4,8 +4,8 @@ use oxide_bytecode::module::CompiledModule;
 use oxide_emit::Emitter;
 use oxide_ir::lower::lower_owned;
 
-/// 结构哈希 / 编译模块哈希 re-export（供编译缓存作键）。
-pub use crate::hash::{compiled_module_hash, structural_hash};
+/// 结构哈希 / 编译缓存键 re-export（供编译缓存作键）。
+pub use crate::hash::{compiled_module_cache_key, compiled_module_hash, structural_hash};
 
 /// 编译入口：状态 = DCE 开关 + RegAlloc 开关 + REPL 持久开关 + eval 脚本标记，编译其余状态在 emit/lower 内部。
 pub struct Compiler {

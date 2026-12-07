@@ -10,7 +10,7 @@
 
 use std::sync::Arc;
 
-use oxide_compiler::compiler::{compiled_module_hash, Compiler};
+use oxide_compiler::compiler::{compiled_module_cache_key, Compiler};
 use oxide_kernel::kernel::KernelCore;
 use oxide_vm::vm_pool::VmPool;
 
@@ -20,7 +20,7 @@ use super::protocol::ServerResponse;
 ///
 /// # 步骤
 /// 1. parse：线程本地分配器加 `oxide_parser::parse`，失败时各条错误换行拼接成错误帧。
-/// 2. compile：`Compiler` 加 `CodeForge` 结构哈希缓存，失败以原文成错误帧。
+/// 2. compile：`Compiler` 加 `CodeForge` 源文本摘要缓存，失败以原文成错误帧。
 /// 3. spawn：从池取 `VmGuard`（闭包内创建，panic 时随展开被 drop）。
 /// 4. run：设每请求步数覆盖（含 None）后 `run`，`Err` 即错误帧。
 /// 5. format：成功值经 `crate::format_js_value` 渲染成完成值文本，`eval_ok` 封装。
@@ -45,7 +45,7 @@ pub fn handle_eval(code: &str, max_steps: Option<u64>, kernel: &Arc<KernelCore>,
                 ServerResponse::eval_err(message)
             })?;
             let compiler = Compiler::new();
-            let hash = compiled_module_hash(&program);
+            let hash = compiled_module_cache_key(code);
             kernel
                 .code_forge()
                 .get_or_insert_with(hash, || compiler.compile(&program))
