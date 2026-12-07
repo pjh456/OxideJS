@@ -804,22 +804,7 @@ impl Vm {
                     self.dispatch_dec_post(rd, a)?;
                 }
 
-                OpCode::MEMBER_INC
-                | OpCode::MEMBER_DEC
-                | OpCode::DYN_MEMBER_INC
-                | OpCode::DYN_MEMBER_DEC
-                | OpCode::COMPOUND_MEMBER_ADD
-                | OpCode::COMPOUND_MEMBER_SUB
-                | OpCode::COMPOUND_MEMBER_MUL
-                | OpCode::COMPOUND_MEMBER_DIV
-                | OpCode::COMPOUND_MEMBER_MOD
-                | OpCode::COMPOUND_MEMBER_EXP
-                | OpCode::COMPOUND_MEMBER_BIT_AND
-                | OpCode::COMPOUND_MEMBER_BIT_OR
-                | OpCode::COMPOUND_MEMBER_BIT_XOR
-                | OpCode::COMPOUND_MEMBER_SHL
-                | OpCode::COMPOUND_MEMBER_SHR
-                | OpCode::COMPOUND_MEMBER_USHR => {
+                OpCode::MEMBER_INC | OpCode::MEMBER_DEC | OpCode::DYN_MEMBER_INC | OpCode::DYN_MEMBER_DEC => {
                     self.dispatch_member_op(op, rd, a, b)?;
                 }
 

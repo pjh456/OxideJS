@@ -18,18 +18,6 @@ fn ic_instructions_carry_ic_slots_zero_ext_words() {
         Inst::ic_set(Operand::Reg(0), Operand::Reg(1), Operand::Reg(2)),
         Inst::member_inc(Operand::Reg(0), Operand::Reg(1), Operand::Reg(2)),
         Inst::member_dec(Operand::Reg(0), Operand::Reg(1), Operand::Reg(2)),
-        Inst::compound_member_add(Operand::Reg(0), Operand::Reg(1), Operand::Reg(2)),
-        Inst::compound_member_sub(Operand::Reg(0), Operand::Reg(1), Operand::Reg(2)),
-        Inst::compound_member_mul(Operand::Reg(0), Operand::Reg(1), Operand::Reg(2)),
-        Inst::compound_member_div(Operand::Reg(0), Operand::Reg(1), Operand::Reg(2)),
-        Inst::compound_member_mod(Operand::Reg(0), Operand::Reg(1), Operand::Reg(2)),
-        Inst::compound_member_exp(Operand::Reg(0), Operand::Reg(1), Operand::Reg(2)),
-        Inst::compound_member_bit_and(Operand::Reg(0), Operand::Reg(1), Operand::Reg(2)),
-        Inst::compound_member_bit_or(Operand::Reg(0), Operand::Reg(1), Operand::Reg(2)),
-        Inst::compound_member_bit_xor(Operand::Reg(0), Operand::Reg(1), Operand::Reg(2)),
-        Inst::compound_member_shl(Operand::Reg(0), Operand::Reg(1), Operand::Reg(2)),
-        Inst::compound_member_shr(Operand::Reg(0), Operand::Reg(1), Operand::Reg(2)),
-        Inst::compound_member_ushr(Operand::Reg(0), Operand::Reg(1), Operand::Reg(2)),
     ];
     for inst in &insts {
         assert_eq!(

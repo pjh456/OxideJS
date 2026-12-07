@@ -64,66 +64,6 @@ impl Inst {
         Self::with_ext(OpCode::MEMBER_DEC, obj, val, key, &[0; IC_EXT_WORDS])
     }
 
-    /// 成员复合赋值加法：`obj[key] += val`。
-    pub fn compound_member_add(obj: Operand, val: Operand, key: Operand) -> Self {
-        Self::with_ext(OpCode::COMPOUND_MEMBER_ADD, obj, val, key, &[0; IC_EXT_WORDS])
-    }
-
-    /// 成员复合赋值减法：`obj[key] -= val`。
-    pub fn compound_member_sub(obj: Operand, val: Operand, key: Operand) -> Self {
-        Self::with_ext(OpCode::COMPOUND_MEMBER_SUB, obj, val, key, &[0; IC_EXT_WORDS])
-    }
-
-    /// 成员复合赋值乘法：`obj[key] *= val`。
-    pub fn compound_member_mul(obj: Operand, val: Operand, key: Operand) -> Self {
-        Self::with_ext(OpCode::COMPOUND_MEMBER_MUL, obj, val, key, &[0; IC_EXT_WORDS])
-    }
-
-    /// 成员复合赋值除法：`obj[key] /= val`。
-    pub fn compound_member_div(obj: Operand, val: Operand, key: Operand) -> Self {
-        Self::with_ext(OpCode::COMPOUND_MEMBER_DIV, obj, val, key, &[0; IC_EXT_WORDS])
-    }
-
-    /// 成员复合赋值取模：`obj[key] %= val`。
-    pub fn compound_member_mod(obj: Operand, val: Operand, key: Operand) -> Self {
-        Self::with_ext(OpCode::COMPOUND_MEMBER_MOD, obj, val, key, &[0; IC_EXT_WORDS])
-    }
-
-    /// 成员复合赋值指数：`obj[key] **= val`。
-    pub fn compound_member_exp(obj: Operand, val: Operand, key: Operand) -> Self {
-        Self::with_ext(OpCode::COMPOUND_MEMBER_EXP, obj, val, key, &[0; IC_EXT_WORDS])
-    }
-
-    /// 成员复合赋值按位与：`obj[key] &= val`。
-    pub fn compound_member_bit_and(obj: Operand, val: Operand, key: Operand) -> Self {
-        Self::with_ext(OpCode::COMPOUND_MEMBER_BIT_AND, obj, val, key, &[0; IC_EXT_WORDS])
-    }
-
-    /// 成员复合赋值按位或：`obj[key] |= val`。
-    pub fn compound_member_bit_or(obj: Operand, val: Operand, key: Operand) -> Self {
-        Self::with_ext(OpCode::COMPOUND_MEMBER_BIT_OR, obj, val, key, &[0; IC_EXT_WORDS])
-    }
-
-    /// 成员复合赋值按位异或：`obj[key] ^= val`。
-    pub fn compound_member_bit_xor(obj: Operand, val: Operand, key: Operand) -> Self {
-        Self::with_ext(OpCode::COMPOUND_MEMBER_BIT_XOR, obj, val, key, &[0; IC_EXT_WORDS])
-    }
-
-    /// 成员复合赋值左移：`obj[key] <<= val`。
-    pub fn compound_member_shl(obj: Operand, val: Operand, key: Operand) -> Self {
-        Self::with_ext(OpCode::COMPOUND_MEMBER_SHL, obj, val, key, &[0; IC_EXT_WORDS])
-    }
-
-    /// 成员复合赋值右移：`obj[key] >>= val`。
-    pub fn compound_member_shr(obj: Operand, val: Operand, key: Operand) -> Self {
-        Self::with_ext(OpCode::COMPOUND_MEMBER_SHR, obj, val, key, &[0; IC_EXT_WORDS])
-    }
-
-    /// 成员复合赋值无符号右移：`obj[key] >>>= val`。
-    pub fn compound_member_ushr(obj: Operand, val: Operand, key: Operand) -> Self {
-        Self::with_ext(OpCode::COMPOUND_MEMBER_USHR, obj, val, key, &[0; IC_EXT_WORDS])
-    }
-
     // ── Call 系：ext = [nargs | (存活上界 << 8)] ──
     // 低 8 位 nargs；高 8 位由 RegAlloc 后 `encode_call_window` 回填调用点存活
     // 上界（窗口 regs[0..上界]，0 = 全量）。emit 构造时高 8 位恒 0。
