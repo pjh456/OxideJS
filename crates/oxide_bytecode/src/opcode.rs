@@ -835,7 +835,16 @@ pub fn offset16(instr: Instr) -> i16 {
 /// 定长族返回固定字数；变长族依指令内容：spread 调用从首字读 nstatic|nspread、
 /// TEMPLATE_STR 从首字读 segment_count、GET_TEMPLATE_OBJECT 从首字读 quasis 段数、
 /// CONCAT_N 从首字读操作数总数、NEW_OBJECT 从 a 槽读属性数（键表）。
-/// 反汇编 Display 与 IC 清零扫描共用此表，任何新增变长 ext opcode 必须在此登记。
+///
+/// # 边界
+/// - `pc` 越界时取指令字会 panic，调用方需自行保证 `pc < bytecode.len()`；变长族读
+///   指令的 ext 字越界时按 0 个字处理，不 panic。
+/// - 未在本表登记的操作码一律返回 0 个扩展字。
+///
+/// # 注意事项
+/// 这是操作码到扩展字宽度的唯一定义：反汇编 Display、si 侧表扫描、IC 清零扫描与
+/// 测试用的字节码扫描助手都消费它。新增变长扩展字操作码必须在此登记，调用方不得
+/// 另立宽度表，否则扫描会与派发错位。
 pub fn ext_word_count(bytecode: &[Instr], pc: usize) -> usize {
     let op = opcode(bytecode[pc]);
     // IC 系固定 IC_EXT_WORDS 扩展字（多态槽组）。

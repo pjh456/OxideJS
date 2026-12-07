@@ -171,20 +171,6 @@ fn call_window_tail_call_through_native_dispatcher() {
     assert_eq!(eval(src), "42");
 }
 
-/// 本测试所用小程序中带 1 个扩展字的 opcode 集合（推进扫描用）。
-fn ext_words(op: oxide_bytecode::opcode::OpCode) -> usize {
-    use oxide_bytecode::opcode::OpCode;
-    match op {
-        OpCode::SPILL
-        | OpCode::UNSPILL
-        | OpCode::CALL
-        | OpCode::CALL_NATIVE
-        | OpCode::NEW_EXPRESSION
-        | OpCode::SUPER_CALL => 1,
-        _ => 0,
-    }
-}
-
 #[test]
 fn call_window_upper_bound_encoded_into_bytecode() {
     // 编译产物级断言：CALL 的 ext 高 8 位编码了调用点存活上界且小于调用方
@@ -205,10 +191,9 @@ fn call_window_upper_bound_encoded_into_bytecode() {
         let op = oxide_bytecode::opcode::opcode(bc[i]);
         if op == oxide_bytecode::opcode::OpCode::CALL {
             call_ext = Some(bc[i + 1]);
-            i += 2;
-        } else {
-            i += 1 + ext_words(op);
         }
+        // 扩展字宽度取自字节码 crate 的权威表，未登记的操作码按 0 个字继续推进。
+        i += 1 + oxide_bytecode::opcode::ext_word_count(bc, i);
     }
     let ext = call_ext.expect("脚本中应有 CALL 指令");
     assert_eq!(ext & 0xFF, 0, "g() 无实参，nargs 低 8 位保持 0");
