@@ -1,10 +1,15 @@
-//! AST 结构哈希：按语法域（statement/expression/class/...）递归计算
-//! `Program` 的稳定哈希，用作编译缓存键（code cache）。
+//! AST 结构哈希与编译缓存键。
 //!
-//! `structural_hash` 为粗粒度键，忽略变量声明名、标识符读、import 本地名与
-//! 函数参数等大部分绑定名（含声明/参数位置的解构形态）；`compiled_module_hash`
-//! 为精确键，额外纳入绑定名：标识符形态直接计入，解构形态（数组/对象/默认值
-//! pattern）递归计入键、名、默认值表达式与 rest 的完整结构。
+//! 生产编译缓存键（code cache）由 `compiled_module_cache_key` 计算：对源文本取
+//! 64 位摘要。源文本唯一确定编译产物（解析与编译均为确定性函数），故「同键必
+//! 同模块」由构造保证；仅空白或注释不同的源文本会判为不同键（缓存未命中，
+//! 重编译一次），不产生错模块复用。
+//!
+//! `structural_hash` 与 `compiled_module_hash` 是 AST 结构哈希，供结构相等判断
+//! 与测试使用，不作生产缓存键。`structural_hash` 为粗粒度，忽略变量声明名、
+//! 标识符读、import 本地名与函数参数等大部分绑定名（含声明/参数位置的解构形态）；
+//! `compiled_module_hash` 为精确键，额外纳入绑定名：标识符形态直接计入，解构
+//! 形态（数组/对象/默认值 pattern）递归计入键、名、默认值表达式与 rest 的完整结构。
 //! 函数声明名、类名与 catch 参数标识名是编译产物物化名，两种粒度下恒计入哈希；
 //! 解构赋值目标的完整结构（元素数、键、rest、默认值表达式）两种粒度下均计入，
 //! 其内部绑定名仅精确键计入。
@@ -54,10 +59,32 @@ pub fn structural_hash(program: &oxide_parser::Program) -> u64 {
     hash_program(program, false)
 }
 
-/// 精确编译模块哈希：在粗粒度键基础上额外纳入标识符形态的绑定名，
-/// 避免绑定名不同但结构相同的程序错误复用缓存。
+/// AST 精确结构哈希：在粗粒度键基础上额外纳入标识符形态的绑定名。
+///
+/// 供结构相等判断与测试使用；生产编译缓存键已改用 `compiled_module_cache_key`
+/// （源文本摘要，由构造保证同键同模块），本函数不再作生产键。
 pub fn compiled_module_hash(program: &oxide_parser::Program) -> u64 {
     hash_program(program, true)
+}
+
+/// 生产编译缓存键：对源文本取 64 位摘要，作 CodeForge 的键。
+///
+/// # 为什么源文本作键
+/// 源文本唯一确定编译产物：解析与编译均为确定性函数，同一源文本在固定编译器
+/// 配置下必得同一模块。故「同键必同模块」由构造保证；不同源文本几乎必得不同键
+/// （64 位摘要碰撞概率约 1e-10，debug 断言兜底检测）。
+///
+/// # 边界与取舍
+/// 仅空白或注释不同的源文本会判为不同键，代价是一次缓存未命中与重编译，
+/// 不产生错模块复用。这是用命中率换键的构造可靠性。
+///
+/// # 副作用
+/// 无（纯函数，只读源文本）。
+pub fn compiled_module_cache_key(source: &str) -> u64 {
+    use std::hash::Hasher;
+    let mut h = rustc_hash::FxHasher::default();
+    source.hash(&mut h);
+    h.finish()
 }
 
 fn hash_program(program: &oxide_parser::Program, include_binding_names: bool) -> u64 {
@@ -142,5 +169,45 @@ fn hash_function_body(
     }
     for directive in &body.directives {
         directive.directive.as_str().hash(h);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::compiled_module_cache_key;
+
+    /// 生产缓存键回归：for 语句空槽位置碰撞。
+    ///
+    /// `for(false;; false)` 的 init/test/update 为 false/空/false，
+    /// `for(false; false;)` 为 false/false/空：两程序结构不同、字节码不同
+    /// （前者 4 条指令 2 个寄存器，后者 6 条指令 3 个寄存器）。旧 AST 结构哈希
+    /// 对空槽不计判别符，二者算出同一键，缓存命中复用错模块致堆破坏。生产缓存
+    /// 键为源文本摘要，两源文本必异键，由构造杜绝错命中。
+    #[test]
+    fn cache_key_distinguishes_for_statement_empty_slots() {
+        let empty_test = "for(false\n;;false\n) {\n  break;\n}\n";
+        let empty_update = "for(false\n;false\n;\n) {\n  break;\n}\n";
+        assert_ne!(
+            compiled_module_cache_key(empty_test),
+            compiled_module_cache_key(empty_update),
+            "for 语句空槽位置不同须异键，防错模块复用"
+        );
+    }
+
+    /// 同源文本必同键：这是缓存命中返回同一模块的前提。
+    #[test]
+    fn cache_key_stable_for_identical_source() {
+        let src = "for(false\n;false\n;\n) {\n  break;\n}\n";
+        assert_eq!(compiled_module_cache_key(src), compiled_module_cache_key(src));
+    }
+
+    /// 仅空白不同的源文本判为不同键：代价是一次缓存未命中与重编译，不产生错命中。
+    #[test]
+    fn cache_key_differs_on_whitespace_only() {
+        assert_ne!(
+            compiled_module_cache_key("for(false;;false){break;}"),
+            compiled_module_cache_key("for(false;;false) { break; }"),
+            "仅空白不同须异键（安全的缓存未命中）"
+        );
     }
 }

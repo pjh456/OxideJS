@@ -3,7 +3,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Instant;
 
-use oxide_compiler::compiler::{compiled_module_hash, Compiler};
+use oxide_compiler::compiler::{compiled_module_cache_key, Compiler};
 use oxide_compiler::DefaultCompilerService;
 use oxide_kernel::kernel::{KernelConfig, KernelCore};
 use oxide_parser::Allocator;
@@ -124,7 +124,7 @@ pub fn run_leak_detect(config: &BenchConfig, kernel: &Arc<KernelCore>, pool: &Ar
         Err(_) => return ExitCode::FAILURE,
     };
     let compiler = Compiler::new();
-    let hash = compiled_module_hash(&program);
+    let hash = compiled_module_cache_key(js);
     let module = match kernel.code_forge().get_or_insert_with(hash, || compiler.compile(&program)) {
         Ok(m) => m,
         Err(_) => return ExitCode::FAILURE,
@@ -215,7 +215,7 @@ pub fn run_mem_vm_creation_leak(kernel: &Arc<KernelCore>) -> ExitCode {
         Err(_) => return ExitCode::FAILURE,
     };
     let compiler = Compiler::new();
-    let hash = compiled_module_hash(&program);
+    let hash = compiled_module_cache_key(js);
     let module = match kernel.code_forge().get_or_insert_with(hash, || compiler.compile(&program)) {
         Ok(m) => m,
         Err(_) => return ExitCode::FAILURE,
@@ -411,7 +411,7 @@ pub fn run_mem_closure_dead_leak(kernel: &Arc<KernelCore>) -> ExitCode {
             Err(_) => return ExitCode::FAILURE,
         };
         let compiler = Compiler::new();
-        let hash = compiled_module_hash(&program);
+        let hash = compiled_module_cache_key(js);
         let module = match kernel.code_forge().get_or_insert_with(hash, || compiler.compile(&program)) {
             Ok(m) => m,
             Err(_) => return ExitCode::FAILURE,
@@ -473,7 +473,7 @@ pub fn run_mem_pool_high_water(kernel: &Arc<KernelCore>) -> ExitCode {
     let compile_one = |js: &str| {
         let allocator = Allocator::default();
         let program = oxide_parser::parse(&allocator, js).expect("parse failed");
-        let hash = compiled_module_hash(&program);
+        let hash = compiled_module_cache_key(js);
         kernel
             .code_forge()
             .get_or_insert_with(hash, || Compiler::new().compile(&program))
@@ -543,7 +543,7 @@ pub fn run_mem_object_churn_peak(kernel: &Arc<KernelCore>) -> ExitCode {
         Ok(p) => p,
         Err(_) => return ExitCode::FAILURE,
     };
-    let hash = compiled_module_hash(&program);
+    let hash = compiled_module_cache_key(&js);
     let module = match kernel
         .code_forge()
         .get_or_insert_with(hash, || Compiler::new().compile(&program))
@@ -917,9 +917,10 @@ mod tests {
         let kernel = KernelCore::new(KernelConfig::standard());
         let mut vm = Vm::with_kernel_core(Arc::clone(&kernel));
         vm.set_compiler_service(Arc::new(DefaultCompilerService));
+        let source = "var o = { a: 1 }; o";
         let allocator = Allocator::default();
-        let program = oxide_parser::parse(&allocator, "var o = { a: 1 }; o").expect("parse");
-        let hash = compiled_module_hash(&program);
+        let program = oxide_parser::parse(&allocator, source).expect("parse");
+        let hash = compiled_module_cache_key(source);
         let module = kernel
             .code_forge()
             .get_or_insert_with(hash, || Compiler::new().compile(&program))

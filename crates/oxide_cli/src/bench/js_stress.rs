@@ -3,7 +3,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Instant;
 
-use oxide_compiler::compiler::{compiled_module_hash, Compiler};
+use oxide_compiler::compiler::{compiled_module_cache_key, Compiler};
 use oxide_kernel::kernel::KernelCore;
 use oxide_parser::Allocator;
 use oxide_vm::vm_pool::VmPool;
@@ -63,10 +63,10 @@ pub fn run_js_stress_bench(config: &BenchConfig, kernel: &Arc<KernelCore>, pool:
             }
         };
 
-        // 编译在计时循环外一次性完成：每文件唯一结构哈希，首轮即冷编译，
+        // 编译在计时循环外一次性完成：每文件唯一源文本摘要键，首轮即冷编译，
         // 后续迭代命中 CodeForge 缓存，compile_time 记首轮真实编译时长
         let compile_start = Instant::now();
-        let hash = compiled_module_hash(&program);
+        let hash = compiled_module_cache_key(&js);
         let module = match kernel.code_forge().get_or_insert_with(hash, || compiler.compile(&program)) {
             Ok(m) => m,
             Err(e) => {
