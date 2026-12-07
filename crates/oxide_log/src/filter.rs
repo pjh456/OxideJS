@@ -77,27 +77,5 @@ impl<S: Subscriber> Filter<S> for SubsystemFilter {
 }
 
 fn subsystem_for_target(target: &str) -> SubsystemId {
-    if let Some(rest) = target.strip_prefix("oxide::") {
-        match rest {
-            "vm" => SubsystemId::Vm,
-            "ic" => SubsystemId::Ic,
-            "kernel" => SubsystemId::Kernel,
-            "builtins" => SubsystemId::Builtins,
-            _ => {
-                if rest.starts_with("vm::") {
-                    SubsystemId::Vm
-                } else if rest.starts_with("ic::") {
-                    SubsystemId::Ic
-                } else if rest.starts_with("kernel::") {
-                    SubsystemId::Kernel
-                } else if rest.starts_with("builtins::") {
-                    SubsystemId::Builtins
-                } else {
-                    SubsystemId::Kernel
-                }
-            }
-        }
-    } else {
-        SubsystemId::Kernel
-    }
+    crate::subsystem::subsystem_of(target)
 }

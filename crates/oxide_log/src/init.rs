@@ -86,6 +86,24 @@ pub fn set_level(id: SubsystemId, level: Level) {
     get_subsystem().set_level(id, level);
 }
 
+/// 日志事件转发前的级别预判，供日志宏在构造事件之前调用。
+///
+/// 判读与订阅者层的子系统过滤器一致：子系统级别为 `Off`、或事件级别高于
+/// 该子系统当前级别时不放行。判定读的是同一份原子级别槽，因此 [`set_level`]
+/// 与 `OXIDE_LOG` 环境变量的覆盖都即时生效。
+///
+/// # 边界与前提
+/// - [`init`] 之前调用返回 `false`：此时全局没有 subscriber，事件本就丢弃，
+///   预判不会改变可观察行为（也不像 [`get_subsystem`] 那样 panic）。
+#[inline]
+pub fn is_enabled(id: SubsystemId, level: &tracing::Level) -> bool {
+    let Some(filter) = SUBSYSTEM.get() else {
+        return false;
+    };
+    let max = filter.get_level(id);
+    max != Level::Off && *level <= max.as_tracing_level()
+}
+
 /// 初始化全局日志 subscriber。
 ///
 /// 按 [`LogConfig::levels`] 设置各子系统初始级别，再读取 `OXIDE_LOG` 环境变量
@@ -172,4 +190,51 @@ pub fn init(config: &LogConfig) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tracing::Level as TracingLevel;
+
+    /// 日志宏前置预判的三条契约：按子系统级别过滤、运行期改级别即时生效、
+    /// `OXIDE_LOG` 形式的级别串即时生效。
+    ///
+    /// 三条断言写在同一枚测试里：级别状态是进程级全局（`OnceLock` 里的过滤器
+    /// 与进程环境变量），拆成多枚测试在同一进程内会互相改状态。
+    #[test]
+    fn is_enabled_gates_by_subsystem_level_and_follows_updates() {
+        init(&LogConfig::default());
+
+        // 初始全关：任何级别的事件都不放行。
+        for id in [SubsystemId::Vm, SubsystemId::Ic, SubsystemId::Kernel, SubsystemId::Builtins] {
+            assert!(!is_enabled(id, &TracingLevel::ERROR), "{id:?} 初始应为关闭");
+        }
+
+        // 按子系统级别过滤：只放开 Vm 到 WARN，INFO 与 TRACE 被挡，其它子系统不受影响。
+        set_level(SubsystemId::Vm, Level::Warn);
+        assert!(is_enabled(SubsystemId::Vm, &TracingLevel::ERROR));
+        assert!(is_enabled(SubsystemId::Vm, &TracingLevel::WARN));
+        assert!(!is_enabled(SubsystemId::Vm, &TracingLevel::INFO));
+        assert!(!is_enabled(SubsystemId::Vm, &TracingLevel::TRACE));
+        assert!(!is_enabled(SubsystemId::Ic, &TracingLevel::ERROR));
+
+        // 运行期把同一子系统降到 ERROR：WARN 立刻不再放行，判读不需要重建 subscriber。
+        set_level(SubsystemId::Vm, Level::Error);
+        assert!(is_enabled(SubsystemId::Vm, &TracingLevel::ERROR));
+        assert!(!is_enabled(SubsystemId::Vm, &TracingLevel::WARN));
+
+        // `OXIDE_LOG` 级别串走同一条 set_level 路径：逐子系统写法与 `oxide=<level>`
+        // 快捷写法都立即生效，未提到的子系统不被顺带放开。
+        std::env::set_var("OXIDE_LOG", "oxide::builtins=debug");
+        crate::subsystem::apply_env_levels();
+        assert!(is_enabled(SubsystemId::Builtins, &TracingLevel::DEBUG));
+        assert!(!is_enabled(SubsystemId::Builtins, &TracingLevel::TRACE));
+        assert!(!is_enabled(SubsystemId::Kernel, &TracingLevel::ERROR));
+        std::env::set_var("OXIDE_LOG", "oxide=info");
+        crate::subsystem::apply_env_levels();
+        assert!(is_enabled(SubsystemId::Kernel, &TracingLevel::INFO));
+        assert!(!is_enabled(SubsystemId::Vm, &TracingLevel::DEBUG));
+        std::env::remove_var("OXIDE_LOG");
+    }
 }
