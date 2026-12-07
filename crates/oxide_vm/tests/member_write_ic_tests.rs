@@ -24,8 +24,7 @@ fn run_once(source: &str) -> (String, u64, u64) {
     (r, vm.ic_hit_count(), vm.ic_miss_count())
 }
 
-/// 单态 member 复合写：写侧命中直写（读侧命中不计数，pre-existing 口径——
-/// 计数仅来自写侧与独立 IC_GET/IC_SET 分发站点）。
+/// 单态 member 复合写：读与写拆成 IC_GET 与 IC_SET 两个独立分发站点，命中各自计数。
 #[test]
 fn member_compound_monomorphic_write_hits() {
     let (r, hits, misses) = run_once(
@@ -34,12 +33,16 @@ fn member_compound_monomorphic_write_hits() {
            t.x"#,
     );
     assert_eq!(r, "10000");
-    // 复合成员赋值拆成读与写两条操作，各占一个内联缓存站点，计数口径随之变化。
-    assert_eq!(misses, 3, "仅末尾 `t.x` IC_GET 站点学习 miss，循环写侧零 miss");
-    assert_eq!(hits, 19998, "循环 10000 次写侧全命中（实际 {hits}）");
+    // 复合成员赋值拆成读与写两条操作：循环内两个站点各学习 1 次 miss，
+    // 末尾 `t.x` 读站点再学习 1 次，共 3 次；其余访问全部命中。
+    assert_eq!(misses, 3, "循环 IC_GET 与 IC_SET 站点各学习 1 次，末尾 `t.x` 读站点 1 次");
+    assert_eq!(
+        hits, 19998,
+        "循环 10000 次读写共 20000 次访问，扣除 2 次学习 miss 后全部命中（实际 {hits}）"
+    );
 }
 
-/// 4 shape 轮换 member 复合写：写侧复用读侧学习的 4 槽条目，循环内零写 miss。
+/// 4 shape 轮换 member 复合写：读与写两个站点各按 4 个 shape 学习，学习完成后全部命中。
 #[test]
 fn member_compound_poly4_read_write_hits() {
     let (r, hits, misses) = run_once(
@@ -51,9 +54,12 @@ fn member_compound_poly4_read_write_hits() {
            objs[0].x + objs[1].x + objs[2].x + objs[3].x"#,
     );
     assert_eq!(r, "10000", "四对象 x 各增 2500 次");
-    // 复合成员赋值拆成读与写两条操作，各占一个内联缓存站点，计数口径随之变化。
-    assert_eq!(misses, 12, "末尾 4 个 `objs[i].x` IC_GET 站点各学习 1 次");
-    assert_eq!(hits, 19992, "循环写侧 10000 全命中（实际 {hits}）");
+    // 循环内读、写两站点各按 4 个 shape 学习 1 次（共 8 次），末尾 4 个读站点各学习 1 次。
+    assert_eq!(misses, 12, "循环读写站点 8 次学习加末尾 4 个读站点学习");
+    assert_eq!(
+        hits, 19992,
+        "循环 10000 次读写共 20000 次访问，扣除 8 次学习 miss 后全部命中（实际 {hits}）"
+    );
 }
 
 /// 继承属性 shadow（核心正确性）：写侧只接受 depth==0 槽，原型不被污染。
@@ -129,7 +135,7 @@ fn readonly_inherited_data_silently_fails_in_sloppy() {
     assert_eq!(r, "false:1:false", "sloppy 只读继承属性写静默失败，值保持 1，不创建 own 属性");
 }
 
-/// 写新属性（shape 转换）：快路径建 shape + 写回，循环内同 shape 写全命中。
+/// 写新属性（shape 转换）：快路径建 shape 后写回，循环内同 shape 的读写两站点全部命中。
 #[test]
 fn write_new_prop_then_hit() {
     let (r, hits, misses) = run_once(
@@ -139,9 +145,12 @@ fn write_new_prop_then_hit() {
            o.y"#,
     );
     assert_eq!(r, "10000");
-    // 复合成员赋值拆成读与写两条操作，各占一个内联缓存站点，计数口径随之变化。
-    assert_eq!(misses, 4, "`o.y = 0` 站点 1 次 + 末尾 `o.y` IC_GET 站点 1 次");
-    assert_eq!(hits, 19998, "compound 写侧 10000 全命中（实际 {hits}）");
+    // 循环内读、写两站点各学习 1 次，加 `o.y = 0` 站点与末尾 `o.y` 读站点各 1 次。
+    assert_eq!(misses, 4, "循环读写站点各 1 次加 `o.y = 0` 与末尾读站点各 1 次");
+    assert_eq!(
+        hits, 19998,
+        "循环 10000 次读写共 20000 次访问，扣除 2 次学习 miss 后全部命中（实际 {hits}）"
+    );
 }
 
 /// ic_cache.js 同款模式（批量建对象 + 分批写 y/z 新属性）：快路径建 shape 正确。
@@ -176,7 +185,7 @@ fn meta_object_member_write_uses_ordinary_set() {
     assert_eq!(r, "6", "accessor 对象走 setter，store 更新为 6");
 }
 
-/// 命中率口径：member 写 hit/miss 计入后 ic_hit_rate 反映写侧全量命中。
+/// 命中率口径：复合写的读侧与写侧命中都计入 ic_hit_rate，命中率反映读写全量。
 #[test]
 fn member_write_counts_in_ic_hit_rate() {
     let allocator = Allocator::default();
@@ -192,8 +201,8 @@ fn member_write_counts_in_ic_hit_rate() {
     let result = vm.run(&Arc::new(module)).expect("run");
     let r = vm.lookup_str(result).unwrap_or_else(|| format!("{result}"));
     assert_eq!(r, "1000");
-    // 循环写侧 1000 命中 + 末尾 IC_GET 1 miss → 命中率 ~0.999（写侧计入后趋近真实）。
-    assert!(vm.ic_hit_rate() > 0.99, "member 写侧命中计入命中率（实际 {:.4}）", vm.ic_hit_rate());
+    // 循环读写两站点共 2000 次访问，加末尾读站点共 3 次学习 miss → 命中率约 0.998。
+    assert!(vm.ic_hit_rate() > 0.99, "复合写的读写命中都计入命中率（实际 {:.4}）", vm.ic_hit_rate());
 }
 
 /// `__proto__` 赋值 + 继承成员复合写：原型链建立正常，shadow 语义不变（回归锚定）。
