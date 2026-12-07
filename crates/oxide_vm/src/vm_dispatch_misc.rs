@@ -417,7 +417,19 @@ impl Vm {
                 } else if val.is_object() || val.is_symbol() {
                     // 对象走完整 ToString（ToPrimitive 副作用顺序，结果保单元）；
                     // Symbol 抛 TypeError（to_units_full 无 symbol 直写分支）。
-                    units.extend(to_units_full(val, self)?);
+                    // 回调内的用户抛出可能已在调用中展开并接走 pc：此时结果值与目标寄存器
+                    // 都不得使用（改写会覆盖处理器读到的异常值）；返回 Err 时原值在侧
+                    // 通道里，经 raise_call_error 取回原值再展开，不得把展平文本当异常值。
+                    let pc_before = self.pc;
+                    match to_units_full(val, self) {
+                        Ok(seg_units) => {
+                            if self.pc != pc_before {
+                                return Ok(());
+                            }
+                            units.extend(seg_units);
+                        }
+                        Err(e) => return self.raise_call_error(&e).map(|_| ()),
+                    }
                 } else {
                     // 原始值直写结果缓冲，免中间 String。
                     push_units_to(val, &mut units);
