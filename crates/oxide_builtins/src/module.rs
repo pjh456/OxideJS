@@ -392,7 +392,7 @@ pub fn module_pre_register<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let ns_ptr = match vm.checked_object_ptr(ns_val, "__modulePreRegister: target is not an object") {
         Ok(Some(p)) => p,
         Ok(None) => return type_error(vm, "__modulePreRegister: target is not an object"),
-        Err(e) => return NativeResult::Err(crate::error::create_error(vm, &e)),
+        Err(e) => return NativeResult::Err(crate::error::create_from_text(vm, &e)),
     };
     let name_val = vm.reg(args[2]);
     let name_si = vm.property_key_si(name_val);
@@ -413,7 +413,7 @@ pub fn module_pre_register<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let result = vm.define_data_property(obj, name_si, JsValue::undefined(), ns_attrs());
     obj.set_extensible(false);
     if let Err(e) = result {
-        return NativeResult::Err(crate::error::create_error(vm, &e));
+        return NativeResult::Err(crate::error::create_from_text(vm, &e));
     }
 
     let table = if existing.is_null() { install_ns_table(obj) } else { existing };
@@ -437,7 +437,7 @@ pub fn module_object<H: VmHost>(vm: &mut H, _args: &[u8]) -> NativeResult {
     let tag_val = vm.new_string("Module");
     let obj_ref = unsafe { &mut *obj };
     if let Err(e) = vm.define_data_property(obj_ref, tag_si, tag_val, PropAttributes::new(false, false, false)) {
-        return NativeResult::Err(crate::error::create_error(vm, &e));
+        return NativeResult::Err(crate::error::create_from_text(vm, &e));
     }
     obj_ref.set_module_namespace(true);
     obj_ref.set_extensible(false);
@@ -555,14 +555,14 @@ pub fn module_set<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let ns_ptr = match vm.checked_object_ptr(ns_val, "__moduleSet: target is not an object") {
         Ok(Some(p)) => p,
         Ok(None) => return type_error(vm, "__moduleSet: target is not an object"),
-        Err(e) => return NativeResult::Err(crate::error::create_error(vm, &e)),
+        Err(e) => return NativeResult::Err(crate::error::create_from_text(vm, &e)),
     };
     let name_val = vm.reg(args[2]);
     let value = vm.reg(args[3]);
     let name_si = vm.property_key_si(name_val);
     let obj = unsafe { &mut *ns_ptr };
     if let Err(e) = set_export(vm, obj, name_si, value, ModuleNsOrigin::Local) {
-        return NativeResult::Err(crate::error::create_error(vm, &e));
+        return NativeResult::Err(crate::error::create_from_text(vm, &e));
     }
     NativeResult::Ok(JsValue::undefined())
 }
@@ -588,7 +588,7 @@ pub fn module_set_cell<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let ns_ptr = match vm.checked_object_ptr(ns_val, "__moduleSetCell: target is not an object") {
         Ok(Some(p)) => p,
         Ok(None) => return type_error(vm, "__moduleSetCell: target is not an object"),
-        Err(e) => return NativeResult::Err(crate::error::create_error(vm, &e)),
+        Err(e) => return NativeResult::Err(crate::error::create_from_text(vm, &e)),
     };
     let name_val = vm.reg(args[2]);
     let name_si = vm.property_key_si(name_val);
@@ -635,7 +635,7 @@ pub fn module_set_reexport<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let ns_ptr = match vm.checked_object_ptr(ns_val, "__moduleSetReexport: target is not an object") {
         Ok(Some(p)) => p,
         Ok(None) => return type_error(vm, "__moduleSetReexport: target is not an object"),
-        Err(e) => return NativeResult::Err(crate::error::create_error(vm, &e)),
+        Err(e) => return NativeResult::Err(crate::error::create_from_text(vm, &e)),
     };
     let name_val = vm.reg(args[2]);
     let value = vm.reg(args[3]);
@@ -663,7 +663,7 @@ pub fn module_set_reexport<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         direct: true,
     };
     if let Err(e) = set_export(vm, obj, name_si, value, origin) {
-        return NativeResult::Err(crate::error::create_error(vm, &e));
+        return NativeResult::Err(crate::error::create_from_text(vm, &e));
     }
     NativeResult::Ok(JsValue::undefined())
 }
@@ -686,7 +686,7 @@ pub fn module_alias<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let ns_ptr = match vm.checked_object_ptr(ns_val, "__moduleAlias: target is not an object") {
         Ok(Some(p)) => p,
         Ok(None) => return type_error(vm, "__moduleAlias: target is not an object"),
-        Err(e) => return NativeResult::Err(crate::error::create_error(vm, &e)),
+        Err(e) => return NativeResult::Err(crate::error::create_from_text(vm, &e)),
     };
     let name_val = vm.reg(args[2]);
     let name_si = vm.property_key_si(name_val);
@@ -695,7 +695,7 @@ pub fn module_alias<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     if vm.get_own_property_slot(obj, name_si).is_some() {
         match vm.ordinary_get(obj, name_si, ns_val) {
             Ok(v) => NativeResult::Ok(v),
-            Err(e) => NativeResult::Err(crate::error::create_error(vm, &e)),
+            Err(e) => NativeResult::Err(crate::error::create_from_text(vm, &e)),
         }
     } else {
         NativeResult::Ok(fallback)
@@ -711,7 +711,7 @@ pub fn module_get<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let ns_ptr = match vm.checked_object_ptr(ns_val, "__moduleGet: target is not an object") {
         Ok(Some(p)) => p,
         Ok(None) => return type_error(vm, "__moduleGet: target is not an object"),
-        Err(e) => return NativeResult::Err(crate::error::create_error(vm, &e)),
+        Err(e) => return NativeResult::Err(crate::error::create_from_text(vm, &e)),
     };
     let name_val = vm.reg(args[2]);
     let name_si = vm.property_key_si(name_val);
@@ -722,7 +722,7 @@ pub fn module_get<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     }
     match vm.ordinary_get(obj, name_si, ns_val) {
         Ok(v) => NativeResult::Ok(v),
-        Err(e) => NativeResult::Err(crate::error::create_error(vm, &e)),
+        Err(e) => NativeResult::Err(crate::error::create_from_text(vm, &e)),
     }
 }
 
@@ -737,7 +737,7 @@ pub fn module_link_get<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let ns_ptr = match vm.checked_object_ptr(ns_val, "__moduleLinkGet: target is not an object") {
         Ok(Some(p)) => p,
         Ok(None) => return type_error(vm, "__moduleLinkGet: target is not an object"),
-        Err(e) => return NativeResult::Err(crate::error::create_error(vm, &e)),
+        Err(e) => return NativeResult::Err(crate::error::create_from_text(vm, &e)),
     };
     let name_val = vm.reg(args[2]);
     let name_si = vm.property_key_si(name_val);
@@ -747,7 +747,7 @@ pub fn module_link_get<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     }
     match vm.ordinary_get(obj, name_si, ns_val) {
         Ok(v) => NativeResult::Ok(v),
-        Err(e) => NativeResult::Err(crate::error::create_error(vm, &e)),
+        Err(e) => NativeResult::Err(crate::error::create_from_text(vm, &e)),
     }
 }
 
@@ -803,12 +803,12 @@ pub fn module_star<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let dst_ptr = match vm.checked_object_ptr(dst_val, "__moduleStar: target is not an object") {
         Ok(Some(p)) => p,
         Ok(None) => return type_error(vm, "__moduleStar: target is not an object"),
-        Err(e) => return NativeResult::Err(crate::error::create_error(vm, &e)),
+        Err(e) => return NativeResult::Err(crate::error::create_from_text(vm, &e)),
     };
     let src_ptr = match vm.checked_object_ptr(src_val, "__moduleStar: source is not an object") {
         Ok(Some(p)) => p,
         Ok(None) => return type_error(vm, "__moduleStar: source is not an object"),
-        Err(e) => return NativeResult::Err(crate::error::create_error(vm, &e)),
+        Err(e) => return NativeResult::Err(crate::error::create_from_text(vm, &e)),
     };
     let Some(src_path) = vm.lookup_str(src_path_val) else {
         return type_error(vm, "__moduleStar: source path is not a string");
@@ -872,7 +872,7 @@ pub fn module_star<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
                 let result = vm.define_data_property(dst, name_si, value, ns_attrs());
                 dst.set_extensible(false);
                 if let Err(e) = result {
-                    return NativeResult::Err(crate::error::create_error(vm, &e));
+                    return NativeResult::Err(crate::error::create_from_text(vm, &e));
                 }
                 // 快照语义：star 名立即视为已初始化。
                 push_entry(table, name_si, src_origin, ModuleNsState::Value { value, initialized: true });
@@ -893,7 +893,7 @@ pub fn module_seal<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let ns_ptr = match vm.checked_object_ptr(ns_val, "__moduleSeal: target is not an object") {
         Ok(Some(p)) => p,
         Ok(None) => return type_error(vm, "__moduleSeal: target is not an object"),
-        Err(e) => return NativeResult::Err(crate::error::create_error(vm, &e)),
+        Err(e) => return NativeResult::Err(crate::error::create_from_text(vm, &e)),
     };
     let obj = unsafe { &mut *ns_ptr };
     obj.set_extensible(false);
@@ -963,7 +963,7 @@ pub fn module_eval<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
             }
             NativeResult::Ok(v)
         }
-        Err(e) => NativeResult::Err(crate::error::create_error(vm, &e)),
+        Err(e) => NativeResult::Err(crate::error::create_from_text(vm, &e)),
     };
     vm.set_evaluating_module(saved);
     result
@@ -1009,7 +1009,7 @@ pub fn module_defer_object<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let tag_val = vm.new_string("Deferred Module");
     let obj_ref = unsafe { &mut *obj };
     if let Err(e) = vm.define_data_property(obj_ref, tag_si, tag_val, PropAttributes::new(false, false, false)) {
-        return NativeResult::Err(crate::error::create_error(vm, &e));
+        return NativeResult::Err(crate::error::create_from_text(vm, &e));
     }
     obj_ref.set_module_namespace(true);
     obj_ref.set_deferred(true);
@@ -1063,7 +1063,7 @@ pub fn module_data<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let default_si = vm.perm_intern("default");
     let obj_ref = unsafe { &mut *obj };
     if let Err(e) = vm.define_data_property(obj_ref, default_si, default_val, ns_attrs()) {
-        return NativeResult::Err(crate::error::create_error(vm, &e));
+        return NativeResult::Err(crate::error::create_from_text(vm, &e));
     }
     obj_ref.set_module_namespace(true);
     obj_ref.set_extensible(false);
@@ -1105,7 +1105,7 @@ pub fn abstract_module_source_to_string_tag<H: VmHost>(vm: &mut H, args: &[u8]) 
     }
     match vm.ordinary_get(obj, key, this_val) {
         Ok(v) => NativeResult::Ok(v),
-        Err(e) => NativeResult::Err(crate::error::create_error(vm, &e)),
+        Err(e) => NativeResult::Err(crate::error::create_from_text(vm, &e)),
     }
 }
 
@@ -1133,7 +1133,7 @@ pub fn module_source_object<H: VmHost>(vm: &mut H, _args: &[u8]) -> NativeResult
     let host_si = vm.perm_intern("$262");
     let host = match vm.ordinary_get(&global, host_si, global_val) {
         Ok(v) => v,
-        Err(e) => return NativeResult::Err(crate::error::create_error(vm, &e)),
+        Err(e) => return NativeResult::Err(crate::error::create_from_text(vm, &e)),
     };
     if !host.is_object() {
         return type_error(vm, "__moduleSourceObject: $262 host is not bound");
@@ -1142,7 +1142,7 @@ pub fn module_source_object<H: VmHost>(vm: &mut H, _args: &[u8]) -> NativeResult
     let ctor_si = vm.perm_intern("AbstractModuleSource");
     let ctor = match vm.ordinary_get(host_obj, ctor_si, host) {
         Ok(v) => v,
-        Err(e) => return NativeResult::Err(crate::error::create_error(vm, &e)),
+        Err(e) => return NativeResult::Err(crate::error::create_from_text(vm, &e)),
     };
     if !ctor.is_object() {
         return type_error(vm, "__moduleSourceObject: AbstractModuleSource is not bound");
@@ -1151,7 +1151,7 @@ pub fn module_source_object<H: VmHost>(vm: &mut H, _args: &[u8]) -> NativeResult
     let proto_si = vm.perm_intern("prototype");
     let proto = match vm.ordinary_get(ctor_obj, proto_si, ctor) {
         Ok(v) => v,
-        Err(e) => return NativeResult::Err(crate::error::create_error(vm, &e)),
+        Err(e) => return NativeResult::Err(crate::error::create_from_text(vm, &e)),
     };
     if !proto.is_object() {
         return type_error(vm, "__moduleSourceObject: AbstractModuleSource.prototype is not an object");
@@ -1170,7 +1170,7 @@ pub fn module_source_object<H: VmHost>(vm: &mut H, _args: &[u8]) -> NativeResult
     let key = encode_symbol_key(vm.realm_id(), idx);
     let class_name = vm.new_string("AbstractModuleSource");
     if let Err(e) = vm.define_data_property(obj_ref, key, class_name, PropAttributes::new(true, false, true)) {
-        return NativeResult::Err(crate::error::create_error(vm, &e));
+        return NativeResult::Err(crate::error::create_from_text(vm, &e));
     }
     NativeResult::Ok(JsValue::from_js_object(obj))
 }
@@ -1415,5 +1415,55 @@ mod tests {
             std::ptr::eq(target as *const JsObject, real_ns as *const JsObject),
             "对象 [[Namespace]] 应返回真实 ns"
         );
+    }
+
+    /// 无 try 处理器时，`checked_object_ptr` 失败的文本经 `create_from_text` 恢复
+    /// 为 TypeError；此断言锁定恢复路径，而非降级为普通 Error。
+    #[test]
+    fn module_get_rejects_non_object_target_with_type_error() {
+        let mut vm = Vm::new();
+        // args[0]=0 为占位；args[1]=寄存器 0（非对象），args[2]=寄存器 1（导出名）。
+        vm.set_reg(0, JsValue::int(42));
+        let name_val = vm.new_string("x");
+        vm.set_reg(1, name_val);
+        let result = module_get(&mut vm, &[0, 0, 1]);
+        let NativeResult::Err(err) = result else {
+            panic!("非对象 target 应返回 Err");
+        };
+        // name 在 Error 原型上，按原型链解析（与 error_text 同一机制）。
+        let name_si = vm.perm_intern("name");
+        let name = vm
+            .ordinary_get(unsafe { &*err.as_js_object_ptr() }, name_si, err)
+            .expect("name 应沿原型链解析");
+        assert_eq!(vm.lookup_str(name).as_deref(), Some("TypeError"));
+    }
+
+    /// 未初始化导出的读取经 `ordinary_get` 返回带前缀的 ReferenceError 文本，
+    /// `create_from_text` 据此恢复真实类型；此断言锁定该恢复路径。
+    #[test]
+    fn module_get_uninitialized_export_reads_reference_error() {
+        let mut vm = Vm::new();
+        // 真实预注册路径建命名空间与未初始化条目：定义占位槽并挂条目表。
+        let ns_val = module_object(&mut vm, &[]).unwrap();
+        let name_val = vm.new_string("x");
+        vm.set_reg(0, ns_val);
+        vm.set_reg(1, name_val);
+        vm.set_reg(2, JsValue::undefined());
+        // args[3]=寄存器 2（var_like=false）走未初始化分支。
+        let pre = module_pre_register(&mut vm, &[0, 0, 1, 2]);
+        assert!(matches!(pre, NativeResult::Ok(_)), "预注册未初始化导出应成功");
+
+        vm.set_reg(0, ns_val);
+        vm.set_reg(1, name_val);
+        // args[0]=0 为占位；args[1]=寄存器 0（ns），args[2]=寄存器 1（导出名）。
+        let result = module_get(&mut vm, &[0, 0, 1]);
+        let NativeResult::Err(err) = result else {
+            panic!("未初始化导出读取应返回 Err");
+        };
+        let name_si = vm.perm_intern("name");
+        let name = vm
+            .ordinary_get(unsafe { &*err.as_js_object_ptr() }, name_si, err)
+            .expect("name 应沿原型链解析");
+        assert_eq!(vm.lookup_str(name).as_deref(), Some("ReferenceError"));
     }
 }
