@@ -446,7 +446,7 @@ fn error_to_string_tag_is_error() {
 #[test]
 fn error_to_string_primitive_this_throws() {
     let mut vm = make_vm();
-    // 规范：Error.prototype.toString 对非对象 this 抛 TypeError（不兜底为 "Error"）。
+    // 规范 20.5.3.4：Error.prototype.toString 对非对象 this 抛 TypeError（不兜底为 "Error"）。
     let r = eval_in(&mut vm, "try { Error.prototype.toString.call(1); 'no-throw' } catch (e) { e.name }").unwrap();
     assert_eq!(vm.lookup_str(r), Some("TypeError".to_string()));
 }

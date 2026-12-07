@@ -307,7 +307,7 @@ pub fn create_suppressed_error<H: VmHost>(host: &mut H, error_val: JsValue, supp
 /// 缺少 name/message 时按规范回退到 `"Error"` 或空串。
 ///
 /// # 步骤
-/// 1. 非对象 this 直接抛 TypeError（不做 ToObject 装箱）
+/// 1. 非对象 this 直接抛 TypeError（规范 20.5.3.4 第 2 步显式要求，不做 ToObject 装箱）
 /// 2. Get(name)：访问器 getter 触发，抛出的用户异常原样传播
 /// 3. name 非 undefined 时 ToString（Symbol 抛 TypeError，用户转换异常传播）
 /// 4. Get(message) 同 name；message 非 undefined 时 ToString
@@ -454,7 +454,8 @@ pub fn error_is_error<H: VmHost>(host: &mut H, args: &[u8]) -> NativeResult {
 /// 值，否则返回携带 name/message 两个可枚举数据属性的新对象。
 ///
 /// # 步骤
-/// 1. this 非对象 → TypeError；
+/// 1. this 非对象 → TypeError（ECMA-262 无此方法的规范，语义与 toString
+///    非对象分支一致：非对象一律抛错，不做装箱）；
 /// 2. Get(name)/Get(message) 走原型链（访问器触发，用户异常原样传播），
 ///    undefined 分别回退 "Error"/"" 后 ToString；
 /// 3. property 为 String 且命中 "name"/"message" → 返回对应值；
