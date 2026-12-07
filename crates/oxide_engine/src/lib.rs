@@ -8,14 +8,14 @@
 //! - 池恒建（`min/max_pool_size` 取自内核配置）；不借池的入口（每测试独立
 //!   Vm）付一次可忽略的预热成本，不引入可选池分支。
 //! - `compile` / `compile_with` 统一经 CodeForge 缓存；命中返回同一模块
-//!   （结构哈希键，语义等价）。
+//!   （源文本摘要键，同键必同模块）。
 //! - `new_vm` 是不经池的独立 Vm；动态编译服务与池内 Vm 同口径注入
 //!   （缺省编译服务），调用方无需再注入。
 
 use std::sync::Arc;
 
 use oxide_bytecode::module::CompiledModule;
-use oxide_compiler::compiler::{compiled_module_hash, Compiler};
+use oxide_compiler::compiler::{compiled_module_cache_key, Compiler};
 use oxide_compiler::DefaultCompilerService;
 use oxide_kernel::kernel::{KernelConfig, KernelCore};
 use oxide_vm::vm::Vm;
@@ -69,13 +69,13 @@ impl Engine {
     ///
     /// # 步骤
     /// 1. 线程本地分配器上解析源码为 Program。
-    /// 2. 结构哈希作缓存键，CodeForge 未命中时调给定编译器编译并缓存。
+    /// 2. 源文本摘要作缓存键，CodeForge 未命中时调给定编译器编译并缓存。
     pub fn compile_with(&self, source: &str, compiler: &Compiler) -> Result<Arc<CompiledModule>, String> {
         oxide_parser::with_parse_allocator(|allocator| {
             let program = oxide_parser::parse(allocator, source)
                 .map_err(|errs| errs.into_iter().map(|e| e.message).collect::<Vec<_>>().join("\n"))?;
 
-            let hash = compiled_module_hash(&program);
+            let hash = compiled_module_cache_key(source);
             self.kernel.code_forge().get_or_insert_with(hash, || compiler.compile(&program))
         })
     }

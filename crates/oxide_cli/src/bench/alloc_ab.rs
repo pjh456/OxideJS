@@ -16,7 +16,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Instant;
 
-use oxide_compiler::compiler::{compiled_module_hash, Compiler};
+use oxide_compiler::compiler::{compiled_module_cache_key, Compiler};
 use oxide_kernel::kernel::KernelCore;
 use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
 use oxide_parser::Allocator;
@@ -146,7 +146,7 @@ fn run_wall_case(
     let allocator = Allocator::default();
     let program = oxide_parser::parse(&allocator, &js).map_err(|e| format!("解析 {case} 失败: {e:?}"))?;
     let compiler = Compiler::new();
-    let hash = compiled_module_hash(&program);
+    let hash = compiled_module_cache_key(&js);
     let module = kernel
         .code_forge()
         .get_or_insert_with(hash, || compiler.compile(&program))
