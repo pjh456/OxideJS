@@ -484,7 +484,7 @@ define_opcodes! {
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::A), SlotSpec::SpreadArgs],
         pure = false, jump = false, term = false, ic = false,
 
-    // ── 成员更新 (0x59-0x62) ──
+    // ── 成员更新 (0x59-0x5C) ──
     MEMBER_INC = 0x59 => "MEMBER_INC", // 结果写 a 槽（val 槽原地更新）
         def = Some(SlotSpec::Slot(Slot::A)), uses = [SlotSpec::Slot(Slot::Rd), SlotSpec::Slot(Slot::B)],
         pure = false, jump = false, term = false, ic = true,
@@ -497,24 +497,6 @@ define_opcodes! {
     DYN_MEMBER_DEC = 0x5C => "DYN_MEMBER_DEC",
         def = Some(SlotSpec::Slot(Slot::B)), uses = [SlotSpec::Slot(Slot::Rd), SlotSpec::Slot(Slot::A)],
         pure = false, jump = false, term = false, ic = false,
-    COMPOUND_MEMBER_ADD = 0x5D => "COMPOUND_MEMBER_ADD",
-        def = Some(SlotSpec::Slot(Slot::A)), uses = [SlotSpec::Slot(Slot::Rd), SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
-        pure = false, jump = false, term = false, ic = true,
-    COMPOUND_MEMBER_SUB = 0x5E => "COMPOUND_MEMBER_SUB",
-        def = Some(SlotSpec::Slot(Slot::A)), uses = [SlotSpec::Slot(Slot::Rd), SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
-        pure = false, jump = false, term = false, ic = true,
-    COMPOUND_MEMBER_MUL = 0x5F => "COMPOUND_MEMBER_MUL",
-        def = Some(SlotSpec::Slot(Slot::A)), uses = [SlotSpec::Slot(Slot::Rd), SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
-        pure = false, jump = false, term = false, ic = true,
-    COMPOUND_MEMBER_DIV = 0x60 => "COMPOUND_MEMBER_DIV",
-        def = Some(SlotSpec::Slot(Slot::A)), uses = [SlotSpec::Slot(Slot::Rd), SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
-        pure = false, jump = false, term = false, ic = true,
-    COMPOUND_MEMBER_MOD = 0x61 => "COMPOUND_MEMBER_MOD",
-        def = Some(SlotSpec::Slot(Slot::A)), uses = [SlotSpec::Slot(Slot::Rd), SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
-        pure = false, jump = false, term = false, ic = true,
-    COMPOUND_MEMBER_EXP = 0x62 => "COMPOUND_MEMBER_EXP",
-        def = Some(SlotSpec::Slot(Slot::A)), uses = [SlotSpec::Slot(Slot::Rd), SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
-        pure = false, jump = false, term = false, ic = true,
 
     // ── 对象 (0x63) ──
     CREATE_ARGUMENTS = 0x63 => "CREATE_ARGUMENTS",
@@ -634,26 +616,6 @@ define_opcodes! {
     WITH_HAS = 0xA2 => "WITH_HAS",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
         pure = false, jump = false, term = false, ic = false,
-
-    // ── 成员复合赋值：位/移位 (0x64-0x69) ──
-    COMPOUND_MEMBER_BIT_AND = 0x64 => "COMPOUND_MEMBER_BIT_AND",
-        def = Some(SlotSpec::Slot(Slot::A)), uses = [SlotSpec::Slot(Slot::Rd), SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
-        pure = false, jump = false, term = false, ic = true,
-    COMPOUND_MEMBER_BIT_OR = 0x65 => "COMPOUND_MEMBER_BIT_OR",
-        def = Some(SlotSpec::Slot(Slot::A)), uses = [SlotSpec::Slot(Slot::Rd), SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
-        pure = false, jump = false, term = false, ic = true,
-    COMPOUND_MEMBER_BIT_XOR = 0x66 => "COMPOUND_MEMBER_BIT_XOR",
-        def = Some(SlotSpec::Slot(Slot::A)), uses = [SlotSpec::Slot(Slot::Rd), SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
-        pure = false, jump = false, term = false, ic = true,
-    COMPOUND_MEMBER_SHL = 0x67 => "COMPOUND_MEMBER_SHL",
-        def = Some(SlotSpec::Slot(Slot::A)), uses = [SlotSpec::Slot(Slot::Rd), SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
-        pure = false, jump = false, term = false, ic = true,
-    COMPOUND_MEMBER_SHR = 0x68 => "COMPOUND_MEMBER_SHR",
-        def = Some(SlotSpec::Slot(Slot::A)), uses = [SlotSpec::Slot(Slot::Rd), SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
-        pure = false, jump = false, term = false, ic = true,
-    COMPOUND_MEMBER_USHR = 0x69 => "COMPOUND_MEMBER_USHR",
-        def = Some(SlotSpec::Slot(Slot::A)), uses = [SlotSpec::Slot(Slot::Rd), SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
-        pure = false, jump = false, term = false, ic = true,
 
     // ── 私有 (0x72-0x75) ──
     GET_PRIVATE = 0x72 => "GET_PRIVATE", // ext[0]=brand_reg，非 0 才产生 use
@@ -975,7 +937,6 @@ mod tests {
         assert_eq!(OpCode::CONCAT_N as u8, 0x93);
         assert_eq!(OpCode::DEFINE_ACCESSOR_ATTRS_DYNAMIC as u8, 0x9F);
         assert_eq!(OpCode::ADD.to_string(), "ADD");
-        assert_eq!(OpCode::COMPOUND_MEMBER_EXP.to_string(), "COMPOUND_MEMBER_EXP");
         assert_eq!(OpCode::MOV.to_string(), "MOV");
         assert_eq!(OpCode::SPILL.to_string(), "SPILL");
         assert_eq!(OpCode::UNSPILL.to_string(), "UNSPILL");
@@ -1003,16 +964,14 @@ mod tests {
         );
 
         let ic_set: Vec<u8> = all_opcodes().filter(|op| op.has_ic_ext_words()).map(|op| op as u8).collect();
-        assert_eq!(ic_set.len(), 16, "ic_ext 恰 16 个");
+        assert_eq!(ic_set.len(), 4, "ic_ext 恰 4 个");
         const _: () = assert!(IC_EXT_WORDS == IC_SLOTS * 2 && IC_SLOTS >= 2);
     }
 
-    /// 表驱动 ic_ext 与本地冻结的硬编码 16 集合逐项相等（一致性回归，防表驱动改漏）。
+    /// 表驱动 ic_ext 与本地冻结的硬编码 4 集合逐项相等（一致性回归，防表驱动改漏）。
     #[test]
     fn semantics_ic_ext_matches_legacy_list() {
-        let legacy = [
-            0x50, 0x51, 0x59, 0x5A, 0x5D, 0x5E, 0x5F, 0x60, 0x61, 0x62, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69,
-        ];
+        let legacy = [0x50, 0x51, 0x59, 0x5A];
         let tbl: Vec<u8> = all_opcodes().filter(|op| op.has_ic_ext_words()).map(|op| op as u8).collect();
         assert_eq!(tbl, legacy);
     }
