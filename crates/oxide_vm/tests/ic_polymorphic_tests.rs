@@ -156,8 +156,8 @@ fn rerun_clears_polymorphic_slots() {
     );
 }
 
-/// member 复合写（obj.x++）多 shape 轮换：读侧与写侧都经 4 槽缓存命中，
-/// 每 shape 仅读侧学习 1 次 miss（写侧复用读侧条目直写）。
+/// member 复合写（t.x += 1）多 shape 轮换：读与写是两个独立缓存站点，各自按 shape 学习，
+/// 学习完成后循环内全部命中。
 #[test]
 fn member_compound_polymorphic_read_write_hits() {
     let (r, _hits, misses) = run_once(
@@ -169,8 +169,8 @@ fn member_compound_polymorphic_read_write_hits() {
            a.x + b.x"#,
     );
     assert_eq!(r, "10003", "两对象 x 各自增 5000 次（从 1/2 起）");
-    // 复合成员赋值拆成读与写两条操作，各占一个内联缓存站点，计数口径随之变化。
-    assert_eq!(misses, 6, "两 shape 各 1 次读侧学习 miss，写侧全命中");
+    // 循环内读、写两站点各按 2 个 shape 学习 1 次（共 4 次），末尾 `a.x + b.x` 两个读站点各 1 次。
+    assert_eq!(misses, 6, "循环读写站点 4 次学习加末尾 2 个读站点学习");
 }
 
 /// 非对象 receiver（字符串）经 IC primitive 分支：手动跳越全部扩展字后语义正确。
