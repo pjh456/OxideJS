@@ -21,7 +21,7 @@ pub mod subsystem;
 /// 重导出 [`filter::SubsystemFilter`]。
 pub use filter::SubsystemFilter;
 /// 重导出 `init` 模块的初始化入口与配置类型。
-pub use init::{init, set_level, LogConfig, Output};
+pub use init::{init, is_enabled, set_level, LogConfig, Output};
 /// 重导出 [`level::Level`]。
 pub use level::Level;
 /// 重导出 [`subsystem`] 模块的子系统标识。
