@@ -1011,8 +1011,9 @@ pub fn object_assign<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
             // 触发 getter；getter 抛错按规范中断整个 assign。
             let val = match vm.ordinary_get(source, si, source_val) {
                 Ok(v) => v,
-                // ReferenceError 等错误文本经 create_from_text 恢复类型，不得降级为 TypeError。
-                Err(err) => return NativeResult::Err(crate::error::create_from_text(vm, &err)),
+                // getter 抛出的原始值在侧通道里：先取原值，ReferenceError 等引擎文本
+                // 仍经 create_from_text 恢复类型，不得降级为 TypeError。
+                Err(err) => return NativeResult::Err(crate::array::from_engine_error(vm, &err)),
             };
             all_assignments.push((si, val));
         }
@@ -1022,7 +1023,10 @@ pub fn object_assign<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     for (si, val) in all_assignments {
         // Set(to, key, value, true)：receiver 为目标对象（目标同名 setter 的 this 指向 target）。
         if let Err(err) = vm.ordinary_set(target, si, val, target_val, true) {
-            return NativeResult::Err(crate::error::create_type_error(vm, &err));
+            // 目标 setter 抛出的原始值在侧通道里，先取原值；写入失败（不可写/不可扩展）
+            // 是引擎判定，无原值时按规范造 TypeError。
+            let thrown = vm.take_uncaught_value();
+            return NativeResult::Err(thrown.unwrap_or_else(|| crate::error::create_type_error(vm, &err)));
         }
     }
     NativeResult::Ok(target_val)
