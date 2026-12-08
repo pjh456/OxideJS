@@ -26,7 +26,10 @@ pub trait CompilerService: Send + Sync {
     /// 编译 eval 脚本（source_encoded + eval_script 形态），返回完整模块树。
     ///
     /// 顶层 var/function 声明落全局属性 configurable:true。
-    fn compile_eval_script(&self, source: &str) -> Result<CompiledModule, String>;
+    /// `has_eval_env` 为 true 时声明单个合成形参（`@@eval_env`）承接调用方
+    /// 词法环境对象，环境层预置进 with_stack，自由标识符读取经环境对象属性
+    /// 优先解析。
+    fn compile_eval_script(&self, source: &str, has_eval_env: bool) -> Result<CompiledModule, String>;
 
     /// 编译 ES module（含依赖加载），返回完整模块树。
     ///

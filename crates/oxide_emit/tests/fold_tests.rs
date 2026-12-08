@@ -15,7 +15,7 @@ fn emit_ir(src: &str) -> IRFunction {
     let alloc = oxide_parser::Allocator::default();
     let program = oxide_parser::parse(&alloc, src).unwrap_or_else(|errs| panic!("parse 失败 {src:?}: {errs:?}"));
     Emitter::new()
-        .emit_program(&program, false, false)
+        .emit_program(&program, false, false, false)
         .unwrap_or_else(|e| panic!("emit 失败 {src:?}: {e}"))
 }
 
@@ -231,7 +231,7 @@ fn fold_deterministic() {
             let alloc = oxide_parser::Allocator::default();
             let program = oxide_parser::parse(&alloc, src).unwrap_or_else(|e| panic!("parse 失败 {src:?}: {e:?}"));
             let ir = Emitter::new()
-                .emit_program(&program, false, false)
+                .emit_program(&program, false, false, false)
                 .unwrap_or_else(|e| panic!("emit 失败 {src:?}: {e}"));
             let bytecode = oxide_ir::lower::lower(&ir).unwrap_or_else(|e| panic!("lower 失败 {src:?}: {e}"));
             fingerprints.push((format!("{ir:?}"), bytecode_fingerprint(&bytecode)));

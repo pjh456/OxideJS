@@ -19,7 +19,7 @@ fn emit_ir(src: &str) -> IRFunction {
     let alloc = oxide_parser::Allocator::default();
     let program = oxide_parser::parse(&alloc, src).unwrap_or_else(|errs| panic!("parse 失败 {src:?}: {errs:?}"));
     Emitter::new()
-        .emit_program(&program, false, false)
+        .emit_program(&program, false, false, false)
         .unwrap_or_else(|e| panic!("emit 失败 {src:?}: {e}"))
 }
 
@@ -51,7 +51,7 @@ fn assert_emission_stable(src: &str, is_eval_script: bool) {
         let alloc = oxide_parser::Allocator::default();
         let program = oxide_parser::parse(&alloc, src).unwrap_or_else(|e| panic!("parse 失败 {src:?}: {e:?}"));
         let ir = Emitter::new()
-            .emit_program(&program, false, is_eval_script)
+            .emit_program(&program, false, is_eval_script, false)
             .unwrap_or_else(|e| panic!("emit 失败 {src:?}: {e}"));
         let bytecode = oxide_ir::lower::lower(&ir).unwrap_or_else(|e| panic!("lower 失败 {src:?}: {e}"));
         fingerprints.push((format!("{ir:?}"), bytecode_fingerprint(&bytecode)));
@@ -381,7 +381,7 @@ fn source_encoded_regex_pool_key() {
         let program = oxide_parser::parse(&alloc, src).unwrap();
         Emitter::new()
             .with_source_encoded(true)
-            .emit_program(&program, false, false)
+            .emit_program(&program, false, false, false)
             .unwrap()
     };
     let static_ir = emit_ir(src);
@@ -419,7 +419,7 @@ fn eval_early_error_skip_no_binding() {
     let alloc = oxide_parser::Allocator::default();
     let program = oxide_parser::parse(&alloc, "let f = 123; if (true) function f() {}").unwrap();
     let ir = Emitter::new()
-        .emit_program(&program, false, true)
+        .emit_program(&program, false, true, false)
         .unwrap_or_else(|e| panic!("base 形应编译成功：{e}"));
     // `let f = 123` 初始化写（1）+ 函数声明不覆写词法绑定（0）= 1。
     assert_eq!(count_op(&ir.insts, OpCode::STORE_VAR), 1, "早期错误跳过：函数声明不覆写词法绑定");
@@ -428,7 +428,7 @@ fn eval_early_error_skip_no_binding() {
     let alloc = oxide_parser::Allocator::default();
     let program = oxide_parser::parse(&alloc, "{ let f = 123; if (true) function f() {} }").unwrap();
     let _ir = Emitter::new()
-        .emit_program(&program, false, true)
+        .emit_program(&program, false, true, false)
         .unwrap_or_else(|e| panic!("-block 形应编译成功：{e}"));
 }
 

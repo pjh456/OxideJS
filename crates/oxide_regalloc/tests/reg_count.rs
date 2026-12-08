@@ -4,7 +4,7 @@ fn n_registers(src: &str, regalloc: bool) -> Result<u8, String> {
     let allocator = oxide_parser::Allocator::default();
     let program = oxide_parser::parse(&allocator, src).expect("parse failed");
     let mut ir = oxide_emit::Emitter::new()
-        .emit_program(&program, false, false)
+        .emit_program(&program, false, false, false)
         .expect("emit failed");
     let _ = oxide_dce::dce(&mut ir);
     if regalloc {

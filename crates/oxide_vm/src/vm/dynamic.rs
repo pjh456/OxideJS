@@ -24,7 +24,7 @@ impl CompilerService for NoopCompilerService {
         Err("dynamic compilation unavailable: no compiler service installed".to_string())
     }
 
-    fn compile_eval_script(&self, _source: &str) -> Result<CompiledModule, String> {
+    fn compile_eval_script(&self, _source: &str, _has_eval_env: bool) -> Result<CompiledModule, String> {
         Err("dynamic compilation unavailable: no compiler service installed".to_string())
     }
 
@@ -132,12 +132,14 @@ impl Vm {
     ///    回退）时源串前置 `"use strict";` 指令，使整串按严格编译；间接调用不前置，
     ///    源码自带指令由编译器自行判定。
     /// 2. parse（脚本模式）→ compile（emit_program 置 is_global_scope=true，
-    ///    Compiler 置 is_eval_script=true）。
+    ///    Compiler 置 is_eval_script=true）。调用方词法环境对象存在（对象形态，
+    ///    直接调用且调用方帧存在）时另置 has_eval_env：emit 声明合成形参承接
+    ///    环境对象，自由标识符读取经环境对象属性优先解析。
     /// 3. 整棵模块树（根 flat_id=0 + 嵌套函数）追加进平表：`rehome_subtree(&module, base+1)`，
     ///    使根落 base、子函数 old→base+old，CREATE_CLOSURE imm16 同步重写。
     /// 4. 扩容当前代际的常量缓存，建函数对象（sub_module_index = base）返回。
     /// 5. 调用方词法环境对象（仅直接调用形态非空）经隐藏实参通道进入本入口；
-    ///    当前只转存为未用形参，接收与读取语义未接入。
+    ///    对象形态时编译期接收（合成形参），调用期经实参域传入函数对象。
     ///
     /// # 边界与前提
     /// - 直接调用且严格上下文下整串按严格编译：`this`/`with`/`delete`/赋值语义随
@@ -154,7 +156,10 @@ impl Vm {
     ) -> Result<JsValue, String> {
         // eval 脚本：顶层 var/function 声明落全局属性 configurable:true。
         // 动态路径源契约同 `create_dynamic_function`（源码域转义形态传源）。
-        let _ = caller_env;
+        // 调用方词法环境对象存在（对象形态）才接收：编译期声明合成形参，
+        // 调用期经实参域传入函数对象。undefined（间接调用或调用方帧不存在）
+        // 不接收，自由标识符按全局解析。
+        let has_eval_env = caller_env.is_object();
 
         // 直接 eval 字符串的严格性随外层脚本与直接调用函数传播（与共识引擎口径一致）：
         // oxc 的 SourceType 无 strict 入口，调用方严格性只能由引擎前置严格指令承载，
@@ -165,7 +170,7 @@ impl Vm {
             _ => code.to_string(),
         };
 
-        let module = self.compiler.compile_eval_script(&source)?;
+        let module = self.compiler.compile_eval_script(&source, has_eval_env)?;
         // 根模块 flat_id=0 传 base+1，重编号后落 base（避开 sub_module_index()==0
         // 守卫）。make_mut 彼时平表 Arc 强引用唯一持有者是本表，原地扩展不分叉。
         let table = self.current_table_mut();

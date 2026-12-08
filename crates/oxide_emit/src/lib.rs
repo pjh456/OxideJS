@@ -21,6 +21,10 @@ pub mod shared;
 pub mod stmt;
 pub mod symbol_table;
 
+/// 直接 eval 脚本接收调用方词法环境对象的合成形参名：带 `@@` 前缀，
+/// 与用户代码标识符不可能冲突，沿 `@@with_` 前缀惯例。
+pub const EVAL_ENV_PARAM_NAME: &str = "@@eval_env";
+
 pub use compile_ctx::CompileCtx;
 pub use emit::Emitter;
 pub use emit::{is_anonymous_function_definition, is_int_literal, is_side_effect_free};
