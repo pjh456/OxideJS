@@ -208,7 +208,14 @@ impl Emitter {
     /// 判定条件：名字在顶层 var/函数声明名集内，且当前作用域解析落在全局作用域
     /// （scope 0）。嵌套函数内的同名局部绑定遮蔽顶层绑定时，解析命中更高作用域，
     /// 判定为局部绑定，写走既有 cell/寄存器路径，不触全局对象。
+    ///
+    /// 收窄边界：直接 eval 携带调用方词法环境时恒判 false。顶层声明名的存储走
+    /// 环境对象属性与 eval 局部绑定，不再命中全局属性臂。块级函数泄漏名不在
+    /// 收窄范围内：其写回臂与 delete 判定直接读名集字段，不受本判定影响。
     pub(crate) fn is_global_tier_name(&self, ctx: &CompileCtx, name: &str) -> bool {
+        if ctx.is_eval_script_with_env {
+            return false;
+        }
         ctx.global_tier_names.contains(name) && matches!(ctx.scopes.symbols.lookup_any_binding(name), Some((_, 0)))
     }
 
@@ -389,10 +396,17 @@ impl Emitter {
         // 声明实例化、后用户代码发射）以真闭包建立，先于任何用户代码。
         // 仅在此顶层调用点过滤：嵌套函数的局部同名遮蔽是独立绑定，其调用点不过滤。
         let var_names = scope_names.var_binding_names.clone();
-        let mut tier_names = var_names.clone();
-        tier_names.extend(scope_names.top_level_function_names.iter().cloned());
+        // 直接 eval 携带调用方词法环境时，顶层 var 名与顶层函数声明名不并入
+        // tier 名集：声明存储走环境对象属性与 eval 局部绑定，不命中全局属性臂。
+        let mut tier_names = if ctx.is_eval_script_with_env {
+            HashSet::new()
+        } else {
+            let mut names = var_names.clone();
+            names.extend(scope_names.top_level_function_names.iter().cloned());
+            names
+        };
         // 块级函数泄漏名并入：求值期写回与块入口头写同走全局对象属性（全局对象
-        // 属性为唯一存储）。
+        // 属性为唯一存储）。泄漏名不在收窄范围内，照常并入。
         for name in &block_fn_names {
             if !ctx.block_fn_suppressed.contains(name) && !CompileCtx::is_non_writable_global_builtin(name) {
                 tier_names.insert(name.clone());
