@@ -127,7 +127,6 @@ impl Emitter {
             ctx.inst(Inst::call_spread(Operand::Reg(callee_reg), Operand::Reg(this_reg), &words));
         } else {
             let mut static_regs = words;
-            let first_arg_reg = if static_regs.is_empty() { 0u32 } else { pack_arg_regs(&mut static_regs, ctx) };
             let op = match &call.callee {
                 // 仅未遮蔽的内置名才用 CALL_NATIVE；局部声明覆盖后走通用 CALL。
                 Expression::Identifier(ident)
@@ -137,6 +136,15 @@ impl Emitter {
                 }
                 _ => OpCode::CALL,
             };
+            // 直接 eval 调用在实参末尾追加一个标记寄存器：运行期据实参数量比声明
+            // 参数数量多一判定直接调用形态，并剥掉标记后按调用方严格性路由。
+            // 判定与内置名检查同源：裸 eval 标识符且未遮蔽内置名即直接调用。
+            let is_direct_eval = op == OpCode::CALL_NATIVE
+                && matches!(&call.callee, Expression::Identifier(ident) if ident.name.as_str() == "eval");
+            if is_direct_eval {
+                static_regs.push(ctx.alloc_reg());
+            }
+            let first_arg_reg = if static_regs.is_empty() { 0u32 } else { pack_arg_regs(&mut static_regs, ctx) };
             match op {
                 OpCode::CALL => {
                     ctx.inst(Inst::call(

@@ -5,9 +5,156 @@ use crate::{vm_debug, vm_trace};
 use oxide_builtins::iterator::make_iterator_for_value;
 use oxide_builtins::{builtins_debug, builtins_trace};
 use oxide_bytecode::opcode;
-use oxide_runtime_api::{to_boolean, NativeResult, VmHost};
+use oxide_runtime_api::{to_boolean, EvalCallForm, NativeResult, VmHost};
 use oxide_types::object::{Cell, JsObject, PropAttributes};
 use oxide_types::value::JsValue;
+
+/// 内置 eval 入口的函数项指针：与绑定表安装的指针逐字节相等，供直接调用
+/// 形态判定做纯指针比较。
+#[inline(always)]
+fn eval_marker_ptr() -> oxide_types::object::NativeFnPtr {
+    // SAFETY: 函数项指针无捕获、非空，转成 NativeFnPtr 满足 Safety 不变量。
+    unsafe { oxide_types::object::NativeFnPtr::from_raw(oxide_builtins::eval::eval::<Vm> as *const ()) }
+}
+
+impl Vm {
+    /// 判定本次 native 调用是否为直接 eval 调用：目标函数指针等于内置 eval 入口，
+    /// 且实参数量比声明参数数量多一个（编译器追加的调用形态标记寄存器）。
+    ///
+    /// # 边界与前提
+    /// - 仅 CALL_NATIVE 的静态实参路径会追加标记；spread 与间接路径实参数量不变。
+    /// - 标记判定纯函数指针比较，不读寄存器值。
+    #[inline(always)]
+    fn is_direct_eval_marker(obj: &JsObject, arg_count: usize) -> bool {
+        let Some(ptr) = obj.native_fn() else {
+            return false;
+        };
+        if ptr.as_ptr() != eval_marker_ptr().as_ptr() {
+            return false;
+        }
+        arg_count > obj.native_arg_count() as usize
+    }
+
+    /// 直接 eval 调用收口：实参域剥掉末尾标记寄存器后按直接调用形态执行 eval。
+    ///
+    /// # 步骤
+    /// 1. 实参数量减一（去掉编译器追加的标记寄存器）。
+    /// 2. 打包实参下标表后去掉 receiver 位：`build_native_args` 的 `buf[0]` 是
+    ///    this 寄存器下标，`eval_with_form` 的实参域自首个用户实参起。
+    /// 3. 按直接调用形态执行 eval 入口并回写结果。
+    #[inline(never)]
+    fn dispatch_direct_eval_call(
+        &mut self, _obj: &JsObject, callee: JsValue, this_reg: u8, first_arg_reg: u8, arg_count: usize,
+    ) -> Result<(), String> {
+        let user_arg_count = arg_count.saturating_sub(1);
+        let (args_buf, len) = Self::build_native_args(first_arg_reg, user_arg_count, this_reg);
+        // 下标表去掉 receiver 位：len >= 1 恒成立（receiver 恒在 buf[0]）。
+        let args_slice = if len >= 1 { &args_buf[1..len] } else { &args_buf[..0] };
+        builtins_debug!("direct_eval_call depth={} args={}", self.native_call_depth, user_arg_count);
+
+        let saved_this = self.regs[254];
+        self.regs[254] = callee;
+        self.constructing_native = false;
+        self.native_call_depth += 1;
+        let result = oxide_builtins::eval::eval_with_form(self, EvalCallForm::Direct, args_slice);
+        self.native_call_depth -= 1;
+        self.regs[254] = saved_this;
+        self.write_native_result(result)
+    }
+
+    /// native 调用的三态结果回写：Ok 写结果寄存器；Err 恢复 JS 异常并 unwind；
+    /// TailCall 按目标类型分流（同步调用、内联入口或压帧）。
+    fn write_native_result(&mut self, result: NativeResult) -> Result<(), String> {
+        match result {
+            NativeResult::Ok(val) => {
+                builtins_trace!("native_call ok depth={}", self.native_call_depth);
+                self.regs[0] = val;
+                Ok(())
+            }
+            NativeResult::Err(err_val) => {
+                // 异常值原样保留：native 内部错误均为 Error 对象（走上方分支），
+                // 非对象值来自用户回调 throw 的原始异常（经 last_uncaught_value
+                // 恢复），按 ECMAScript 语义 catch 须收到原值，不得包装成 Error。
+                let kind = self.thrown_error_kind(err_val);
+                self.exception_value = Some(err_val);
+                self.pending_error_kind = Some(kind);
+                self.unwind()
+            }
+            NativeResult::TailCall { callee, this, args } => {
+                if callee.is_object() {
+                    let obj = unsafe { &*callee.as_js_object_ptr() };
+                    // 非函数目标（apply/call/bound 转发的 thisArg 非函数等）抛
+                    // 可捕获 TypeError；落入 push_bytecode_frame 会产生引擎级错误，
+                    // 绕过 JS try/catch。
+                    if !obj.is_function() {
+                        return self.raise_type_error("CALL target is not callable");
+                    }
+                    // 无本体函数对象（Function.prototype）：[[Call]] 接受任意实参
+                    // 返回 undefined，不执行函数体。
+                    if obj.native_fn().is_none() && obj.sub_module_index() == 0 && !obj.is_proxy_obj() {
+                        self.regs[0] = JsValue::undefined();
+                        return Ok(());
+                    }
+                    if obj.is_proxy_obj() || obj.native_fn().is_some() {
+                        // 尾调用转发为普通调用形态（代理经 call_function_sync 的
+                        // apply trap 路由，缺失落穿 target）。
+                        self.constructing_native = false;
+                        match self.call_function_sync(callee, this, &args) {
+                            Ok(val) => {
+                                self.regs[0] = val;
+                                return Ok(());
+                            }
+                            Err(e) => {
+                                // call_function_sync 已把 native 错误展平为 String，
+                                // 原始 JsValue 暂存在 last_uncaught_value——恢复为 JS 异常，
+                                // 使外围 try/catch 能捕获（而非作为引擎错误上抛）；
+                                // 无原值时从展平文本恢复 kind，泛型回退会把种类
+                                // 降级为普通 Error。
+                                let exc = self
+                                    .last_uncaught_value
+                                    .take()
+                                    .unwrap_or_else(|| oxide_builtins::error::create_from_text(self, &e));
+                                let kind = self.thrown_error_kind(exc);
+                                self.exception_value = Some(exc);
+                                self.pending_error_kind = Some(kind);
+                                self.unwind()?;
+                                return Ok(());
+                            }
+                        }
+                    } else {
+                        // 异步与生成器目标：走内联入口（内部创建异步 Promise 或生成器迭代器对象），
+                        // 结果写结果槽，不压同步帧。
+                        if obj.sub_module_index() > 0 {
+                            let sub = self.callee_module(obj);
+                            if matches!(sub, Some(m) if m.is_async || m.is_generator) {
+                                self.constructing_native = false;
+                                let gen_pc = self.pc;
+                                let result = self.call_bytecode_function_inline(callee, obj, this, &args)?;
+                                // 参数初始化抛错已就地展开（unwind 改写 pc 至 catch）：异常值已
+                                // 写入 catch 参数，再写结果寄存器会覆盖之——仅在初始化成功（pc 未动）
+                                // 时交付结果。
+                                if self.pc == gen_pc {
+                                    self.regs[0] = result;
+                                }
+                                return Ok(());
+                            }
+                        }
+                    }
+                } else {
+                    return self.raise_type_error("CALL target is not callable");
+                }
+                self.push_bytecode_frame(
+                    callee,
+                    this,
+                    FrameArgs::Slice(&args),
+                    ConstructArgs::none(),
+                    FrameContinuation::None,
+                    0,
+                )
+            }
+        }
+    }
+}
 
 impl Vm {
     /// 把连续实参寄存器段与 this 寄存器打包成 native 调用下标表。
@@ -37,9 +184,10 @@ impl Vm {
     ///
     /// # 步骤
     /// 1. 调用深度达上限抛 RangeError。
-    /// 2. `build_native_args` 打包实参下标表。
-    /// 3. 经 `native_fn_ptr_to_fn` 取得函数项并执行；执行前后快照/恢复 `regs[254]`。
-    /// 4. 按 `NativeResult` 三态回写：`Ok` 写 `regs[0]`；`Err` 以原始值走 `unwind`；
+    /// 2. 目标是内置 eval 且实参多一个标记寄存器 → 走直接调用形态收口。
+    /// 3. `build_native_args` 打包实参下标表。
+    /// 4. 经 `native_fn_ptr_to_fn` 取得函数项并执行；执行前后快照/恢复 `regs[254]`。
+    /// 5. 按 `NativeResult` 三态回写：`Ok` 写 `regs[0]`；`Err` 以原始值走 `unwind`；
     ///    `TailCall` 目标为 native 时同步调用，异步与生成器字节码目标走内联入口，
     ///    其余压字节码帧。
     ///
@@ -60,6 +208,12 @@ impl Vm {
     ) -> Result<(), String> {
         if self.native_call_depth >= self.kernel_core.config.max_call_depth {
             return self.raise_error_kind("RangeError", "Maximum call stack size exceeded");
+        }
+        // 直接 eval 调用由编译器在实参末尾追加一个标记寄存器：实参数量 +1 且末位
+        // 是标记。运行期据此把调用形态定为直接调用，实参域剥掉标记后转交 eval 入口。
+        // 间接调用路径（取值后调用、可选链、转调）实参数量不变，保持原样进入 native。
+        if Self::is_direct_eval_marker(obj, arg_count) {
+            return self.dispatch_direct_eval_call(obj, callee, this_reg, first_arg_reg, arg_count);
         }
         let (args_buf, len) = Self::build_native_args(first_arg_reg, arg_count, this_reg);
         let args_slice = &args_buf[..len];
