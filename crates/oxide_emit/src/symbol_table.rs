@@ -140,6 +140,22 @@ impl SymbolTable {
         Err(format!("Identifier '{name}' is not defined"))
     }
 
+    /// 按「最近可见绑定」收集全部绑定名，返回名、绑定与作用域下标。
+    /// 同名多层作用域只保留最内层一条，调用顺序不定（内部映射遍历序），
+    /// 需要稳定顺序的调用方自行排序。供直接 eval 调用的环境物化收集可见绑定。
+    pub(crate) fn collect_visible_bindings(&self) -> Vec<(String, &Binding, usize)> {
+        let mut result = Vec::new();
+        for (scope_idx, scope) in self.scopes.iter().enumerate() {
+            for (name, binding) in &scope.bindings {
+                let shadowed = self.scopes[..scope_idx].iter().any(|outer| outer.bindings.contains_key(name));
+                if !shadowed {
+                    result.push((name.clone(), binding, scope_idx));
+                }
+            }
+        }
+        result
+    }
+
     /// 从内向外查绑定并仅返回寄存器号；不检查初始化态，供无需 TDZ 判定的写路径使用。
     pub(crate) fn lookup_any(&self, name: &str) -> Option<u32> {
         self.scopes
