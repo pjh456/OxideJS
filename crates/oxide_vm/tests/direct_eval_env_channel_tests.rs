@@ -5,7 +5,7 @@
 //! 未命中回退 eval 自身声明与全局。覆盖：函数内 var 绑定的直接 eval、带用户
 //! 实参的直接 eval、eval 内 var 声明仍落全局、严格函数内直接 eval、间接 eval
 //! 不变、顶层直接 eval、嵌套函数内直接 eval、eval 内函数声明仍落全局、eval
-//! 代码走 eval 编译入口、调用方绑定读写。
+//! 代码走 eval 编译入口、调用方绑定读写、同名遮蔽时物化收集保留最内层绑定。
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -162,4 +162,32 @@ fn direct_eval_goes_through_eval_compile_entry() {
     let module = Compiler::new().compile(&program).expect("compile");
     vm.run(&Arc::new(module)).expect("run");
     assert!(service.eval_seen.load(Ordering::SeqCst), "eval 代码须走 compile_eval_script 入口");
+}
+
+// ── 遮蔽判别：全局脚本域同名 var 与函数内同名 var 遮蔽，eval 读函数内值 ──
+#[test]
+fn direct_eval_reads_innermost_binding_when_global_var_shadows() {
+    // 全局脚本域顶层 var v 与函数内 var v 同名：物化收集只保留最内层（函数内）
+    // 绑定，eval 自由读 v 命中函数内真实值。外层同名绑定被遮蔽不物化。
+    let source = "var v = 'str'; (function(){ var v = 'str1'; return eval(\"'str1' === v\"); })()";
+    assert_str(&run_str(source), "true", source);
+}
+
+// ── 遮蔽判别：嵌套函数帧内层遮蔽外层，eval 读最内层值 ──
+#[test]
+fn direct_eval_reads_innermost_binding_in_nested_function() {
+    // 外层函数 var w 与内层函数 var w 同名：内层帧物化收集保留内层（最内层）
+    // 绑定，eval 自由读 w 命中内层真实值。
+    let source =
+        "(function(){ var w = 'outer'; return (function(){ var w = 'inner'; return eval(\"'inner' === w\"); })(); })()";
+    assert_str(&run_str(source), "true", source);
+}
+
+// ── 遮蔽判别：全局 var 与函数内 var 同名，eval 读到的是函数内值而非全局旧值 ──
+#[test]
+fn direct_eval_env_binding_shadows_global_var_value() {
+    // 判别力核心：若物化收集误取外层（全局）绑定，eval 读到全局旧值 'str'，
+    // 本用例返回 false。命中函数内绑定才返回 true。
+    let source = "var g = 'global'; (function(){ var g = 'local'; return eval(\"g === 'local'\"); })()";
+    assert_str(&run_str(source), "true", source);
 }

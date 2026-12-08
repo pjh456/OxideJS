@@ -147,7 +147,11 @@ impl SymbolTable {
         let mut result = Vec::new();
         for (scope_idx, scope) in self.scopes.iter().enumerate() {
             for (name, binding) in &scope.bindings {
-                let shadowed = self.scopes[..scope_idx].iter().any(|outer| outer.bindings.contains_key(name));
+                // 遮蔽判定朝内层进行：下标更大的内层作用域存在同名绑定时，
+                // 当前条目不是最近可见绑定，只收集最内层一条。
+                let shadowed = self.scopes[scope_idx + 1..]
+                    .iter()
+                    .any(|inner| inner.bindings.contains_key(name));
                 if !shadowed {
                     result.push((name.clone(), binding, scope_idx));
                 }
