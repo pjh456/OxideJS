@@ -279,6 +279,62 @@ fn generator_captured_upvalue_survives_sweep() {
     assert_eq!(resume_one_step(&mut vm, it), JsValue::int(2), "sweep 后应恢复捕获变量读写");
 }
 
+/// 生成器恢复边界镜像槽重载回归门：直接调用 `restore_into`（`resume_generator`
+/// 挂起恢复路径的同一条入口），断言恢复后生成器模块 builtin 镜像槽被重载为
+/// A 侧全局属性现值，而非挂起快照里的旧值。
+///
+/// 已知 builtin 名的裸读经 A 侧 LOAD_GLOBAL 取值、不消费镜像槽，挂起窗口内的
+/// A 侧改动在 JS 层不可观测；本测试用生成器体内的写形内置赋值让镜像槽进入
+/// 编译产物（STORE_VAR 目的槽消费在册槽），再不经恢复体执行直接做恢复调用，
+/// 避开写形指令对重载值的覆盖，钉住「恢复即重载」不变式。
+#[test]
+fn generator_resume_reloads_builtin_mirror_slots_from_global_a_side() {
+    let mut vm = vm_with_low_threshold();
+    // 生成器首次执行在 yield 处挂起；模块含 Math 写形镜像槽（STORE_VAR 目的槽）。
+    let _ = run_source(
+        &mut vm,
+        "function* g(){ yield 1; Math = 5; yield 2; } globalThis.it = g(); globalThis.it.next(); 0",
+    );
+
+    let it = global_prop(&vm, "it");
+    assert!(unsafe { (*it.as_js_object_ptr()).is_generator_obj() }, "it 应为生成器对象");
+    let state_ptr = unsafe { (*it.as_js_object_ptr()).native_data() as *mut crate::generator::GeneratorState };
+    let gen_state = unsafe { &*state_ptr };
+    let sub_idx = unsafe { (*gen_state.callee.as_js_object_ptr()).sub_module_index() } as usize;
+    // 生成器模块的 Math 镜像槽下标：从模块 builtin_reg_map 反查，不硬编码。
+    let math_reg = {
+        let callee = gen_state.callee;
+        let table_gen = unsafe { (*callee.as_js_object_ptr()).table_gen() };
+        let module = vm.tables.get(&table_gen).and_then(|t| t.modules.get(sub_idx));
+        let map = module
+            .map(|m| m.builtin_reg_map.clone())
+            .expect("生成器模块应有 builtin_reg_map");
+        map.iter()
+            .find(|(name, _)| name == "Math")
+            .map(|(_, reg)| *reg as usize)
+            .expect("模块应含 Math 镜像槽")
+    };
+    // 直改 A 侧：Math 全局属性在生成器恢复前已被替换，快照槽须指向旧值。
+    let old_math = run_source(&mut vm, "Math");
+    let marker = oxide_builtins::error::create_error(&mut vm, "mirror-slot-marker");
+    let global_ptr = vm.realm.session.borrow().global_object.as_ptr();
+    let global = unsafe { &mut *(global_ptr as *mut JsObject) };
+    bindings::bind_global_value(&vm.kernel_core, global, "Math", marker);
+    let expected_math = global_prop(&vm, "Math");
+    assert_ne!(expected_math, old_math, "A 侧 Math 属性应已换为新 marker 对象");
+    assert_eq!(gen_state.suspended.regs[math_reg], old_math, "挂起快照槽应仍指旧 Math 对象");
+
+    // 直接做恢复调用（恢复体不执行，写形指令不覆盖重载值）：重载点执行后
+    // 恢复执行态（vm.regs）内 Math 槽应为 A 侧新值。重载作用于恢复执行态，
+    // 挂起快照盒（state.suspended）不随恢复同步——本测试直接调用恢复边界，
+    // 无后续再挂起，快照槽保持旧值属预期。
+    let callee = gen_state.callee;
+    let state = unsafe { &mut *state_ptr };
+    state.suspended.restore_into(&mut vm, callee).expect("restore_into failed");
+    let new_slot = vm.regs[math_reg];
+    assert_eq!(new_slot, expected_math, "恢复后 Math 镜像槽应重载为 A 侧新值");
+}
+
 #[test]
 fn full_reset_clean_keeps_session_objects() {
     let mut vm = Vm::new();
