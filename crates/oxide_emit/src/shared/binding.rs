@@ -156,10 +156,15 @@ impl Emitter {
         // 脚本顶层 var：同步写全局对象，使 globalThis.x 反射声明值。
         // with 体内 var 初始化已走动态序（对象属性优先），全局写由动态序回退臂
         // 承担，此处不重复写。
+        // 直接 eval 带调用方词法环境时声明落点改道：写调用方环境对象属性，
+        // 不写全局对象（声明被调用返回时的窗口回拷覆盖的问题由堆对象绕开）。
         if ctx.is_global_scope
             && matches!(kind, VariableDeclarationKind::Var)
             && (ctx.with_stack.is_empty() || ctx.is_with_internal_binding(name))
         {
+            if self.emit_eval_env_decl_write(name, src_reg, ctx) {
+                return Ok(());
+            }
             if CompileCtx::is_known_builtin(name) {
                 // 内置名经同一声明写点落值：普通脚本经顶层 This 的
                 // `DEFINE_GLOBAL_PROP`、eval 经 `DEFINE_GLOBAL_PROP_C`；既有可写
