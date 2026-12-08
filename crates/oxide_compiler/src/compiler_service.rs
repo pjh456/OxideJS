@@ -22,7 +22,7 @@ impl CompilerService for DefaultCompilerService {
         })
     }
 
-    fn compile_eval_script(&self, source: &str) -> Result<CompiledModule, String> {
+    fn compile_eval_script(&self, source: &str, has_eval_env: bool) -> Result<CompiledModule, String> {
         oxide_parser::with_parse_allocator(|allocator| {
             let program = parse_program(allocator, source)?;
             // eval 代码是脚本：import/export 声明不得出现（规范 Script 产生式），
@@ -30,9 +30,11 @@ impl CompilerService for DefaultCompilerService {
             if program.source_type.is_module() {
                 return Err("eval code may not contain import or export declarations".to_string());
             }
-            // eval 脚本：顶层 var/function 声明落全局属性 configurable:true。
+            // eval 脚本：顶层 var/function 声明落全局属性 configurable:true；
+            // 携带调用方词法环境时声明合成形参接收环境对象。
             Compiler::new()
                 .with_eval_script(true)
+                .with_eval_env(has_eval_env)
                 .with_source_encoded(true)
                 .compile(&program)
         })
