@@ -6,7 +6,7 @@ use std::sync::{Arc, OnceLock};
 
 use oxide_bytecode::module::CompiledModule;
 use oxide_bytecode::opcode::{self, OpCode};
-use oxide_runtime_api::{CompilerService, ModuleSourceLoader};
+use oxide_runtime_api::{CompilerService, EvalCallForm, ModuleSourceLoader};
 use oxide_types::object::PropAttributes;
 use oxide_types::value::JsValue;
 
@@ -128,9 +128,9 @@ impl Vm {
     /// （属性 configurable:true，区别于普通脚本顶层的 false）。
     ///
     /// # 步骤
-    /// 1. 严格性判定：调用方上下文严格（`current_strict()` 三级回退）时源串前置
-    ///    `"use strict";` 指令，使整串按严格编译（direct eval 字符串的严格性随
-    ///    外层脚本与直接调用函数传播）。
+    /// 1. 按调用形态路由严格性：直接调用且调用方上下文严格（`current_strict()` 三级
+    ///    回退）时源串前置 `"use strict";` 指令，使整串按严格编译；间接调用不前置，
+    ///    源码自带指令由编译器自行判定。
     /// 2. parse（脚本模式）→ compile（emit_program 置 is_global_scope=true，
     ///    Compiler 置 is_eval_script=true）。
     /// 3. 整棵模块树（根 flat_id=0 + 嵌套函数）追加进平表：`rehome_subtree(&module, base+1)`，
@@ -138,25 +138,26 @@ impl Vm {
     /// 4. 扩容当前代际的常量缓存，建函数对象（sub_module_index = base）返回。
     ///
     /// # 边界与前提
-    /// - 严格上下文下整串按严格编译：`this`/`with`/`delete`/赋值语义随严格模式翻转，
-    ///   受限名 catch 参数（eval/arguments）报 SyntaxError。
+    /// - 直接调用且严格上下文下整串按严格编译：`this`/`with`/`delete`/赋值语义随
+    ///   严格模式翻转，受限名 catch 参数（eval/arguments）报 SyntaxError。
+    /// - 间接调用不继承调用方严格性：源码无指令时恒按非严格编译。
     /// - 顶层 return 不报 SyntaxError（emit 无此检查，与 CLI 脚本路径一致）——已知偏差。
     /// - 动态模块在函数对象存活期间跨 run 有效（同 create_dynamic_function）。
     /// - 返回函数对象仅供内部同步调用，不设 name/length（用户不可见）。
     ///
     /// # 副作用
     /// - 扩展当前代际平表（`tables[current_gen]`）与常量缓存。
-    pub fn create_dynamic_script(&mut self, code: &str) -> Result<JsValue, String> {
+    pub fn create_dynamic_script(&mut self, code: &str, form: EvalCallForm) -> Result<JsValue, String> {
         // eval 脚本：顶层 var/function 声明落全局属性 configurable:true。
         // 动态路径源契约同 `create_dynamic_function`（源码域转义形态传源）。
 
-        // direct eval 字符串的严格性随外层脚本与直接调用函数传播（与共识引擎口径一致）：
+        // 直接 eval 字符串的严格性随外层脚本与直接调用函数传播（与共识引擎口径一致）：
         // oxc 的 SourceType 无 strict 入口，调用方严格性只能由引擎前置严格指令承载，
         // 使 oxc 既有 strict 绑定检查（catch 参数受限名 eval/arguments 等）报 SyntaxError。
-        let source = if self.current_strict() {
-            format!("\"use strict\";\n{code}")
-        } else {
-            code.to_string()
+        // 间接 eval 按规范恒为非严格，源码自带指令由编译器自行判定。
+        let source = match form {
+            EvalCallForm::Direct if self.current_strict() => format!("\"use strict\";\n{code}"),
+            _ => code.to_string(),
         };
 
         let module = self.compiler.compile_eval_script(&source)?;

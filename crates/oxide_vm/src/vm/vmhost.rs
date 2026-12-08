@@ -4,7 +4,7 @@ use std::ffi::c_void;
 use std::sync::Arc;
 
 use oxide_kernel::KernelCore;
-use oxide_runtime_api::{ListenerEntry, ModuleEvalState, ProtoKind, ShapeNode};
+use oxide_runtime_api::{EvalCallForm, ListenerEntry, ModuleEvalState, ProtoKind, ShapeNode};
 use oxide_types::mem::P;
 use oxide_types::object::{Cell, JsObject, PropAttributes};
 use oxide_types::value::JsValue;
@@ -627,8 +627,8 @@ impl oxide_runtime_api::VmHost for Vm {
     ) -> Result<JsValue, String> {
         self.create_dynamic_function(params, body, is_generator, is_async)
     }
-    fn create_dynamic_script(&mut self, code: &str) -> Result<JsValue, String> {
-        self.create_dynamic_script(code)
+    fn create_dynamic_script(&mut self, code: &str, form: EvalCallForm) -> Result<JsValue, String> {
+        self.create_dynamic_script(code, form)
     }
     fn realm_id(&self) -> u32 {
         self.realm_id()

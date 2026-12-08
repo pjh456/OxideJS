@@ -75,14 +75,14 @@ fn delete_top_var_from_function_scope_returns_false() {
     eval_truthy("var p = 1; (function() { return delete p; })() === false && p === 1");
 }
 
-// ── 现状钉：strict 调用方 + indirect eval（引擎不区分 direct/indirect，
-//    eval 串继承调用方严格性）：delete 未限定名在严格模式报 SyntaxError ──
+// ── 规范：strict 调用方 + indirect eval 不继承调用方严格性（调用者上下文通道
+//    修复后与 node 一致）：delete 未限定名按非严格编译，可删且返回 true ──
 #[test]
-fn strict_caller_indirect_eval_delete_undeclared_throws_syntax_error() {
+fn strict_caller_indirect_eval_delete_undeclared_returns_true() {
     eval_truthy(
         "(function() { \"use strict\"; return (function() { \
-         try { (0, eval)(\"delete zqq_probe\"); return false; } \
-         catch (e) { return e instanceof SyntaxError; } })(); })() === true",
+         try { (0, eval)(\"delete zqq_probe\"); return true; } \
+         catch (e) { return false; } })(); })() === true",
     );
 }
 
