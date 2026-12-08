@@ -175,6 +175,34 @@ impl Emitter {
         ctx.inst(Inst::define_global_prop_c(Operand::Reg(val_reg), idx));
     }
 
+    /// 直接 eval 脚本带调用方词法环境时的顶层声明落点：把声明值写入调用方
+    /// 环境对象属性，不写全局对象。环境对象是堆上对象，声明写直接落其属性，
+    /// 不经调用返回时整窗口回拷的寄存器，声明不被调用方旧值覆盖。
+    ///
+    /// # 边界与前提
+    /// - 仅 `is_eval_script && eval_env_reg` 有值（调用方帧存在且物化出环境对象）
+    ///   时调用；否则声明维持既有全局落点。
+    /// - 声明初始化是 PutValue 语义：环境对象已有同名属性则更值、缺失则新建，
+    ///   一律不抛 ReferenceError（声明语义不因调用方严格性翻转）。
+    ///
+    /// # 副作用
+    /// - 指令流追加一条 `SET_PROP_DYNAMIC`（基对象 = 环境对象、键 = 声明名）。
+    pub(crate) fn emit_eval_env_decl_write(&self, name: &str, val_reg: u32, ctx: &mut CompileCtx) -> bool {
+        let Some(env_reg) = ctx.eval_env_reg() else {
+            return false;
+        };
+        let idx = ctx.add_constant(Constant::String(name.to_string()));
+        let key_reg = ctx.alloc_reg();
+        ctx.inst(Inst::load_const(Operand::Reg(key_reg), idx));
+        ctx.inst(Inst::new(
+            OpCode::SET_PROP_DYNAMIC,
+            Operand::Reg(env_reg),
+            Operand::Reg(key_reg),
+            Operand::Reg(val_reg),
+        ));
+        true
+    }
+
     /// 判定名字的裸写是否落全局对象属性。
     ///
     /// 判定条件：名字在顶层 var/函数声明名集内，且当前作用域解析落在全局作用域
@@ -204,6 +232,12 @@ impl Emitter {
     /// CreateGlobalVarBinding 对既有数据描述符零修改（不更值）；仅属性缺失时新建。
     /// 顶层普通脚本经 This 走 `DEFINE_GLOBAL_PROP_IF_ABSENT`；eval 经
     /// KernelSession 解析全局对象走 `DEFINE_GLOBAL_PROP_C_IF_ABSENT`。
+    ///
+    /// # 边界与前提
+    /// - 直接 eval 带调用方词法环境时序言保留：声明落点已改写环境对象属性，
+    ///   全局属性不再被声明写更值，但属性本身仍创建（值 undefined）。声明前
+    ///   读取经全局属性解析见 undefined（与声明落点改写前一致），声明后读取
+    ///   亦见 undefined——全局属性不被声明初始化写更值是声明落点改写的预期。
     pub(crate) fn emit_global_prop_write_if_absent(&self, name: &str, val_reg: u32, ctx: &mut CompileCtx) {
         let idx = ctx.add_constant(Constant::String(name.to_string()));
         if ctx.is_eval_script {

@@ -100,14 +100,23 @@ fn direct_eval_in_function_with_user_args() {
     assert_str(&run_str(source), "3", source);
 }
 
-// ── 边界：eval 内 var 声明仍落全局，函数内可见 ──
+// ── 边界：eval 内 var 声明落调用者环境，不污染全局属性值 ──
 #[test]
-fn direct_eval_in_function_var_decl_still_global() {
-    let source = "(function(){ eval('var ev_probe_1 = 7'); return typeof ev_probe_1; })()";
+fn direct_eval_in_function_var_decl_lands_on_caller_env() {
+    // eval 内 var 声明改写调用方词法环境对象属性（直接 eval 环境通道），不再更值
+    // 全局对象属性：声明实例化序言只建属性（值 undefined），声明初始化写落环境
+    // 对象，全局属性值保持 undefined。调用方帧内裸读该声明名走隐式全局解析，
+    // 同样得 undefined（声明不泄漏进调用方帧，只落环境对象）。
+    let source =
+        "(function(){ eval('var ev_probe_1 = 7'); return typeof ev_probe_1 + ':' + typeof globalThis.ev_probe_1; })()";
     let val = run_str(source);
-    // eval 内 var 声明落全局对象（脚本模式语义），函数内 typeof 读全局属性
-    // 得 "number"——声明确实进了全局而非函数帧。
-    assert!(val == "number", "expected number, got {val:?}\nsource: {source}");
+    assert!(
+        val == "undefined:undefined",
+        "expected undefined:undefined, got {val:?}\nsource: {source}"
+    );
+    // 声明初始化值不进全局属性：序言建的属性值保持 undefined，而非声明值 7。
+    let source2 = "(function(){ eval('var ev_probe_2 = 7'); return globalThis.ev_probe_2 === undefined; })()";
+    assert_str(&run_str(source2), "true", source2);
 }
 
 // ── 严格函数内直接 eval：严格编译与物化共存 ──
@@ -140,12 +149,21 @@ fn direct_eval_in_nested_function_completes() {
     assert_str(&run_str(source), "5", source);
 }
 
-// ── 边界：eval 内函数声明仍落全局 ──
+// ── 边界：eval 内函数声明落调用者环境，不污染全局属性值 ──
 #[test]
-fn direct_eval_in_function_func_decl_still_global() {
-    let source = "(function(){ eval('function ef_probe(){ return 9; }'); return typeof ef_probe; })()";
+fn direct_eval_in_function_func_decl_lands_on_caller_env() {
+    // eval 内函数声明改写调用方词法环境对象属性（直接 eval 环境通道），不再更值
+    // 全局对象属性：全局属性值保持 undefined，调用方帧内裸读该声明名同样得
+    // undefined（声明不泄漏进调用方帧，只落环境对象）。
+    let source = "(function(){ eval('function ef_probe(){ return 9; }'); return typeof ef_probe + ':' + typeof globalThis.ef_probe; })()";
     let val = run_str(source);
-    assert!(val == "function", "expected function, got {val:?}\nsource: {source}");
+    assert!(
+        val == "undefined:undefined",
+        "expected undefined:undefined, got {val:?}\nsource: {source}"
+    );
+    let source2 =
+        "(function(){ eval('function ef_probe2(){ return 9; }'); return globalThis.ef_probe2 === undefined; })()";
+    assert_str(&run_str(source2), "true", source2);
 }
 
 // ── 编译探针：直接 eval 经 compile_eval_script 入口 ──

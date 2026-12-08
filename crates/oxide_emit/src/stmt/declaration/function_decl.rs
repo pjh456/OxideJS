@@ -94,7 +94,12 @@ impl Emitter {
         // 严格 eval 代码的函数声明绑定 eval 自身词法环境、不落全局对象：抑制全局对象属性写
         // （局部绑定读面未暴露），同时避免不可写全局内置名在 `DEFINE_GLOBAL_PROP_C`（`0x98`，
         // 严格 eval 路径经此指令）上误抛 strict `TypeError`。
+        // 直接 eval 带调用方词法环境时声明落点改道：写调用方环境对象属性，
+        // 不写全局对象。
         if ctx.is_global_scope && ctx.scopes.symbols.scopes.len() == 1 && !(ctx.is_eval_script && ctx.is_strict) {
+            if self.emit_eval_env_decl_write(&name, var_reg, ctx) {
+                return Ok(None);
+            }
             self.emit_global_func_bind_write(&name, var_reg, ctx);
         }
         Ok(None)
