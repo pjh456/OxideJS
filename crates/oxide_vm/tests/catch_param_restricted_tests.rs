@@ -154,14 +154,17 @@ fn eval_own_strict_directive_catch_eval_throws() {
 }
 
 #[test]
-fn strict_ctx_indirect_eval_catch_arguments_throws() {
-    // 现状钉：引擎不区分 direct/indirect eval，strict 上下文间接 eval 受限名串亦拒
-    // （node 接受，偏差归 caller 环境通道面，本钉仅记录现状）。
-    assert_syntax_error(
-        r#""use strict";
-           try { (0,eval)("try {} catch (arguments) { }"); false }
-           catch (e) { e instanceof SyntaxError }"#,
-        "indirect eval in strict context currently rejects restricted catch name",
+fn strict_ctx_indirect_eval_catch_arguments_not_throws() {
+    // 规范：间接 eval 不继承调用方严格性。strict 上下文的间接 eval 按非严格编译，
+    // 受限名 catch 参数不再报 SyntaxError（调用者上下文通道修复后与 node 一致）。
+    assert_eq!(
+        eval(
+            r#""use strict";
+           try { (0,eval)("try {} catch (arguments) { }"); true }
+           catch (e) { false }"#
+        ),
+        "true",
+        "indirect eval in strict context must not inherit caller strictness"
     );
 }
 
