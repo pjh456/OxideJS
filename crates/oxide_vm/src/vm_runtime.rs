@@ -653,7 +653,8 @@ impl Vm {
         self.clear_execution_state();
         self.active_reg_limit = self.root_reg_limit;
         self.regs[254] = self.top_level_this;
-        // 寄存器文件清空后镜像槽须重载（与 run 入口同语义），否则裸读回陈旧值。
+        // 寄存器文件清空后镜像槽须重载（与 run 入口同语义）：挂起窗口与
+        // 跨脚本的全局 builtin 写不在寄存器里，不重载则重执行读回陈旧槽值。
         self.reload_active_module_mirror_slots(0);
         crate::ic_helper::clear_ic_caches(self.bytecode_mut());
         self.dispatch()
