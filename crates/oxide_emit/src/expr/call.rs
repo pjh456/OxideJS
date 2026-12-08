@@ -136,12 +136,16 @@ impl Emitter {
                 }
                 _ => OpCode::CALL,
             };
-            // 直接 eval 调用在实参末尾追加一个标记寄存器：运行期据实参数量比声明
-            // 参数数量多一判定直接调用形态，并剥掉标记后按调用方严格性路由。
+            // 直接 eval 调用在实参末尾追加环境寄存器与标记寄存器：环境寄存器承载
+            // 调用点物化的调用方词法环境对象（仅调用方帧存在时物化，否则 undefined），
+            // 标记寄存器供运行期判定直接调用形态并剥除两个寄存器后按调用方严格性路由。
             // 判定与内置名检查同源：裸 eval 标识符且未遮蔽内置名即直接调用。
             let is_direct_eval = op == OpCode::CALL_NATIVE
                 && matches!(&call.callee, Expression::Identifier(ident) if ident.name.as_str() == "eval");
             if is_direct_eval {
+                let env_reg = ctx.alloc_reg();
+                self.emit_direct_eval_env(env_reg, ctx)?;
+                static_regs.push(env_reg);
                 static_regs.push(ctx.alloc_reg());
             }
             let first_arg_reg = if static_regs.is_empty() { 0u32 } else { pack_arg_regs(&mut static_regs, ctx) };
@@ -196,6 +200,69 @@ pub(crate) fn pack_arg_regs(arg_regs: &mut [u32], ctx: &mut CompileCtx) -> u32 {
         ctx.inst(Inst::inst_mov(Operand::Reg(base + i as u32), Operand::Reg(reg)));
     }
     base
+}
+
+impl Emitter {
+    /// 直接 eval 调用的调用方词法环境物化：把调用方帧的可见绑定物化为环境对象
+    /// 写入 `dst_reg`，供运行期剥出后经隐藏实参通道传给 eval 内置。
+    ///
+    /// # 步骤
+    /// 1. 收集可见绑定：按「最近可见绑定」从符号表收集全部绑定名，过滤隐式全局
+    ///    槽（其值存储本就是全局对象属性）与顶层全局作用域名（全局脚本域的
+    ///    顶层 var/函数声明值存储在 global 上，eval 读取按全局解析已可达）。
+    ///    过滤后为空时写 undefined：eval 代码的自由标识符按全局解析，行为不变。
+    /// 2. 按名字排序建稳定键序，NEW_OBJECT 携带键常量表一次预建 shape，
+    ///    逐绑定 SET_PROP_BATCH 纯槽写（属性可写可枚举可配置）。
+    /// 3. 值来源按绑定类别分流：未被闭包捕获的绑定写当前寄存器值（值快照语义，
+    ///    覆盖 var 初值与已初始化词法绑定）；已捕获绑定与 TDZ 绑定写 undefined
+    ///    （cell 引用与不可删形态的物化属后续刀，本刀不承诺）。
+    ///
+    /// # 边界与前提
+    /// - 调用方帧存在即符号表可用；全局脚本域的顶层声明经步骤 1 过滤排除。
+    /// - 同名多作用域绑定只收集最近可见一条，与静态读路径的遮蔽判定一致。
+    /// - 发射顺序在调用实参之后、call 指令之前，环境对象快照调用时刻的绑定值。
+    ///
+    /// # 副作用
+    /// - 消耗 dst_reg 与若干临时寄存器、常量槽；指令流追加物化序列。
+    fn emit_direct_eval_env(&self, dst_reg: u32, ctx: &mut CompileCtx) -> Result<(), String> {
+        // 收集可见绑定并过滤，按名字排序得到稳定键序（映射遍历序不稳定）。
+        let bindings = ctx.scopes.symbols.collect_visible_bindings();
+        let mut entries: Vec<(String, u32, bool)> = bindings
+            .into_iter()
+            .filter(|(_, _, scope_idx)| *scope_idx != 0 || !ctx.is_global_scope)
+            .filter(|(_, binding, _)| !ctx.is_implicit_global_reg(binding.reg))
+            .map(|(name, binding, _)| (name, binding.reg, binding.cell_idx.is_some() || !binding.initialized))
+            .collect();
+        entries.sort_by(|a, b| a.0.cmp(&b.0));
+
+        // 空绑定集写 undefined：eval 代码自由标识符按全局解析，行为不变。
+        if entries.is_empty() {
+            let idx = ctx.add_constant(Constant::Undefined);
+            ctx.inst(Inst::load_const(Operand::Reg(dst_reg), idx));
+            return Ok(());
+        }
+
+        // 建对象：键常量表随 NEW_OBJECT 一次预建 shape。
+        let key_idxs: Vec<u32> = entries
+            .iter()
+            .map(|(name, _, _)| u32::from(ctx.add_constant(Constant::String(name.clone()))))
+            .collect();
+        ctx.inst(Inst::new_object(Operand::Reg(dst_reg), key_idxs.len() as u32, &key_idxs));
+
+        // 逐绑定写属性：值来源按绑定类别分流，TDZ 与已捕获绑定写 undefined。
+        for (i, (_, reg, placeholder)) in entries.into_iter().enumerate() {
+            let val_reg = if placeholder {
+                let idx = ctx.add_constant(Constant::Undefined);
+                let tmp = ctx.alloc_reg();
+                ctx.inst(Inst::load_const(Operand::Reg(tmp), idx));
+                tmp
+            } else {
+                reg
+            };
+            ctx.inst(Inst::set_prop_batch(Operand::Reg(dst_reg), Operand::Reg(val_reg), i as u16));
+        }
+        Ok(())
+    }
 }
 
 impl Emitter {

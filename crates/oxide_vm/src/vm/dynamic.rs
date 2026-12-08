@@ -136,6 +136,8 @@ impl Vm {
     /// 3. 整棵模块树（根 flat_id=0 + 嵌套函数）追加进平表：`rehome_subtree(&module, base+1)`，
     ///    使根落 base、子函数 old→base+old，CREATE_CLOSURE imm16 同步重写。
     /// 4. 扩容当前代际的常量缓存，建函数对象（sub_module_index = base）返回。
+    /// 5. 调用方词法环境对象（仅直接调用形态非空）经隐藏实参通道进入本入口；
+    ///    当前只转存为未用形参，接收与读取语义未接入。
     ///
     /// # 边界与前提
     /// - 直接调用且严格上下文下整串按严格编译：`this`/`with`/`delete`/赋值语义随
@@ -147,9 +149,12 @@ impl Vm {
     ///
     /// # 副作用
     /// - 扩展当前代际平表（`tables[current_gen]`）与常量缓存。
-    pub fn create_dynamic_script(&mut self, code: &str, form: EvalCallForm) -> Result<JsValue, String> {
+    pub fn create_dynamic_script(
+        &mut self, code: &str, form: EvalCallForm, caller_env: JsValue,
+    ) -> Result<JsValue, String> {
         // eval 脚本：顶层 var/function 声明落全局属性 configurable:true。
         // 动态路径源契约同 `create_dynamic_function`（源码域转义形态传源）。
+        let _ = caller_env;
 
         // 直接 eval 字符串的严格性随外层脚本与直接调用函数传播（与共识引擎口径一致）：
         // oxc 的 SourceType 无 strict 入口，调用方严格性只能由引擎前置严格指令承载，

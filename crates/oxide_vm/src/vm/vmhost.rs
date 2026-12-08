@@ -627,8 +627,10 @@ impl oxide_runtime_api::VmHost for Vm {
     ) -> Result<JsValue, String> {
         self.create_dynamic_function(params, body, is_generator, is_async)
     }
-    fn create_dynamic_script(&mut self, code: &str, form: EvalCallForm) -> Result<JsValue, String> {
-        self.create_dynamic_script(code, form)
+    fn create_dynamic_script(
+        &mut self, code: &str, form: EvalCallForm, caller_env: JsValue,
+    ) -> Result<JsValue, String> {
+        self.create_dynamic_script(code, form, caller_env)
     }
     fn realm_id(&self) -> u32 {
         self.realm_id()
