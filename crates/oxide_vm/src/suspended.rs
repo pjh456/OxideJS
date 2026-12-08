@@ -130,6 +130,9 @@ impl SuspendedFrame {
     ///   flat_id)：恢复体后续发射的标签模板须按本模块 (代际, flat_id) 命中
     ///   模板缓存——不还原则同顶层连续恢复两代挂起体撞调用方侧同键，静默
     ///   取回他侧模板对象。
+    /// - builtin 镜像槽按 A 侧全局对象属性重载：挂起窗口内发生的全局 builtin
+    ///   写在快照里不反映，恢复体继续执行前把槽拉回 A 侧原始存储值，维持
+    ///   「槽 = A 侧原始存储」不变式。
     pub fn restore_into(&mut self, vm: &mut Vm, callee: JsValue) -> Result<(), String> {
         vm.regs = *self.regs;
         vm.pc = self.pc;
@@ -178,6 +181,10 @@ impl SuspendedFrame {
         vm.pending_completion = self.pending_completion.take();
         vm.pending_async_escape = std::mem::take(&mut self.pending_async_escape);
         vm.pending_async_dispose = std::mem::take(&mut self.pending_async_dispose);
+        // 整段寄存器已被快照替换，与重执行边界同语义：镜像槽按 A 侧属性重载。
+        // 外层 native pack 实参区在重载前已被快照覆盖，跳过规则的前提
+        // 「实参值只存在于寄存器」在本边界不成立，故 pack_end 传 0。
+        vm.reload_active_module_mirror_slots(0);
         Ok(())
     }
 
