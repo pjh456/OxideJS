@@ -56,7 +56,11 @@ pub fn eval_with_form<H: VmHost>(vm: &mut H, form: EvalCallForm, args: &[u8], ca
     match vm.create_dynamic_script(&code, form, caller_env) {
         Ok(func) => {
             let global = JsValue::from_js_object(vm.global_object().as_ptr() as *mut JsObject);
-            match vm.call_function_sync(func, global, &[]) {
+            // 携带调用方词法环境对象时经实参域传入：动态脚本的 n_args=1，
+            // 压帧实参拷贝把环境对象写入合成形参寄存器。间接调用形态环境
+            // 对象恒 undefined，实参域传 undefined 与既有形参补位语义一致。
+            let call_args: [JsValue; 1] = [caller_env];
+            match vm.call_function_sync(func, global, &call_args) {
                 Ok(val) => NativeResult::Ok(val),
                 Err(e) => {
                     NativeResult::Err(vm.take_uncaught_value().unwrap_or_else(|| error::create_from_text(vm, &e)))

@@ -65,6 +65,14 @@ pub struct CompileCtx {
     /// 是否为 REPL 持久模式：脚本顶层 let/const 也写全局对象属性，使跨轮次
     /// 读取（LOAD_GLOBAL）可见变量绑定。仅 `eval_repl` 设置。
     pub(crate) repl_persist: bool,
+    /// 是否为直接 eval 脚本且带调用方词法环境对象：调用方帧存在时直接调用
+    /// 形态携带环境对象（eval 内置转传动态编译入口）。接收后声明单个合成形参
+    /// 承接环境对象，自由标识符读取经环境对象属性优先解析。仅动态编译入口
+    /// 设置；调用方帧不存在时环境对象恒 undefined，不接收。
+    pub(crate) is_eval_script_with_env: bool,
+    /// 合成形参名（如 `@@eval_env`）：接收环境对象的形参登记名，与符号表
+    /// 作用域 0 绑定同名。物化发射器按名排除，不进调用方环境对象。
+    pub(crate) eval_env_param: Option<String>,
     /// 是否为 eval 脚本：脚本顶层 var/function 声明落全局对象时属性
     /// configurable:true（普通脚本顶层为 false）。仅动态脚本入口设置。
     pub(crate) is_eval_script: bool,
@@ -321,6 +329,8 @@ impl CompileCtx {
             is_global_scope: false,
             repl_persist: false,
             is_eval_script: false,
+            is_eval_script_with_env: false,
+            eval_env_param: None,
             is_eval_origin: false,
             in_hoisting_subpass: false,
             source_encoded: false,
@@ -1029,6 +1039,13 @@ impl CompileCtx {
         // 1) 本帧自声明：继承拷贝与镜像槽在作用域 0，被 own_scope_floor 排除。
         if let Some((_, idx)) = self.scopes.symbols.lookup_any_binding(name) {
             if idx >= self.own_scope_floor {
+                // eval 环境层：eval 自身声明（含作用域 0 的合成形参名与顶层
+                // var/let/const）属环境对象**之内**的绑定，一律判内部走静态解析，
+                // 不被环境对象属性遮蔽（eval 内声明遮蔽调用方同名绑定）。环境层
+                // 深度 0 且无用户作用域，idx >= depth 比较不适用，直接判内部。
+                if self.is_eval_script_with_env && matches!(src, WithSrc::Frame { .. }) {
+                    return true;
+                }
                 return match src {
                     WithSrc::Frame { .. } => idx >= depth,
                     WithSrc::Upvalue { .. } => true,
@@ -1053,6 +1070,17 @@ impl CompileCtx {
             .map(|(_, reg)| reg.saturating_add(1))
             .max()
             .unwrap_or(0)
+    }
+
+    /// 直接 eval 脚本的环境对象寄存器：合成形参 `@@eval_env` 的绑定寄存器
+    /// （恒 0 号，压帧实参拷贝写入）。未接收环境（间接调用 / 调用方帧不存在）
+    /// 时返回 None，自由标识符按原路径解析。
+    pub(crate) fn eval_env_reg(&self) -> Option<u32> {
+        if !self.is_eval_script_with_env {
+            return None;
+        }
+        let name = self.eval_env_param.as_deref()?;
+        self.scopes.symbols.lookup_any(name)
     }
 
     /// 组装 IRFunction（两出口共用），take 走编译产物状态。

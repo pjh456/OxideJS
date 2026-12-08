@@ -14,7 +14,7 @@ fn run_source(src: &str, dce: bool) -> Result<JsValue, String> {
     let allocator = oxide_parser::Allocator::default();
     let program = oxide_parser::parse(&allocator, src).expect("parse failed");
     let mut ir = oxide_emit::Emitter::new()
-        .emit_program(&program, false, false)
+        .emit_program(&program, false, false, false)
         .expect("emit failed");
     if dce {
         let _ = oxide_dce::dce(&mut ir);
@@ -78,7 +78,7 @@ fn top_level_store_var_kept() {
     let allocator = oxide_parser::Allocator::default();
     let program = oxide_parser::parse(&allocator, src).expect("parse failed");
     let mut ir = oxide_emit::Emitter::new()
-        .emit_program(&program, false, false)
+        .emit_program(&program, false, false, false)
         .expect("emit failed");
     let _ = oxide_dce::dce(&mut ir);
     let module = oxide_ir::lower::lower(&ir).expect("lower failed");

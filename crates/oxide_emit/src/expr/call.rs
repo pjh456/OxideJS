@@ -208,8 +208,9 @@ impl Emitter {
     ///
     /// # 步骤
     /// 1. 收集可见绑定：按「最近可见绑定」从符号表收集全部绑定名，过滤隐式全局
-    ///    槽（其值存储本就是全局对象属性）与顶层全局作用域名（全局脚本域的
-    ///    顶层 var/函数声明值存储在 global 上，eval 读取按全局解析已可达）。
+    ///    槽（其值存储本就是全局对象属性）、顶层全局作用域名（全局脚本域的
+    ///    顶层 var/函数声明值存储在 global 上，eval 读取按全局解析已可达）与
+    ///    合成形参名（eval 自身接收环境的形参，不是调用方绑定）。
     ///    过滤后为空时写 undefined：eval 代码的自由标识符按全局解析，行为不变。
     /// 2. 按名字排序建稳定键序，NEW_OBJECT 携带键常量表一次预建 shape，
     ///    逐绑定 SET_PROP_BATCH 纯槽写（属性可写可枚举可配置）。
@@ -229,6 +230,7 @@ impl Emitter {
         let bindings = ctx.scopes.symbols.collect_visible_bindings();
         let mut entries: Vec<(String, u32, bool)> = bindings
             .into_iter()
+            .filter(|(name, _, _)| Some(name.as_str()) != ctx.eval_env_param.as_deref())
             .filter(|(_, _, scope_idx)| *scope_idx != 0 || !ctx.is_global_scope)
             .filter(|(_, binding, _)| !ctx.is_implicit_global_reg(binding.reg))
             .map(|(name, binding, _)| (name, binding.reg, binding.cell_idx.is_some() || !binding.initialized))

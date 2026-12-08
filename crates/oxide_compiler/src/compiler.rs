@@ -19,6 +19,8 @@ pub struct Compiler {
     repl_persist: bool,
     /// 是否为 eval 脚本：顶层 var/function 声明落全局属性 configurable:true。
     is_eval_script: bool,
+    /// 是否为 eval 脚本且携带调用方词法环境对象：声明合成形参接收环境对象。
+    has_eval_env: bool,
     /// 源码是否为 `source_escape` 产物（动态编译入口：eval / Function 构造器）。
     is_source_encoded: bool,
 }
@@ -31,6 +33,7 @@ impl Compiler {
             enable_regalloc: true,
             repl_persist: false,
             is_eval_script: false,
+            has_eval_env: false,
             is_source_encoded: false,
         }
     }
@@ -58,6 +61,13 @@ impl Compiler {
         Self { is_eval_script: enable, ..self }
     }
 
+    /// 标记 eval 脚本携带调用方词法环境对象：声明单个合成形参（`@@eval_env`）
+    /// 承接环境对象，并把环境层预置进 with_stack，自由标识符读取经环境对象
+    /// 属性优先解析。仅直接调用形态且调用方帧存在时启用。
+    pub fn with_eval_env(self, enable: bool) -> Self {
+        Self { has_eval_env: enable, ..self }
+    }
+
     /// 标记源码为 `source_escape` 产物（动态编译入口：eval / Function 构造器）。
     pub fn with_source_encoded(self, enable: bool) -> Self {
         Self {
@@ -73,6 +83,7 @@ impl Compiler {
             program,
             self.repl_persist,
             self.is_eval_script,
+            self.has_eval_env,
         )?;
         self.compile_ir(ir)
     }

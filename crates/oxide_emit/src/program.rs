@@ -14,7 +14,7 @@ use oxide_bytecode::opcode::OpCode;
 use oxide_ir::inst::Inst;
 use oxide_ir::operand::Operand;
 use oxide_ir::IRFunction;
-use oxide_parser::Statement;
+use oxide_parser::{Statement, VariableDeclarationKind};
 
 use crate::capture::{collect_captured_bindings, collect_fn_scope_names};
 use crate::compile_ctx::CompileCtx;
@@ -251,10 +251,13 @@ impl Emitter {
     /// 随后由 `oxide_ir::lower::lower` 降为字节码。
     /// `repl_persist` 为 true 时脚本顶层 let/const 也写全局对象（REPL 跨轮次持久）；
     /// `is_eval_script` 为 true 时顶层 var/function 声明落全局属性 configurable:true。
+    /// `has_env` 为 true 且是 eval 脚本时，声明单个合成形参（`@@eval_env`）承接
+    /// 调用方词法环境对象，并把该环境层预置进 with_stack，自由标识符读取经
+    /// 环境对象属性优先解析（调用点物化的环境对象经实参传入）。
     /// 顶层 var 的全局对象属性在求值开始前统一创建（值 undefined），声明语句
     /// 保持赋值语义——声明语句出现之前的读取（typeof/反射/自引用）即见绑定。
     pub fn emit_program(
-        &self, program: &oxide_parser::Program, repl_persist: bool, is_eval_script: bool,
+        &self, program: &oxide_parser::Program, repl_persist: bool, is_eval_script: bool, has_env: bool,
     ) -> Result<IRFunction, String> {
         crate::emit_debug!("emit_program: {} stmts", program.body.len());
         let mut ctx = CompileCtx::new();
@@ -268,6 +271,17 @@ impl Emitter {
         ctx.source_encoded = self.source_encoded;
         // 脚本顶层严格模式由源码 "use strict" directive 决定（嵌套函数经父 ctx 继承）。
         ctx.is_strict = program.has_use_strict_directive();
+        // 直接 eval 且带调用方词法环境：声明合成形参并把环境层预置进 with_stack。
+        // 预置深度取 0（程序顶层，任何用户声明都在其内）：自由标识符一律先查
+        // 环境对象属性，未命中回退 eval 自身声明与全局（回退顺序复核结论）。
+        // 环境层不建环境 cell：域对象直接取合成形参寄存器（压帧实参拷贝写入），
+        // 与 with 的 Frame 层不同，fetch_with_obj_at 按 eval_env_param 特判。
+        if is_eval_script && has_env {
+            ctx.is_eval_script_with_env = true;
+            ctx.eval_env_param = Some(crate::EVAL_ENV_PARAM_NAME.to_string());
+            self.declare_eval_env_param(&mut ctx)?;
+            ctx.push_with(0, 0);
+        }
 
         // 程序作用域八个名字面单趟收集（程序无形参，param_names 传空）：
         // GDI 检查 / eval 门禁 / builtin 排除 / 块函数 / own 绑定 / tier 名集 /
@@ -489,12 +503,36 @@ impl Emitter {
                 // 顶层模块无父函数：base 恒 0。base 若误含父函数槽偏移，会把模块自身
                 // 低号虚拟寄存器误判为父槽，寄存器分配的恒等约束（identity 约束）
                 // 随之收缩可分配色集并增加 spill。
+                // 合成形参（直接 eval 带调用方词法环境）使 count 为 1：压帧实参
+                // 拷贝把环境对象写入 0 号寄存器。
                 base: 0,
-                count: 0,
+                count: if ctx.is_eval_script_with_env { 1 } else { 0 },
             },
             None,
         );
         Ok(ir)
+    }
+
+    /// 直接 eval 脚本的合成形参声明：登记单个绑定 `@@eval_env`，寄存器 0 是
+    /// 形参位（压帧实参拷贝的写入目标），发射一条把 0 号寄存器置 undefined 的
+    /// 指令仅为保持「形参槽先于用户代码初始化」的良定义（间接调用形态不携带
+    /// 环境对象，实参域为空，压帧补 undefined 已覆盖）。
+    ///
+    /// # 步骤
+    /// 1. 符号表作用域 0 登记绑定（已初始化，非词法，不占捕获集）。
+    /// 2. 无指令发射：环境对象在压帧时经实参拷贝写入形参寄存器。
+    ///
+    /// # 边界与前提
+    /// - 仅 `is_eval_script && has_env` 路径调用；调用方帧不存在时环境对象
+    ///   恒 undefined，不接收（`has_env` 为 false）。
+    /// - 合成形参不进捕获集与 tier 名集，用户代码与物化发射器均不可见。
+    ///
+    /// # 副作用
+    /// - 符号表多一条绑定；不发射指令。
+    fn declare_eval_env_param(&self, ctx: &mut CompileCtx) -> Result<(), String> {
+        let name = ctx.eval_env_param.as_deref().expect("合成形参名已置位");
+        ctx.scopes.symbols.declare_initialized(name, 0, VariableDeclarationKind::Var)?;
+        Ok(())
     }
 }
 
