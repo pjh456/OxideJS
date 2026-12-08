@@ -146,13 +146,22 @@ pub enum ProtoKind {
     DurationFormatProto,
 }
 
-/// 动态编译脚本的调用形态：决定严格性是否随调用方传播。
+/// 动态编译脚本的调用形态：决定严格性是否随调用方传播，以及调用方词法环境
+/// 是否随通道携带。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EvalCallForm {
     /// 直接调用：内置 eval 本体被裸标识符直接调用，调用方严格性传播给 eval 代码。
     Direct,
     /// 间接调用：eval 经取值后调用（属性访问、可选链、转调），调用方严格性不传播。
     Indirect,
+}
+
+impl EvalCallForm {
+    /// 是否随通道携带调用方词法环境：仅直接调用形态携带。
+    #[inline]
+    pub const fn carries_caller_env(&self) -> bool {
+        matches!(self, Self::Direct)
+    }
 }
 
 /// builtins 依赖的 `Vm` 能力集合。
@@ -592,8 +601,11 @@ pub trait VmHost {
     /// 动态编译脚本（`eval` 字符串模式）：按脚本模式编译，var/函数声明落全局对象。
     /// `form` 决定严格性路由：`Direct` 时调用方严格性前置为 `"use strict"` 指令，
     /// `Indirect` 时不前置（源码自带指令由编译器自行判定）。
+    /// `caller_env` 是调用点物化的调用方词法环境对象（仅 `Direct` 形态非空），
+    /// 经隐藏实参通道传到动态编译入口；接收与读取语义尚未接入，本入口只转存。
     /// 编译或解析失败返回 `Err`，由调用方转为 `SyntaxError`。
-    fn create_dynamic_script(&mut self, code: &str, form: EvalCallForm) -> Result<JsValue, String>;
+    fn create_dynamic_script(&mut self, code: &str, form: EvalCallForm, caller_env: JsValue)
+        -> Result<JsValue, String>;
     /// 读取本 VM 所属 realm 的编号（符号身份 = (realm 编号, 局部下标) 的 realm 维度）。
     ///
     /// 供 `oxide_builtins` 侧构造 realm 感知符号键 / 符号值时取 realm 编号。

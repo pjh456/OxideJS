@@ -9,6 +9,9 @@
 //!   追加标记寄存器，运行期据此把严格标志传给动态编译入口。间接调用（取值后调用、
 //!   可选链、构造）不带标记：严格性恒为 false，源码自带 `"use strict"` 指令时
 //!   由编译器自行判定。
+//! - 直接调用在标记寄存器之前另有环境寄存器：调用点把本帧可见绑定物化为环境对象，
+//!   运行期剥出后经隐藏实参通道传给动态编译入口。本入口只转存，接收与读取语义
+//!   未接入（eval 代码读调用方变量仍按全局解析）。
 
 use oxide_runtime_api::{EvalCallForm, NativeResult, VmHost};
 use oxide_types::object::JsObject;
@@ -33,12 +36,14 @@ use crate::error;
 /// - 本入口是间接调用收口：直接调用形态由运行期标记判定收口后显式指定
 ///   形态进入 [`eval_with_form`]，不经过本入口。
 pub fn eval<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    eval_with_form(vm, EvalCallForm::Indirect, &args[1..])
+    eval_with_form(vm, EvalCallForm::Indirect, &args[1..], JsValue::undefined())
 }
 
 /// 按显式调用形态执行 eval：绑定表与转调路径直接指定形态，不读标记寄存器。
-/// args 为纯实参域（不含 receiver）。
-pub fn eval_with_form<H: VmHost>(vm: &mut H, form: EvalCallForm, args: &[u8]) -> NativeResult {
+/// args 为纯实参域（不含 receiver）。直接调用形态的实参域末尾是编译器追加的
+/// 标记寄存器，调用方已剥除；`caller_env` 是调用点物化的调用方词法环境对象
+/// （间接调用恒为 undefined），转传动态编译入口的隐藏实参通道。
+pub fn eval_with_form<H: VmHost>(vm: &mut H, form: EvalCallForm, args: &[u8], caller_env: JsValue) -> NativeResult {
     let arg = if !args.is_empty() { vm.reg(args[0]) } else { JsValue::undefined() };
     if !arg.is_string() {
         return NativeResult::Ok(arg);
@@ -48,7 +53,7 @@ pub fn eval_with_form<H: VmHost>(vm: &mut H, form: EvalCallForm, args: &[u8]) ->
         Err(e) => return NativeResult::Err(error::create_from_text(vm, &e)),
     };
     let code = oxide_kernel::string_forge::source_escape(&units);
-    match vm.create_dynamic_script(&code, form) {
+    match vm.create_dynamic_script(&code, form, caller_env) {
         Ok(func) => {
             let global = JsValue::from_js_object(vm.global_object().as_ptr() as *mut JsObject);
             match vm.call_function_sync(func, global, &[]) {
