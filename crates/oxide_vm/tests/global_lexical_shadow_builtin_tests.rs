@@ -207,6 +207,22 @@ fn var_builtin_name_local_read() {
 }
 
 #[test]
+fn top_level_var_object_proto_method_name_reads_var_value() {
+    // 顶层 var 撞 Object.prototype 方法名（toString 等）：裸读取得 var 值，而非继承的
+    // 内置函数。词法镜像查找只查自身属性：镜像原型是 Object.prototype，走原型链会让
+    // 方法名假命中镜像、遮蔽 var 的全局对象属性存储。
+    let r = assert_ok("var toString=42; toString");
+    assert_eq!(r.as_int(), 42);
+}
+
+#[test]
+fn top_level_var_object_proto_method_name_identity() {
+    // 同形身份断言：var 持有 Error.prototype.toString，裸读回身份不变。
+    let r = assert_ok("var toString=Error.prototype.toString; toString===Error.prototype.toString");
+    assert!(r.is_bool() && r.as_bool(), "实际 {r:?}");
+}
+
+#[test]
 fn unshadowed_builtin_read_unchanged() {
     // 一元负号经 ToNumber 落 double 标签，断言按数值比。
     let r = assert_ok("let x=1; Math.abs(-1)");
