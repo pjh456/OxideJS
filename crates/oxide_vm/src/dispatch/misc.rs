@@ -136,10 +136,11 @@ impl Vm {
             return Err(format!("LOAD_GLOBAL_LEX constant index {idx} is not a string key"));
         }
         let si = self.property_key_si(key_val)?;
-        // 镜像优先：顶层 let/const 真源，命中即返回。
+        // 镜像优先：顶层 let/const 真源，命中即返回。只查镜像自身属性——镜像原型是
+        // Object.prototype，走原型链会让 toString 等方法名假命中，遮蔽同名顶层 var。
         let lexical_hit = {
             let session = self.realm.session.borrow();
-            self.resolve_property(session.global_lexical(), si)
+            self.resolve_own_property(session.global_lexical(), si)
         };
         if let Some(val) = lexical_hit {
             self.regs[rd] = val;

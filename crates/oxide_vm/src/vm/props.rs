@@ -253,6 +253,25 @@ impl Vm {
         None
     }
 
+    /// 自身属性解析（不走原型链）：语义与 `resolve_property` 的自身属性段一致，未命中返 None。
+    /// 供全局词法环境镜像查找专用——顶层 let/const 绑定恒为镜像对象的自有属性，而镜像的
+    /// 原型是 Object.prototype；若走原型链，toString 等 Object.prototype 方法名会假命中镜像，
+    /// 把同名顶层 var 的全局对象属性存储遮蔽掉（裸读拿到内置函数而非 var 值）。
+    pub(crate) fn resolve_own_property(&self, obj: &JsObject, prop_name_si: u32) -> Option<JsValue> {
+        // Proxy：不可变签名无法同步调 get trap，代理无自身属性返 None（与 resolve_property 同口径）。
+        if obj.is_proxy_obj() {
+            return None;
+        }
+        if let Some(pos) = self.kernel_core.shape_forge().lookup_position(obj.shape_id(), prop_name_si) {
+            let val = obj.get_prop_at(pos);
+            // 槽显式 undefined 且超出属性区长度视为缺失（与 resolve_property 同守卫）。
+            if !val.is_undefined() || obj.prop_vec_len() > pos as usize {
+                return Some(val);
+            }
+        }
+        None
+    }
+
     /// 存在性判定（规范 HasProperty）：自身与原型链逐级检查，任一层 P 为自有
     /// 属性即存在。数组 length 虚拟属性恒存在；数组元素区 hole 视同缺失；
     /// 其余按 shape 槽判定。

@@ -938,9 +938,10 @@ impl Vm {
         }
         let si = self.property_key_si(key_val)?;
         // 全局词法环境绑定（顶层 let/const）不可删除：镜像命中恒 false 且属性保留。
+        // 只查镜像自身属性——走原型链会让 Object.prototype 方法名假命中，误判为词法绑定。
         {
             let session = self.realm.session.borrow();
-            if self.resolve_property(session.global_lexical(), si).is_some() {
+            if self.resolve_own_property(session.global_lexical(), si).is_some() {
                 self.regs[rd] = JsValue::bool(false);
                 return Ok(());
             }
