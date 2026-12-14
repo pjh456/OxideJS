@@ -439,7 +439,9 @@ impl Vm {
     /// 2. 绑定存在双源判定：镜像自有属性（顶层 let/const/class 绑定，经
     ///    resolve_own_property，与读路径同一 undefined 槽守卫）或全局对象自有
     ///    属性（shape 直查，不 walk 原型链，无抛出面）。
-    /// 3. 双源均缺失抛 ReferenceError（`{name} is not defined`）；存在走定义体。
+    /// 3. 镜像在场但未初始化（预声明占位，绑定处时间死区）抛 ReferenceError
+    ///    （`Cannot access {name} before initialization`，与 V8 对齐）。
+    /// 4. 双源均缺失抛 ReferenceError（`{name} is not defined`）；存在走定义体。
     ///
     /// # 边界与前提
     /// - 键常量必须是字符串（emit 侧保证）；非字符串按错误返回。
@@ -456,11 +458,19 @@ impl Vm {
         let obj = unsafe { &*global_ptr };
         // 绑定存在双源：镜像自有（顶层词法绑定）或全局对象自有。镜像用
         // resolve_own_property 判定，与 LOAD_GLOBAL_LEX 读路径同一守卫。
-        let lexical_exists = {
+        let lexical_hit = {
             let session = self.realm.session.borrow();
             self.resolve_own_property(session.global_lexical(), si).is_some()
         };
-        let exists = lexical_exists || self.resolve_own_property(obj, si).is_some();
+        // TDZ 判别：镜像在场但未初始化（预声明占位）→ 绑定处时间死区，严格写
+        // 抛 ReferenceError；声明点初始化后集合移除，写恢复落镜像槽位。
+        if lexical_hit && self.global_lexical_uninit.contains(&si) {
+            // SAFETY: key_val 已校验为字符串值；错误消息走 lossy 文本。
+            let name = unsafe { (*key_val.as_string_ptr()).as_lossy_str() };
+            self.raise_error_kind("ReferenceError", &format!("Cannot access '{name}' before initialization"))?;
+            return Ok(());
+        }
+        let exists = lexical_hit || self.resolve_own_property(obj, si).is_some();
         if !exists {
             // SAFETY: key_val 已校验为字符串值；错误消息走 lossy 文本。
             let name = unsafe { (*key_val.as_string_ptr()).as_lossy_str() };
