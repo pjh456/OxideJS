@@ -760,6 +760,13 @@ define_opcodes! {
     SET_PROP_DYNAMIC_STRICT = 0xF4 => "SET_PROP_DYNAMIC_STRICT",
         def = None, uses = [SlotSpec::Slot(Slot::Rd), SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
         pure = false, jump = false, term = false, ic = false,
+    // sloppy eval 声明实例化 HasLexicalDeclaration 检查：imm16 = 键常量池下标。
+    // 运行期查全局词法镜像（顶层 let/const/class 真源）自有属性，命中抛 SyntaxError
+    // 「Identifier '{name}' has already been declared」（var/函数声明名撞全局词法绑定，
+    // 规范 EvalDeclarationInstantiation 的 HasLexicalDeclaration 检查）。
+    CHECK_VAR_LEX_COLLISION = 0xF6 => "CHECK_VAR_LEX_COLLISION",
+        def = None, uses = [],
+        pure = false, jump = false, term = false, ic = false,
 }
 
 /// 4 字节定长指令。

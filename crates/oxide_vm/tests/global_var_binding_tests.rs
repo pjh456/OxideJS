@@ -570,13 +570,14 @@ fn strict_for_of_var_head_on_nonwritable_user_property_throws() {
 }
 
 #[test]
-fn strict_eval_var_init_on_nonwritable_user_property_throws() {
-    // eval 对照：eval 脚本声明处写点本就带 strict 分派，改前后同形。
-    let err = phase2_err_text(
+fn strict_eval_var_init_on_nonwritable_user_property_local() {
+    // 严格 eval 的 var 绑定是局部的（eval 自身声明式环境），不落全局对象：撞同名
+    // 不可写全局属性不抛 TypeError，全局属性保持原值（node 对照：严格 eval var 不触全局）。
+    assert_two_phases_truthy(
         "Object.defineProperty(globalThis, 'u', {value: 1, writable: false, configurable: true})",
-        "eval('\"use strict\"; var u = 5')",
+        "eval('\"use strict\"; var u = 5'); globalThis.u === 1",
     );
-    assert!(err.contains("TypeError") && err.contains("read-only"), "实际: {err}");
+    // sloppy eval var 仍落全局对象：不可写属性上 PutValue 静默 no-op，值不变。
     assert_two_phases_truthy(
         "Object.defineProperty(globalThis, 'u', {value: 1, writable: false, configurable: true})",
         "eval('var u = 5'); globalThis.u === 1",
@@ -613,12 +614,13 @@ fn nonextensible_global_sloppy_var_prologue_throws() {
 }
 
 #[test]
-fn nonextensible_global_eval_var_throws_both_modes() {
-    // eval 脚本序言不可扩展抛：sloppy/strict 两模式同抛（回归钉）。
+fn nonextensible_global_eval_var_sloppy_throws_strict_local() {
+    // sloppy eval var 落全局对象：全局不可扩展时 CreateGlobalVarBinding 抛 TypeError。
     let err_sloppy = phase2_err_text("Object.preventExtensions(globalThis)", "eval('var missing')");
     assert!(err_sloppy.contains("TypeError"), "sloppy eval 应抛 TypeError，实际: {err_sloppy}");
-    let err_strict = phase2_err_text("Object.preventExtensions(globalThis)", "eval('\"use strict\"; var missing')");
-    assert!(err_strict.contains("TypeError"), "strict eval 应抛 TypeError，实际: {err_strict}");
+    // 严格 eval 的 var 绑定是局部的（eval 自身声明式环境），不创建全局属性：
+    // 全局不可扩展不拦截它，不抛（node 对照）。
+    assert_two_phases_truthy("Object.preventExtensions(globalThis)", "eval('\"use strict\"; var missing'); true");
 }
 
 #[test]

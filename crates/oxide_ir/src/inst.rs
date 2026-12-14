@@ -235,6 +235,13 @@ impl Inst {
         )
     }
 
+    /// sloppy eval 声明实例化撞词法检查：imm16 = 键常量池下标。运行期查全局词法
+    /// 镜像自有属性，命中抛 SyntaxError（var/函数声明名撞全局词法绑定）。键走 imm16
+    /// 拆字（与 LOAD_GLOBAL_LEX 同形），无 ext 字、无寄存器操作数。
+    pub fn check_var_lex_collision(key_idx: u16) -> Self {
+        Self::new(OpCode::CHECK_VAR_LEX_COLLISION, Operand::None, Operand::Const(key_idx), Operand::None)
+    }
+
     /// 顶层函数声明的全局绑定声明检查（GDI step 9）：target 为全局对象，key 为
     /// 声明名寄存器。运行期按 CanDeclareGlobalFunction 判定——撞既有不可配置
     /// 非可写数据属性（或不可扩展上的缺失名）抛 TypeError。
