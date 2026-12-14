@@ -137,3 +137,32 @@ fn eval_block_function_overrides_writable_builtin() {
     let s = eval_str("eval('{function parseInt(){return \"z\"}}'); parseInt('42')");
     assert_eq!(s, "z", "块函数应覆写可写内置名，实际 {s}");
 }
+
+// ── 撞全局词法：间接 eval 块级函数名在全局 let 在场时抛 SyntaxError ──
+#[test]
+fn eval_block_function_global_lex_collision_throws() {
+    let s = eval_str(
+        "let f = 1; \
+         try { (0,eval)(\"if(true) function f(){}\"); \"no throw\" } \
+         catch (e) { e.constructor.name + \":\" + e.message }",
+    );
+    assert_eq!(s, "SyntaxError:Identifier 'f' has already been declared", "实际 {s}");
+}
+
+// ── 不撞词法：无全局词法同名时块级函数照常泄漏全局对象 ──
+#[test]
+fn eval_block_function_without_global_lex_leaks() {
+    let s = eval_str("(0,eval)(\"if(true) function f(){}\"); typeof globalThis.f");
+    assert_eq!(s, "function", "无冲突时块级函数应泄漏全局，实际 {s}");
+}
+
+// ── 抑制形：eval 自身顶层 let 同名抑制泄漏，撞词法检查不触发 ──
+#[test]
+fn eval_block_function_own_lex_suppresses_collision_check() {
+    let s = eval_str(
+        "let f = 1; \
+         (0,eval)(\"let f; if(true) function f(){}\"); \
+         typeof f",
+    );
+    assert_eq!(s, "number", "eval 自身 let 抑制形不应抛错，f 应为词法值，实际 {s}");
+}

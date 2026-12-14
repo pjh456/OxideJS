@@ -369,6 +369,14 @@ impl Emitter {
         if ctx.is_eval_script && !ctx.is_strict && !ctx.is_eval_script_with_env {
             let mut collision_names: Vec<String> = scope_names.var_binding_names.iter().cloned().collect();
             collision_names.extend(scope_names.top_level_function_names.iter().cloned());
+            // 块级函数名并入：sloppy 下未被抑制的块级函数声明按 Annex B 泄漏进 eval
+            // var 环境，与 var/函数声明同受撞词法检查。抑制面与泄漏门控同源
+            // （block_fn_suppressed：词法与形参名），被抑制的名不建 var 绑定，不检查。
+            for name in &scope_names.block_function_names {
+                if !scope_names.block_fn_suppressed.contains(name) {
+                    collision_names.push(name.clone());
+                }
+            }
             // HashSet 迭代序带随机种子，排序去重后检查发射序跨进程稳定。
             collision_names.sort();
             collision_names.dedup();
