@@ -357,12 +357,12 @@ impl Emitter {
             let val_reg = match uv_pos {
                 Some(pos) => {
                     let tmp = ctx.alloc_reg();
-                    ctx.inst(Inst::new(
-                        OpCode::LOAD_UPVALUE,
-                        Operand::Reg(tmp),
-                        Operand::Imm(pos as u16),
-                        Operand::None,
-                    ));
+                    // 占位条目（编译期 TDZ 的继承词法名）走宽容臂：cell 未初始化
+                    // 落 TDZ 哨兵串，eval 未引用该名时调用点静默、引用时由 eval 帧
+                    // 动态读抛 ReferenceError（node 惰性读取口径）；已初始化条目走
+                    // 严格臂取 cell 现值。
+                    let op = if placeholder { OpCode::LOAD_UPVALUE_TOLERANT } else { OpCode::LOAD_UPVALUE };
+                    ctx.inst(Inst::new(op, Operand::Reg(tmp), Operand::Imm(pos as u16), Operand::None));
                     tmp
                 }
                 None => {

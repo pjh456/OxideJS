@@ -3,11 +3,14 @@
 
 use std::fs;
 use std::net::{IpAddr, SocketAddr};
+use std::path::Path;
 use std::process::ExitCode;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ansi_term::Colour::Red;
 use clap::{Parser, Subcommand};
+use oxide_bytecode::module::CompiledModule;
 use oxide_cli::format_js_value;
 use oxide_cli::server::cleanup::{well_known_cleanup, CleanupOutcome};
 use oxide_cli::server::client::send_control_request;
@@ -655,7 +658,17 @@ fn eval(code: &str, engine: &Engine, trace: bool, profile: bool, print_result: b
             return ExitCode::FAILURE;
         }
     };
+    eval_compiled(module, engine, trace, profile, print_result)
+}
 
+/// 已编译模块的执行臂：池借出 Vm 同步执行，按旗标输出 profile 与完成值。
+///
+/// # 边界与前提
+/// - `print_result` 为 eval 臂的 REPL 语义；run 臂脚本只输出自身产生内容。
+/// - 编译失败在调用方已处理，本函数只接已编译模块。
+fn eval_compiled(
+    module: Arc<CompiledModule>, engine: &Engine, trace: bool, profile: bool, print_result: bool,
+) -> ExitCode {
     let mut guard = engine.spawn();
     guard.vm_mut().set_instruction_trace(trace);
     let exec_start = Instant::now();
@@ -713,7 +726,23 @@ fn format_result(vm: &oxide_vm::vm::Vm, string_forge: &PermInterner, shape_forge
 
 fn run(file: &str, engine: &Engine, trace: bool, profile: bool) -> ExitCode {
     match fs::read_to_string(file) {
-        Ok(source) => eval(&source, engine, trace, profile, false),
+        Ok(source) => {
+            // `.mjs` 恒按 ES module 编译（node 的扩展名口径）：模块管线顶层恒严格，
+            // 顶层直接 eval 走严格 eval（跳过撞词法检查，var 绑定 eval 自身新环境）。
+            // 其余扩展名保持 unambiguous 内容口径（含 import/export 才按模块文法解析）。
+            if Path::new(file).extension().is_some_and(|e| e == "mjs") {
+                match engine.compile_module_source(&source, file) {
+                    Ok(module) => eval_compiled(module, engine, trace, profile, false),
+                    Err(err) => {
+                        compiler_error!("compile error: {}", err);
+                        eprintln!("{}", Red.paint(err));
+                        ExitCode::FAILURE
+                    }
+                }
+            } else {
+                eval(&source, engine, trace, profile, false)
+            }
+        }
         Err(err) => {
             kernel_error!("cannot read {}: {}", file, err);
             eprintln!("{}", Red.paint(format!("Cannot read {file}: {err}")));

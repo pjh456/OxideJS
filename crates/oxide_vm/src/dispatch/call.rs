@@ -37,7 +37,8 @@ impl Vm {
     }
 
     /// 直接 eval 调用收口：实参域剥掉末尾的环境寄存器、with 链寄存器与标记寄存器后，
-    /// 按直接调用形态执行 eval。
+    /// 按直接调用形态执行 eval；调用方 this（receiver 寄存器）经隐藏通道传作
+    /// eval 帧 this。
     ///
     /// # 步骤
     /// 1. 实参数量减三（去掉编译器追加的环境寄存器、with 链寄存器与标记寄存器）。
@@ -57,6 +58,9 @@ impl Vm {
         let env_reg = first_arg_reg.wrapping_add(user_arg_count as u8);
         let caller_env = self.regs[env_reg as usize];
         let with_chain = self.regs[env_reg.wrapping_add(1) as usize];
+        // 调用方上下文的 this：作直接 eval 的 eval 帧 this（模块顶层 undefined，
+        // 方法调用随 receiver），间接形态不消费。
+        let caller_this = self.regs[this_reg as usize];
         let (args_buf, len) = Self::build_native_args(first_arg_reg, user_arg_count, this_reg);
         // 下标表去掉 receiver 位：len >= 1 恒成立（receiver 恒在 buf[0]）。
         let args_slice = if len >= 1 { &args_buf[1..len] } else { &args_buf[..0] };
@@ -66,8 +70,14 @@ impl Vm {
         self.regs[254] = callee;
         self.constructing_native = false;
         self.native_call_depth += 1;
-        let result =
-            oxide_builtins::eval::eval_with_form(self, EvalCallForm::Direct, args_slice, caller_env, with_chain);
+        let result = oxide_builtins::eval::eval_with_form(
+            self,
+            EvalCallForm::Direct,
+            args_slice,
+            caller_env,
+            with_chain,
+            caller_this,
+        );
         self.native_call_depth -= 1;
         self.regs[254] = saved_this;
         self.write_native_result(result)
@@ -654,6 +664,35 @@ impl Vm {
         }
         // cell 尚未创建（hoisting 顺序：CREATE_CLOSURE 先于 MAKE_CELL），
         // 用调用方寄存器值惰性创建 cell。
+        self.lazy_create_upvalue_cell(rd, uv_idx)
+    }
+
+    /// 宽容版 upvalue 读：与 [`Self::dispatch_load_upvalue`] 同形，差别仅在 cell
+    /// 未初始化（TDZ）时落 TDZ 哨兵串不抛 ReferenceError。服务于直接 eval 环境
+    /// 物化的继承条目：编译期 TDZ 的跨帧词法名以哨兵物化进环境对象，eval 未
+    /// 引用该名时调用点静默、引用时由 eval 帧动态读按 TDZ 语义抛错（node 对
+    /// 调用方环境的惰性读取口径）；cell 缺失时同严格臂走惰性建 cell。
+    ///
+    /// # 步骤
+    /// 1. 命中 upvalue 槽且非空：未初始化写 [`opcode::EVAL_TDZ_SENTINEL`] 哨兵串，
+    ///    否则值写入 `regs[rd]`。
+    /// 2. 未命中/空槽：委托 `lazy_create_upvalue_cell` 建 cell 并回读。
+    pub(crate) fn dispatch_load_upvalue_tolerant(&mut self, rd: usize, instr: u32) -> Result<(), String> {
+        let uv_idx = opcode::imm16(instr) as usize;
+        let upvals = unsafe { &*self.active_upvalues };
+        if uv_idx < upvals.len() {
+            let cell = upvals[uv_idx];
+            if !cell.is_null() {
+                let c = unsafe { &*cell };
+                self.regs[rd] = if c.is_initialized() {
+                    c.value
+                } else {
+                    let sf = self.kernel_core.perm_interner();
+                    JsValue::perm_string(sf.string_ptr(sf.intern(opcode::EVAL_TDZ_SENTINEL).0))
+                };
+                return Ok(());
+            }
+        }
         self.lazy_create_upvalue_cell(rd, uv_idx)
     }
 

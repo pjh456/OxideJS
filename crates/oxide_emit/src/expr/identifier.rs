@@ -193,6 +193,28 @@ impl Emitter {
             Operand::Reg(key_reg),
             Operand::Reg(result_reg),
         ));
+        // eval 环境层 TDZ 哨兵检查：调用方 TDZ 期的继承条目以哨兵串物化进环境
+        // 对象，读到哨兵按 TDZ 语义抛 ReferenceError（node 对调用方环境的惰性
+        // 读取口径：引用的 TDZ 名在读取时抛）。仅带环境的 eval 帧检查；with 链
+        // 层的值是真实域对象属性，恒不携哨兵，检查命中即环境层条目。
+        if ctx.is_eval_script_with_env {
+            let sentinel_idx =
+                ctx.add_constant(Constant::String(oxide_bytecode::opcode::EVAL_TDZ_SENTINEL.to_string()));
+            let sentinel_reg = ctx.alloc_reg();
+            ctx.inst(Inst::load_const(Operand::Reg(sentinel_reg), sentinel_idx));
+            let eq_reg = ctx.alloc_reg();
+            ctx.inst(Inst::new(
+                OpCode::STRICT_EQ,
+                Operand::Reg(eq_reg),
+                Operand::Reg(result_reg),
+                Operand::Reg(sentinel_reg),
+            ));
+            let not_sentinel_label = ctx.next_label_id();
+            ctx.inst(Inst::jmp_if_false(eq_reg, not_sentinel_label));
+            let _ = self.emit_tdz_throw(&format!("Cannot access '{name}' before initialization"), ctx);
+            ctx.inst(Inst::jmp(end_label));
+            ctx.labels.set_label_pos(not_sentinel_label, ctx.insts.len());
+        }
         ctx.inst(Inst::jmp(end_label));
 
         // 第 2 次 IN 复查为假：属性已被取值器删掉，不向外层查找。
