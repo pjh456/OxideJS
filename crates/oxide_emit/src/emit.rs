@@ -36,6 +36,11 @@ pub struct Emitter {
     /// 经隐藏实参通道在运行期到达；预置时逐元素物化进环境 cell 压成
     /// with 层。非 eval 脚本与无 with 链的直接 eval 恒 0。
     pub(crate) eval_with_chain_len: usize,
+    /// eval 帧链内标记：调用点 with 栈最内层为帧自有 with 语句时为真，with
+    /// 对象在调用方帧环境之内，eval 帧环境层压最外（链层最内）；继承层为假
+    /// （环境层最内）。由调用点 with 栈形态判定，经环境对象隐藏属性到达
+    /// 动态编译入口。
+    pub(crate) eval_chain_inner: bool,
 }
 
 /// 判断 f64 是否为整数值且在 i32 范围内（整数常量编码用）。
@@ -72,6 +77,7 @@ impl Emitter {
         Self {
             source_encoded: false,
             eval_with_chain_len: 0,
+            eval_chain_inner: false,
         }
     }
 
@@ -86,6 +92,13 @@ impl Emitter {
     /// 仅 eval 动态编译入口经编译器设置。
     pub fn with_eval_with_chain(mut self, len: usize) -> Self {
         self.eval_with_chain_len = len;
+        self
+    }
+
+    /// 置位 eval 帧链内标记（见 [`Emitter::eval_chain_inner`]）：仅 eval 动态
+    /// 编译入口经编译器设置。
+    pub fn with_eval_chain_inner(mut self, inner: bool) -> Self {
+        self.eval_chain_inner = inner;
         self
     }
 }

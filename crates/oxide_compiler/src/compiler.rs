@@ -24,6 +24,9 @@ pub struct Compiler {
     /// eval 脚本的调用方 with 链长度（域对象个数）：大于 0 时声明链合成形参
     /// 并预置成 with 层。
     eval_with_chain_len: usize,
+    /// eval 帧链内标记：调用点 with 栈最内层为帧自有 with 语句时为真，环境层
+    /// 压最外（链层最内）；继承层为假（环境层最内）。
+    eval_chain_inner: bool,
     /// 源码是否为 `source_escape` 产物（动态编译入口：eval / Function 构造器）。
     is_source_encoded: bool,
 }
@@ -38,6 +41,7 @@ impl Compiler {
             is_eval_script: false,
             has_eval_env: false,
             eval_with_chain_len: 0,
+            eval_chain_inner: false,
             is_source_encoded: false,
         }
     }
@@ -82,6 +86,16 @@ impl Compiler {
         }
     }
 
+    /// 置位 eval 帧链内标记：调用点 with 栈最内层为帧自有 with 语句时为真，
+    /// with 对象在调用方帧环境之内，环境层压最外（链层最内）；继承层为假
+    /// （环境层最内）。仅直接调用形态启用。
+    pub fn with_eval_chain_inner(self, inner: bool) -> Self {
+        Self {
+            eval_chain_inner: inner,
+            ..self
+        }
+    }
+
     /// 标记源码为 `source_escape` 产物（动态编译入口：eval / Function 构造器）。
     pub fn with_source_encoded(self, enable: bool) -> Self {
         Self {
@@ -96,6 +110,7 @@ impl Compiler {
         let ir = Emitter::new()
             .with_source_encoded(self.is_source_encoded)
             .with_eval_with_chain(self.eval_with_chain_len)
+            .with_eval_chain_inner(self.eval_chain_inner)
             .emit_program(program, self.repl_persist, self.is_eval_script, self.has_eval_env)?;
         self.compile_ir(ir)
     }

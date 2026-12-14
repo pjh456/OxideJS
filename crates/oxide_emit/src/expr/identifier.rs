@@ -112,9 +112,16 @@ impl Emitter {
     /// - eval 环境层（`eval_env_param` 对应层）不建环境 cell：域对象直接取
     ///   合成形参寄存器（压帧实参拷贝写入，调用期稳定），零指令。
     pub(crate) fn fetch_with_obj_at(&self, ctx: &mut CompileCtx, level: usize) -> u32 {
-        // eval 环境层：域对象即合成形参寄存器，无需 CELL_GET。
-        if ctx.is_eval_script_with_env && level == 0 && ctx.eval_env_param.is_some() {
-            return ctx.eval_env_reg().expect("eval 环境层合成形参绑定已声明");
+        // eval 环境层：域对象即合成形参寄存器，无需 CELL_GET。环境层位置不固定
+        // （eval 体自身 with 语句会在其后压更内层），按来源寄存器同一性匹配。
+        if ctx.is_eval_script_with_env {
+            if let Some(env_reg) = ctx.eval_env_reg() {
+                if let Some(entry) = ctx.with_stack.get(level) {
+                    if matches!(entry.1, WithSrc::Frame { reg } if reg == env_reg) {
+                        return env_reg;
+                    }
+                }
+            }
         }
         let entry = &ctx.with_stack[level];
         let src = entry.1;

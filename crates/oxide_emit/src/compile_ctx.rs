@@ -78,6 +78,11 @@ pub struct CompileCtx {
     /// 与 `eval_env_param` 独立置位：调用方帧不存在时环境对象为 undefined，
     /// 但 with 链仍可携带。物化发射器按名排除，不进环境对象。
     pub(crate) eval_with_chain_param: Option<String>,
+    /// eval 帧环境层是否压在最外：调用点 with 栈最内非环境层为帧自有 with 语句
+    /// （Frame 层且深度 >= 1）时 with 对象在调用方帧环境之内，环境层先压（最外）、
+    /// 链层后压（最内）；继承层（Upvalue 或物化深度 0）时环境层最内（缺省 false）。
+    /// `emit_eval_with_chain` 的嵌套打包按此位置跳过环境层。
+    pub(crate) eval_env_outermost: bool,
     /// 是否为 eval 脚本：脚本顶层 var/function 声明落全局对象时属性
     /// configurable:true（普通脚本顶层为 false）。仅动态脚本入口设置。
     pub(crate) is_eval_script: bool,
@@ -342,6 +347,7 @@ impl CompileCtx {
             is_eval_script_with_env: false,
             eval_env_param: None,
             eval_with_chain_param: None,
+            eval_env_outermost: false,
             is_eval_origin: false,
             global_lexical_root: false,
             in_hoisting_subpass: false,
@@ -1050,8 +1056,10 @@ impl CompileCtx {
             return false;
         };
         // 1) 本帧自声明：继承拷贝与镜像槽在作用域 0，被 own_scope_floor 排除。
-        if let Some((_, idx)) = self.scopes.symbols.lookup_any_binding(name) {
-            if idx >= self.own_scope_floor {
+        // 隐式全局登记不算自声明：with 体内未声明名的登记是动态读回退臂的发射副
+        // 产物（同名后续读取仍须走环境对象动态路径，不得因登记翻转为静态全局读）。
+        if let Some((binding, idx)) = self.scopes.symbols.lookup_any_binding(name) {
+            if idx >= self.own_scope_floor && !self.is_implicit_global_reg(binding.reg) {
                 // eval 环境层：eval 自身声明（含作用域 0 的合成形参名与顶层
                 // var/let/const）属环境对象**之内**的绑定，一律判内部走静态解析，
                 // 不被环境对象属性遮蔽（eval 内声明遮蔽调用方同名绑定）。环境层
