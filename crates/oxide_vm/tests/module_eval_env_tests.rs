@@ -183,3 +183,96 @@ fn module_eval_write_lands_env_snapshot() {
         globalThis.__r = String(f()) + ':' + String(m);";
     assert_probe(source, "42:42");
 }
+
+// ── 探针 9：读侧 TDZ——顶层直接 eval 读 TDZ 模块 let，消息与 node 逐字一致 ──
+#[test]
+fn module_tdz_top_eval_read_throws_verbatim() {
+    let source = "globalThis.__r = (() => { try { eval('tdzv'); return 'no-throw'; } \
+        catch (e) { return e.message; } })(); let tdzv = 1;";
+    assert_probe(source, "Cannot access 'tdzv' before initialization");
+}
+
+// ── 探针 10：初始化后顶层直接 eval 读模块 let 得值 ──
+#[test]
+fn module_tdz_top_eval_read_after_init() {
+    let source = "let tdzv = 5; globalThis.__r = String(eval('tdzv'));";
+    assert_probe(source, "5");
+}
+
+// ── 探针 11：cell 承载的模块顶层 let（被嵌套闭包捕获）初始化后顶层 eval 读 cell 现值 ──
+#[test]
+fn module_tdz_cell_backed_top_eval_read_after_init() {
+    let source = "function f(){ try { return eval('tdzv'); } catch (e) { return 'tdz'; } } \
+        globalThis.__pre = f(); let tdzv = 9; \
+        globalThis.__r = __pre + ':' + String(eval('tdzv'));";
+    assert_probe(source, "tdz:9");
+}
+
+// ── 探针 12：嵌套 eval 读模块顶层 TDZ let——初始化前抛、初始化后得值 ──
+#[test]
+fn module_tdz_nested_eval_read() {
+    let source = "globalThis.__a = (() => { try { return eval('eval(\"tdzv\")'); } \
+        catch (e) { return e.message; } })(); \
+        let tdzv = 3; \
+        globalThis.__b = eval('eval(\"tdzv\")'); \
+        globalThis.__r = __a + ':' + String(__b);";
+    assert_probe(source, "Cannot access 'tdzv' before initialization:3");
+}
+
+// ── 脚本帧镜像 TDZ 读侧：顶层 let 处于 TDZ 时，直接 eval、函数帧 eval 与嵌套
+// eval 的读取都经全局词法镜像回退臂，未初始化名按 TDZ 语义抛错而非读成
+// undefined 占位值。模块帧 with 包裹形态不可达（模块恒严格，with 是 SyntaxError）。
+
+/// 编译并运行脚本，返回完成值字符串供断言。
+fn run_script_result(source: &str) -> Result<String, String> {
+    let allocator = oxide_parser::Allocator::default();
+    let program = oxide_parser::parse(&allocator, source).map_err(|e| format!("parse: {e:?}"))?;
+    let module = Compiler::new().compile(&program).map_err(|e| format!("compile: {e}"))?;
+    let mut vm = Vm::new();
+    vm.set_compiler_service(Arc::new(oxide_compiler::DefaultCompilerService));
+    let value = vm.run(&Arc::new(module)).map_err(|e| format!("run: {e}"))?;
+    if value.is_string() {
+        // SAFETY: value 是字符串值，其 JsString 指针在 VM 存活期内有效。
+        return Ok(unsafe { (*value.as_string_ptr()).to_owned_string() });
+    }
+    Ok(format!("{value}"))
+}
+
+#[test]
+fn script_tdz_top_eval_read_throws() {
+    let s = "globalThis.__r = (() => { try { eval('tdzs'); return 'no-throw'; } \
+        catch (e) { return e.message; } })(); let tdzs = 1; String(globalThis.__r)";
+    let got = run_script_result(s).expect("run");
+    assert_eq!(got, "Cannot access 'tdzs' before initialization", "source: {s}");
+}
+
+#[test]
+fn script_tdz_function_eval_read_throws_and_after_init_value() {
+    let s = "function f(){ return eval('tdzs'); } \
+        globalThis.__a = (() => { try { return f(); } catch (e) { return e.message; } })(); \
+        let tdzs = 4; \
+        globalThis.__r = __a + ':' + String(f()) + ':' + String(eval('tdzs'));";
+    let got = run_script_result(s).expect("run");
+    assert_eq!(got, "Cannot access 'tdzs' before initialization:4:4", "source: {s}");
+}
+
+#[test]
+fn script_tdz_nested_eval_read() {
+    let s = "globalThis.__a = (() => { try { return eval('eval(\"tdzs\")'); } \
+        catch (e) { return e.message; } })(); \
+        let tdzs = 6; \
+        globalThis.__b = eval('eval(\"tdzs\")'); \
+        globalThis.__r = __a + ':' + String(__b);";
+    let got = run_script_result(s).expect("run");
+    assert_eq!(got, "Cannot access 'tdzs' before initialization:6", "source: {s}");
+}
+
+#[test]
+fn script_nested_eval_tdz_in_eval_code_throws() {
+    // 外层 eval 由函数帧调用（调用方环境对象为真实对象，内层 eval 走 E1 刷新路径）：
+    // 外层 eval 代码自身处于 TDZ 的 let 物化为哨兵串，内层读取按 TDZ 语义抛错。
+    let s = "function f(){ var fv = 1; return eval(\"try { eval('a'); 'no-throw' } catch (e) { e.message }; let a = 1;\"); } \
+        globalThis.__r = f();";
+    let got = run_script_result(s).expect("run");
+    assert_eq!(got, "Cannot access 'a' before initialization", "source: {s}");
+}
