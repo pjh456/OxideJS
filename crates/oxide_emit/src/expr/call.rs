@@ -8,6 +8,10 @@ use oxide_ir::inst::Inst;
 use oxide_ir::operand::Operand;
 use oxide_parser::Expression;
 
+/// 直接 eval 写回名单条目：（键常量下标，绑定寄存器，cell 索引）。
+/// cell 索引为 Some 的条目由调用点跳过写回。
+type EvalWritebackEntry = (u16, u32, Option<u8>);
+
 impl Emitter {
     fn emit_call_expression(&self, call: &oxide_parser::CallExpression, ctx: &mut CompileCtx) -> Result<u32, String> {
         if matches!(&call.callee, Expression::Super(_)) {
@@ -142,11 +146,14 @@ impl Emitter {
             // 判定与内置名检查同源：裸 eval 标识符且未遮蔽内置名即直接调用。
             let is_direct_eval = op == OpCode::CALL_NATIVE
                 && matches!(&call.callee, Expression::Identifier(ident) if ident.name.as_str() == "eval");
+            // 直接 eval 的环境寄存器与写回名单：写回名单在调用指令之后发射读回。
+            let mut eval_env: Option<(u32, Vec<EvalWritebackEntry>)> = None;
             if is_direct_eval {
                 let env_reg = ctx.alloc_reg();
-                self.emit_direct_eval_env(env_reg, ctx)?;
+                let writeback = self.emit_direct_eval_env(env_reg, ctx)?;
                 static_regs.push(env_reg);
                 static_regs.push(ctx.alloc_reg());
+                eval_env = Some((env_reg, writeback));
             }
             let first_arg_reg = if static_regs.is_empty() { 0u32 } else { pack_arg_regs(&mut static_regs, ctx) };
             match op {
@@ -167,6 +174,25 @@ impl Emitter {
                     ));
                 }
                 _ => unreachable!(),
+            }
+            // 直接 eval 写回：调用返回后把环境对象属性读回本帧绑定寄存器，eval 内
+            // 对调用方绑定的裸写由此对调用方帧可见。写回发射在调用指令之后，靠运行时
+            // 顺序在窗口恢复之后执行。cell 路径条目跳过：物化侧对已捕获绑定仍写
+            // undefined 占位，写回会把 cell 现值清成 undefined。
+            if let Some((env_reg, writeback)) = eval_env {
+                for (key_idx, reg, cell_idx) in writeback {
+                    if cell_idx.is_some() {
+                        continue;
+                    }
+                    let key_reg = ctx.alloc_reg();
+                    ctx.inst(Inst::load_const(Operand::Reg(key_reg), key_idx));
+                    ctx.inst(Inst::new(
+                        OpCode::GET_PROP,
+                        Operand::Reg(env_reg),
+                        Operand::Reg(reg),
+                        Operand::Reg(key_reg),
+                    ));
+                }
             }
         }
         let result_reg = ctx.alloc_reg();
@@ -204,7 +230,8 @@ pub(crate) fn pack_arg_regs(arg_regs: &mut [u32], ctx: &mut CompileCtx) -> u32 {
 
 impl Emitter {
     /// 直接 eval 调用的调用方词法环境物化：把调用方帧的可见绑定物化为环境对象
-    /// 写入 `dst_reg`，供运行期剥出后经隐藏实参通道传给 eval 内置。
+    /// 写入 `dst_reg`，供运行期剥出后经隐藏实参通道传给 eval 内置；同时返回
+    /// 写回名单，供调用方在调用指令之后把环境对象属性读回本帧绑定寄存器。
     ///
     /// # 步骤
     /// 1. 收集可见绑定：按「最近可见绑定」从符号表收集全部绑定名，过滤隐式全局
@@ -217,21 +244,27 @@ impl Emitter {
     /// 3. 值来源按绑定类别分流：继承进本帧作用域 0 的条目优先读本帧 upvalue 表
     ///    的 cell 现值（eval 可见继承名注入点建好的 upvalue；TDZ 交给 cell 的
     ///    运行期语义，未初始化 cell 抛 ReferenceError），upvalue 表未命中回退既有
-    ///    分流；其余绑定写当前寄存器值（值快照语义，覆盖 var 初值与已初始化词法
-    ///    绑定）；已捕获绑定与 TDZ 绑定写 undefined（cell 引用与不可删形态的
-    ///    物化属后续刀，本刀不承诺）。
+    ///    分流；其余绑定写当前寄存器值（值快照，覆盖 var 初值与已初始化词法
+    ///    绑定）；已捕获绑定与 TDZ 绑定写 undefined。
+    /// 4. 构建写回名单返回调用方：条目为（键常量下标，绑定寄存器，cell 索引）。
+    ///    过滤三条：寄存器低于 reserved_reg_start 的继承副本剔除（本帧死槽，
+    ///    活存储在其 cell，写回无意义）；未初始化 TDZ 条目剔除（无值可写回）；
+    ///    cell 条目保留并标记，由调用方跳过写回——物化侧对已捕获绑定仍写
+    ///    undefined 占位，写回会把 cell 现值清成 undefined。
     ///
     /// # 边界与前提
     /// - 调用方帧存在即符号表可用；全局脚本域的顶层声明经步骤 1 过滤排除。
     /// - 同名多作用域绑定只收集最近可见一条，与静态读路径的遮蔽判定一致。
-    /// - 发射顺序在调用实参之后、call 指令之前，环境对象快照调用时刻的绑定值。
+    /// - 物化发射在调用实参之后、call 指令之前，环境对象快照调用时刻的绑定值；
+    ///   写回序列由调用方发射在 call 指令之后。
     ///
     /// # 副作用
-    /// - 消耗 dst_reg 与若干临时寄存器、常量槽；指令流追加物化序列。
-    fn emit_direct_eval_env(&self, dst_reg: u32, ctx: &mut CompileCtx) -> Result<(), String> {
+    /// - 消耗 dst_reg 与若干临时寄存器、常量槽；指令流追加物化序列；
+    ///   写回名单返回调用方发射，本函数不发读回指令。
+    fn emit_direct_eval_env(&self, dst_reg: u32, ctx: &mut CompileCtx) -> Result<Vec<EvalWritebackEntry>, String> {
         // 收集可见绑定并过滤，按名字排序得到稳定键序（映射遍历序不稳定）。
         let bindings = ctx.scopes.symbols.collect_visible_bindings();
-        let mut entries: Vec<(String, u32, bool, bool)> = bindings
+        let mut entries: Vec<(String, u32, bool, bool, Option<u8>, bool)> = bindings
             .into_iter()
             .filter(|(name, _, _)| Some(name.as_str()) != ctx.eval_env_param.as_deref())
             .filter(|(_, _, scope_idx)| *scope_idx != 0 || !ctx.is_global_scope)
@@ -247,7 +280,7 @@ impl Emitter {
                 // 继承条目：父帧作用域 0 在本帧符号表中的拷贝，寄存器随父帧调用
                 // 失效。值来源优先本帧 upvalue 表（eval 可见继承名注入点），见写循环。
                 let inherited = scope_idx == 0 && ctx.inherited_outer_names.contains_key(name.as_str());
-                (name, binding.reg, placeholder, inherited)
+                (name, binding.reg, placeholder, inherited, binding.cell_idx, binding.initialized)
             })
             .collect();
         entries.sort_by(|a, b| a.0.cmp(&b.0));
@@ -256,20 +289,22 @@ impl Emitter {
         if entries.is_empty() {
             let idx = ctx.add_constant(Constant::Undefined);
             ctx.inst(Inst::load_const(Operand::Reg(dst_reg), idx));
-            return Ok(());
+            return Ok(Vec::new());
         }
 
         // 建对象：键常量表随 NEW_OBJECT 一次预建 shape。
         let key_idxs: Vec<u32> = entries
             .iter()
-            .map(|(name, _, _, _)| u32::from(ctx.add_constant(Constant::String(name.clone()))))
+            .map(|(name, _, _, _, _, _)| u32::from(ctx.add_constant(Constant::String(name.clone()))))
             .collect();
         ctx.inst(Inst::new_object(Operand::Reg(dst_reg), key_idxs.len() as u32, &key_idxs));
 
         // 逐绑定写属性：值来源按绑定类别分流。继承条目优先读 upvalue cell 现值
         // （TDZ 交给 cell 的运行期语义：未初始化 cell 抛 ReferenceError）；upvalue
         // 表未命中时回退既有分流——TDZ 与已捕获绑定写 undefined，其余写寄存器值。
-        for (i, (name, reg, placeholder, inherited)) in entries.into_iter().enumerate() {
+        // 同步构建写回名单：本帧自声明且已初始化的绑定在调用后读回更值寄存器。
+        let mut writeback: Vec<EvalWritebackEntry> = Vec::new();
+        for (i, (name, reg, placeholder, inherited, cell_idx, initialized)) in entries.into_iter().enumerate() {
             let uv_pos = inherited
                 .then(|| ctx.current_upvalue_captures.iter().position(|u| u.name == name))
                 .flatten();
@@ -296,8 +331,11 @@ impl Emitter {
                 }
             };
             ctx.inst(Inst::set_prop_batch(Operand::Reg(dst_reg), Operand::Reg(val_reg), i as u16));
+            if reg >= ctx.reserved_reg_start && initialized {
+                writeback.push((key_idxs[i] as u16, reg, cell_idx));
+            }
         }
-        Ok(())
+        Ok(writeback)
     }
 }
 
