@@ -510,6 +510,14 @@ define_opcodes! {
     LOAD_UPVALUE_TOLERANT = 0x5D => "LOAD_UPVALUE_TOLERANT",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [],
         pure = true, jump = false, term = false, ic = false,
+    // 宽容版本帧 cell 读：rd=结果，a=初值寄存器，b=cell 下标（imm16 高位）。与 CELL_GET 同形，
+    // 差别仅在 cell 未初始化（TDZ）时不抛 ReferenceError 而落 EVAL_TDZ_SENTINEL 哨兵串：
+    // 直接 eval 环境物化对非继承 cell 条目（switch 跳 case 等发射在声明点后、运行在
+    // 初始化前的形态）用本臂，未引用的 TDZ 名不在调用点抛错（node 的惰性读取口径），
+    // 引用的由 eval 帧动态读按 TDZ 语义抛错；空槽惰性建 cell 与 CELL_GET 一致。
+    CELL_GET_TOLERANT = 0x5E => "CELL_GET_TOLERANT",
+        def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::A)],
+        pure = true, jump = false, term = false, ic = false,
 
     // ── 对象 (0x63) ──
     CREATE_ARGUMENTS = 0x63 => "CREATE_ARGUMENTS",
