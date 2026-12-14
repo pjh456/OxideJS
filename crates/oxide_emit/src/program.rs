@@ -359,6 +359,25 @@ impl Emitter {
             }
         }
 
+        // sloppy eval 声明实例化 HasLexicalDeclaration 检查（间接 eval 与顶层直接 eval）：
+        // var/函数声明名撞全局词法绑定（顶层 let/const/class）抛 SyntaxError。全局词法
+        // 环境是运行期结构（取决于已执行过哪些脚本），检查发为运行期指令：每名一条
+        // CHECK_VAR_LEX_COLLISION，运行期查全局词法镜像自有属性，命中抛错。发射点先于
+        // GDI 序言与声明实例化，抛错时任何绑定都不创建。严格 eval 无撞词法检查（规范
+        // strict 臂不做 HasLexicalDeclaration）；带调用方词法环境的直接 eval 不在本检查
+        // 范围（调用方作用域词法绑定在环境对象，另归缺口）。
+        if ctx.is_eval_script && !ctx.is_strict && !ctx.is_eval_script_with_env {
+            let mut collision_names: Vec<String> = scope_names.var_binding_names.iter().cloned().collect();
+            collision_names.extend(scope_names.top_level_function_names.iter().cloned());
+            // HashSet 迭代序带随机种子，排序去重后检查发射序跨进程稳定。
+            collision_names.sort();
+            collision_names.dedup();
+            for name in &collision_names {
+                let key_idx = ctx.add_constant(Constant::String(name.clone()));
+                ctx.inst(Inst::check_var_lex_collision(key_idx));
+            }
+        }
+
         // GDI step 9 函数臂检查阶段（运行期，先于任何绑定实例化）：普通脚本
         // 顶层函数声明撞既有不可配置全局属性抛 TypeError，sloppy/strict 同形。
         // eval 面零触碰：静态三常量面由上方 eval 三常量编译期门禁拦，动态臂另归口。
@@ -409,7 +428,9 @@ impl Emitter {
         let var_names = scope_names.var_binding_names.clone();
         // 直接 eval 携带调用方词法环境时，顶层 var 名与顶层函数声明名不并入
         // tier 名集：声明存储走环境对象属性与 eval 局部绑定，不命中全局属性臂。
-        let mut tier_names = if ctx.is_eval_script_with_env {
+        // 严格 eval 同形：var/函数声明绑定 eval 自身声明式环境（局部绑定，调用返回
+        // 即弃），不落全局对象——tier 名集置空，裸读写走局部寄存器/cell 路径。
+        let mut tier_names = if ctx.is_eval_script_with_env || (ctx.is_eval_script && ctx.is_strict) {
             HashSet::new()
         } else {
             let mut names = var_names.clone();
@@ -506,7 +527,9 @@ impl Emitter {
         );
         // HashSet 迭代序带随机种子，排序后 GDI 序言与内置镜像槽分配序跨进程稳定。
         gdi_var_names.sort();
-        if !gdi_var_names.is_empty() {
+        // 严格 eval 的 var 绑定是局部的（eval 自身声明式环境），无需全局对象属性，
+        // GDI 序言跳过；sloppy eval 与普通脚本照常建属性。
+        if !(ctx.is_eval_script && ctx.is_strict) && !gdi_var_names.is_empty() {
             let undef_reg = self.emit_undefined(&mut ctx);
             for name in &gdi_var_names {
                 let value_reg = if CompileCtx::is_known_builtin(name) {

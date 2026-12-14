@@ -287,6 +287,10 @@ impl Vm {
                     Err(e) => return Err(e),
                 },
 
+                OpCode::CHECK_VAR_LEX_COLLISION => {
+                    self.dispatch_check_var_lex_collision(instr)?;
+                }
+
                 OpCode::LOAD_GLOBAL_TYPEOF => {
                     self.dispatch_load_global_typeof(rd, instr)?;
                 }
