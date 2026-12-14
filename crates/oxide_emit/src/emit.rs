@@ -32,6 +32,10 @@ pub struct Emitter {
     /// `decode_key` 还原为原始单元，`.source` 按原始源返回）；静态源切片不含
     /// 注入 marker，走 `pool_key_plain`。
     pub(crate) source_encoded: bool,
+    /// eval 脚本的调用方 with 链长度：调用点 with 栈打包的域对象个数，
+    /// 经隐藏实参通道在运行期到达；预置时逐元素物化进环境 cell 压成
+    /// with 层。非 eval 脚本与无 with 链的直接 eval 恒 0。
+    pub(crate) eval_with_chain_len: usize,
 }
 
 /// 判断 f64 是否为整数值且在 i32 范围内（整数常量编码用）。
@@ -65,13 +69,23 @@ pub fn is_side_effect_free(expr: &Expression) -> bool {
 impl Emitter {
     /// 构造空 `Emitter`（静态编译口径：源文本为良形 UTF-8，无注入 marker）。
     pub fn new() -> Self {
-        Self { source_encoded: false }
+        Self {
+            source_encoded: false,
+            eval_with_chain_len: 0,
+        }
     }
 
     /// 置位编码源口径（见 [`Emitter::source_encoded`]）：仅动态编译入口
     /// （eval / Function 构造器）经编译器设置。
     pub fn with_source_encoded(mut self, enable: bool) -> Self {
         self.source_encoded = enable;
+        self
+    }
+
+    /// 置位 eval 脚本的调用方 with 链长度（见 [`Emitter::eval_with_chain_len`]）：
+    /// 仅 eval 动态编译入口经编译器设置。
+    pub fn with_eval_with_chain(mut self, len: usize) -> Self {
+        self.eval_with_chain_len = len;
         self
     }
 }

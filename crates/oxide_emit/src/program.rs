@@ -302,7 +302,10 @@ impl Emitter {
     /// `is_eval_script` 为 true 时顶层 var/function 声明落全局属性 configurable:true。
     /// `has_env` 为 true 且是 eval 脚本时，声明单个合成形参（`@@eval_env`）承接
     /// 调用方词法环境对象，并把该环境层预置进 with_stack，自由标识符读取经
-    /// 环境对象属性优先解析（调用点物化的环境对象经实参传入）。
+    /// 环境对象属性优先解析（调用点物化的环境对象经实参传入）。调用方 with 链
+    /// 长度（`Emitter::eval_with_chain_len`）大于 0 时另声明链合成形参
+    /// （`@@eval_with_chain`），逐元素物化进环境 cell 预置成 with 层，先于环境层
+    /// 与静态回退参与自由名解析。
     /// 顶层 var 的全局对象属性在求值开始前统一创建（值 undefined），声明语句
     /// 保持赋值语义——声明语句出现之前的读取（typeof/反射/自引用）即见绑定。
     pub fn emit_program(
@@ -333,6 +336,40 @@ impl Emitter {
             ctx.eval_env_param = Some(crate::EVAL_ENV_PARAM_NAME.to_string());
             self.declare_eval_env_param(&mut ctx)?;
             ctx.push_with(0, 0);
+        }
+
+        // 调用方 with 链预置：链数组经第二个合成形参（`@@eval_with_chain`，恒 1 号
+        // 寄存器，压帧实参拷贝写入）到达，逐元素物化进本帧环境 cell 压成 Frame 层，
+        // 与真实 with 层同形。层序保持调用点栈序（最外在前），解析由内向外先查链
+        // 层；环境层（若在场）恒在下标 0，嵌套打包跳过它（环境实参自载）。预置
+        // 指令发在程序头部，读取的寄存器由压帧实参拷贝写入，恒良定义。
+        if is_eval_script && self.eval_with_chain_len > 0 {
+            ctx.eval_with_chain_param = Some(crate::EVAL_WITH_CHAIN_PARAM_NAME.to_string());
+            self.declare_eval_with_chain_param(&mut ctx)?;
+            // 合成形参占 1 号：预留起点抬到 2，寄存器分配不再发放 1 号。
+            ctx.reserved_reg_start = ctx.reserved_reg_start.max(2);
+            ctx.reserve_reg(1);
+            let arr_reg = ctx.eval_with_chain_reg().expect("eval 帧 with 链合成形参寄存器须已声明");
+            for i in 0..self.eval_with_chain_len {
+                let idx_const = ctx.add_constant(Constant::Int(i as i32));
+                let idx_reg = ctx.alloc_reg();
+                ctx.inst(Inst::load_const(Operand::Reg(idx_reg), idx_const));
+                let obj_reg = ctx.alloc_reg();
+                ctx.inst(Inst::new(
+                    OpCode::GET_PROP,
+                    Operand::Reg(arr_reg),
+                    Operand::Reg(obj_reg),
+                    Operand::Reg(idx_reg),
+                ));
+                let cell_idx = ctx.alloc_cell_idx();
+                ctx.inst(Inst::new(
+                    OpCode::MAKE_CELL_FRESH,
+                    Operand::Reg(obj_reg),
+                    Operand::Imm(cell_idx as u16),
+                    Operand::None,
+                ));
+                ctx.push_with(obj_reg, cell_idx);
+            }
         }
 
         // 程序作用域八个名字面单趟收集（程序无形参，param_names 传空）：
@@ -602,10 +639,16 @@ impl Emitter {
                 // 顶层模块无父函数：base 恒 0。base 若误含父函数槽偏移，会把模块自身
                 // 低号虚拟寄存器误判为父槽，寄存器分配的恒等约束（identity 约束）
                 // 随之收缩可分配色集并增加 spill。
-                // 合成形参（直接 eval 带调用方词法环境）使 count 为 1：压帧实参
-                // 拷贝把环境对象写入 0 号寄存器。
+                // 合成形参使 count 覆盖到最远形参位：环境形参（直接 eval 带调用方
+                // 词法环境）占 0 号，压帧实参拷贝把环境对象写入 0 号寄存器；with 链
+                // 形参占 1 号，在场时 count 抬到 2（环境缺席时 1 号仍是链的写入目标，
+                // 0 号由实参域补 undefined）。压帧实参拷贝按 count 复制实参域。
                 base: 0,
-                count: if ctx.is_eval_script_with_env { 1 } else { 0 },
+                count: match (ctx.is_eval_script_with_env, ctx.eval_with_chain_param.is_some()) {
+                    (true, true) | (false, true) => 2,
+                    (true, false) => 1,
+                    (false, false) => 0,
+                },
             },
             None,
         );
@@ -631,6 +674,14 @@ impl Emitter {
     fn declare_eval_env_param(&self, ctx: &mut CompileCtx) -> Result<(), String> {
         let name = ctx.eval_env_param.as_deref().expect("合成形参名已置位");
         ctx.scopes.symbols.declare_initialized(name, 0, VariableDeclarationKind::Var)?;
+        Ok(())
+    }
+
+    /// 声明接收调用方 with 链的合成形参：恒 1 号寄存器（压帧实参拷贝按位置
+    /// 写入，0 号是环境形参槽）。预置循环经 `eval_with_chain_reg` 取回该寄存器。
+    fn declare_eval_with_chain_param(&self, ctx: &mut CompileCtx) -> Result<(), String> {
+        let name = ctx.eval_with_chain_param.as_deref().expect("合成形参名已置位");
+        ctx.scopes.symbols.declare_initialized(name, 1, VariableDeclarationKind::Var)?;
         Ok(())
     }
 }

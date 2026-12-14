@@ -73,6 +73,11 @@ pub struct CompileCtx {
     /// 合成形参名（如 `@@eval_env`）：接收环境对象的形参登记名，与符号表
     /// 作用域 0 绑定同名。物化发射器按名排除，不进调用方环境对象。
     pub(crate) eval_env_param: Option<String>,
+    /// 接收调用方 with 对象链的合成形参名（如 `@@eval_with_chain`）：链是
+    /// 调用点 with 栈打包的域对象数组（恒 1 号寄存器，压帧实参拷贝写入）。
+    /// 与 `eval_env_param` 独立置位：调用方帧不存在时环境对象为 undefined，
+    /// 但 with 链仍可携带。物化发射器按名排除，不进环境对象。
+    pub(crate) eval_with_chain_param: Option<String>,
     /// 是否为 eval 脚本：脚本顶层 var/function 声明落全局对象时属性
     /// configurable:true（普通脚本顶层为 false）。仅动态脚本入口设置。
     pub(crate) is_eval_script: bool,
@@ -336,6 +341,7 @@ impl CompileCtx {
             is_eval_script: false,
             is_eval_script_with_env: false,
             eval_env_param: None,
+            eval_with_chain_param: None,
             is_eval_origin: false,
             global_lexical_root: false,
             in_hoisting_subpass: false,
@@ -1086,6 +1092,14 @@ impl CompileCtx {
             return None;
         }
         let name = self.eval_env_param.as_deref()?;
+        self.scopes.symbols.lookup_any(name)
+    }
+
+    /// 直接 eval 脚本的 with 链数组寄存器：合成形参 `@@eval_with_chain` 的
+    /// 绑定寄存器（恒 1 号，压帧实参拷贝写入）。未携带链（间接调用 / 调用点
+    /// with 栈为空）时返回 None，预置跳过。
+    pub(crate) fn eval_with_chain_reg(&self) -> Option<u32> {
+        let name = self.eval_with_chain_param.as_deref()?;
         self.scopes.symbols.lookup_any(name)
     }
 
