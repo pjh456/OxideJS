@@ -21,6 +21,9 @@ pub struct Compiler {
     is_eval_script: bool,
     /// 是否为 eval 脚本且携带调用方词法环境对象：声明合成形参接收环境对象。
     has_eval_env: bool,
+    /// eval 脚本的调用方 with 链长度（域对象个数）：大于 0 时声明链合成形参
+    /// 并预置成 with 层。
+    eval_with_chain_len: usize,
     /// 源码是否为 `source_escape` 产物（动态编译入口：eval / Function 构造器）。
     is_source_encoded: bool,
 }
@@ -34,6 +37,7 @@ impl Compiler {
             repl_persist: false,
             is_eval_script: false,
             has_eval_env: false,
+            eval_with_chain_len: 0,
             is_source_encoded: false,
         }
     }
@@ -68,6 +72,16 @@ impl Compiler {
         Self { has_eval_env: enable, ..self }
     }
 
+    /// 置位 eval 脚本的调用方 with 链长度：大于 0 时声明链合成形参
+    /// （`@@eval_with_chain`），预置时逐元素物化进环境 cell 压成 with 层，
+    /// 先于环境层与静态回退参与自由名解析。仅直接调用形态启用。
+    pub fn with_eval_with_chain(self, len: usize) -> Self {
+        Self {
+            eval_with_chain_len: len,
+            ..self
+        }
+    }
+
     /// 标记源码为 `source_escape` 产物（动态编译入口：eval / Function 构造器）。
     pub fn with_source_encoded(self, enable: bool) -> Self {
         Self {
@@ -79,12 +93,10 @@ impl Compiler {
     /// 编译整个 script program：AST → IR（`Emitter::emit_program`）→ 统一 IR 管线。
     pub fn compile(&self, program: &oxide_parser::Program) -> Result<CompiledModule, String> {
         crate::compiler_debug!("compile: starting...");
-        let ir = Emitter::new().with_source_encoded(self.is_source_encoded).emit_program(
-            program,
-            self.repl_persist,
-            self.is_eval_script,
-            self.has_eval_env,
-        )?;
+        let ir = Emitter::new()
+            .with_source_encoded(self.is_source_encoded)
+            .with_eval_with_chain(self.eval_with_chain_len)
+            .emit_program(program, self.repl_persist, self.is_eval_script, self.has_eval_env)?;
         self.compile_ir(ir)
     }
 

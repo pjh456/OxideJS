@@ -9,9 +9,9 @@
 //!   追加标记寄存器，运行期据此把严格标志传给动态编译入口。间接调用（取值后调用、
 //!   可选链、构造）不带标记：严格性恒为 false，源码自带 `"use strict"` 指令时
 //!   由编译器自行判定。
-//! - 直接调用在标记寄存器之前另有环境寄存器：调用点把本帧可见绑定物化为环境对象，
-//!   运行期剥出后经隐藏实参通道传给动态编译入口。本入口只转存，接收与读取语义
-//!   未接入（eval 代码读调用方变量仍按全局解析）。
+//! - 直接调用在标记寄存器之前另有环境寄存器与 with 链寄存器：调用点把本帧可见绑定
+//!   物化为环境对象、把 with 栈各层域对象打包成数组，运行期剥出后经隐藏实参通道
+//!   传给动态编译入口。本入口只转存，接收与读取语义均已接入。
 
 use oxide_runtime_api::{EvalCallForm, NativeResult, VmHost};
 use oxide_types::object::JsObject;
@@ -36,14 +36,17 @@ use crate::error;
 /// - 本入口是间接调用收口：直接调用形态由运行期标记判定收口后显式指定
 ///   形态进入 [`eval_with_form`]，不经过本入口。
 pub fn eval<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    eval_with_form(vm, EvalCallForm::Indirect, &args[1..], JsValue::undefined())
+    eval_with_form(vm, EvalCallForm::Indirect, &args[1..], JsValue::undefined(), JsValue::undefined())
 }
 
 /// 按显式调用形态执行 eval：绑定表与转调路径直接指定形态，不读标记寄存器。
 /// args 为纯实参域（不含 receiver）。直接调用形态的实参域末尾是编译器追加的
 /// 标记寄存器，调用方已剥除；`caller_env` 是调用点物化的调用方词法环境对象
-/// （间接调用恒为 undefined），转传动态编译入口的隐藏实参通道。
-pub fn eval_with_form<H: VmHost>(vm: &mut H, form: EvalCallForm, args: &[u8], caller_env: JsValue) -> NativeResult {
+/// （间接调用恒为 undefined），`with_chain` 是调用点 with 栈打包的域对象数组
+/// （间接调用与栈空时恒为 undefined），两者转传动态编译入口的隐藏实参通道。
+pub fn eval_with_form<H: VmHost>(
+    vm: &mut H, form: EvalCallForm, args: &[u8], caller_env: JsValue, with_chain: JsValue,
+) -> NativeResult {
     let arg = if !args.is_empty() { vm.reg(args[0]) } else { JsValue::undefined() };
     if !arg.is_string() {
         return NativeResult::Ok(arg);
@@ -53,13 +56,14 @@ pub fn eval_with_form<H: VmHost>(vm: &mut H, form: EvalCallForm, args: &[u8], ca
         Err(e) => return NativeResult::Err(error::create_from_text(vm, &e)),
     };
     let code = oxide_kernel::string_forge::source_escape(&units);
-    match vm.create_dynamic_script(&code, form, caller_env) {
+    match vm.create_dynamic_script(&code, form, caller_env, with_chain) {
         Ok(func) => {
             let global = JsValue::from_js_object(vm.global_object().as_ptr() as *mut JsObject);
-            // 携带调用方词法环境对象时经实参域传入：动态脚本的 n_args=1，
-            // 压帧实参拷贝把环境对象写入合成形参寄存器。间接调用形态环境
-            // 对象恒 undefined，实参域传 undefined 与既有形参补位语义一致。
-            let call_args: [JsValue; 1] = [caller_env];
+            // 环境对象与 with 链经实参域按位置传入：动态脚本的 n_args=2，
+            // 压帧实参拷贝把环境对象写入 0 号合成形参、链数组写入 1 号合成
+            // 形参。间接调用形态两者恒 undefined，实参域传 undefined 与既有
+            // 形参补位语义一致。
+            let call_args: [JsValue; 2] = [caller_env, with_chain];
             match vm.call_function_sync(func, global, &call_args) {
                 Ok(val) => NativeResult::Ok(val),
                 Err(e) => {

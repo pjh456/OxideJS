@@ -19,10 +19,11 @@ fn eval_marker_ptr() -> oxide_types::object::NativeFnPtr {
 
 impl Vm {
     /// 判定本次 native 调用是否为直接 eval 调用：目标函数指针等于内置 eval 入口，
-    /// 且实参数量比声明参数数量多两个（编译器追加的环境寄存器与标记寄存器）。
+    /// 且实参数量比声明参数数量多三个（编译器追加的环境寄存器、with 链寄存器与
+    /// 标记寄存器）。
     ///
     /// # 边界与前提
-    /// - 仅 CALL_NATIVE 的静态实参路径会追加双寄存器；spread 与间接路径实参数量不变。
+    /// - 仅 CALL_NATIVE 的静态实参路径会追加三寄存器（环境、with 链、标记）；spread 与间接路径实参数量不变。
     /// - 标记判定纯函数指针比较，不读寄存器值。
     #[inline(always)]
     fn is_direct_eval_marker(obj: &JsObject, arg_count: usize) -> bool {
@@ -35,25 +36,27 @@ impl Vm {
         arg_count > obj.native_arg_count() as usize
     }
 
-    /// 直接 eval 调用收口：实参域剥掉末尾的环境寄存器与标记寄存器后，
+    /// 直接 eval 调用收口：实参域剥掉末尾的环境寄存器、with 链寄存器与标记寄存器后，
     /// 按直接调用形态执行 eval。
     ///
     /// # 步骤
-    /// 1. 实参数量减二（去掉编译器追加的环境寄存器与标记寄存器）。
-    /// 2. 末位环境寄存器承载调用点物化的调用方词法环境对象，读出备用。
+    /// 1. 实参数量减三（去掉编译器追加的环境寄存器、with 链寄存器与标记寄存器）。
+    /// 2. 环境寄存器与 with 链寄存器承载调用点物化的调用方词法环境对象与 with 栈
+    ///    域对象数组，读出备用（链寄存器在环境寄存器后一位）。
     /// 3. 打包实参下标表后去掉 receiver 位：`build_native_args` 的 `buf[0]` 是
     ///    this 寄存器下标，`eval_with_form` 的实参域自首个用户实参起。
-    /// 4. 按直接调用形态执行 eval 入口（环境对象经隐藏实参通道转传动态编译
-    ///    入口）并回写结果。
+    /// 4. 按直接调用形态执行 eval 入口（环境对象与 with 链经隐藏实参通道转传
+    ///    动态编译入口）并回写结果。
     #[inline(never)]
     fn dispatch_direct_eval_call(
         &mut self, _obj: &JsObject, callee: JsValue, this_reg: u8, first_arg_reg: u8, arg_count: usize,
     ) -> Result<(), String> {
-        let user_arg_count = arg_count.saturating_sub(2);
-        // 环境寄存器是实参域末位：下标 = first_arg_reg + 用户实参数（回绕口径
-        // 与 build_native_args 一致）。
+        let user_arg_count = arg_count.saturating_sub(3);
+        // 环境寄存器是追加实参域的首位：下标 = first_arg_reg + 用户实参数（回绕口径
+        // 与 build_native_args 一致），with 链寄存器紧随其后。
         let env_reg = first_arg_reg.wrapping_add(user_arg_count as u8);
         let caller_env = self.regs[env_reg as usize];
+        let with_chain = self.regs[env_reg.wrapping_add(1) as usize];
         let (args_buf, len) = Self::build_native_args(first_arg_reg, user_arg_count, this_reg);
         // 下标表去掉 receiver 位：len >= 1 恒成立（receiver 恒在 buf[0]）。
         let args_slice = if len >= 1 { &args_buf[1..len] } else { &args_buf[..0] };
@@ -63,7 +66,8 @@ impl Vm {
         self.regs[254] = callee;
         self.constructing_native = false;
         self.native_call_depth += 1;
-        let result = oxide_builtins::eval::eval_with_form(self, EvalCallForm::Direct, args_slice, caller_env);
+        let result =
+            oxide_builtins::eval::eval_with_form(self, EvalCallForm::Direct, args_slice, caller_env, with_chain);
         self.native_call_depth -= 1;
         self.regs[254] = saved_this;
         self.write_native_result(result)
