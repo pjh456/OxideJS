@@ -158,9 +158,12 @@ impl Emitter {
         // 承担，此处不重复写。
         // 直接 eval 带调用方词法环境时声明落点改道：写调用方环境对象属性，
         // 不写全局对象（声明被调用返回时的窗口回拷覆盖的问题由堆对象绕开）。
+        // 严格 eval 的 var 绑定是局部的（eval 自身声明式环境，调用返回即弃），
+        // 不落全局对象：全局写跳过，值只在声明绑定寄存器/cell。
         if ctx.is_global_scope
             && matches!(kind, VariableDeclarationKind::Var)
             && (ctx.with_stack.is_empty() || ctx.is_with_internal_binding(name))
+            && !(ctx.is_eval_script && ctx.is_strict)
         {
             if self.emit_eval_env_decl_write(name, src_reg, ctx) {
                 return Ok(());

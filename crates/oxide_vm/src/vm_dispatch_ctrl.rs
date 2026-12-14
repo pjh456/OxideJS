@@ -480,6 +480,30 @@ impl Vm {
         self.define_global_prop_c_body(a, si, key_val)
     }
 
+    /// sloppy eval 声明实例化 HasLexicalDeclaration 检查：imm16 键常量池下标，查全局
+    /// 词法镜像（顶层 let/const/class 真源）自有属性。命中抛 SyntaxError（var/函数声明
+    /// 名撞全局词法绑定，规范 EvalDeclarationInstantiation 的 HasLexicalDeclaration
+    /// 检查）；未命中放行。镜像用 resolve_own_property 只查自身，原型链方法名不假命中。
+    pub(crate) fn dispatch_check_var_lex_collision(&mut self, instr: u32) -> Result<(), String> {
+        let idx = (instr >> 16) as usize;
+        vm_trace!("CHECK_VAR_LEX_COLLISION idx={}", idx);
+        let key_val = self.immutables().get(idx).copied().unwrap_or(JsValue::undefined());
+        if !key_val.is_string() {
+            return Err(format!("CHECK_VAR_LEX_COLLISION constant index {idx} is not a string key"));
+        }
+        let si = self.property_key_si(key_val)?;
+        let lexical_hit = {
+            let session = self.realm.session.borrow();
+            self.resolve_own_property(session.global_lexical(), si).is_some()
+        };
+        if lexical_hit {
+            // SAFETY: key_val 已校验为字符串值；错误消息走 lossy 文本。
+            let name = unsafe { (*key_val.as_string_ptr()).as_lossy_str() };
+            self.raise_error_kind("SyntaxError", &format!("Identifier '{name}' has already been declared"))?;
+        }
+        Ok(())
+    }
+
     /// 全局对象属性定义体（DEFINE_GLOBAL_PROP_C 与严格变体共用）：全局词法镜像
     /// 自有属性命中时写镜像槽位并返回（顶层词法绑定遮蔽同名全局对象属性，词法
     /// 写的唯一真源是镜像）；未命中按描述符分流既有全局对象属性（accessor 走
