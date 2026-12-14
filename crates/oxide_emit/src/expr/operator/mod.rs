@@ -976,10 +976,6 @@ impl Emitter {
             let is_tier = self.is_global_tier_name(ctx, name);
             let is_implicit = ctx.is_implicit_global_reg(var_reg);
             let is_builtin = ctx.is_builtin(name) && !ctx.is_local_shadowing_builtin(name);
-            if is_implicit && ctx.is_strict {
-                // 严格模式未声明更新写：值无关抛 ReferenceError。
-                return self.emit_strict_undeclared_write(name, ctx);
-            }
             // RMW 前从全局对象属性取旧值：tier 名（顶层已声明 var）与未声明名同，
             // 属性缺失按 undefined（update 旧值角落，GetBaseValue 语义，不抛）；
             // 已知 builtin 名（非局部遮蔽）读 A 侧属性，属性缺失（delete 真删后）
@@ -1033,7 +1029,13 @@ impl Emitter {
                 // 引擎侧不保留镜像副本）。
                 self.emit_tier_global_write(name, var_reg, ctx);
             } else if is_implicit {
-                self.emit_implicit_global_write(name, var_reg, ctx);
+                if ctx.is_strict {
+                    // 严格未声明更新写：运行期回退查全局对象自有属性，缺失抛
+                    // ReferenceError（旧值读侧已按 undefined 起步，不重复抛）。
+                    self.emit_strict_undeclared_write(name, var_reg, ctx)?;
+                } else {
+                    self.emit_implicit_global_write(name, var_reg, ctx);
+                }
             } else if ctx.targets_writable_builtin(name, var_reg) {
                 // 可写内置名：RMW 新值同步落全局对象属性。
                 self.emit_global_put_write(name, var_reg, ctx);

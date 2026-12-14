@@ -427,14 +427,14 @@ impl Vm {
         self.define_global_prop_c_body(a, si, key_val)
     }
 
-    /// 严格模式隐式全局写：先 HasProperty 检查（全局环境记录 SetMutableBinding
-    /// 语义）——属性缺失抛 ReferenceError（未解析引用不可 put）；存在时按
+    /// 严格模式隐式全局写：先 HasOwnProperty 检查（全局环境记录绑定判定——全局
+    /// 对象自有属性才是绑定，原型链上的名字不算；`toString = 1` 严格模式抛
+    /// ReferenceError）——绑定缺失抛 ReferenceError（未解析引用不可 put）；存在时按
     /// [`dispatch_define_global_prop_c`] 同形定义。
     ///
     /// # 步骤
     /// 1. 键常量解析为属性键 si（与 DEFINE_GLOBAL_PROP_C 同形）。
-    /// 2. HasProperty 检查（含原型链；代理/deferred 命名空间触发可抛错，
-    ///    抛错经 pc 变化停行）。
+    /// 2. 全局对象自有属性判定（shape 直查，不 walk 原型链，无抛出面）。
     /// 3. 缺失抛 ReferenceError（`{name} is not defined`）；存在走定义体。
     ///
     /// # 边界与前提
@@ -450,13 +450,7 @@ impl Vm {
         let global_ptr = self.realm.session.borrow().global_object().as_ptr() as *mut JsObject;
         // SAFETY: 全局对象钉在 session 永久区，指针在 VM 生命周期内有效。
         let obj = unsafe { &*global_ptr };
-        let pc_before = self.pc;
-        let exists = self.has_property(obj, si)?;
-        if self.pc != pc_before {
-            // HasProperty 在途抛错已展开到 catch/finally 入口：pc 由处理器接管，
-            // 定义不得续行。
-            return Ok(());
-        }
+        let exists = self.get_own_property_slot(obj, si).is_some();
         if !exists {
             // SAFETY: key_val 已校验为字符串值；错误消息走 lossy 文本。
             let name = unsafe { (*key_val.as_string_ptr()).as_lossy_str() };
@@ -694,6 +688,68 @@ impl Vm {
         }
         // 属性缺失：新建可写/可枚举/不可配置；唯一失败面是全局对象不可扩展。
         match self.define_data_property(obj, si, value, PropAttributes::new(true, true, false)) {
+            Ok(()) => Ok(()),
+            Err(msg) => self.raise_error_kind("TypeError", &msg),
+        }
+    }
+
+    /// eval 脚本顶层函数声明的全局函数绑定（CreateGlobalFunctionBinding，eval 面
+    /// deletable=true）：ext 字 = 键常量池下标（u16），a 槽 = 值寄存器；全局对象由
+    /// session 解析（不依赖 this——eval 脚本顶层 this 不一定是全局对象）。
+    ///
+    /// # 步骤
+    /// 1. 键常量解析为属性键 si（与 DEFINE_GLOBAL_PROP_C 同形）。
+    /// 2. 既有可配置属性（数据或 accessor）：全重配为 {value, 可写, 可枚举,
+    ///    可配置}——CreateGlobalFunctionBinding 第 5 步，替换既有描述符。
+    /// 3. 既有不可配置可写数据属性：保描述符仅更新值（第 6 步 else 臂）。
+    /// 4. 既有不可配置不可写数据或 accessor：TypeError（对称防御——正常面已由
+    ///    检查阶段预排除）。
+    /// 5. 属性缺失：新建可写/可枚举/可配置（deterministic=true）；全局对象不可
+    ///    扩展 → TypeError。
+    ///
+    /// # 边界与前提
+    /// - 键常量必须是字符串（emit 侧保证）；非字符串按错误返回。
+    pub(crate) fn dispatch_define_global_func_bind_c(&mut self, a: usize, key_idx: u16) -> Result<(), String> {
+        let idx = key_idx as usize;
+        vm_trace!("DEFINE_GLOBAL_FUNC_BIND_C value={} idx={}", a, idx);
+        let key_val = self.immutables().get(idx).copied().unwrap_or(JsValue::undefined());
+        if !key_val.is_string() {
+            return Err(format!("DEFINE_GLOBAL_FUNC_BIND_C constant index {idx} is not a string key"));
+        }
+        let si = self.property_key_si(key_val)?;
+        // SAFETY: key_val 已校验为字符串值；错误消息走 lossy 文本（不可解析名
+        // 含孤立 surrogate 时映射为 FFFD，仅为展示用途）。
+        let name = unsafe { (*key_val.as_string_ptr()).as_lossy_str() };
+        let global_ptr = self.realm.session.borrow().global_object().as_ptr() as *mut JsObject;
+        // SAFETY: 全局对象钉在 session 永久区，指针在 VM 生命周期内有效。
+        let obj = unsafe { &mut *global_ptr };
+        let value = self.regs[a];
+        if let Some(pos) = self.kernel_core.shape_forge().lookup_position(obj.shape_id(), si) {
+            if let Some(current) = obj.prop_meta_at(pos) {
+                if current.attributes.configurable() {
+                    // 既有可配置属性：全重配 {可写, 可枚举, 可配置}（eval 面 c:true）。
+                    return match self.define_data_property(obj, si, value, PropAttributes::new(true, true, true)) {
+                        Ok(()) => Ok(()),
+                        Err(msg) => self.raise_error_kind("TypeError", &msg),
+                    };
+                }
+                if !current.is_accessor && current.attributes.writable() {
+                    // 不可配置可写数据：保描述符仅更值（0x98 同形）。
+                    return match self.define_data_property(obj, si, value, current.attributes) {
+                        Ok(()) => Ok(()),
+                        Err(msg) => self.raise_error_kind("TypeError", &msg),
+                    };
+                }
+                // 不可写数据 / accessor：检查阶段后不可达，对称防御抛 TypeError。
+                return self.raise_error_kind(
+                    "TypeError",
+                    &format!("Cannot declare function '{name}': global property is not writable"),
+                );
+            }
+            // 无 meta 的 shape 槽按可配置缺省走全重配。
+        }
+        // 属性缺失：新建可写/可枚举/可配置；唯一失败面是全局对象不可扩展。
+        match self.define_data_property(obj, si, value, PropAttributes::new(true, true, true)) {
             Ok(()) => Ok(()),
             Err(msg) => self.raise_error_kind("TypeError", &msg),
         }
