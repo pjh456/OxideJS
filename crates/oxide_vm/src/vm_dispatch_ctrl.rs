@@ -407,11 +407,13 @@ impl Vm {
     /// eval 脚本 var/函数声明的属性描述符）。
     ///
     /// # 步骤
-    /// 1. 属性已存在：accessor 形走 Set 语义（有 setter 以全局对象为 receiver
-    ///    调用之；无 setter strict 抛 TypeError、sloppy 静默 no-op）；数据属性
-    ///    不可写时 strict 抛 TypeError、sloppy 静默 no-op；可写数据属性保原
-    ///    描述符仅更新值。
-    /// 2. 属性缺失：新建可写/可枚举/可配置属性；全局对象不可扩展 → TypeError
+    /// 1. 全局词法镜像自有属性命中（顶层词法绑定在场）：写镜像槽位并返回，
+    ///    不落全局对象（词法绑定遮蔽同名全局对象属性）。
+    /// 2. 全局对象属性已存在：accessor 形走 Set 语义（有 setter 以全局对象为
+    ///    receiver 调用之；无 setter strict 抛 TypeError、sloppy 静默 no-op）；
+    ///    数据属性不可写时 strict 抛 TypeError、sloppy 静默 no-op；可写数据属性
+    ///    保原描述符仅更新值。
+    /// 3. 属性缺失：新建可写/可枚举/可配置属性；全局对象不可扩展 → TypeError
     ///    （两模式均抛，CreateGlobalVarBinding 语义）。
     ///
     /// # 边界与前提
@@ -427,15 +429,17 @@ impl Vm {
         self.define_global_prop_c_body(a, si, key_val)
     }
 
-    /// 严格模式隐式全局写：先 HasOwnProperty 检查（全局环境记录绑定判定——全局
-    /// 对象自有属性才是绑定，原型链上的名字不算；`toString = 1` 严格模式抛
-    /// ReferenceError）——绑定缺失抛 ReferenceError（未解析引用不可 put）；存在时按
-    /// [`dispatch_define_global_prop_c`] 同形定义。
+    /// 严格模式隐式全局写：先绑定存在检查（全局环境记录绑定判定——全局对象自有
+    /// 属性或全局词法镜像自有属性才是绑定，原型链上的名字不算；`toString = 1`
+    /// 严格模式抛 ReferenceError）——绑定缺失抛 ReferenceError（未解析引用不可
+    /// put）；存在时按 [`dispatch_define_global_prop_c`] 同形定义。
     ///
     /// # 步骤
     /// 1. 键常量解析为属性键 si（与 DEFINE_GLOBAL_PROP_C 同形）。
-    /// 2. 全局对象自有属性判定（shape 直查，不 walk 原型链，无抛出面）。
-    /// 3. 缺失抛 ReferenceError（`{name} is not defined`）；存在走定义体。
+    /// 2. 绑定存在双源判定：镜像自有属性（顶层 let/const/class 绑定，经
+    ///    resolve_own_property，与读路径同一 undefined 槽守卫）或全局对象自有
+    ///    属性（shape 直查，不 walk 原型链，无抛出面）。
+    /// 3. 双源均缺失抛 ReferenceError（`{name} is not defined`）；存在走定义体。
     ///
     /// # 边界与前提
     /// - 键常量必须是字符串（emit 侧保证）；非字符串按错误返回。
@@ -450,7 +454,13 @@ impl Vm {
         let global_ptr = self.realm.session.borrow().global_object().as_ptr() as *mut JsObject;
         // SAFETY: 全局对象钉在 session 永久区，指针在 VM 生命周期内有效。
         let obj = unsafe { &*global_ptr };
-        let exists = self.get_own_property_slot(obj, si).is_some();
+        // 绑定存在双源：镜像自有（顶层词法绑定）或全局对象自有。镜像用
+        // resolve_own_property 判定，与 LOAD_GLOBAL_LEX 读路径同一守卫。
+        let lexical_exists = {
+            let session = self.realm.session.borrow();
+            self.resolve_own_property(session.global_lexical(), si).is_some()
+        };
+        let exists = lexical_exists || self.resolve_own_property(obj, si).is_some();
         if !exists {
             // SAFETY: key_val 已校验为字符串值；错误消息走 lossy 文本。
             let name = unsafe { (*key_val.as_string_ptr()).as_lossy_str() };
@@ -460,12 +470,24 @@ impl Vm {
         self.define_global_prop_c_body(a, si, key_val)
     }
 
-    /// 全局对象属性定义体（DEFINE_GLOBAL_PROP_C 与严格变体共用）：既有属性
-    /// 按描述符分流（accessor 走 Set 语义、数据属性按可写性），缺失新建可写/
-    /// 可枚举/可配置属性。
+    /// 全局对象属性定义体（DEFINE_GLOBAL_PROP_C 与严格变体共用）：全局词法镜像
+    /// 自有属性命中时写镜像槽位并返回（顶层词法绑定遮蔽同名全局对象属性，词法
+    /// 写的唯一真源是镜像）；未命中按描述符分流既有全局对象属性（accessor 走
+    /// Set 语义、数据属性按可写性），缺失新建可写/可枚举/可配置属性。
     fn define_global_prop_c_body(&mut self, a: usize, si: u32, key_val: JsValue) -> Result<(), String> {
         let _ = key_val;
         let value = self.regs[a];
+        // 镜像查询：顶层词法绑定（let/const/class）在镜像有自有属性时，写落镜像
+        // 槽位，不落全局对象——词法绑定遮蔽全局对象属性，间接 eval 与直接 eval
+        // 回退路径的裸写/严格写同经此处命中镜像。判定与 LOAD_GLOBAL_LEX 读路径
+        // 同为 resolve_own_property（只查镜像自身，原型链上的方法名不假命中）。
+        let lexical_ptr = self.realm.session.borrow().global_lexical().as_ptr() as *mut JsObject;
+        // SAFETY: 镜像对象钉在 session 永久区，指针在 VM 生命周期内有效。
+        let lexical_obj = unsafe { &mut *lexical_ptr };
+        if self.resolve_own_property(lexical_obj, si).is_some() {
+            self.set_or_create_prop_value(lexical_obj, si, value);
+            return Ok(());
+        }
         let global_ptr = self.realm.session.borrow().global_object().as_ptr() as *mut JsObject;
         // SAFETY: 全局对象钉在 session 永久区，指针在 VM 生命周期内有效。
         let obj = unsafe { &mut *global_ptr };

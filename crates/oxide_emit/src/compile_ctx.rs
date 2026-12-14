@@ -81,6 +81,11 @@ pub struct CompileCtx {
     /// `is_eval_script`——该标志只标识当前顶层程序，且还控制顶层全局写点与块级
     /// 函数门控，整体传播语义过宽。
     pub(crate) is_eval_origin: bool,
+    /// 根帧是否为宿主脚本（主脚本 + 宿主 evalScript）：宿主脚本顶层词法绑定
+    /// 落全局词法镜像，嵌套函数帧作用域 0 的继承词法名据此回退镜像路径
+    /// （直接 eval 环境对象排除）。eval 脚本与模块的顶层词法无镜像存储，
+    /// 为 false；随嵌套函数继承（与 `is_eval_origin` 同传播规则）。
+    pub(crate) global_lexical_root: bool,
     /// 是否处于首个 sub-pass（提升函数声明发射期）：声明点据此区分顶层函数
     /// 声明（名绑定恒不可写）与块级函数声明（Annex B.3.3 块绑定为可变 var 绑定）。
     /// 仅程序/函数体发射入口在提升 sub-pass 内置位，不跨嵌套函数继承。
@@ -332,6 +337,7 @@ impl CompileCtx {
             is_eval_script_with_env: false,
             eval_env_param: None,
             is_eval_origin: false,
+            global_lexical_root: false,
             in_hoisting_subpass: false,
             source_encoded: false,
             static_block_this_reg: None,
