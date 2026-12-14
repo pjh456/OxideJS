@@ -402,13 +402,15 @@ impl Emitter {
                     },
                 );
                 // 顶层词法双写镜像：宿主脚本（主脚本 + 宿主 evalScript）顶层 let/const
-                // 落全局词法环境，预声明期先写 undefined 占位（无初始化器声明即终值；
-                // 带初始化器声明由声明点写真实值覆盖）。eval 脚本顶层词法落自身声明
-                // 环境，不写镜像；块级词法（scope >0）不属全局词法环境，不写镜像。
+                // 落全局词法环境，预声明期先写 undefined 占位并登记未初始化（无初始化器
+                // 声明的声明点补普通镜像写完成初始化；带初始化器声明由声明点写真实值
+                // 覆盖并初始化）。严格隐式全局写按未初始化标记区分时间死区绑定。
+                // eval 脚本顶层词法落自身声明环境，不写镜像；块级词法（scope >0）
+                // 不属全局词法环境，不写镜像。
                 if ctx.is_global_scope && !ctx.is_eval_script && ctx.is_global_lexical_binding(bi.name.as_str()) {
                     let key_idx = ctx.add_constant(Constant::String(bi.name.to_string()));
                     let undef_reg = self.emit_undefined(ctx);
-                    ctx.inst(Inst::store_global_lex(Operand::Reg(undef_reg), key_idx));
+                    ctx.inst(Inst::store_global_lex_uninit(Operand::Reg(undef_reg), key_idx));
                 }
                 // 块级遮蔽绑定：名字在捕获集且最内层为块作用域时，追加新 cell
                 // 索引并发未初始化 MAKE_CELL（TDZ 占位）。声明点与闭包捕获据

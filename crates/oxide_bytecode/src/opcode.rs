@@ -73,6 +73,11 @@ pub const IC_SLOTS: usize = 4;
 /// 每条 IC 指令的扩展字总数（每槽两个字：shape_id|proto_depth 打包字 + slot 字）。
 pub const IC_EXT_WORDS: usize = IC_SLOTS * 2;
 
+/// STORE_GLOBAL_LEX ext 字第 16 位：预声明占位的未初始化标记（编码由 oxide_ir
+/// 的 inst_* 构造 API 保证，运行期分派读取）。键常量池下标占低 16 位，二者
+/// 互不重叠；声明点与赋值的普通镜像写不带此位。
+pub const STORE_GLOBAL_LEX_UNINIT_BIT: u32 = 1 << 16;
+
 /// 从单张表生成 [`OpCode`] 枚举、`TryFrom<u8>`、`Display` 与语义访问器。
 ///
 /// 每行同时提供枚举判别值、`TryFrom` 分支、`Display` 名称与语义字段

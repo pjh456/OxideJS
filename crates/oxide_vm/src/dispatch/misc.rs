@@ -254,16 +254,19 @@ impl Vm {
     }
 
     /// 全局词法环境写：把 a 槽值写入镜像对象（顶层 let/const 声明与赋值双写）。
+    /// 未初始化标记区分占位与初始化写：预声明占位（uninit 真）写 undefined 并登记
+    /// 名字为未初始化；声明点与赋值的普通写（uninit 假）移除登记，绑定就此初始化。
     ///
     /// # 步骤
-    /// 1. ext[0] 取键常量池下标，解析为属性键 si。
+    /// 1. ext[0] 取键常量池下标（低 16 位），解析为属性键 si；第 16 位为未初始化标记。
     /// 2. 镜像对象由 session 解析，`set_or_create_prop_value` 写值（缺失建属性）。
+    /// 3. 按标记更新未初始化集合：占位登记，普通写移除。
     ///
     /// # 副作用
-    /// - 修改镜像对象 shape/属性表/generation。
-    pub(crate) fn dispatch_store_global_lex(&mut self, a: usize, key_idx: u16) -> Result<(), String> {
+    /// - 修改镜像对象 shape/属性表/generation 与未初始化集合。
+    pub(crate) fn dispatch_store_global_lex(&mut self, a: usize, key_idx: u16, uninit: bool) -> Result<(), String> {
         let idx = key_idx as usize;
-        vm_trace!("STORE_GLOBAL_LEX value={} idx={}", a, idx);
+        vm_trace!("STORE_GLOBAL_LEX value={} idx={} uninit={}", a, idx, uninit);
         let key_val = self.immutables().get(idx).copied().unwrap_or(JsValue::undefined());
         if !key_val.is_string() {
             return Err(format!("STORE_GLOBAL_LEX constant index {idx} is not a string key"));
@@ -274,6 +277,11 @@ impl Vm {
         // SAFETY: 镜像对象钉在 session 永久区，指针在 VM 生命周期内有效。
         let obj = unsafe { &mut *lexical_ptr };
         self.set_or_create_prop_value(obj, si, value);
+        if uninit {
+            self.global_lexical_uninit.insert(si);
+        } else {
+            self.global_lexical_uninit.remove(&si);
+        }
         Ok(())
     }
 

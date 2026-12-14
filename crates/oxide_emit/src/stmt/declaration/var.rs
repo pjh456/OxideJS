@@ -91,6 +91,10 @@ impl Emitter {
                 } else if !already_bound {
                     ctx.inst(Inst::new(OpCode::STORE_VAR, Operand::Reg(target_reg), Operand::Reg(tmp), Operand::None));
                 }
+                // 无初始化器词法绑定的声明点：预声明占位登记了未初始化标记，此处经
+                // 普通镜像写完成初始化（值仍为 undefined）。非镜像名字不命中
+                // （与 emit_global_lex_mirror_write 同守卫：仅宿主脚本顶层词法）。
+                self.emit_global_lex_mirror_write(bi.name.as_str(), tmp, ctx);
                 ctx.init_var(bi.name.as_str());
             }
         }
