@@ -250,19 +250,21 @@ impl Emitter {
     ///
     /// # 步骤
     /// 1. 收集可见绑定：按「最近可见绑定」从符号表收集全部绑定名，过滤隐式全局
-    ///    槽（其值存储本就是全局对象属性）、顶层全局作用域名（全局脚本域的
-    ///    顶层 var/函数声明值存储在 global 上，eval 读取按全局解析已可达）、
-    ///    全局层继承词法名（宿主脚本顶层 let/const/class，真源在全局词法镜像，
-    ///    eval 读写回退全局路径）与合成形参名（eval 自身接收环境的形参，不是
-    ///    调用方绑定）。过滤后为空时写 undefined：eval 代码的自由标识符按全局
-    ///    解析，行为不变。
+    ///    槽（其值存储本就是全局对象属性）、宿主帧作用域 0 的全局层名（顶层
+    ///    var/函数声明值存储在 global 上，顶层 let/const/class 真源在全局词法
+    ///    镜像，eval 读写回退全局路径已可达）与合成形参名（eval 自身接收环境
+    ///    的形参，不是调用方绑定）。eval 脚本帧的作用域 0 不排除：其顶层声明
+    ///    是 eval 帧自声明，var/函数名经 tier 名集过滤排除，词法名是 eval 帧
+    ///    自有词法环境的绑定，入环境对象供内层 eval 读取。过滤后为空时写
+    ///    undefined：eval 代码的自由标识符按全局解析，行为不变。
     /// 2. 按名字排序建稳定键序，NEW_OBJECT 携带键常量表一次预建 shape，
     ///    逐绑定 SET_PROP_BATCH 纯槽写（属性可写可枚举可配置）。
     /// 3. 值来源按绑定类别分流：继承进本帧作用域 0 的条目优先读本帧 upvalue 表
     ///    的 cell 现值（eval 可见继承名注入点建好的 upvalue；TDZ 交给 cell 的
     ///    运行期语义，未初始化 cell 抛 ReferenceError），upvalue 表未命中回退既有
     ///    分流；其余绑定写当前寄存器值（值快照，覆盖 var 初值与已初始化词法
-    ///    绑定）；已捕获绑定与 TDZ 绑定写 undefined。
+    ///    绑定）；已捕获绑定写 undefined，TDZ 绑定写哨兵串（内层 eval 帧读到
+    ///    哨兵按 TDZ 语义抛 ReferenceError）。
     /// 4. 构建写回名单返回调用方：条目为（键常量下标，绑定寄存器，cell 索引）。
     ///    过滤三条：寄存器低于 reserved_reg_start 的继承副本剔除（本帧死槽，
     ///    活存储在其 cell，写回无意义）；未初始化 TDZ 条目剔除（无值可写回）；
@@ -288,13 +290,15 @@ impl Emitter {
         let bindings = ctx.scopes.symbols.collect_visible_bindings();
         // @@eval_lexical 名集：调用方帧的词法绑定（函数自顶层与块级 let/const/class），
         // 供带环境的直接 eval 做 HasLexicalDeclaration 检查。排除：合成形参名、隐式
-        // 全局槽与作用域 0（全局层继承拷贝——全局词法环境的真源是镜像，顶层直接 eval
-        // 由 CHECK_VAR_LEX_COLLISION 的全局镜像检查覆盖）。形参按 Var 种类声明
+        // 全局槽与宿主帧的作用域 0（全局层继承拷贝——全局词法环境的真源是镜像，
+        // 顶层直接 eval 由 CHECK_VAR_LEX_COLLISION 的全局镜像检查覆盖）。eval 脚本帧
+        // 的作用域 0 不排除：其顶层词法声明是 eval 帧自有词法环境的绑定，无镜像
+        // 存储，内层 eval 的撞词法检查只能命中这份名集。形参按 Var 种类声明
         // lexical=false 天然排除；TDZ 绑定的词法标志在预声明时就位，TDZ 期碰撞同样命中。
         let mut lexical_names: Vec<String> = bindings
             .iter()
             .filter(|(name, binding, scope_idx)| {
-                *scope_idx > 0
+                (*scope_idx > 0 || ctx.is_eval_script)
                     && binding.lexical
                     && !ctx.is_implicit_global_reg(binding.reg)
                     && Some(name.as_str()) != ctx.eval_env_param.as_deref()
@@ -306,9 +310,13 @@ impl Emitter {
         let mut entries: Vec<(String, u32, bool, bool, Option<u8>, bool)> = bindings
             .into_iter()
             .filter(|(name, _, _)| Some(name.as_str()) != ctx.eval_env_param.as_deref())
-            .filter(|(_, _, scope_idx)| *scope_idx != 0 || !ctx.is_global_scope)
-            // 全局层名不进环境对象：作用域 0 的继承拷贝中，名字在 tier 名集内者
-            // （宿主脚本顶层 var/函数声明）的唯一存储是全局对象属性。直接 eval
+            .filter(|(_, _, scope_idx)| *scope_idx != 0 || !ctx.is_global_scope || ctx.is_eval_script)
+            // eval 脚本帧的作用域 0 不排除：其顶层声明是 eval 帧自声明而非全局层
+            // 继承拷贝，真源在 eval 帧自身环境。var/函数名经下方 tier 名集过滤排除，
+            // 进入环境对象的恰好是词法名（严格帧为 var 名，严格 eval 的 var 绑定
+            // eval 自身声明式环境）。
+            // 宿主帧的全局层名不进环境对象：作用域 0 的继承拷贝中，名字在 tier 名集内者
+            // （顶层 var/函数声明）的唯一存储是全局对象属性。直接 eval
             // 对这些名字的读写回退全局对象（严格写经运行期自有属性回退，读经
             // 全局词法环境读），不被环境快照遮蔽——快照持调用时刻的陈旧寄存器值。
             .filter(|(name, _, scope_idx)| !(*scope_idx == 0 && ctx.global_tier_names.contains(name.as_str())))
@@ -321,7 +329,7 @@ impl Emitter {
             .filter(|(_, binding, scope_idx)| !(*scope_idx == 0 && binding.lexical && ctx.global_lexical_root))
             .filter(|(_, binding, _)| !ctx.is_implicit_global_reg(binding.reg))
             .map(|(name, binding, scope_idx)| {
-                // 占位：已捕获绑定（cell 引用不物化值）与 TDZ 绑定写 undefined。
+                // 占位：已捕获绑定（cell 引用不物化值）写 undefined，TDZ 绑定写哨兵串。
                 let placeholder = binding.cell_idx.is_some() || !binding.initialized;
                 // 继承条目：父帧作用域 0 在本帧符号表中的拷贝，寄存器随父帧调用
                 // 失效。值来源优先本帧 upvalue 表（eval 可见继承名注入点），见写循环。
@@ -347,7 +355,8 @@ impl Emitter {
 
         // 逐绑定写属性：值来源按绑定类别分流。继承条目优先读 upvalue cell 现值
         // （TDZ 交给 cell 的运行期语义：未初始化 cell 抛 ReferenceError）；upvalue
-        // 表未命中时回退既有分流——TDZ 与已捕获绑定写 undefined，其余写寄存器值。
+        // 表未命中时回退既有分流——TDZ 绑定写哨兵串（内层 eval 帧读到按 TDZ 语义
+        // 抛 ReferenceError），已捕获绑定写 undefined，其余写寄存器值。
         // 同步构建写回名单：本帧自声明且已初始化的绑定在调用后读回更值寄存器。
         let mut writeback: Vec<EvalWritebackEntry> = Vec::new();
         for (i, (name, reg, placeholder, inherited, cell_idx, initialized)) in entries.into_iter().enumerate() {
@@ -366,7 +375,17 @@ impl Emitter {
                     tmp
                 }
                 None => {
-                    if placeholder {
+                    if !initialized {
+                        // TDZ 条目写哨兵串：内层 eval 帧的环境层读到哨兵按 TDZ 语义
+                        // 抛 ReferenceError（node 对调用方环境的惰性读取口径：引用的
+                        // TDZ 名在读取时抛）。
+                        let idx =
+                            ctx.add_constant(Constant::String(oxide_bytecode::opcode::EVAL_TDZ_SENTINEL.to_string()));
+                        let tmp = ctx.alloc_reg();
+                        ctx.inst(Inst::load_const(Operand::Reg(tmp), idx));
+                        tmp
+                    } else if placeholder {
+                        // 已捕获绑定（cell 引用不物化值）写 undefined。
                         let idx = ctx.add_constant(Constant::Undefined);
                         let tmp = ctx.alloc_reg();
                         ctx.inst(Inst::load_const(Operand::Reg(tmp), idx));
