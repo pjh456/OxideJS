@@ -264,6 +264,11 @@ impl Emitter {
     /// - 消耗 dst_reg 与若干临时寄存器、常量槽；指令流追加物化序列；
     ///   写回名单返回调用方发射，本函数不发读回指令。
     fn emit_direct_eval_env(&self, dst_reg: u32, ctx: &mut CompileCtx) -> Result<Vec<EvalWritebackEntry>, String> {
+        // 嵌套分支：调用点处于带环境的 eval 帧内时，内层 eval 的调用方环境就是
+        // 外层环境对象本身（合成形参寄存器），不新建物化对象，见 emit_nested_eval_env。
+        if let Some(e1_reg) = ctx.eval_env_reg() {
+            return self.emit_nested_eval_env(dst_reg, e1_reg, ctx);
+        }
         // 收集可见绑定并过滤，按名字排序得到稳定键序（映射遍历序不稳定）。
         let bindings = ctx.scopes.symbols.collect_visible_bindings();
         let mut entries: Vec<(String, u32, bool, bool, Option<u8>, bool)> = bindings
@@ -342,6 +347,83 @@ impl Emitter {
             ctx.inst(Inst::set_prop_batch(Operand::Reg(dst_reg), Operand::Reg(val_reg), i as u16));
             if reg >= ctx.reserved_reg_start && initialized {
                 writeback.push((key_idxs[i] as u16, reg, cell_idx));
+            }
+        }
+        Ok(writeback)
+    }
+
+    /// 嵌套直接 eval 的环境继承：调用点处于带调用方环境的 eval 帧内时，内层
+    /// eval 的调用方环境对象就是外层环境对象 E1（合成形参寄存器）本身。E1 已承载
+    /// 调用方帧绑定快照与本帧（外层 eval）的全部声明写，继承它即让内层 eval 同时
+    /// 看到调用方绑定与外层 eval 的声明，不新建物化对象。
+    ///
+    /// # 步骤
+    /// 1. 收集本帧可见绑定：排除合成形参名与隐式全局槽；eval 帧无继承条目
+    ///    （调用方帧的名字只存在于 E1 属性，不进本帧符号表），收集结果即本帧
+    ///    自身声明与块级绑定。按名字排序得到稳定发射序。
+    /// 2. dst_reg 拷贝 E1（MOV），经隐藏实参通道传给内层 eval。
+    /// 3. 逐绑定刷新 E1 属性：已捕获且已初始化读 cell 现值（CELL_GET），未初始化
+    ///    （TDZ 占位）写 undefined，其余写寄存器现值。本帧声明写在声明点已过时
+    ///    （寄存器更值不落 E1），调用点刷新保证内层 eval 读到最新值；E1 既有同名
+    ///    属性（调用方快照与本帧声明写）经 SET_PROP_DYNAMIC 的 PutValue 语义一律更值。
+    /// 4. 构建写回名单：寄存器不低于 reserved_reg_start、已初始化且非 cell 的条目。
+    ///    eval 帧自身声明经内部绑定判定走寄存器静态读，内层 eval 对 E1 属性的更值
+    ///    须经读回刷新寄存器；cell 条目跳过（与物化路径同规则，防 undefined 占位
+    ///    清掉 cell 现值——本路径 E1 持现值，cell 绑定静态读本就走 cell）。
+    ///
+    /// # 边界与前提
+    /// - 仅 `is_eval_script_with_env` 为真（E1 恒为对象）时进入本分支；间接 eval
+    ///   与无环境直接 eval 维持物化路径。
+    /// - 块级绑定的持久偏差：块退出后其 E1 属性不删除，块外的后续内层 eval 仍能
+    ///   读到（node 的块环境已弹出，读应抛 ReferenceError）。
+    /// - 内层 eval 新声明的名不在写回名单（本帧符号表无该项），外层帧寄存器不更新；
+    ///   外层帧自由名解析走 E1 层，现值可见。
+    ///
+    /// # 副作用
+    /// - 指令流追加一条 MOV 与逐条目刷新序列（键常量 + 值源指令 + SET_PROP_DYNAMIC）；
+    ///   写回名单返回调用方发射，本函数不发读回指令。
+    fn emit_nested_eval_env(
+        &self, dst_reg: u32, e1_reg: u32, ctx: &mut CompileCtx,
+    ) -> Result<Vec<EvalWritebackEntry>, String> {
+        let bindings = ctx.scopes.symbols.collect_visible_bindings();
+        let mut entries: Vec<(String, u32, bool, Option<u8>)> = bindings
+            .into_iter()
+            .filter(|(name, _, _)| Some(name.as_str()) != ctx.eval_env_param.as_deref())
+            .filter(|(_, binding, _)| !ctx.is_implicit_global_reg(binding.reg))
+            .map(|(name, binding, _)| (name, binding.reg, binding.initialized, binding.cell_idx))
+            .collect();
+        entries.sort_by(|a, b| a.0.cmp(&b.0));
+
+        // dst_reg 承载 E1：隐藏实参通道与调用后读回序列都以该寄存器为环境对象。
+        ctx.inst(Inst::inst_mov(Operand::Reg(dst_reg), Operand::Reg(e1_reg)));
+
+        let mut writeback: Vec<EvalWritebackEntry> = Vec::new();
+        for (name, reg, initialized, cell_idx) in entries {
+            let key_idx = ctx.add_constant(Constant::String(name.clone()));
+            // 值源分流：未初始化写 undefined 占位；已捕获且已初始化读 cell 现值；
+            // 其余写寄存器现值。
+            let val_reg = if !initialized {
+                let idx = ctx.add_constant(Constant::Undefined);
+                let tmp = ctx.alloc_reg();
+                ctx.inst(Inst::load_const(Operand::Reg(tmp), idx));
+                tmp
+            } else if let Some(ci) = cell_idx {
+                let tmp = ctx.alloc_reg();
+                ctx.inst(Inst::new(OpCode::CELL_GET, Operand::Reg(tmp), Operand::Reg(reg), Operand::Imm(ci as u16)));
+                tmp
+            } else {
+                reg
+            };
+            let key_reg = ctx.alloc_reg();
+            ctx.inst(Inst::load_const(Operand::Reg(key_reg), key_idx));
+            ctx.inst(Inst::new(
+                OpCode::SET_PROP_DYNAMIC,
+                Operand::Reg(e1_reg),
+                Operand::Reg(key_reg),
+                Operand::Reg(val_reg),
+            ));
+            if reg >= ctx.reserved_reg_start && initialized && cell_idx.is_none() {
+                writeback.push((key_idx, reg, None));
             }
         }
         Ok(writeback)

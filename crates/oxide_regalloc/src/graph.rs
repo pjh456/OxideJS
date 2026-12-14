@@ -197,12 +197,17 @@ pub(super) fn build(f: &IRFunction, live: &LiveInfo, spill_set: &[u32], fresh: &
     builtin_entries.sort_by(|a, b| a.0.cmp(&b.0));
     let mut used_colors: Vec<u32> = Vec::new();
     for (_, v) in builtin_entries {
-        let r = if v <= 253 && v < arg_window_base {
+        // 恒等色已被参数段占用时让色（eval 帧合成形参 vreg0 因 base=0 不走恒等而
+        // 占走首个自由色，builtin 槽恒等号恰与之相撞：压帧实参拷贝写入形参槽后
+        // builtin 重载把全局值覆写进同一物理槽，形参值丢失）。
+        let r = if v <= 253 && v < arg_window_base && !pre_colors.values().any(|p| *p == v) {
             v
         } else {
             (1u32..arg_window_base)
                 .find(|c| {
-                    !pre_colors.values().any(|p| *p == *c) && !escaped_colors.contains(c) && !used_colors.contains(c)
+                    !pre_colors.values().any(|existing| *existing == *c)
+                        && !escaped_colors.contains(c)
+                        && !used_colors.contains(c)
                 })
                 .unwrap_or_else(|| {
                     debug_assert!(false, "builtin 槽无自由色（v={v}）");

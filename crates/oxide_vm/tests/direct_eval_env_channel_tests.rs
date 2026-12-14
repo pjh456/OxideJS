@@ -7,7 +7,8 @@
 //! 不变、顶层直接 eval、嵌套函数内直接 eval、eval 内函数声明仍落全局、eval
 //! 代码走 eval 编译入口、调用方绑定读写、同名遮蔽时物化收集保留最内层绑定、
 //! 全局层名（宿主顶层 var）不进环境对象而回退全局对象属性读写、间接 eval
-//! 函数声明对既有可配置全局属性的全重配。
+//! 函数声明对既有可配置全局属性的全重配，以及嵌套 eval 的环境继承：内层
+//! 直接 eval 复用外层 eval 帧的环境对象，调用点刷新本帧绑定并构建写回名单。
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -323,4 +324,92 @@ fn direct_eval_writeback_per_loop_iteration() {
     // 三轮累加得 3。
     let source = "(function(){ var g2 = 0; for (var i = 0; i < 3; i++) { eval('g2 = g2 + 1'); } return g2; })()";
     assert_str(&run_str(source), "3", source);
+}
+
+// ── 嵌套 eval：内层直接 eval 继承外层 eval 帧的环境对象 E1 ──
+
+// ── 嵌套：内层读外层 eval 的 var 声明（test262 global-env-rec-eval 形状） ──
+#[test]
+fn nested_eval_reads_outer_eval_var_decl() {
+    // 外层 eval 的 var 声明写 E1 属性；内层 eval 的环境层就是 E1 本身，
+    // 声明名经环境属性命中，不再按无环境编译落全局解析。
+    let source =
+        "(function(){ var g5 = 'str1'; var r = eval(\"var g5 = 'str2'; eval(\\\"'str2' === g5\\\")\"); return r; })()";
+    assert_str(&run_str(source), "true", source);
+}
+
+// ── 嵌套：eval var 声明遮蔽调用方局部，内层读见声明值 ──
+#[test]
+fn nested_eval_shadow_of_caller_var() {
+    let source = "(function(){ var n = 'local'; return eval(\"var n = 'outer'; eval('n')\"); })()";
+    assert_str(&run_str(source), "outer", source);
+}
+
+// ── 嵌套：外层 eval 裸写调用方接收名后内层读 ──
+#[test]
+fn nested_eval_reads_received_name_write() {
+    // nn 是调用方绑定（物化进 E1）：外层 eval 裸写经环境层落 E1 属性，
+    // 内层 eval 继承 E1 读到更值；调用方写回名单在调用返回后把更值读回寄存器。
+    let source = "(function(){ var nn = 'localX'; return eval(\"nn = 'x2'; eval('nn')\"); })()";
+    assert_str(&run_str(source), "x2", source);
+}
+
+// ── 嵌套：内层声明对外层 eval 可见（Q4 形状） ──
+#[test]
+fn nested_eval_inner_decl_visible_to_outer() {
+    // 内层 eval 的 var 声明写 E1 属性（向外可见性）：外层 eval 读 zq 经
+    // 环境层命中内层声明值。
+    let source = "(function(){ return eval(\"eval('var zq = 42;'); typeof zq\"); })()";
+    assert_str(&run_str(source), "number", source);
+}
+
+// ── 嵌套：函数自身 let 经嵌套 eval 读（合成形参与 builtin 槽撞色守卫） ──
+#[test]
+fn nested_eval_reads_caller_own_let() {
+    // x 是调用方帧自身词法声明（物化进 E1）；外层 eval 帧引用 eval 内置，
+    // 其 builtin 镜像槽与合成形参曾同占一个物理槽（压帧实参拷贝后被 builtin
+    // 重载覆写），让色后 E1 完整抵达内层帧。
+    let source = "(function(){ let x = 'lx3'; return eval(\"eval('x')\"); })()";
+    assert_str(&run_str(source), "lx3", source);
+}
+
+// ── 嵌套：内层裸写外层 eval 自身声明，外层读回更值 ──
+#[test]
+fn nested_eval_writeback_to_outer_decl() {
+    // v7 = 5 经环境层落 E1 属性；调用返回后写回序列把 E1 现值读回外层帧
+    // 寄存器，外层静态读（内部绑定）见更值。
+    let source = "(function(){ return eval(\"var v7 = 1; eval('v7 = 5'); v7\"); })()";
+    assert_str(&run_str(source), "5", source);
+}
+
+// ── 嵌套：var 更值后内层读见最新值（调用点刷新） ──
+#[test]
+fn nested_eval_reads_refreshed_var_value() {
+    // v = 2 是寄存器更值（不落 E1）；内层调用点的刷新序列把寄存器现值写回
+    // E1 属性，内层读到 2 而非声明时的 1。
+    let source = "(function(){ return eval(\"var v = 1; v = 2; eval('v')\"); })()";
+    assert_str(&run_str(source), "2", source);
+}
+
+// ── 嵌套：eval 帧自身 let/const 声明经内层 eval 读 ──
+#[test]
+fn nested_eval_reads_outer_let_and_const() {
+    let source_let = "(function(){ return eval(\"let lv = 1; eval('lv')\"); })()";
+    assert_str(&run_str(source_let), "1", source_let);
+    let source_const = "(function(){ return eval(\"const cv = 3; eval('cv')\"); })()";
+    assert_str(&run_str(source_const), "3", source_const);
+}
+
+// ── 嵌套：eval 帧块级声明经内层 eval 读（调用点扩展 E1） ──
+#[test]
+fn nested_eval_reads_outer_block_let() {
+    let source = "(function(){ var z = 0; return eval(\"{ let bb = 'blk2'; eval('bb'); }\"); })()";
+    assert_str(&run_str(source), "blk2", source);
+}
+
+// ── 嵌套：函数帧包裹的顶层形状（调用方帧存在时内层仍读外层声明） ──
+#[test]
+fn nested_eval_function_frame_wrapped() {
+    let source = "(function(){ return eval(\"var qB = 'B'; eval('qB')\"); })()";
+    assert_str(&run_str(source), "B", source);
 }
