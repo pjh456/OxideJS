@@ -24,7 +24,9 @@ impl CompilerService for NoopCompilerService {
         Err("dynamic compilation unavailable: no compiler service installed".to_string())
     }
 
-    fn compile_eval_script(&self, _source: &str, _has_eval_env: bool) -> Result<CompiledModule, String> {
+    fn compile_eval_script(
+        &self, _source: &str, _has_eval_env: bool, _with_chain_len: usize,
+    ) -> Result<CompiledModule, String> {
         Err("dynamic compilation unavailable: no compiler service installed".to_string())
     }
 
@@ -138,8 +140,10 @@ impl Vm {
     /// 3. 整棵模块树（根 flat_id=0 + 嵌套函数）追加进平表：`rehome_subtree(&module, base+1)`，
     ///    使根落 base、子函数 old→base+old，CREATE_CLOSURE imm16 同步重写。
     /// 4. 扩容当前代际的常量缓存，建函数对象（sub_module_index = base）返回。
-    /// 5. 调用方词法环境对象（仅直接调用形态非空）经隐藏实参通道进入本入口；
-    ///    对象形态时编译期接收（合成形参），调用期经实参域传入函数对象。
+    /// 5. 调用方词法环境对象（仅直接调用形态非空）与 with 对象链数组经隐藏实参
+    ///    通道进入本入口；环境对象在对象形态时编译期接收（合成形参），调用期经
+    ///    实参域传入函数对象。with 链的层数在编译期取自链数组长度，预置进 eval 帧
+    ///    with_stack 的层在调用期同样经实参域到达（1 号合成形参）。
     ///
     /// # 边界与前提
     /// - 直接调用且严格上下文下整串按严格编译：`this`/`with`/`delete`/赋值语义随
@@ -152,7 +156,7 @@ impl Vm {
     /// # 副作用
     /// - 扩展当前代际平表（`tables[current_gen]`）与常量缓存。
     pub fn create_dynamic_script(
-        &mut self, code: &str, form: EvalCallForm, caller_env: JsValue,
+        &mut self, code: &str, form: EvalCallForm, caller_env: JsValue, with_chain: JsValue,
     ) -> Result<JsValue, String> {
         // eval 脚本：顶层 var/function 声明落全局属性 configurable:true。
         // 动态路径源契约同 `create_dynamic_function`（源码域转义形态传源）。
@@ -160,6 +164,15 @@ impl Vm {
         // 调用期经实参域传入函数对象。undefined（间接调用或调用方帧不存在）
         // 不接收，自由标识符按全局解析。
         let has_eval_env = caller_env.is_object();
+        // 调用方 with 链：调用点打包的域对象数组。层数取数组元素数（预置时
+        // 逐元素物化进环境 cell 压成 with 层）；undefined（间接调用或调用点
+        // with 栈为空）不预置，自由名解析不查链。
+        let with_chain_len = if with_chain.is_object() {
+            // SAFETY: with_chain 经 is_object 判定，指针指向存活的 JsObject。
+            (unsafe { (*with_chain.as_js_object_ptr()).array_prop_count }) as usize
+        } else {
+            0
+        };
 
         // 直接 eval 字符串的严格性随外层脚本与直接调用函数传播（与共识引擎口径一致）：
         // oxc 的 SourceType 无 strict 入口，调用方严格性只能由引擎前置严格指令承载，
@@ -170,7 +183,7 @@ impl Vm {
             _ => code.to_string(),
         };
 
-        let module = self.compiler.compile_eval_script(&source, has_eval_env)?;
+        let module = self.compiler.compile_eval_script(&source, has_eval_env, with_chain_len)?;
         // 根模块 flat_id=0 传 base+1，重编号后落 base（避开 sub_module_index()==0
         // 守卫）。make_mut 彼时平表 Arc 强引用唯一持有者是本表，原地扩展不分叉。
         let table = self.current_table_mut();

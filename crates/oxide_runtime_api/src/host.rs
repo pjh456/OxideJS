@@ -602,10 +602,12 @@ pub trait VmHost {
     /// `form` 决定严格性路由：`Direct` 时调用方严格性前置为 `"use strict"` 指令，
     /// `Indirect` 时不前置（源码自带指令由编译器自行判定）。
     /// `caller_env` 是调用点物化的调用方词法环境对象（仅 `Direct` 形态非空），
-    /// 经隐藏实参通道传到动态编译入口；接收与读取语义尚未接入，本入口只转存。
+    /// `with_chain` 是调用点 with 栈打包的域对象数组（间接调用与栈空时 undefined），
+    /// 两者经隐藏实参通道传到动态编译入口；环境对象与链的接收与读取语义均已接入。
     /// 编译或解析失败返回 `Err`，由调用方转为 `SyntaxError`。
-    fn create_dynamic_script(&mut self, code: &str, form: EvalCallForm, caller_env: JsValue)
-        -> Result<JsValue, String>;
+    fn create_dynamic_script(
+        &mut self, code: &str, form: EvalCallForm, caller_env: JsValue, with_chain: JsValue,
+    ) -> Result<JsValue, String>;
     /// 读取本 VM 所属 realm 的编号（符号身份 = (realm 编号, 局部下标) 的 realm 维度）。
     ///
     /// 供 `oxide_builtins` 侧构造 realm 感知符号键 / 符号值时取 realm 编号。

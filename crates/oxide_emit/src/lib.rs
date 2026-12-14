@@ -25,6 +25,11 @@ pub mod symbol_table;
 /// 与用户代码标识符不可能冲突，沿 `@@with_` 前缀惯例。
 pub const EVAL_ENV_PARAM_NAME: &str = "@@eval_env";
 
+/// 直接 eval 脚本接收调用方 with 对象链的合成形参名：链是调用点 with 栈
+/// 各层域对象按栈序（最外在前）打包的数组，eval 帧预置时逐元素物化进
+/// 环境 cell 压成 with 层。带 `@@` 前缀，与用户代码标识符不可能冲突。
+pub const EVAL_WITH_CHAIN_PARAM_NAME: &str = "@@eval_with_chain";
+
 pub use compile_ctx::CompileCtx;
 pub use emit::Emitter;
 pub use emit::{is_anonymous_function_definition, is_int_literal, is_side_effect_free};

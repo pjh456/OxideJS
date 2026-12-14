@@ -140,10 +140,12 @@ impl Emitter {
                 }
                 _ => OpCode::CALL,
             };
-            // 直接 eval 调用在实参末尾追加环境寄存器与标记寄存器：环境寄存器承载
-            // 调用点物化的调用方词法环境对象（仅调用方帧存在时物化，否则 undefined），
-            // 标记寄存器供运行期判定直接调用形态并剥除两个寄存器后按调用方严格性路由。
-            // 判定与内置名检查同源：裸 eval 标识符（剥括号壳后）且未遮蔽内置名即直接调用。
+            // 直接 eval 调用在实参末尾追加环境寄存器、with 链寄存器与标记寄存器：
+            // 环境寄存器承载调用点物化的调用方词法环境对象（仅调用方帧存在时物化，
+            // 否则 undefined），with 链寄存器承载调用点 with 栈各层域对象打包的数组
+            // （栈空时为 undefined），标记寄存器供运行期判定直接调用形态并剥除三个
+            // 寄存器后按调用方严格性路由。判定与内置名检查同源：裸 eval 标识符
+            // （剥括号壳后）且未遮蔽内置名即直接调用。
             let is_direct_eval = op == OpCode::CALL_NATIVE
                 && matches!(strip_parentheses(&call.callee), Expression::Identifier(ident) if ident.name.as_str() == "eval");
             // 直接 eval 的环境寄存器与写回名单：写回名单在调用指令之后发射读回。
@@ -151,7 +153,9 @@ impl Emitter {
             if is_direct_eval {
                 let env_reg = ctx.alloc_reg();
                 let writeback = self.emit_direct_eval_env(env_reg, ctx)?;
+                let with_chain_reg = self.emit_eval_with_chain(ctx);
                 static_regs.push(env_reg);
+                static_regs.push(with_chain_reg);
                 static_regs.push(ctx.alloc_reg());
                 eval_env = Some((env_reg, writeback));
             }
@@ -415,6 +419,46 @@ impl Emitter {
         Ok(writeback)
     }
 
+    /// 直接 eval 调用点的调用方 with 链打包：把调用点 with 栈各层域对象按栈序
+    /// （最外在前）逐层取运行期现值，物化成数组寄存器返回；栈空写 undefined。
+    /// 数组经隐藏实参通道到达 eval 帧，预置时逐元素物化进环境 cell 压成 with 层。
+    ///
+    /// # 边界与前提
+    /// - 嵌套帧（带环境的 eval 帧）跳过第 0 层：环境层的域对象是合成形参寄存器，
+    ///   由环境实参自载，重复打包会在 eval 帧形成双层环境查询。
+    /// - 逐层取值经 `fetch_with_obj_at`：Frame 层发 CELL_GET 取环境 cell 现值，
+    ///   Upvalue 层发 LOAD_UPVALUE，发射序即数组下标序。
+    ///
+    /// # 副作用
+    /// - 指令流追加逐层取值与 NEW_ARRAY/SET_ELEM 打包序列；消耗若干临时寄存器。
+    fn emit_eval_with_chain(&self, ctx: &mut CompileCtx) -> u32 {
+        let dst = ctx.alloc_reg();
+        let start = if ctx.is_eval_script_with_env { 1 } else { 0 };
+        let count = ctx.with_stack.len().saturating_sub(start);
+        if count == 0 {
+            let idx = ctx.add_constant(Constant::Undefined);
+            ctx.inst(Inst::load_const(Operand::Reg(dst), idx));
+            return dst;
+        }
+        let mut obj_regs = Vec::with_capacity(count);
+        for level in start..ctx.with_stack.len() {
+            obj_regs.push(self.fetch_with_obj_at(ctx, level));
+        }
+        ctx.inst(Inst::new(OpCode::NEW_ARRAY, Operand::Reg(dst), Operand::Imm(count as u16), Operand::None));
+        for (i, obj_reg) in obj_regs.into_iter().enumerate() {
+            let idx_const = ctx.add_constant(Constant::Int(i as i32));
+            let idx_reg = ctx.alloc_reg();
+            ctx.inst(Inst::load_const(Operand::Reg(idx_reg), idx_const));
+            ctx.inst(Inst::new(
+                OpCode::SET_ELEM,
+                Operand::Reg(dst),
+                Operand::Reg(idx_reg),
+                Operand::Reg(obj_reg),
+            ));
+        }
+        dst
+    }
+
     /// 嵌套直接 eval 的环境继承：调用点处于带调用方环境的 eval 帧内时，内层
     /// eval 的调用方环境对象就是外层环境对象 E1（合成形参寄存器）本身。E1 已承载
     /// 调用方帧绑定快照与本帧（外层 eval）的全部声明写，继承它即让内层 eval 同时
@@ -467,6 +511,7 @@ impl Emitter {
         let mut entries: Vec<(String, u32, bool, Option<u8>)> = bindings
             .into_iter()
             .filter(|(name, _, _)| Some(name.as_str()) != ctx.eval_env_param.as_deref())
+            .filter(|(name, _, _)| Some(name.as_str()) != ctx.eval_with_chain_param.as_deref())
             .filter(|(_, binding, _)| !ctx.is_implicit_global_reg(binding.reg))
             .map(|(name, binding, _)| (name, binding.reg, binding.initialized, binding.cell_idx))
             .collect();

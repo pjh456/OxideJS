@@ -32,9 +32,11 @@ impl CompilerService for ProbeService {
     fn compile_script(&self, source: &str) -> Result<CompiledModule, String> {
         DefaultCompilerService.compile_script(source)
     }
-    fn compile_eval_script(&self, source: &str, has_eval_env: bool) -> Result<CompiledModule, String> {
+    fn compile_eval_script(
+        &self, source: &str, has_eval_env: bool, with_chain_len: usize,
+    ) -> Result<CompiledModule, String> {
         self.eval_seen.store(true, Ordering::SeqCst);
-        DefaultCompilerService.compile_eval_script(source, has_eval_env)
+        DefaultCompilerService.compile_eval_script(source, has_eval_env, with_chain_len)
     }
     fn compile_module(
         &self, source: &str, module_path: &str, loader: &mut dyn ModuleSourceLoader,
@@ -574,4 +576,78 @@ fn direct_eval_paren_global_let_no_false_throw() {
 #[test]
 fn top_level_direct_eval_global_let_collision_throws() {
     assert_collision("let gk3 = 0; eval(\"var gk3 = 1\")", "gk3");
+}
+
+// ── 调用方 with 链接入 eval 解析链（125.4.2）──
+
+// ── Q5：with 独有名在 eval 内读命中域对象（函数帧调用方） ──
+#[test]
+fn direct_eval_reads_caller_with_object_name() {
+    // wo 是 with 域对象独有名：调用点 with 栈打包成链数组传入 eval 帧，
+    // 预置成 with 层先于环境对象与静态回退参与解析，命中域对象属性。
+    let source = "(function(){ with({wo:'WONLY'}){ return eval('wo'); } })()";
+    assert_str(&run_str(source), "WONLY", source);
+}
+
+// ── Q5 顶层形态：调用方帧不存在（环境 undefined）时 with 链仍携带 ──
+#[test]
+fn top_level_direct_eval_reads_with_object_name() {
+    // 顶层脚本直接 eval：物化过滤后环境对象为空集写 undefined，但 with 链
+    // 独立于环境通道，预置成唯一 with 层，自由名解析命中域对象。
+    let source = "with({wo2:'WONLY2'}){ eval('wo2') }";
+    assert_str(&run_str(source), "WONLY2", source);
+}
+
+// ── P5b：with 域对象与调用方局部同名，eval 读命中域对象 ──
+#[test]
+fn direct_eval_with_object_shadows_caller_local() {
+    // 调用方 var n 物化进环境对象（值 str1），with 域对象 n=str2：解析由内
+    // 向外先查链层，命中域对象得 str2，环境快照不遮蔽。
+    let source = "(function(){ var n = 'str1'; with({n:'str2'}){ return eval('n'); } })()";
+    assert_str(&run_str(source), "str2", source);
+}
+
+// ── P6：with 内 eval 赋值写域对象，调用方局部保持原值 ──
+#[test]
+fn direct_eval_with_write_lands_on_object() {
+    // 赋值命中链层写域对象 w.n=written；环境对象 E1.n 保持调用时刻快照 str1，
+    // 写回名单读回 str1，调用方局部不变。node 对照 [str1, written]。
+    let source = "(function(){ var n = 'str1'; var w = {n:'str2'}; with(w){ eval('n = \"written\"'); } return n + ':' + w.n; })()";
+    assert_str(&run_str(source), "str1:written", source);
+}
+
+// ── eval 自身声明遮蔽 with 域对象：内部绑定判定优先 ──
+#[test]
+fn direct_eval_own_decl_shadows_with_object() {
+    // eval 内 var n 是内部绑定走静态解析（eval 自身 var 环境最内），不被
+    // with 域对象属性遮蔽。node 对照 own。
+    let source = "(function(){ with({n:'str2'}){ return eval(\"var n = 'own'; n\"); } })()";
+    assert_str(&run_str(source), "own", source);
+}
+
+// ── 嵌套：with 内嵌套 eval 继承调用方 with 链（跳过环境层打包） ──
+#[test]
+fn nested_eval_inherits_caller_with_chain() {
+    // 外层 eval 帧预置链层后，内层 eval 调用点的打包跳过第 0 层环境层，
+    // 链层原样传递，内层读 n 命中域对象 str2。
+    let source = "(function(){ var n = 'str1'; with({n:'str2'}){ return eval(\"eval('n')\"); } })()";
+    assert_str(&run_str(source), "str2", source);
+}
+
+// ── 闭包隔帧：with 内嵌套函数的直接 eval 继承唤醒的 with 层 ──
+#[test]
+fn direct_eval_in_closure_under_with_inherits_chain() {
+    // 内层函数的 with 层经快照唤醒为 upvalue 层，直接 eval 调用点打包经
+    // LOAD_UPVALUE 取域对象现值，eval 帧命中域对象。
+    let source = "(function(){ with({n:'str2'}){ return (function(){ return eval('n'); })(); } })()";
+    assert_str(&run_str(source), "str2", source);
+}
+
+// ── 链未命中回退：with 内 eval 读缺失名走静态回退臂 ──
+#[test]
+fn direct_eval_with_miss_falls_back_to_static() {
+    // 域对象无 wo_missing：链层全部未命中落静态回退，eval 自由名按全局解析，
+    // typeof 对缺失名求值 undefined 不抛。
+    let source = "(function(){ with({wo3:1}){ return eval(\"typeof wo3_missing\"); } })()";
+    assert_str(&run_str(source), "undefined", source);
 }
