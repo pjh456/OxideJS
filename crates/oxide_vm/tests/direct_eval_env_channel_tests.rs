@@ -12,6 +12,10 @@
 //! 撞词法检查（125.3.6.3）：函数内直接 eval 的 var/函数声明名撞调用方词法
 //! 绑定（let/const/class/块级 let/TDZ 期）抛 SyntaxError，括号形态同判，
 //! 嵌套 eval 查调用方名集与外层 eval 帧词法名的并集，形参/var/隔帧不撞。
+//! eval 脚本帧作用域 0（125.4.3）：eval 帧（间接 eval 与顶层直接 eval）自身
+//! 顶层 let 入内层 eval 环境对象与撞词法名集，写回本帧寄存器；TDZ 名以哨兵
+//! 串物化，内层读取按 TDZ 语义抛 ReferenceError；var 名仍经 tier 名集排除
+//! 回退全局解析；with 交叉形态同判。
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -650,4 +654,82 @@ fn direct_eval_with_miss_falls_back_to_static() {
     // typeof 对缺失名求值 undefined 不抛。
     let source = "(function(){ with({wo3:1}){ return eval(\"typeof wo3_missing\"); } })()";
     assert_str(&run_str(source), "undefined", source);
+}
+
+// ── eval 脚本帧作用域 0 词法名入内层环境对象（125.4.3）──
+
+// ── 间接 eval 帧自身顶层 let 对内层直接 eval 可见 ──
+#[test]
+fn eval_script_frame_scope0_let_visible_to_inner_eval() {
+    let source = "(0,eval)(\"let a = 5; eval('a')\")";
+    assert_str(&run_str(source), "5", source);
+}
+
+// ── 顶层直接 eval 帧自身顶层 let 对内层直接 eval 可见 ──
+#[test]
+fn top_level_direct_eval_frame_scope0_let_visible_to_inner_eval() {
+    let source = "eval(\"let d = 5; eval('d')\")";
+    assert_str(&run_str(source), "5", source);
+}
+
+// ── 间接 eval 帧顶层 var 对照：tier 名集排除，内层经全局解析仍可读 ──
+#[test]
+fn eval_script_frame_scope0_var_still_resolves_via_global() {
+    let source = "(0,eval)(\"var b = 5; eval('b')\")";
+    assert_str(&run_str(source), "5", source);
+}
+
+// ── 间接 eval 帧顶层 let 写回：内层写经环境对象回本帧寄存器 ──
+#[test]
+fn eval_script_frame_scope0_let_writeback() {
+    let source = "(0,eval)(\"let a = 5; eval('a = 9'); a\")";
+    assert_str(&run_str(source), "9", source);
+}
+
+// ── 抛错形态：间接 eval 帧顶层 let 撞内层 var 声明 ──
+#[test]
+fn eval_script_frame_collision_scope0_let() {
+    assert_collision("(0,eval)(\"let wq = 1; eval(\\\"var wq = 2\\\")\")", "wq");
+}
+
+// ── 抛错形态：顶层直接 eval 帧顶层 let（无初始化器）撞内层 var 声明 ──
+#[test]
+fn eval_script_frame_collision_scope0_let_uninitialized() {
+    assert_collision("eval(\"let z; eval(\\\"var z = 1\\\"); 42\")", "z");
+}
+
+// ── 抛错形态：间接 eval 帧 TDZ 期顶层 let 撞内层 var 声明（预声明占位命中名集） ──
+#[test]
+fn eval_script_frame_collision_scope0_let_tdz() {
+    assert_collision("(0,eval)(\"eval('var wq = 2'); let wq = 1;\")", "wq");
+}
+
+// ── 抛错形态：间接 eval 帧 TDZ 名经内层 eval 读取（哨兵物化，node 惰性读取口径） ──
+#[test]
+fn eval_script_frame_tdz_read_via_inner_eval() {
+    let source = "(0,eval)(\"eval('zz'); let zz = 1\")";
+    let err = match run_outcome(source) {
+        Ok(v) => panic!("expected ReferenceError, got ok: {v:?}\nsource: {source}"),
+        Err(e) => e,
+    };
+    assert!(
+        err.contains("ReferenceError") && err.contains("Cannot access 'zz' before initialization"),
+        "expected ReferenceError Cannot access 'zz' before initialization, got {err:?}\nsource: {source}"
+    );
+}
+
+// ── with 交叉：间接 eval 帧包在 with 内，顶层 let 仍对内层可见 ──
+#[test]
+fn eval_script_frame_scope0_let_under_with() {
+    let source = "(function(){ var o = {}; with(o){ return (0,eval)(\"let a = 5; eval('a')\"); } })()";
+    assert_str(&run_str(source), "5", source);
+}
+
+// ── with 交叉：间接 eval 帧包在 with 内，顶层 let 撞内层 var 声明 ──
+#[test]
+fn eval_script_frame_collision_under_with() {
+    assert_collision(
+        "(function(){ var o = {}; with(o){ (0,eval)(\"let wq = 1; eval(\\\"var wq = 2\\\")\"); } return 1; })()",
+        "wq",
+    );
 }
