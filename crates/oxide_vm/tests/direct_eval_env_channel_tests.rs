@@ -733,3 +733,143 @@ fn eval_script_frame_collision_under_with() {
         "wq",
     );
 }
+
+// ── with 链 eval 两症状修复（125.4.5）──
+//
+// 症状一：带链无环境直接 eval 帧的顶层词法声明被判外部绑定，声明初始化走
+// with 动态写路径，回退臂 TDZ 守卫在声明点无条件抛错。修复后链层深度记 0，
+// eval 帧顶层声明判内部绑定走静态写。
+// 症状二：链预置 cell 与捕获名 cell 索引相撞（捕获分析在链预置之后重置计数
+// 器），入口占位与声明写原位覆掉链 cell；环境层无背书 cell，隐式 @@with_N
+// 捕获绑到永不开初始化的占位。修复后合成 cell 占低段、捕获名错位其上，环境
+// 层建背书 cell 持环境对象现值。
+
+// ── 症状一验收：wv4 形态，with 包直接 eval 顶层 let 声明后内层 eval 可读 ──
+#[test]
+fn with_chain_eval_top_level_let_declares_and_reads() {
+    let source = "var o = {q:1}; with(o){ eval(\"let d=5; eval('d')\") }";
+    assert_str(&run_str(source), "5", source);
+}
+
+// ── 症状一验收：p_wv4 形态，eval 顶层 let 声明的完成值为 undefined ──
+#[test]
+fn with_chain_eval_let_declaration_completes_undefined() {
+    let source = "var o = {q:1}; var r; with(o){ r = eval(\"let d=5\"); } typeof r";
+    assert_str(&run_str(source), "undefined", source);
+}
+
+// ── 症状一验收：声明后赋值与读取走静态路径 ──
+#[test]
+fn with_chain_eval_let_assign_and_read() {
+    let source = "var o = {q:1}; with(o){ eval(\"let d=5; d=7; d\") }";
+    assert_str(&run_str(source), "7", source);
+}
+
+// ── 症状一验收：const 形态同判 ──
+#[test]
+fn with_chain_eval_const_declaration_completes_undefined() {
+    let source = "var o = {q:1}; var r; with(o){ r = eval(\"const c=5\"); } typeof r";
+    assert_str(&run_str(source), "undefined", source);
+}
+
+// ── 症状二验收：p_nest 形态，带链 eval 帧内嵌套函数捕获词法名 ──
+#[test]
+fn with_chain_eval_closure_captures_top_level_let() {
+    let source = "var o = {q:1}; with(o){ eval(\"let d=5; (function(){ return d; })()\") }";
+    assert_str(&run_str(source), "5", source);
+}
+
+// ── 症状二验收：q_noinitcap 形态，无初始化器 + 捕获闭包 typeof 读 ──
+#[test]
+fn with_chain_eval_uninitialized_captured_let_typeof() {
+    let source = "var o = {q:1}; with(o){ eval(\"let g; (function(){ return typeof g; })()\") }";
+    assert_str(&run_str(source), "undefined", source);
+}
+
+// ── 症状二验收：x_tdznest 形态，声明前捕获读抛词法名 TDZ 不泄漏内部名 ──
+#[test]
+fn with_chain_eval_captured_tdz_message_uses_lexical_name() {
+    let source = "with({q:1}){ eval(\"(function(){ return g; })(); let g=1\") }";
+    let err = match run_outcome(source) {
+        Ok(v) => panic!("expected ReferenceError, got ok: {v:?}\nsource: {source}"),
+        Err(e) => e,
+    };
+    assert!(
+        err.contains("ReferenceError") && err.contains("Cannot access 'g' before initialization"),
+        "expected ReferenceError Cannot access 'g' before initialization, got {err:?}\nsource: {source}"
+    );
+    assert!(
+        !err.contains("@@with"),
+        "internal with name leaked into TDZ message: {err:?}\nsource: {source}"
+    );
+}
+
+// ── 症状二验收：双层嵌套捕获同一词法名 ──
+#[test]
+fn with_chain_eval_deep_nested_closure_captures() {
+    let source = "with({q:1}){ eval(\"let d=5; (function(){ (function(){ return d; })(); })()\") }";
+    assert_str(&run_str(source), "undefined", source);
+}
+
+// ── 症状二验收：v4-after 形态，裸脚本帧闭包捕获已初始化顶层 let 立即调用 ──
+#[test]
+fn bare_frame_eval_closure_captures_initialized_let() {
+    let source = "let tdz3 = 9; eval(\"(function(){ return tdz3 })()\")";
+    assert_str(&run_str(source), "9", source);
+}
+
+// ── 症状二验收：v4 形态，闭包先于声明创建、声明后经第二次 eval 调用 ──
+#[test]
+fn bare_frame_eval_closure_created_before_declaration() {
+    let source = "var fc = eval(\"(function(){ return tzc })\"); let tzc = 7; eval(\"(function(){ return tzc })()\")";
+    assert_str(&run_str(source), "7", source);
+}
+
+// ── 免疫对照：块级 let 不受链层深度影响 ──
+#[test]
+fn with_chain_eval_block_let_unaffected() {
+    let source = "var o = {q:1}; with(o){ eval(\"{ let b=5; b }\") }";
+    assert_str(&run_str(source), "5", source);
+}
+
+// ── 免疫对照：带环境帧（调用方为函数帧）+ 链，嵌套 eval 读链名 ──
+#[test]
+fn with_env_chain_eval_frame_unaffected() {
+    let source = "var o = {q:1}; with(o){ (function(){ return eval(\"let f=5; f\"); })() }";
+    assert_str(&run_str(source), "5", source);
+}
+
+// ── 免疫对照：间接 eval 不携带链 ──
+#[test]
+fn with_indirect_eval_unaffected() {
+    let source = "var o = {q:1}; with(o){ (0,eval)(\"let d=5; d\") }";
+    assert_str(&run_str(source), "5", source);
+}
+
+// ── 免疫对照：var 捕获走 tier 名集全局解析 ──
+#[test]
+fn with_chain_eval_var_capture_unaffected() {
+    let source = "var o = {q:1}; with(o){ eval(\"var v=5; (function(){ return v; })()\") }";
+    assert_str(&run_str(source), "5", source);
+}
+
+// ── 免疫对照：无链捕获（裸脚本帧）──
+#[test]
+fn bare_eval_closure_capture_unaffected() {
+    let source = "eval(\"let d=5; (function(){ return d; })()\")";
+    assert_str(&run_str(source), "5", source);
+}
+
+// ── 免疫对照：有闭包不捕获声明名，探测正常 ──
+#[test]
+fn with_chain_eval_closure_without_capture_unaffected() {
+    let source = "var o = {q:1}; with(o){ eval(\"let d=5; (function(){ return 1; })()\") }";
+    assert_str(&run_str(source), "1", source);
+}
+
+// ── 相邻形态：宿主帧在 eval 返回后读 eval 声明的 let，typeof 得 undefined ──
+#[test]
+fn host_frame_reads_eval_declared_let_after_return() {
+    let source = "var o = {q:1}; with(o){ eval(\"let d=5\"); typeof d }";
+    assert_str(&run_str(source), "undefined", source);
+}
