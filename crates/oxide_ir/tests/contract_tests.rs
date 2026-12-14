@@ -543,6 +543,7 @@ fn opcode_semantics_golden_table() {
     assert_contract(OpCode::MAKE_CELL_FRESH, None, &[1], false);
     assert_contract(OpCode::CELL_SET, None, &[2], false);
     assert_contract(OpCode::CELL_GET, Some(1), &[2], true);
+    assert_contract(OpCode::CELL_GET_TOLERANT, Some(1), &[2], true);
     assert_contract(OpCode::REST_OBJECT, Some(1), &[2, 0], false);
     // 变量加载族
     assert_contract(OpCode::LOAD_VAR, Some(1), &[2], true);

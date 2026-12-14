@@ -326,6 +326,9 @@ impl Vm {
                 OpCode::CELL_GET => {
                     self.dispatch_cell_get(rd, a, b)?;
                 }
+                OpCode::CELL_GET_TOLERANT => {
+                    self.dispatch_cell_get_tolerant(rd, a, b)?;
+                }
                 OpCode::CELL_SET => {
                     self.dispatch_cell_set(a, b)?;
                 }

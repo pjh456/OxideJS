@@ -276,3 +276,48 @@ fn script_nested_eval_tdz_in_eval_code_throws() {
     let got = run_script_result(s).expect("run");
     assert_eq!(got, "Cannot access 'a' before initialization", "source: {s}");
 }
+
+// ── switch 跳 case 的惰性物化：声明在 case 0（运行期被跳过），eval 调用点在 case 1
+// （发射在声明点之后、运行在初始化之前）。cell 承载绑定（case 0 内闭包捕获）以哨兵
+// 物化进环境对象：未引用该名时调用点静默（node 的惰性读取口径），引用时按 TDZ 语义抛错。
+
+#[test]
+fn script_switch_tdz_unread_name_stays_silent() {
+    let s = "function f(){ switch (1) { \
+        case 0: let x = 10; globalThis.__g = function(){ return x; }; eval('1+1'); \
+        case 1: eval('2+2'); return 'silent'; } } \
+        globalThis.__r = f();";
+    let got = run_script_result(s).expect("run");
+    assert_eq!(got, "silent", "source: {s}");
+}
+
+#[test]
+fn script_switch_tdz_read_throws_verbatim() {
+    let s = "function f(){ switch (1) { \
+        case 0: let x = 10; globalThis.__g = function(){ return x; }; eval('1+1'); \
+        case 1: try { return 'no-throw:' + eval('x'); } catch (e) { return e.message; } } } \
+        globalThis.__r = f();";
+    let got = run_script_result(s).expect("run");
+    assert_eq!(got, "Cannot access 'x' before initialization", "source: {s}");
+}
+
+#[test]
+fn script_switch_tdz_typeof_read_throws() {
+    let s = "function f(){ switch (1) { \
+        case 0: let x = 10; globalThis.__g = function(){ return x; }; eval('1+1'); \
+        case 1: try { return 'no-throw:' + eval('typeof x'); } catch (e) { return e.message; } } } \
+        globalThis.__r = f();";
+    let got = run_script_result(s).expect("run");
+    assert_eq!(got, "Cannot access 'x' before initialization", "source: {s}");
+}
+
+#[test]
+fn script_switch_initialized_case_reads_cell_value() {
+    // case 0 命中：声明点执行，case 1 的 eval 读 cell 现值得 10（宽容臂的已初始化档）。
+    let s = "function f(){ switch (0) { \
+        case 0: let x = 10; globalThis.__g = function(){ return x; }; eval('1+1'); \
+        case 1: return String(eval('x')); } } \
+        globalThis.__r = f();";
+    let got = run_script_result(s).expect("run");
+    assert_eq!(got, "10", "source: {s}");
+}
