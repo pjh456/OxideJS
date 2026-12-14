@@ -799,3 +799,31 @@ fn with_unscopables_let_tdz_write_throws() {
         "with 动态写兜底臂应对 TDZ let 名抛 ReferenceError"
     );
 }
+
+// ── 直接 eval 环境对象：全局层继承词法名排除 ──
+// 作用域 0 的继承词法名（宿主脚本顶层 let/const/class）唯一真源是全局词法
+// 镜像，不进调用方函数的直接 eval 环境对象；函数自身词法绑定（函数帧
+// 作用域 >=1）照常进环境对象走快照与写回。
+#[test]
+fn direct_eval_env_excludes_inherited_top_level_lexical() {
+    let ir = emit_ir("let zz_excl_lex=9; (function(){ let local_excl_lex=1; eval(\"local_excl_lex\"); })();");
+    let f = &ir.nested[0];
+    let new_obj = f
+        .insts
+        .iter()
+        .find(|i| i.op == OpCode::NEW_OBJECT)
+        .expect("env object NEW_OBJECT");
+    let keys: HashSet<String> = new_obj
+        .ext
+        .iter()
+        .map(|&k| match &f.constants[k as usize] {
+            Constant::String(s) => s.clone(),
+            other => panic!("env key is not a string: {other:?}"),
+        })
+        .collect();
+    assert!(
+        !keys.contains("zz_excl_lex"),
+        "继承顶层词法名应排除出环境对象（回退镜像路径），got: {keys:?}"
+    );
+    assert!(keys.contains("local_excl_lex"), "函数自身词法绑定照常进环境对象，got: {keys:?}");
+}

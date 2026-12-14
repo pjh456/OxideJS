@@ -79,6 +79,11 @@ impl Emitter {
         if self.is_global_tier_name(ctx, name)
             || ctx.is_implicit_global_reg(var_reg)
             || (ctx.is_builtin(name) && !ctx.is_local_shadowing_builtin(name))
+            // 宿主脚本顶层词法绑定（顶层 let/const/class）：镜像是跨脚本真源
+            // （间接 eval 写、严格写经全局写臂镜像查询只更新镜像），帧槽仅由
+            // 同脚本双写维持，读必须镜像优先才能见跨脚本更新。未捕获绑定无
+            // cell/upvalue 路径（已在上方返回），此处即其静态读臂。
+            || (ctx.is_global_scope && !ctx.is_eval_script && ctx.is_global_lexical_binding(name))
         {
             // 全局词法环境读：先查镜像（顶层 let/const 真源），未命中回退全局对象属性。
             let key_idx = ctx.add_constant(Constant::String(name.to_string()));
