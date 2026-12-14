@@ -332,6 +332,9 @@ impl Vm {
                 OpCode::LOAD_UPVALUE => {
                     self.dispatch_load_upvalue(rd, instr)?;
                 }
+                OpCode::LOAD_UPVALUE_TOLERANT => {
+                    self.dispatch_load_upvalue_tolerant(rd, instr)?;
+                }
                 OpCode::STORE_UPVALUE => {
                     self.dispatch_store_upvalue(rd, a, b)?;
                 }

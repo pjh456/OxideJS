@@ -2,8 +2,10 @@
 //!
 //! # 契约
 //! - 非字符串实参**不** ToString（`eval(new String("1+1"))` 返回对象本身）。
-//! - 字符串经动态编译以 global 为 this 同步调用；编译失败 → SyntaxError；
-//!   运行异常 → 优先重抛原始异常值（`take_uncaught_value`，`eval("throw 1")` 捕获到 `1`）。
+//! - 字符串经动态编译同步调用：直接调用形态以调用方上下文的 this 为帧 this
+//!   （模块顶层为 undefined，严格 eval 的 `this` 随调用方形态）；间接调用以
+//!   global 为 this。编译失败 → SyntaxError；运行异常 → 优先重抛原始异常值
+//!   （`take_uncaught_value`，`eval("throw 1")` 捕获到 `1`）。
 //! - 脚本模式：完成值保留（`eval("1+2")` → 3）；var/函数声明落全局对象；let/const 词法隔离。
 //! - 直接调用（callee 就是内置 eval 本体）严格性随调用方上下文传播：编译器在实参末尾
 //!   追加标记寄存器，运行期据此把严格标志传给动态编译入口。间接调用（取值后调用、
@@ -36,16 +38,25 @@ use crate::error;
 /// - 本入口是间接调用收口：直接调用形态由运行期标记判定收口后显式指定
 ///   形态进入 [`eval_with_form`]，不经过本入口。
 pub fn eval<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    eval_with_form(vm, EvalCallForm::Indirect, &args[1..], JsValue::undefined(), JsValue::undefined())
+    eval_with_form(
+        vm,
+        EvalCallForm::Indirect,
+        &args[1..],
+        JsValue::undefined(),
+        JsValue::undefined(),
+        JsValue::undefined(),
+    )
 }
 
 /// 按显式调用形态执行 eval：绑定表与转调路径直接指定形态，不读标记寄存器。
 /// args 为纯实参域（不含 receiver）。直接调用形态的实参域末尾是编译器追加的
 /// 标记寄存器，调用方已剥除；`caller_env` 是调用点物化的调用方词法环境对象
 /// （间接调用恒为 undefined），`with_chain` 是调用点 with 栈打包的域对象数组
-/// （间接调用与栈空时恒为 undefined），两者转传动态编译入口的隐藏实参通道。
+/// （间接调用与栈空时恒为 undefined），两者转传动态编译入口的隐藏实参通道；
+/// `caller_this` 是调用方上下文的 this（仅直接调用形态消费：作 eval 帧 this，
+/// 间接调用恒 global）。
 pub fn eval_with_form<H: VmHost>(
-    vm: &mut H, form: EvalCallForm, args: &[u8], caller_env: JsValue, with_chain: JsValue,
+    vm: &mut H, form: EvalCallForm, args: &[u8], caller_env: JsValue, with_chain: JsValue, caller_this: JsValue,
 ) -> NativeResult {
     let arg = if !args.is_empty() { vm.reg(args[0]) } else { JsValue::undefined() };
     if !arg.is_string() {
@@ -59,12 +70,19 @@ pub fn eval_with_form<H: VmHost>(
     match vm.create_dynamic_script(&code, form, caller_env, with_chain) {
         Ok(func) => {
             let global = JsValue::from_js_object(vm.global_object().as_ptr() as *mut JsObject);
+            // 直接调用的 eval 帧 this = 调用方上下文的 this（规范 EvalCallBody 以
+            // 调用方 this 作新执行上下文 this：模块顶层为 undefined，方法调用随
+            // receiver）；间接调用恒 global 对象。
+            let this_val = match form {
+                EvalCallForm::Direct => caller_this,
+                _ => global,
+            };
             // 环境对象与 with 链经实参域按位置传入：动态脚本的 n_args=2，
             // 压帧实参拷贝把环境对象写入 0 号合成形参、链数组写入 1 号合成
             // 形参。间接调用形态两者恒 undefined，实参域传 undefined 与既有
             // 形参补位语义一致。
             let call_args: [JsValue; 2] = [caller_env, with_chain];
-            match vm.call_function_sync(func, global, &call_args) {
+            match vm.call_function_sync(func, this_val, &call_args) {
                 Ok(val) => NativeResult::Ok(val),
                 Err(e) => {
                     NativeResult::Err(vm.take_uncaught_value().unwrap_or_else(|| error::create_from_text(vm, &e)))

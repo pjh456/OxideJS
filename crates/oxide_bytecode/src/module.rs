@@ -246,7 +246,9 @@ fn render_operands(
         OpCode::LOAD_CONST | OpCode::LOAD_GLOBAL | OpCode::LOAD_GLOBAL_TYPEOF => {
             write!(f, " r{rd}, const[{}]", opcode::imm16(instr))
         }
-        OpCode::LOAD_UPVALUE => write!(f, " r{rd}, uv[{}]", opcode::imm16(instr)),
+        OpCode::LOAD_UPVALUE | OpCode::LOAD_UPVALUE_TOLERANT => {
+            write!(f, " r{rd}, uv[{}]", opcode::imm16(instr))
+        }
         OpCode::CREATE_CLOSURE => write!(f, " r{rd}, module[{}]", opcode::imm16(instr)),
         OpCode::STORE_UPVALUE => write!(f, " r{a}, uv[{b}]"),
         // 单 ext 字族。
