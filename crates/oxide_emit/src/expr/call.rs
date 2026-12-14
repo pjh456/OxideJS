@@ -232,6 +232,11 @@ impl Emitter {
             .into_iter()
             .filter(|(name, _, _)| Some(name.as_str()) != ctx.eval_env_param.as_deref())
             .filter(|(_, _, scope_idx)| *scope_idx != 0 || !ctx.is_global_scope)
+            // 全局层名不进环境对象：作用域 0 的继承拷贝中，名字在 tier 名集内者
+            // （宿主脚本顶层 var/函数声明）的唯一存储是全局对象属性。直接 eval
+            // 对这些名字的读写回退全局对象（严格写经运行期自有属性回退，读经
+            // 全局词法环境读），不被环境快照遮蔽——快照持调用时刻的陈旧寄存器值。
+            .filter(|(name, _, scope_idx)| !(*scope_idx == 0 && ctx.global_tier_names.contains(name.as_str())))
             .filter(|(_, binding, _)| !ctx.is_implicit_global_reg(binding.reg))
             .map(|(name, binding, _)| (name, binding.reg, binding.cell_idx.is_some() || !binding.initialized))
             .collect();

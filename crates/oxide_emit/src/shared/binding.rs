@@ -230,11 +230,6 @@ impl Emitter {
                 }
                 let is_tier = self.is_global_tier_name(ctx, name);
                 let is_implicit = ctx.is_implicit_global_reg(var_reg);
-                if is_implicit && ctx.is_strict {
-                    // 严格模式未声明写：抛 ReferenceError，跳过寄存器写（值无关）。
-                    self.emit_strict_undeclared_write(name, ctx)?;
-                    return Ok(());
-                }
                 if is_tier {
                     // 顶层已声明 var 解构赋值目标：值写入全局对象属性——顶层 var 值的唯一存储是全局对象属性，引擎侧不另存副本。
                     self.emit_tier_global_write(name, src_reg, ctx);
@@ -247,7 +242,13 @@ impl Emitter {
                     Operand::Imm(if ctx.lookup_const_flag(name) { 1 } else { 0 }),
                 ));
                 if is_implicit {
-                    self.emit_implicit_global_write(name, var_reg, ctx);
+                    if ctx.is_strict {
+                        // 严格未声明写：运行期回退查全局对象自有属性，缺失抛
+                        // ReferenceError。
+                        self.emit_strict_undeclared_write(name, var_reg, ctx)?;
+                    } else {
+                        self.emit_implicit_global_write(name, var_reg, ctx);
+                    }
                 } else if ctx.targets_writable_builtin(name, var_reg) {
                     // 可写内置名：值同步落全局对象属性。
                     self.emit_global_put_write(name, var_reg, ctx);
@@ -463,11 +464,6 @@ impl Emitter {
                 }
                 let is_tier = self.is_global_tier_name(ctx, name);
                 let is_implicit = ctx.is_implicit_global_reg(var_reg);
-                if is_implicit && ctx.is_strict {
-                    // 严格模式未声明写：抛 ReferenceError，跳过寄存器写（值无关）。
-                    self.emit_strict_undeclared_write(name, ctx)?;
-                    return Ok(());
-                }
                 if is_tier {
                     // 顶层已声明 var 解构赋值目标：值写入全局对象属性——顶层 var 值的唯一存储是全局对象属性，引擎侧不另存副本。
                     self.emit_tier_global_write(name, src_reg, ctx);
@@ -480,7 +476,13 @@ impl Emitter {
                     Operand::Imm(if ctx.lookup_const_flag(name) { 1 } else { 0 }),
                 ));
                 if is_implicit {
-                    self.emit_implicit_global_write(name, var_reg, ctx);
+                    if ctx.is_strict {
+                        // 严格未声明写：运行期回退查全局对象自有属性，缺失抛
+                        // ReferenceError。
+                        self.emit_strict_undeclared_write(name, var_reg, ctx)?;
+                    } else {
+                        self.emit_implicit_global_write(name, var_reg, ctx);
+                    }
                 } else if ctx.targets_writable_builtin(name, var_reg) {
                     // 可写内置名：值同步落全局对象属性。
                     self.emit_global_put_write(name, var_reg, ctx);
@@ -586,11 +588,6 @@ impl Emitter {
                     }
                     let is_tier = self.is_global_tier_name(ctx, name);
                     let is_implicit = ctx.is_implicit_global_reg(var_reg);
-                    if is_implicit && ctx.is_strict {
-                        // 严格模式未声明写：抛 ReferenceError，跳过寄存器写（值无关）。
-                        self.emit_strict_undeclared_write(name, ctx)?;
-                        return Ok(());
-                    }
                     if is_tier {
                         // 顶层已声明 var 解构赋值目标：值写入全局对象属性——顶层 var 值的唯一存储是全局对象属性，引擎侧不另存副本。
                         self.emit_tier_global_write(name, prop_reg, ctx);
@@ -603,7 +600,13 @@ impl Emitter {
                         Operand::Imm(if ctx.lookup_const_flag(name) { 1 } else { 0 }),
                     ));
                     if is_implicit {
-                        self.emit_implicit_global_write(name, var_reg, ctx);
+                        if ctx.is_strict {
+                            // 严格未声明写：运行期回退查全局对象自有属性，缺失抛
+                            // ReferenceError。
+                            self.emit_strict_undeclared_write(name, var_reg, ctx)?;
+                        } else {
+                            self.emit_implicit_global_write(name, var_reg, ctx);
+                        }
                     } else if ctx.targets_writable_builtin(name, var_reg) {
                         // 可写内置名：值同步落全局对象属性（其余属性继续赋值）。
                         self.emit_global_put_write(name, var_reg, ctx);

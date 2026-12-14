@@ -5,7 +5,9 @@
 //! 未命中回退 eval 自身声明与全局。覆盖：函数内 var 绑定的直接 eval、带用户
 //! 实参的直接 eval、eval 内 var 声明仍落全局、严格函数内直接 eval、间接 eval
 //! 不变、顶层直接 eval、嵌套函数内直接 eval、eval 内函数声明仍落全局、eval
-//! 代码走 eval 编译入口、调用方绑定读写、同名遮蔽时物化收集保留最内层绑定。
+//! 代码走 eval 编译入口、调用方绑定读写、同名遮蔽时物化收集保留最内层绑定、
+//! 全局层名（宿主顶层 var）不进环境对象而回退全局对象属性读写、间接 eval
+//! 函数声明对既有可配置全局属性的全重配。
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -208,4 +210,52 @@ fn direct_eval_env_binding_shadows_global_var_value() {
     // 本用例返回 false。命中函数内绑定才返回 true。
     let source = "var g = 'global'; (function(){ var g = 'local'; return eval(\"g === 'local'\"); })()";
     assert_str(&run_str(source), "true", source);
+}
+
+// ── 全局层名回退：函数帧内严格直接 eval 写宿主顶层 var 落全局对象属性 ──
+#[test]
+fn direct_eval_strict_writes_global_tier_name_to_global_property() {
+    // 全局层名（宿主顶层 var）不进环境对象：写回退全局对象自有属性（严格模式
+    // 运行期在位检查），调用方读经全局属性见新值。此前写落环境快照丢失、
+    // 严格模式编译期误抛 ReferenceError。
+    let source = "var gtier = 1; (function(){ 'use strict'; var local = 7; eval('gtier = 42'); return gtier; })()";
+    assert_str(&run_str(source), "42", source);
+}
+
+// ── 全局层名回退：sloppy 函数帧内直接 eval 写宿主顶层 var 同形落全局属性 ──
+#[test]
+fn direct_eval_sloppy_writes_global_tier_name_to_global_property() {
+    let source = "var gsr = 1; (function(){ var local = 7; eval('gsr = 44'); return gsr; })()";
+    assert_str(&run_str(source), "44", source);
+}
+
+// ── 严格直接 eval 写全局对象缺失名：运行期抛 ReferenceError ──
+#[test]
+fn direct_eval_strict_undeclared_missing_name_throws_reference() {
+    let source = "(function(){ 'use strict'; var local = 7; var r; \
+        try { eval('gtier_missing_xyz = 1'); r = 'no-throw'; } \
+        catch (e) { r = e instanceof ReferenceError ? 'ref' : 'other'; } \
+        return r; })()";
+    assert_str(&run_str(source), "ref", source);
+}
+
+// ── 顶层严格直接 eval（无环境对象）写既有全局属性：回退更值不抛 ──
+#[test]
+fn top_level_strict_eval_writes_existing_global_property() {
+    let source = "var hprop = 1; eval(\"'use strict'; hprop = 8; String(hprop)\")";
+    assert_str(&run_str(source), "8", source);
+}
+
+// ── 间接 eval 函数声明初始化既有可配置全局属性：CreateGlobalFunctionBinding 全重配 ──
+#[test]
+fn indirect_eval_func_decl_redefines_configurable_global_property() {
+    // 既有属性 configurable:true（不可写不可枚举）：函数声明初始化全重配为
+    // {可写, 可枚举, 可配置}，声明前读取经全局属性见函数值。此前走 PutValue
+    // 语义在不可写属性上静默 no-op，描述符与值均不更新。
+    let source = "var initial = null; \
+        Object.defineProperty(globalThis, 'fdb_c', { enumerable: false, writable: false, configurable: true }); \
+        (0, eval)('initial = fdb_c; function fdb_c() { return 345; }'); \
+        var d = Object.getOwnPropertyDescriptor(globalThis, 'fdb_c'); \
+        d.writable + ':' + d.enumerable + ':' + d.configurable + ':' + (typeof initial === 'function' && initial() === 345)";
+    assert_str(&run_str(source), "true:true:true:true", source);
 }

@@ -387,11 +387,6 @@ impl Emitter {
         }
         let is_tier = self.is_global_tier_name(ctx, name);
         let is_implicit = ctx.is_implicit_global_reg(var_reg);
-        if is_implicit && ctx.is_strict {
-            // 严格模式未声明写：发射 ReferenceError 抛错，跳过寄存器写（值无关）。
-            self.emit_strict_undeclared_write(name, ctx)?;
-            return Ok(());
-        }
         if is_tier {
             // 顶层已声明 var 裸写：写入全局对象属性（顶层 var 的唯一存储，引擎侧不保留
             // 镜像副本）。
@@ -405,7 +400,13 @@ impl Emitter {
             Operand::Imm(const_flag),
         ));
         if is_implicit {
-            self.emit_implicit_global_write(name, var_reg, ctx);
+            if ctx.is_strict {
+                // 严格未声明写：运行期回退查全局对象自有属性——存在按 PutValue 语义
+                // 更值，缺失抛 ReferenceError（不再编译期无条件抛错）。
+                self.emit_strict_undeclared_write(name, var_reg, ctx)?;
+            } else {
+                self.emit_implicit_global_write(name, var_reg, ctx);
+            }
         } else if ctx.targets_writable_builtin(name, var_reg) {
             // 可写内置名：值同步写入全局对象属性——`DEFINE_GLOBAL_PROP_C`（`0x98`，
             // 见 `crates/oxide_bytecode/src/opcode.rs`）对既有可写属性仅更新值、不改变

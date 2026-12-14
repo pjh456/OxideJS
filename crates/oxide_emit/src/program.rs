@@ -111,13 +111,20 @@ impl Emitter {
         ctx.inst(Inst::define_global_prop_c(Operand::Reg(val_reg), idx));
     }
 
-    /// 严格模式未声明写：发射 ReferenceError 抛错指令序列（未解析引用不可 put，
-    /// 值无关，编译期拦截）。错误消息格式与读侧 LOAD_GLOBAL 运行期消息一致。
+    /// 严格模式未声明写：发射运行期全局对象自有属性回退写（`DEFINE_GLOBAL_PROP_C_STRICT`）——
+    /// 自有属性存在按 PutValue 语义更值（不可写 strict 抛 TypeError、accessor 走 Set），
+    /// 绑定缺失抛 ReferenceError（未解析引用不可 put）。此前为编译期无条件抛错，
+    /// 宿主顶层 var 与既有全局属性上的严格写被误抛。错误消息格式与读侧 LOAD_GLOBAL
+    /// 运行期消息一致。
     ///
     /// # 副作用
-    /// - 发射 THROW 指令序列，其后控制流不可达，dummy 值保持寄存器良定义。
-    pub(crate) fn emit_strict_undeclared_write(&self, name: &str, ctx: &mut CompileCtx) -> Result<u32, String> {
-        self.emit_throw_error("ReferenceError", &format!("{name} is not defined"), ctx)
+    /// - 发射一条 `DEFINE_GLOBAL_PROP_C_STRICT`（ext=键常量下标、a=值寄存器）。
+    pub(crate) fn emit_strict_undeclared_write(
+        &self, name: &str, val_reg: u32, ctx: &mut CompileCtx,
+    ) -> Result<u32, String> {
+        let idx = ctx.add_constant(Constant::String(name.to_string()));
+        ctx.inst(Inst::define_global_prop_c_strict(Operand::Reg(val_reg), idx));
+        Ok(val_reg)
     }
 
     /// 把脚本顶层 var/function 绑定的当前值同步写入全局对象属性，使顶层声明
@@ -142,15 +149,16 @@ impl Emitter {
         }
     }
 
-    /// 顶层函数声明的全局对象属性同步写：eval 脚本沿用
-    /// [`emit_global_prop_write`] 的 `DEFINE_GLOBAL_PROP_C` 分支（属性可配置，
-    /// 创建检查不适用于 eval 动态路径）；普通脚本经顶层 This 走
-    /// `DEFINE_GLOBAL_FUNC_BIND`（规范 CreateGlobalFunctionBinding 三臂，声明检查
-    /// 由 GlobalDeclarationInstantiation（脚本顶层声明实例化）序言的
+    /// 顶层函数声明的全局对象属性同步写：eval 脚本走 `DEFINE_GLOBAL_FUNC_BIND_C`
+    /// （CreateGlobalFunctionBinding eval 面，deletable=true，session 解析全局对象，
+    /// 不依赖顶层 this——函数帧内直接 eval 的 this 不一定是全局对象）；普通脚本经
+    /// 顶层 This 走 `DEFINE_GLOBAL_FUNC_BIND`（规范 CreateGlobalFunctionBinding 三臂，
+    /// 声明检查由 GlobalDeclarationInstantiation（脚本顶层声明实例化）序言的
     /// `CAN_DECLARE_GLOBAL_FUNC` 段预先完成）。
     pub(crate) fn emit_global_func_bind_write(&self, name: &str, val_reg: u32, ctx: &mut CompileCtx) {
         if ctx.is_eval_script {
-            self.emit_global_prop_write(name, val_reg, ctx);
+            let idx = ctx.add_constant(Constant::String(name.to_string()));
+            ctx.inst(Inst::define_global_func_bind_c(Operand::Reg(val_reg), idx));
             return;
         }
         let idx = ctx.add_constant(Constant::String(name.to_string()));

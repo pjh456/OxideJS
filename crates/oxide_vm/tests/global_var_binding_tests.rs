@@ -392,13 +392,13 @@ fn direct_eval_var_and_write_visible_to_outer() {
     eval_truthy("eval('var y = 5'); y === 5 && globalThis.y === 5");
     eval_truthy("var q = 1; eval('q = 55'); q === 55 && globalThis.q === 55");
     eval_truthy("eval('var ev = 1'); Object.getOwnPropertyDescriptor(globalThis, 'ev').configurable === true");
-    // 嵌套函数内直接 eval：调用方绑定 z 物化进环境对象属性，严格模式 eval 内
-    // 裸写 z 是已解析引用（调用方作用域可见），写命中环境对象属性成功、不抛
-    // ReferenceError。调用方 var 是独立寄存器槽，写不传播回调用方帧（快照
-    // 物化，绑定回写属后续任务）；严格性继承与写不抛仍钉住。
+    // 嵌套函数内直接 eval：z 是宿主顶层 var（全局层名），不进环境对象——严格
+    // 模式 eval 内裸写 z 回退全局对象自有属性（在位可写），写更值全局属性不抛
+    // ReferenceError；读经全局属性见新值。函数帧局部 var（非全局层名）仍走
+    // 环境对象快照写、不传播回调用方帧（绑定回写属后续任务）。
     eval_truthy(
         "var z = 1; (function(){ \"use strict\"; return (function() { \
-         try { eval('z = 77'); return z; } catch (e) { return false; } })(); })() === 1",
+         try { eval('z = 77'); return z; } catch (e) { return false; } })(); })() === 77",
     );
 }
 
