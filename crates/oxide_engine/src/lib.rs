@@ -9,6 +9,8 @@
 //!   Vm）付一次可忽略的预热成本，不引入可选池分支。
 //! - `compile` / `compile_with` 统一经 CodeForge 缓存；命中返回同一模块
 //!   （源文本摘要键，同键必同模块）。
+//! - `compile_module_source` 是模块臂：按模块文法解析编译，依赖从磁盘解析，
+//!   不经 CodeForge（路径相关的解析结果不被源文本键覆盖）。
 //! - `new_vm` 是不经池的独立 Vm；动态编译服务与池内 Vm 同口径注入
 //!   （缺省编译服务），调用方无需再注入。
 
@@ -80,6 +82,30 @@ impl Engine {
         })
     }
 
+    /// 编译单个 ES module：parse_module + 缺省编译器 `compile_module`。
+    ///
+    /// 不经 CodeForge 缓存：模块依赖解析随文件路径变化，源文本摘要键会让同源码
+    /// 不同路径的模块互相串用产物；入口一次性执行无复用收益。
+    ///
+    /// # 步骤
+    /// 1. 线程本地分配器上按模块文法解析源码（含 import/export）。
+    /// 2. 相对依赖按 `module_path` 父目录解析、绝对路径直取，从磁盘读取
+    ///    （[`FileModuleLoader`]）；导入属性（json/text/bytes）映射模块种类。
+    ///
+    /// # 边界与前提
+    /// - 模块顶层恒严格：产物 `is_strict` 为真，VM 装载后顶层直接 eval 走
+    ///   严格路径（跳过撞词法检查，var 绑定 eval 自身新环境）。
+    /// - 解析或编译失败返回各条消息换行拼接的单一错误串。
+    pub fn compile_module_source(&self, source: &str, module_path: &str) -> Result<Arc<CompiledModule>, String> {
+        oxide_parser::with_parse_allocator(|allocator| {
+            let program = oxide_parser::parse_module(allocator, source)
+                .map_err(|errs| errs.into_iter().map(|e| e.message).collect::<Vec<_>>().join("\n"))?;
+            let mut loader = FileModuleLoader;
+            let module = Compiler::new().compile_module(&program, module_path, &mut loader)?;
+            Ok(Arc::new(module))
+        })
+    }
+
     /// 编译 + 池借出 Vm 执行，返回完成值（eval 便捷路径）。
     pub fn eval(&self, source: &str) -> Result<JsValue, String> {
         let module = self.compile(source)?;
@@ -109,6 +135,45 @@ impl Engine {
     /// 只读访问 VM 池。
     pub fn pool(&self) -> &Arc<VmPool> {
         &self.pool
+    }
+}
+
+/// 磁盘依赖加载器：绝对说明符（`/` 开头）去掉前导斜杠后直取路径，相对说明符
+/// 按 `base_dir`（调用方模块父目录，由 emit 层传入）拼接；导入属性 `type` 映射
+/// 模块种类（json/text/bytes，缺省 JS）。路径不存在或不可读时报错串带说明符。
+struct FileModuleLoader;
+
+impl oxide_emit::module::ModuleSourceLoader for FileModuleLoader {
+    fn resolve(
+        &mut self, base_dir: &str, specifier: &str, attributes: &[(&str, &str)],
+    ) -> Result<oxide_emit::module::ResolvedModule, String> {
+        use oxide_emit::module::{ModuleKind, ResolvedModule};
+        use std::path::{Path, PathBuf};
+        let kind = attributes
+            .iter()
+            .find(|(k, _)| *k == "type")
+            .map(|(_, v)| match *v {
+                "json" => ModuleKind::Json,
+                "text" => ModuleKind::Text,
+                "bytes" => ModuleKind::Bytes,
+                _ => ModuleKind::Js,
+            })
+            .unwrap_or(ModuleKind::Js);
+        let full = if specifier.starts_with('/') {
+            PathBuf::from(specifier.trim_start_matches('/'))
+        } else {
+            Path::new(base_dir).join(specifier)
+        };
+        let canonical = full
+            .canonicalize()
+            .map_err(|e| format!("cannot resolve module {specifier}: {e}"))?;
+        let content =
+            std::fs::read_to_string(&canonical).map_err(|e| format!("cannot read module {specifier}: {e}"))?;
+        Ok(ResolvedModule {
+            source: content,
+            path: canonical.to_string_lossy().into_owned(),
+            kind,
+        })
     }
 }
 
