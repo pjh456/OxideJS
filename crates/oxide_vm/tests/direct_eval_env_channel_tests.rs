@@ -75,14 +75,13 @@ fn direct_eval_reads_caller_var_binding() {
     assert_str(&run_str(source), "true", source);
 }
 
-// ── 调用方 var 绑定写入：eval 裸写落环境对象属性，不传播回调用方寄存器 ──
+// ── 调用方 var 绑定写入：eval 裸写落环境对象属性，调用后写回调用方寄存器 ──
 #[test]
 fn direct_eval_writes_caller_var_binding() {
-    // 调用方绑定写入：通道为只读物化快照：eval 内对调用方绑定裸写走 with 动态写臂，写进
-    // 环境对象属性（自身可见新值），但调用方 var 是独立寄存器槽，写不传播回
-    // 调用方帧。绑定回写（写回 caller 帧）需要绑定链，属后续任务。
+    // 调用方绑定写入：eval 内对调用方绑定裸写走 with 动态写臂落环境对象属性；
+    // 调用返回后写回序列把属性读回调用方帧的绑定寄存器，调用方 var 见新值。
     let source = "(function(){ var v = 'a'; eval('v = \"b\"'); return v; })()";
-    assert_str(&run_str(source), "a", source);
+    assert_str(&run_str(source), "b", source);
 }
 
 // ── eval 自身声明遮蔽调用方同名绑定：静态解析优先 ──
@@ -258,4 +257,70 @@ fn indirect_eval_func_decl_redefines_configurable_global_property() {
         var d = Object.getOwnPropertyDescriptor(globalThis, 'fdb_c'); \
         d.writable + ':' + d.enumerable + ':' + d.configurable + ':' + (typeof initial === 'function' && initial() === 345)";
     assert_str(&run_str(source), "true:true:true:true", source);
+}
+
+// ── 写回：函数内 var 绑定被 eval 裸写后，调用方寄存器见新值 ──
+#[test]
+fn direct_eval_writeback_var_binding() {
+    // eval 裸写 g2 落环境对象属性，调用后的写回序列把属性读回调用方帧的绑定
+    // 寄存器，调用方读取见新值。
+    let source = "(function(){ var g2 = 1; eval('g2 = 44'); return g2; })()";
+    assert_str(&run_str(source), "44", source);
+}
+
+// ── 写回：严格 eval 代码同走写回 ──
+#[test]
+fn direct_eval_writeback_strict_eval() {
+    // eval 源码带严格指令：裸写同样落环境对象属性并写回调用方寄存器。
+    let source = "(function(){ var g2 = 1; eval('\"use strict\"; g2 = 44'); return g2; })()";
+    assert_str(&run_str(source), "44", source);
+}
+
+// ── 写回：let 绑定与形参绑定同走寄存器路径 ──
+#[test]
+fn direct_eval_writeback_let_and_param() {
+    // 未被捕获的 let 绑定持普通寄存器，与 var 同路径写回。
+    let source_let = "(function(){ let g2 = 1; eval('g2 = 44'); return g2; })()";
+    assert_str(&run_str(source_let), "44", source_let);
+    // 形参绑定持本帧寄存器，同样写回。
+    let source_param = "(function(g2){ eval('g2 = 44'); return g2; })(1)";
+    assert_str(&run_str(source_param), "44", source_param);
+}
+
+// ── 写回：内层遮蔽判别，自声明绑定不被误判为继承副本 ──
+#[test]
+fn direct_eval_writeback_innermost_shadowing() {
+    // 内层帧自声明 var w 的寄存器不低于本帧保留寄存器起点，写回命中内层绑定；
+    // 外层同名绑定经继承进内层作用域时持父帧寄存器，被寄存器过滤剔除不参与写回。
+    let source =
+        "(function(){ var w = 'outer'; return (function(){ var w = 'inner'; eval('w = \"mid\"'); return w; })(); })()";
+    assert_str(&run_str(source), "mid", source);
+}
+
+// ── 写回：被捕获绑定走 cell 路径跳过写回，cell 现值不被清 ──
+#[test]
+fn direct_eval_writeback_captured_binding_keeps_cell() {
+    // m 被箭头函数捕获由 cell 承载：物化写 undefined 占位，写回跳过 cell 条目，
+    // 调用方读 m 经 cell 见 1；eval 的写只落环境对象属性，不更值 cell。
+    let source = "(function(){ let m = 1; let f = () => m; eval('m = 44'); return m + f(); })()";
+    assert_str(&run_str(source), "2", source);
+}
+
+// ── 写回：eval 抛错时展开跳过写回（与 V8 部分写入语义的偏差，钉现状） ──
+#[test]
+fn direct_eval_writeback_skipped_on_eval_throw() {
+    // g2 = 44 已落环境对象属性后 eval 抛错：异常展开跳过调用指令后的写回
+    // 序列，调用方帧仍读旧值 1。V8 的部分写入语义得 44，修复需要 VM 层
+    // 异常钩子，当前按展开跳过钉住。
+    let source = "(function(){ var g2 = 1; try { eval('g2 = 44; throw 1'); } catch (e) {} return g2; })()";
+    assert_str(&run_str(source), "1", source);
+}
+
+// ── 写回：循环每轮的物化与写回都生效 ──
+#[test]
+fn direct_eval_writeback_per_loop_iteration() {
+    // 每轮直接 eval 都重新物化环境对象并从寄存器快照读 g2，写回更值寄存器，
+    // 三轮累加得 3。
+    let source = "(function(){ var g2 = 0; for (var i = 0; i < 3; i++) { eval('g2 = g2 + 1'); } return g2; })()";
+    assert_str(&run_str(source), "3", source);
 }
