@@ -87,13 +87,15 @@ impl Vm {
         }
     }
 
-    /// typeof 未声明标识符读：同 [`dispatch_load_global`] 查 global object 属性，
-    /// 但未命中求值为 undefined（IsUnresolvableReference）而非抛 ReferenceError。
+    /// typeof 未声明标识符读：先查全局词法镜像（顶层词法绑定真源，与
+    /// [`dispatch_load_global_lex`] 同一守卫），未命中再查 global object 属性，
+    /// 仍未命中求值为 undefined（IsUnresolvableReference）而非抛 ReferenceError。
     ///
     /// # 步骤
     /// 1. imm16 取常量池 key（标识符名字符串），解析为属性键 si。
-    /// 2. `resolve_property` 沿 shape 链 + 原型链解析 global 属性。
-    /// 3. 命中写 rd；未命中写 undefined。
+    /// 2. 查镜像自身属性，命中写 rd 返回（顶层词法绑定的跨脚本更新经镜像可见）。
+    /// 3. `resolve_property` 沿 shape 链 + 原型链解析 global 属性。
+    /// 4. 命中写 rd；未命中写 undefined。
     pub(crate) fn dispatch_load_global_typeof(&mut self, rd: usize, instr: u32) -> Result<(), String> {
         let idx = (instr >> 16) as usize;
         vm_trace!("LOAD_GLOBAL_TYPEOF rd={} idx={}", rd, idx);
@@ -102,6 +104,16 @@ impl Vm {
             return Err(format!("LOAD_GLOBAL_TYPEOF constant index {idx} is not a string key"));
         }
         let si = self.property_key_si(key_val)?;
+        // 镜像优先：只查镜像自身属性（原型是 Object.prototype，走原型链会让
+        // toString 等方法名假命中），与 LOAD_GLOBAL_LEX 读路径同守卫。
+        let lexical_hit = {
+            let session = self.realm.session.borrow();
+            self.resolve_own_property(session.global_lexical(), si)
+        };
+        if let Some(val) = lexical_hit {
+            self.regs[rd] = val;
+            return Ok(());
+        }
         let global = {
             let session = self.realm.session.borrow();
             session.global_object().clone()

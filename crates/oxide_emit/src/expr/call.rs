@@ -236,9 +236,11 @@ impl Emitter {
     /// # 步骤
     /// 1. 收集可见绑定：按「最近可见绑定」从符号表收集全部绑定名，过滤隐式全局
     ///    槽（其值存储本就是全局对象属性）、顶层全局作用域名（全局脚本域的
-    ///    顶层 var/函数声明值存储在 global 上，eval 读取按全局解析已可达）与
-    ///    合成形参名（eval 自身接收环境的形参，不是调用方绑定）。
-    ///    过滤后为空时写 undefined：eval 代码的自由标识符按全局解析，行为不变。
+    ///    顶层 var/函数声明值存储在 global 上，eval 读取按全局解析已可达）、
+    ///    全局层继承词法名（宿主脚本顶层 let/const/class，真源在全局词法镜像，
+    ///    eval 读写回退全局路径）与合成形参名（eval 自身接收环境的形参，不是
+    ///    调用方绑定）。过滤后为空时写 undefined：eval 代码的自由标识符按全局
+    ///    解析，行为不变。
     /// 2. 按名字排序建稳定键序，NEW_OBJECT 携带键常量表一次预建 shape，
     ///    逐绑定 SET_PROP_BATCH 纯槽写（属性可写可枚举可配置）。
     /// 3. 值来源按绑定类别分流：继承进本帧作用域 0 的条目优先读本帧 upvalue 表
@@ -273,6 +275,13 @@ impl Emitter {
             // 对这些名字的读写回退全局对象（严格写经运行期自有属性回退，读经
             // 全局词法环境读），不被环境快照遮蔽——快照持调用时刻的陈旧寄存器值。
             .filter(|(name, _, scope_idx)| !(*scope_idx == 0 && ctx.global_tier_names.contains(name.as_str())))
+            // 全局层继承词法名不进环境对象：作用域 0 的继承拷贝中带词法标志者
+            // （宿主脚本顶层 let/const/class）的唯一真源是全局词法镜像。直接
+            // eval 对这些名字的读写回退全局路径（读经全局词法环境读命中镜像，
+            // 写经全局写臂镜像查询落镜像槽位），不被环境快照遮蔽。eval 脚本与
+            // 模块的顶层词法继承名（global_lexical_root 为 false）无镜像存储，
+            // 保留在环境对象走快照与写回。
+            .filter(|(_, binding, scope_idx)| !(*scope_idx == 0 && binding.lexical && ctx.global_lexical_root))
             .filter(|(_, binding, _)| !ctx.is_implicit_global_reg(binding.reg))
             .map(|(name, binding, scope_idx)| {
                 // 占位：已捕获绑定（cell 引用不物化值）与 TDZ 绑定写 undefined。

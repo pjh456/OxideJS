@@ -335,6 +335,8 @@ impl Emitter {
         // eval 起源随作用域继承：eval 顶层 var/函数名在嵌套函数内同样可删（物化
         // c:true 全局属性），delete 分类判定读此标志。
         ctx.is_eval_origin = parent_ctx.is_eval_origin;
+        // 宿主脚本根标志随作用域继承：嵌套函数帧的继承词法名据此回退镜像路径。
+        ctx.global_lexical_root = parent_ctx.global_lexical_root;
         for (name, reg) in hooks.extra_bindings {
             ctx.scopes.symbols.scopes[0].bindings.insert(
                 (*name).to_string(),
