@@ -155,6 +155,16 @@ impl Vm {
             self.resolve_own_property(session.global_lexical(), si)
         };
         if let Some(val) = lexical_hit {
+            // TDZ 判别：镜像在场但未初始化（预声明占位）→ 绑定处时间死区，
+            // 读抛 ReferenceError（与严格全局写臂同一口径；声明点初始化后
+            // 集合移除，读恢复镜像槽值）。eval 帧回退读与跨脚本读都经此臂，
+            // 不判别会把 TDZ 名静默读成 undefined 占位值。
+            if self.global_lexical_uninit.contains(&si) {
+                // SAFETY: key_val 已校验为字符串值；错误消息走 lossy 文本。
+                let name = unsafe { (*key_val.as_string_ptr()).as_lossy_str() };
+                self.raise_error_kind("ReferenceError", &format!("Cannot access '{name}' before initialization"))?;
+                return Ok(true);
+            }
             self.regs[rd] = val;
             return Ok(false);
         }

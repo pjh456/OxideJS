@@ -329,7 +329,9 @@ impl Emitter {
             .filter(|(_, binding, scope_idx)| !(*scope_idx == 0 && binding.lexical && ctx.global_lexical_root))
             .filter(|(_, binding, _)| !ctx.is_implicit_global_reg(binding.reg))
             .map(|(name, binding, scope_idx)| {
-                // 占位：已捕获绑定（cell 引用不物化值）写 undefined，TDZ 绑定写哨兵串。
+                // 占位标记：cell 承载或未初始化的绑定。写循环据此分流：继承条目
+                // 选宽容/严格 upvalue 臂，非继承 TDZ 条目写哨兵串，cell 承载的
+                // 已初始化条目读 cell 现值。
                 let placeholder = binding.cell_idx.is_some() || !binding.initialized;
                 // 继承条目：父帧作用域 0 在本帧符号表中的拷贝，寄存器随父帧调用
                 // 失效。值来源优先本帧 upvalue 表（eval 可见继承名注入点），见写循环。
@@ -356,7 +358,7 @@ impl Emitter {
         // 逐绑定写属性：值来源按绑定类别分流。继承条目优先读 upvalue cell 现值
         // （TDZ 交给 cell 的运行期语义：未初始化 cell 抛 ReferenceError）；upvalue
         // 表未命中时回退既有分流——TDZ 绑定写哨兵串（内层 eval 帧读到按 TDZ 语义
-        // 抛 ReferenceError），已捕获绑定写 undefined，其余写寄存器值。
+        // 抛 ReferenceError），cell 承载的已初始化条目读 cell 现值，其余写寄存器值。
         // 同步构建写回名单：本帧自声明且已初始化的绑定在调用后读回更值寄存器。
         let mut writeback: Vec<EvalWritebackEntry> = Vec::new();
         for (i, (name, reg, placeholder, inherited, cell_idx, initialized)) in entries.into_iter().enumerate() {
@@ -384,11 +386,17 @@ impl Emitter {
                         let tmp = ctx.alloc_reg();
                         ctx.inst(Inst::load_const(Operand::Reg(tmp), idx));
                         tmp
-                    } else if placeholder {
-                        // 已捕获绑定（cell 引用不物化值）写 undefined。
-                        let idx = ctx.add_constant(Constant::Undefined);
+                    } else if let Some(ci) = cell_idx {
+                        // cell 承载的已初始化绑定（如被嵌套闭包捕获的模块顶层词法名）：
+                        // 寄存器不是真源，物化 cell 现值；cell 未初始化时 CELL_GET 按
+                        // 运行期 TDZ 语义抛错。
                         let tmp = ctx.alloc_reg();
-                        ctx.inst(Inst::load_const(Operand::Reg(tmp), idx));
+                        ctx.inst(Inst::new(
+                            OpCode::CELL_GET,
+                            Operand::Reg(tmp),
+                            Operand::Reg(reg),
+                            Operand::Imm(ci as u16),
+                        ));
                         tmp
                     } else {
                         reg
@@ -542,10 +550,10 @@ impl Emitter {
         let mut writeback: Vec<EvalWritebackEntry> = Vec::new();
         for (name, reg, initialized, cell_idx) in entries {
             let key_idx = ctx.add_constant(Constant::String(name.clone()));
-            // 值源分流：未初始化写 undefined 占位；已捕获且已初始化读 cell 现值；
-            // 其余写寄存器现值。
+            // 值源分流：未初始化写 TDZ 哨兵串（内层 eval 帧读到按 TDZ 语义抛
+            // ReferenceError）；已捕获且已初始化读 cell 现值；其余写寄存器现值。
             let val_reg = if !initialized {
-                let idx = ctx.add_constant(Constant::Undefined);
+                let idx = ctx.add_constant(Constant::String(oxide_bytecode::opcode::EVAL_TDZ_SENTINEL.to_string()));
                 let tmp = ctx.alloc_reg();
                 ctx.inst(Inst::load_const(Operand::Reg(tmp), idx));
                 tmp
