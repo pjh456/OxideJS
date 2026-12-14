@@ -9,9 +9,9 @@
 //! with 链不生效、var 与函数声明落全局对象、完成值与多余实参忽略、嵌套帧
 //! spread eval 读外层绑定抛错、顶层 var 全局层回退。
 //!
-//! 跨帧直接 eval 缺口（125.4.6 归属）：嵌套函数帧直接 eval 看不到外层函数帧
-//! 的 var 与 let 绑定，node 经真实作用域链可见。C 系列与 B4 静态、P2b、A6
-//! 按 oxide 现状钉住 ReferenceError，125.4.6 修复后这些用例翻转为取值。
+//! 跨帧直接 eval（125.4.6 已修）：嵌套函数帧直接 eval 经父帧自有作用域继承与
+//! upvalue 注入看到外层函数帧的 var 与 let 绑定，node 取值逐项翻转锁定。C 系列
+//! 与 B4 静态、P2b、A6 翻转为 node 取值；B4 spread 形态维持间接语义抛错。
 //! CJS 模块可见性差异是架构性的：oxide 没有 CJS 包装层，module 不存在，
 //! 顶层 var 的全局属性语义与 node 的模块作用域不同（D5、B1 静态对照）。
 
@@ -94,13 +94,13 @@ fn spread_eval_p2_caller_object_invisible() {
     assert_ref_throw(source);
 }
 
-// ── P2b：静态 eval 嵌套方法帧读外层函数帧 var：跨帧缺口（125.4.6） ──
+// ── P2b：静态 eval 嵌套方法帧读外层函数帧 var：跨帧继承已修 ──
 #[test]
 fn spread_eval_p2b_static_nested_frame_outer_var_gap() {
     // node 得 "caller-this"：真实作用域链让方法帧直接 eval 看到外层帧 var。
-    // oxide 物化只取直接调用方帧，外层帧绑定不可见，钉 ReferenceError。
+    // 外层 var 经父帧自有作用域继承与 upvalue 注入进环境对象。
     let source = r#"function p2bwrap() { var o2 = { m2: function () { return eval("this === o2 ? 'caller-this' : 'global'"); } }; return o2.m2(); } p2bwrap()"#;
-    assert_ref_throw(source);
+    assert_str(&run_str(source), "caller-this", source);
 }
 
 // ── P3：函数帧 let 绑定对 spread eval 不可见（词法绑定不进间接 eval） ──
@@ -182,13 +182,13 @@ fn spread_eval_a5_strict_method_spread_this() {
     assert_ref_throw(source);
 }
 
-// ── A6：静态 eval 嵌套方法帧读外层接收名：跨帧缺口（125.4.6） ──
+// ── A6：静态 eval 嵌套方法帧读外层接收名：跨帧继承已修 ──
 #[test]
 fn spread_eval_a6_strict_method_static_this_gap() {
     // node 得 true：作用域链让方法帧直接 eval 看到外层帧 r2。
-    // oxide 跨帧不可见，钉 ReferenceError。
+    // 严格帧 r2 经父帧自有作用域继承与 upvalue 注入进环境对象。
     let source = r#"function a6wrap() { "use strict"; var r2 = { m2: function() { return eval("this === r2"); } }; return r2.m2(); } a6wrap()"#;
-    assert_ref_throw(source);
+    assert_str(&run_str(source), "true", source);
 }
 
 // ── A7：严格函数内 spread eval 读函数名自身：间接 eval 无调用方环境 ──
@@ -260,11 +260,11 @@ fn spread_eval_b3_strict_frame_pair() {
     assert_str(&run_str(spread_source), "[\"number\",\"number\"]", spread_source);
 }
 
-// ── B4：嵌套帧静态 eval 读外层 var 是跨帧缺口（125.4.6，node 得 5）──
+// ── B4：嵌套帧静态 eval 读外层 var：跨帧继承已修（node 得 5）──
 #[test]
 fn spread_eval_b4_static_nested_gap() {
     let source = r#"function on() { var nv = 5; function inn() { return eval("nv"); } return inn(); } on()"#;
-    assert_ref_throw(source);
+    assert_str(&run_str(source), "5", source);
 }
 
 // ── B4：嵌套帧 spread eval 读外层 var 不可见（Indirect 无调用方环境） ──
@@ -292,50 +292,50 @@ fn spread_eval_b6_strict_fn_this_pair() {
     assert_str(&run_str(spread_source), "obj", spread_source);
 }
 
-// ── C 系列：跨帧直接 eval 缺口（125.4.6），按 oxide 现状钉 ReferenceError ──
+// ── C 系列：跨帧直接 eval（125.4.6 已修），翻转为 node 取值 ──
 //
-// node 经真实闭包作用域链能看到外层函数帧绑定；oxide 的环境物化只取直接
-// 调用方帧，外层 var/let 无运行期 cell 可读。以下用例在 125.4.6 修复后
-// 翻转为 node 取值。
+// node 经真实闭包作用域链看到外层函数帧绑定；oxide 经父帧自有作用域继承
+// （父帧 own_scope_floor 指向的作用域复制进子帧作用域 0）与 upvalue 注入
+// （eval 可见名为父帧建 cell，中间帧经父 upvalue 位置直通）取值。
 
-// ── C1：外层 var 被内层捕获（upvalue 存在），直接 eval 仍看不到 ──
+// ── C1：外层 var 被内层捕获（upvalue 存在），直接 eval 读 ──
 #[test]
 fn spread_eval_c1_upvalue_exists_gap() {
     // node 得 10（nv + eval("nv")）。
     let source = r#"function on() { var nv = 5; function inn() { return nv + eval("nv"); } return inn(); } on()"#;
-    assert_ref_throw(source);
+    assert_str(&run_str(source), "10", source);
 }
 
-// ── C2：外层 var 未被内层引用，直接 eval 看不到 ──
+// ── C2：外层 var 未被内层引用，直接 eval 读 ──
 #[test]
 fn spread_eval_c2_no_upvalue_gap() {
     // node 得 5。
     let source = r#"function on2() { var nv2 = 5; function inn2() { return eval("nv2"); } return inn2(); } on2()"#;
-    assert_ref_throw(source);
+    assert_str(&run_str(source), "5", source);
 }
 
-// ── C3：外层 let 同形缺口 ──
+// ── C3：外层 let 同形 ──
 #[test]
 fn spread_eval_c3_let_gap() {
     // node 得 12。
     let source = r#"function on3() { let lv = 6; function inn3() { return lv + eval("lv"); } return inn3(); } on3()"#;
-    assert_ref_throw(source);
+    assert_str(&run_str(source), "12", source);
 }
 
-// ── C4：两层嵌套读祖父帧 var ──
+// ── C4：两层嵌套读祖父帧 var（中间帧经 upvalue 直通） ──
 #[test]
 fn spread_eval_c4_two_level_gap() {
     // node 得 7。
     let source = r#"function grand() { var gv = 7; function mid() { function inner() { return eval("gv"); } return inner(); } return mid(); } grand()"#;
-    assert_ref_throw(source);
+    assert_str(&run_str(source), "7", source);
 }
 
-// ── C5：外层函数帧 var（名似全局但实为函数帧绑定）跨帧不可见 ──
+// ── C5：外层函数帧 var（名似全局但实为函数帧绑定）跨帧可见 ──
 #[test]
 fn spread_eval_c5_outer_frame_var_gap() {
     // node 得 8：topv5 是 c5 帧绑定，经作用域链对内层直接 eval 可见。
     let source = r#"function c5() { var topv5 = 8; function inn5() { return eval("topv5"); } return inn5(); } c5()"#;
-    assert_ref_throw(source);
+    assert_str(&run_str(source), "8", source);
 }
 
 // ── D 系列：顶层 var 全局层回退正常（与跨帧缺口无关的回退路径） ──

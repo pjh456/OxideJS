@@ -309,6 +309,32 @@ impl Emitter {
             );
             inherited_reg_start = inherited_reg_start.max(binding.reg.saturating_add(1));
         }
+        // 继承父帧自有函数作用域绑定（形参、var、let、函数声明、类声明）：函数帧的
+        // 自有绑定全部落在 own_scope_floor 指向的作用域，作用域 0 只有祖父层继承拷贝。
+        // 复制到本帧作用域 0 并记父帧实际下标，与下方作用域 1+ 记录循环判据统一；
+        // 同名去重靠 insert 覆写，父帧自有绑定覆盖同名祖父层拷贝（父帧遮蔽语义）。
+        // 寄存器照抄、cell 索引置 None（父帧 cell 表在子帧无效，值经 upvalue 注入
+        // 通道取）、初始化标志照抄。脚本帧 own_scope_floor 为 0，与上方循环同目标，跳过。
+        if parent_ctx.own_scope_floor > 0 {
+            if let Some(own_scope) = parent_ctx.scopes.symbols.scopes.get(parent_ctx.own_scope_floor) {
+                for (name, binding) in &own_scope.bindings {
+                    ctx.inherited_outer_names.insert(name.clone(), parent_ctx.own_scope_floor);
+                    ctx.scopes.symbols.scopes[0].bindings.insert(
+                        name.clone(),
+                        Binding {
+                            reg: binding.reg,
+                            initialized: binding.initialized,
+                            is_const: binding.is_const,
+                            lexical: binding.lexical,
+                            predeclared: false,
+                            cell_idx: None,
+                            non_writable: binding.non_writable,
+                        },
+                    );
+                    inherited_reg_start = inherited_reg_start.max(binding.reg.saturating_add(1));
+                }
+            }
+        }
         // 父帧作用域 1+ 的绑定不继承到子帧作用域 0，但 `is_with_internal_binding`
         // 需要它们的父帧下标来判断是否被 with 对象遮蔽。逐作用域记录。
         for (scope_idx, scope) in parent_ctx.scopes.symbols.scopes.iter().enumerate().skip(1) {
@@ -900,25 +926,29 @@ impl Emitter {
             // parent_uv_idx。追加在列表尾部，不打乱既有 upvalue 位置；已在捕获
             // 列表的名（静态捕获）跳过。eval 物化点对继承条目改读 upvalue（见
             // emit_direct_eval_env），不再读继承拷贝的死寄存器。
+            // 下标判据放宽到父帧自有函数作用域下标：函数父帧同时接纳作用域 0
+            // （祖父层拷贝）与下标 own_scope_floor（父帧自有绑定）；父帧块级绑定
+            // （下标更大）仍排除。脚本父帧 own_scope_floor 为 0，退化为仅作用域 0。
             let inherited_eval_names: Vec<String> = ctx
                 .inherited_outer_names
                 .iter()
-                .filter(|(_, &scope_idx)| scope_idx == 0)
+                .filter(|(_, &scope_idx)| scope_idx <= parent_ctx.own_scope_floor)
                 .map(|(name, _)| name.clone())
                 .filter(|name| !ctx.own_bindings.contains(name.as_str()))
                 .filter(|name| !ctx.current_upvalue_captures.iter().any(|u| u.name == *name))
                 .filter(|name| eval_prescan.site_decls.iter().any(|s| !s.contains(name.as_str())))
                 .collect();
             for name in inherited_eval_names {
-                // 父帧 cell 来源按优先级：父帧绑定 cell 索引（回填已写）；import
-                // 绑定在回填之后才声明，绑定无索引时按父帧捕获集回退（捕获集
-                // 编号就是父帧 cell 表下标）；两者皆无时按父帧 upvalue 位置透传
-                // parent_uv_idx（孙帧链）。
+                // 父帧 cell 来源按优先级：父帧自有函数作用域（own_scope_floor 指向，
+                // 脚本帧即作用域 0）的绑定 cell 索引（回填已写）；import 绑定在回填
+                // 之后才声明，绑定无索引时按父帧捕获集回退（捕获集编号就是父帧 cell
+                // 表下标）；两者皆无时按父帧 upvalue 位置透传 parent_uv_idx（孙帧链，
+                // 中间帧的注入使父帧 upvalue 表持有更外层的 cell）。
                 let parent_cell_idx = parent_ctx
                     .scopes
                     .symbols
                     .scopes
-                    .first()
+                    .get(parent_ctx.own_scope_floor)
                     .and_then(|s| s.bindings.get(name.as_str()))
                     .and_then(|b| b.cell_idx)
                     .or_else(|| parent_ctx.captured_bindings.get(name.as_str()).copied());

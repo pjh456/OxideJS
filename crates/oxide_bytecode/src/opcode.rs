@@ -798,6 +798,11 @@ define_opcodes! {
 /// 不含 @@ 字符，自由标识符解析不会命中此名。
 pub const EVAL_LEXICAL_KEY: &str = "@@eval_lexical";
 
+/// 直接 eval 环境对象的链内标记隐藏属性键：调用点 with 栈最内非环境层为帧自有
+/// with 语句时，with 对象在调用方帧环境之内，eval 帧环境层压最外（链层最内）；
+/// 继承层（Upvalue 或物化深度 0）时环境层最内。物化发射侧写，动态编译入口读。
+pub const EVAL_CHAIN_INNER_KEY: &str = "@@eval_chain_inner";
+
 /// 直接 eval 环境物化的 TDZ 哨兵值：调用方词法环境里编译期 TDZ 的继承条目以
 /// 本串物化进环境对象，eval 帧读取该名字时按 TDZ 语义抛 ReferenceError
 /// （node 对调用方环境的惰性读取口径：未引用的 TDZ 名不在调用点抛，引用的
