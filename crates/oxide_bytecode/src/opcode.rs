@@ -767,7 +767,20 @@ define_opcodes! {
     CHECK_VAR_LEX_COLLISION = 0xF6 => "CHECK_VAR_LEX_COLLISION",
         def = None, uses = [],
         pure = false, jump = false, term = false, ic = false,
+    // 带调用方词法环境的直接 eval HasLexicalDeclaration 检查：rd = 环境对象寄存器，
+    // imm16 = 键常量池下标。运行期读环境对象隐藏属性 @@eval_lexical 的名字集数组，
+    // 线性扫描键名，命中抛 SyntaxError「Identifier '{name}' has already been declared」
+    // （eval var/函数声明名撞调用方帧词法绑定，与 0xF6 同消息）；未命中放行，
+    // 属性缺失（旧编译产物的环境对象）宽容放行。
+    CHECK_VAR_LEX_COLLISION_ENV = 0xF7 => "CHECK_VAR_LEX_COLLISION_ENV",
+        def = None, uses = [SlotSpec::Slot(Slot::Rd)],
+        pure = false, jump = false, term = false, ic = false,
 }
+
+/// 直接 eval 环境对象的词法名集隐藏属性键（[`OpCode::CHECK_VAR_LEX_COLLISION_ENV`]
+/// 的运行期消费键）。发射侧（环境物化与嵌套刷新）与 VM 分发臂共用；用户标识符
+/// 不含 @@ 字符，自由标识符解析不会命中此名。
+pub const EVAL_LEXICAL_KEY: &str = "@@eval_lexical";
 
 /// 4 字节定长指令。
 ///

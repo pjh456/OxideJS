@@ -131,7 +131,7 @@ impl Emitter {
             ctx.inst(Inst::call_spread(Operand::Reg(callee_reg), Operand::Reg(this_reg), &words));
         } else {
             let mut static_regs = words;
-            let op = match &call.callee {
+            let op = match strip_parentheses(&call.callee) {
                 // 仅未遮蔽的内置名才用 CALL_NATIVE；局部声明覆盖后走通用 CALL。
                 Expression::Identifier(ident)
                     if ctx.is_builtin(ident.name.as_str()) && !ctx.is_local_shadowing_builtin(ident.name.as_str()) =>
@@ -143,9 +143,9 @@ impl Emitter {
             // 直接 eval 调用在实参末尾追加环境寄存器与标记寄存器：环境寄存器承载
             // 调用点物化的调用方词法环境对象（仅调用方帧存在时物化，否则 undefined），
             // 标记寄存器供运行期判定直接调用形态并剥除两个寄存器后按调用方严格性路由。
-            // 判定与内置名检查同源：裸 eval 标识符且未遮蔽内置名即直接调用。
+            // 判定与内置名检查同源：裸 eval 标识符（剥括号壳后）且未遮蔽内置名即直接调用。
             let is_direct_eval = op == OpCode::CALL_NATIVE
-                && matches!(&call.callee, Expression::Identifier(ident) if ident.name.as_str() == "eval");
+                && matches!(strip_parentheses(&call.callee), Expression::Identifier(ident) if ident.name.as_str() == "eval");
             // 直接 eval 的环境寄存器与写回名单：写回名单在调用指令之后发射读回。
             let mut eval_env: Option<(u32, Vec<EvalWritebackEntry>)> = None;
             if is_direct_eval {
@@ -228,6 +228,17 @@ pub(crate) fn pack_arg_regs(arg_regs: &mut [u32], ctx: &mut CompileCtx) -> u32 {
     base
 }
 
+/// 剥除表达式外层的括号节点返回内核表达式：oxc 的 AST 保留括号节点，调用点的
+/// 直接 eval 判定与内置名匹配须先剥壳再判裸标识符（`(eval)(...)` 与 `eval(...)`
+/// 同走直接调用协议）。
+fn strip_parentheses<'a, 'b>(expr: &'b Expression<'a>) -> &'b Expression<'a> {
+    let mut current = expr;
+    while let Expression::ParenthesizedExpression(p) = current {
+        current = &p.expression;
+    }
+    current
+}
+
 impl Emitter {
     /// 直接 eval 调用的调用方词法环境物化：把调用方帧的可见绑定物化为环境对象
     /// 写入 `dst_reg`，供运行期剥出后经隐藏实参通道传给 eval 内置；同时返回
@@ -271,6 +282,23 @@ impl Emitter {
         }
         // 收集可见绑定并过滤，按名字排序得到稳定键序（映射遍历序不稳定）。
         let bindings = ctx.scopes.symbols.collect_visible_bindings();
+        // @@eval_lexical 名集：调用方帧的词法绑定（函数自顶层与块级 let/const/class），
+        // 供带环境的直接 eval 做 HasLexicalDeclaration 检查。排除：合成形参名、隐式
+        // 全局槽与作用域 0（全局层继承拷贝——全局词法环境的真源是镜像，顶层直接 eval
+        // 由 CHECK_VAR_LEX_COLLISION 的全局镜像检查覆盖）。形参按 Var 种类声明
+        // lexical=false 天然排除；TDZ 绑定的词法标志在预声明时就位，TDZ 期碰撞同样命中。
+        let mut lexical_names: Vec<String> = bindings
+            .iter()
+            .filter(|(name, binding, scope_idx)| {
+                *scope_idx > 0
+                    && binding.lexical
+                    && !ctx.is_implicit_global_reg(binding.reg)
+                    && Some(name.as_str()) != ctx.eval_env_param.as_deref()
+            })
+            .map(|(name, _, _)| name.clone())
+            .collect();
+        lexical_names.sort();
+        lexical_names.dedup();
         let mut entries: Vec<(String, u32, bool, bool, Option<u8>, bool)> = bindings
             .into_iter()
             .filter(|(name, _, _)| Some(name.as_str()) != ctx.eval_env_param.as_deref())
@@ -349,6 +377,41 @@ impl Emitter {
                 writeback.push((key_idxs[i] as u16, reg, cell_idx));
             }
         }
+        // @@eval_lexical 名集挂环境对象隐藏属性：NEW_ARRAY 预置个数，SET_ELEM 逐名
+        // 写入，SET_PROP_DYNAMIC 挂在属性区尾部。数组仅被 CHECK_VAR_LEX_COLLISION_ENV
+        // 线性扫描消费，环境对象不经用户代码可达。
+        if !lexical_names.is_empty() {
+            let arr_reg = ctx.alloc_reg();
+            ctx.inst(Inst::new(
+                OpCode::NEW_ARRAY,
+                Operand::Reg(arr_reg),
+                Operand::Imm(lexical_names.len() as u16),
+                Operand::None,
+            ));
+            for (i, name) in lexical_names.iter().enumerate() {
+                let val_reg = ctx.alloc_reg();
+                let name_idx = ctx.add_constant(Constant::String(name.clone()));
+                ctx.inst(Inst::load_const(Operand::Reg(val_reg), name_idx));
+                let idx_reg = ctx.alloc_reg();
+                let idx_const = ctx.add_constant(Constant::Int(i as i32));
+                ctx.inst(Inst::load_const(Operand::Reg(idx_reg), idx_const));
+                ctx.inst(Inst::new(
+                    OpCode::SET_ELEM,
+                    Operand::Reg(arr_reg),
+                    Operand::Reg(idx_reg),
+                    Operand::Reg(val_reg),
+                ));
+            }
+            let key_reg = ctx.alloc_reg();
+            let lex_key_idx = ctx.add_constant(Constant::String(oxide_bytecode::opcode::EVAL_LEXICAL_KEY.to_string()));
+            ctx.inst(Inst::load_const(Operand::Reg(key_reg), lex_key_idx));
+            ctx.inst(Inst::new(
+                OpCode::SET_PROP_DYNAMIC,
+                Operand::Reg(dst_reg),
+                Operand::Reg(key_reg),
+                Operand::Reg(arr_reg),
+            ));
+        }
         Ok(writeback)
     }
 
@@ -386,6 +449,21 @@ impl Emitter {
         &self, dst_reg: u32, e1_reg: u32, ctx: &mut CompileCtx,
     ) -> Result<Vec<EvalWritebackEntry>, String> {
         let bindings = ctx.scopes.symbols.collect_visible_bindings();
+        // 本帧词法名与 E1 既有名集的并集素材：内层 eval 的撞词法检查须同时看到调用方
+        // 绑定（E1 既有属性）与外层 eval 代码自身的 let/const。eval 帧无继承条目，
+        // 作用域 0 的词法绑定即外层 eval 代码的自顶层声明，收集不按作用域过滤；
+        // 合成形参名与隐式全局槽排除。
+        let mut frame_lexical: Vec<String> = bindings
+            .iter()
+            .filter(|(name, binding, _)| {
+                binding.lexical
+                    && !ctx.is_implicit_global_reg(binding.reg)
+                    && Some(name.as_str()) != ctx.eval_env_param.as_deref()
+            })
+            .map(|(name, _, _)| name.clone())
+            .collect();
+        frame_lexical.sort();
+        frame_lexical.dedup();
         let mut entries: Vec<(String, u32, bool, Option<u8>)> = bindings
             .into_iter()
             .filter(|(name, _, _)| Some(name.as_str()) != ctx.eval_env_param.as_deref())
@@ -425,6 +503,87 @@ impl Emitter {
             if reg >= ctx.reserved_reg_start && initialized && cell_idx.is_none() {
                 writeback.push((key_idx, reg, None));
             }
+        }
+        // @@eval_lexical 并集刷新：读 E1 既有名集，在场则从逻辑长度起就地追加本帧名
+        // （SET_ELEM 越界写扩元素区），缺失（旧编译产物的环境对象无此属性）则新建本帧
+        // 名的数组挂上。并集仅被 CHECK_VAR_LEX_COLLISION_ENV 线性扫描消费，重复与顺序
+        // 无关；本帧词法名为空时既有并集即全集，无刷新必要。
+        if !frame_lexical.is_empty() {
+            let lex_key_reg = ctx.alloc_reg();
+            let lex_key_idx = ctx.add_constant(Constant::String(oxide_bytecode::opcode::EVAL_LEXICAL_KEY.to_string()));
+            ctx.inst(Inst::load_const(Operand::Reg(lex_key_reg), lex_key_idx));
+            let arr_reg = ctx.alloc_reg();
+            ctx.inst(Inst::new(
+                OpCode::GET_PROP,
+                Operand::Reg(e1_reg),
+                Operand::Reg(arr_reg),
+                Operand::Reg(lex_key_reg),
+            ));
+            let missing_label = ctx.next_label_id();
+            ctx.inst(Inst::jmp_if_nullish(arr_reg, missing_label));
+            // 在场臂：从逻辑长度起就地追加本帧名。
+            let len_key_reg = ctx.alloc_reg();
+            let len_idx = ctx.add_constant(Constant::String("length".to_string()));
+            ctx.inst(Inst::load_const(Operand::Reg(len_key_reg), len_idx));
+            let cur_reg = ctx.alloc_reg();
+            ctx.inst(Inst::new(
+                OpCode::GET_PROP,
+                Operand::Reg(arr_reg),
+                Operand::Reg(cur_reg),
+                Operand::Reg(len_key_reg),
+            ));
+            let one_reg = ctx.alloc_reg();
+            let one_idx = ctx.add_constant(Constant::Int(1));
+            ctx.inst(Inst::load_const(Operand::Reg(one_reg), one_idx));
+            for name in &frame_lexical {
+                let val_reg = ctx.alloc_reg();
+                let name_idx = ctx.add_constant(Constant::String(name.clone()));
+                ctx.inst(Inst::load_const(Operand::Reg(val_reg), name_idx));
+                ctx.inst(Inst::new(
+                    OpCode::SET_ELEM,
+                    Operand::Reg(arr_reg),
+                    Operand::Reg(cur_reg),
+                    Operand::Reg(val_reg),
+                ));
+                ctx.inst(Inst::new(
+                    OpCode::ADD,
+                    Operand::Reg(cur_reg),
+                    Operand::Reg(cur_reg),
+                    Operand::Reg(one_reg),
+                ));
+            }
+            let end_label = ctx.next_label_id();
+            ctx.inst(Inst::jmp(end_label));
+            // 缺失臂：新建本帧名的数组挂 E1。
+            ctx.labels.set_label_pos(missing_label, ctx.insts.len());
+            let fresh_reg = ctx.alloc_reg();
+            ctx.inst(Inst::new(
+                OpCode::NEW_ARRAY,
+                Operand::Reg(fresh_reg),
+                Operand::Imm(frame_lexical.len() as u16),
+                Operand::None,
+            ));
+            for (i, name) in frame_lexical.iter().enumerate() {
+                let val_reg = ctx.alloc_reg();
+                let name_idx = ctx.add_constant(Constant::String(name.clone()));
+                ctx.inst(Inst::load_const(Operand::Reg(val_reg), name_idx));
+                let idx_reg = ctx.alloc_reg();
+                let idx_const = ctx.add_constant(Constant::Int(i as i32));
+                ctx.inst(Inst::load_const(Operand::Reg(idx_reg), idx_const));
+                ctx.inst(Inst::new(
+                    OpCode::SET_ELEM,
+                    Operand::Reg(fresh_reg),
+                    Operand::Reg(idx_reg),
+                    Operand::Reg(val_reg),
+                ));
+            }
+            ctx.inst(Inst::new(
+                OpCode::SET_PROP_DYNAMIC,
+                Operand::Reg(e1_reg),
+                Operand::Reg(lex_key_reg),
+                Operand::Reg(fresh_reg),
+            ));
+            ctx.labels.set_label_pos(end_label, ctx.insts.len());
         }
         Ok(writeback)
     }

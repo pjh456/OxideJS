@@ -9,6 +9,9 @@
 //! 全局层名（宿主顶层 var）不进环境对象而回退全局对象属性读写、间接 eval
 //! 函数声明对既有可配置全局属性的全重配，以及嵌套 eval 的环境继承：内层
 //! 直接 eval 复用外层 eval 帧的环境对象，调用点刷新本帧绑定并构建写回名单。
+//! 撞词法检查（125.3.6.3）：函数内直接 eval 的 var/函数声明名撞调用方词法
+//! 绑定（let/const/class/块级 let/TDZ 期）抛 SyntaxError，括号形态同判，
+//! 嵌套 eval 查调用方名集与外层 eval 帧词法名的并集，形参/var/隔帧不撞。
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -412,4 +415,163 @@ fn nested_eval_reads_outer_block_let() {
 fn nested_eval_function_frame_wrapped() {
     let source = "(function(){ return eval(\"var qB = 'B'; eval('qB')\"); })()";
     assert_str(&run_str(source), "B", source);
+}
+
+// ── 撞词法检查（125.3.6.3）：运行结果提取，错误消息形态 "SyntaxError:…" ──
+fn run_outcome(source: &str) -> Result<String, String> {
+    let allocator = Allocator::default();
+    let program = oxide_parser::parse(&allocator, source).expect("parse");
+    let module = Compiler::new().compile(&program).expect("compile");
+    let mut vm = Vm::new();
+    vm.set_compiler_service(Arc::new(DefaultCompilerService));
+    match vm.run(&Arc::new(module)) {
+        Ok(val) => {
+            if val.is_string() {
+                // SAFETY: val 是字符串值，其 JsString 指针在 VM 存活期内有效。
+                Ok(unsafe { (*val.as_string_ptr()).to_owned_string() })
+            } else {
+                Ok(format!("{val}"))
+            }
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// 断言源码抛 SyntaxError 且消息含指定标识符的已声明文案（node 20.19.2 对照）。
+fn assert_collision(source: &str, name: &str) {
+    let err = match run_outcome(source) {
+        Ok(v) => panic!("expected collision SyntaxError, got ok: {v:?}\nsource: {source}"),
+        Err(e) => e,
+    };
+    assert!(
+        err.contains("SyntaxError") && err.contains(&format!("Identifier '{name}' has already been declared")),
+        "expected SyntaxError Identifier '{name}' has already been declared, got {err:?}\nsource: {source}"
+    );
+}
+
+// ── 抛错形态：同帧 let 撞 ──
+#[test]
+fn direct_eval_collision_caller_let() {
+    assert_collision("(function(){ let y = 1; eval(\"var y = 2\"); return y; })()", "y");
+}
+
+// ── 抛错形态：同帧 const 撞 ──
+#[test]
+fn direct_eval_collision_caller_const() {
+    assert_collision("(function(){ const y = 1; eval(\"var y = 2\"); return y; })()", "y");
+}
+
+// ── 抛错形态：同块块级 let 撞 ──
+#[test]
+fn direct_eval_collision_block_let() {
+    assert_collision("(function(){ { let y = 1; eval(\"var y = 2\"); } return 1; })()", "y");
+}
+
+// ── 抛错形态：TDZ 期块级 let 撞（声明在 eval 之后，预声明占位即命中） ──
+#[test]
+fn direct_eval_collision_block_let_tdz() {
+    assert_collision("(function(){ { eval(\"var y = 2\"); let y = 1; } return 1; })()", "y");
+}
+
+// ── 抛错形态：class 名撞 ──
+#[test]
+fn direct_eval_collision_class_name() {
+    assert_collision("(function(){ class Y {} eval(\"var Y = 2\"); return 1; })()", "Y");
+}
+
+// ── 抛错形态：eval 函数声明名撞调用方 let ──
+#[test]
+fn direct_eval_collision_func_decl_caller_let() {
+    assert_collision("(function(){ let f = 1; eval(\"function f(){}\"); return 1; })()", "f");
+}
+
+// ── 抛错形态：括号形态同帧 let 撞（剥括号后走直接调用协议） ──
+#[test]
+fn direct_eval_collision_paren_form() {
+    assert_collision("(function(){ let y = 1; (eval)(\"var y = 2\"); return y; })()", "y");
+}
+
+// ── 抛错形态：嵌套 eval 撞外层 eval 帧自身的 let（并集刷新的本帧增量） ──
+#[test]
+fn nested_eval_collision_outer_eval_frame_let() {
+    assert_collision("(function(){ return eval(\"let z = 1; eval(\\\"var z = 2\\\"); 42\"); })()", "z");
+}
+
+// ── 抛错形态：嵌套 eval 撞原始调用方函数帧的 let（并集刷新的既有部分） ──
+#[test]
+fn nested_eval_collision_caller_frame_let() {
+    assert_collision("(function(){ let w = 1; return eval(\"eval(\\\"var w = 2\\\"); 42\"); })()", "w");
+}
+
+// ── 抛错形态：嵌套并集两侧同时在场，调用方 let 命中 ──
+#[test]
+fn nested_eval_collision_union_both_sides() {
+    assert_collision(
+        "(function(){ let w = 1; return eval(\"let z = 1; eval(\\\"var w = 2\\\"); 42\"); })()",
+        "w",
+    );
+}
+
+// ── 不撞：形参撞（eval var 直接覆盖形参绑定，node 得 2） ──
+#[test]
+fn direct_eval_param_collision_overwrites() {
+    let source = "(function(y){ eval(\"var y = 2\"); return y; })(1)";
+    assert_str(&run_str(source), "2", source);
+}
+
+// ── 不撞：var 撞 var（同一 var 环境重声明，node 得 2） ──
+#[test]
+fn direct_eval_var_collision_var() {
+    let source = "(function(){ var y = 1; eval(\"var y = 2\"); return y; })()";
+    assert_str(&run_str(source), "2", source);
+}
+
+// ── 不撞：函数声明名撞调用方 var（node 得 function） ──
+#[test]
+fn direct_eval_func_decl_vs_caller_var() {
+    let source = "(function(){ var f = 1; eval(\"function f(){}\"); return typeof f; })()";
+    assert_str(&run_str(source), "function", source);
+}
+
+// ── 不撞：闭包隔一帧 let（函数帧截断，node 得 2） ──
+#[test]
+fn direct_eval_closure_frame_cut() {
+    let source = "(function outer(){ let a = 1; return (function inner(){ return eval(\"var a = 2; a\"); })(); })()";
+    assert_str(&run_str(source), "2", source);
+}
+
+// ── 不撞：弹出块级 let（块环境已弹，不撞；值差是既定的 var 落环境对象偏差，
+// 调用方帧裸读走隐式全局得 undefined，node 得 2，偏差由既有测试锁定不在本任务改） ──
+#[test]
+fn direct_eval_popped_block_let_no_collision() {
+    let source = "(function(){ { let c = 1; } eval(\"var c = 2\"); return typeof c; })()";
+    assert_str(&run_str(source), "undefined", source);
+}
+
+// ── 不撞：严格直接 eval（strict 臂无撞词法检查，调用方 let 原值不变） ──
+#[test]
+fn direct_eval_strict_no_collision_check() {
+    let source = "(function(){ \"use strict\"; let y = 1; eval(\"var y = 2\"); return y; })()";
+    assert_str(&run_str(source), "1", source);
+}
+
+// ── 误抛回归门：函数帧裸 eval 撞全局 let 不抛（空绑定集函数帧靠 eval 占位绑定
+// 保持环境非空，走名字集臂；node 得 1） ──
+#[test]
+fn direct_eval_global_let_no_false_throw() {
+    let source = "let gk = 0; (function(){ return eval(\"var gk = 1; gk\"); })()";
+    assert_str(&run_str(source), "1", source);
+}
+
+// ── 误抛回归门：函数帧括号 eval 撞全局 let 不抛（剥括号后环境协议激活） ──
+#[test]
+fn direct_eval_paren_global_let_no_false_throw() {
+    let source = "let gk2 = 0; (function(){ return (eval)(\"var gk2 = 1; gk2\"); })()";
+    assert_str(&run_str(source), "1", source);
+}
+
+// ── 误抛回归门：顶层直接 eval 撞全局 let 照旧抛（0xF6 全局镜像臂不回退） ──
+#[test]
+fn top_level_direct_eval_global_let_collision_throws() {
+    assert_collision("let gk3 = 0; eval(\"var gk3 = 1\")", "gk3");
 }

@@ -242,6 +242,19 @@ impl Inst {
         Self::new(OpCode::CHECK_VAR_LEX_COLLISION, Operand::None, Operand::Const(key_idx), Operand::None)
     }
 
+    /// 带调用方词法环境的直接 eval 撞词法检查：rd = 环境对象寄存器，imm16 = 键常量池
+    /// 下标。运行期读环境对象 @@eval_lexical 名字集数组线性扫描，命中抛 SyntaxError
+    /// （eval var/函数声明名撞调用方帧词法绑定）。环境对象经 rd 槽携带（0xF7 不写
+    /// 寄存器，rd 槽复用为环境对象源），键走 imm16 拆字（与 0xF6 同形）。
+    pub fn check_var_lex_collision_env(env_reg: u32, key_idx: u16) -> Self {
+        Self::new(
+            OpCode::CHECK_VAR_LEX_COLLISION_ENV,
+            Operand::Reg(env_reg),
+            Operand::Const(key_idx),
+            Operand::None,
+        )
+    }
+
     /// 顶层函数声明的全局绑定声明检查（GDI step 9）：target 为全局对象，key 为
     /// 声明名寄存器。运行期按 CanDeclareGlobalFunction 判定——撞既有不可配置
     /// 非可写数据属性（或不可扩展上的缺失名）抛 TypeError。

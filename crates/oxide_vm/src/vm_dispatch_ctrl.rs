@@ -504,6 +504,53 @@ impl Vm {
         Ok(())
     }
 
+    /// 带调用方词法环境的直接 eval HasLexicalDeclaration 检查：rd 寄存器 = 环境对象、
+    /// imm16 = 键常量池下标。读环境对象 @@eval_lexical 名字集数组（调用方帧词法绑定的
+    /// 物化快照），线性扫描键名，命中抛 SyntaxError（消息与 0xF6 逐字一致）；未命中
+    /// 放行。属性缺失（旧编译产物的环境对象）与非数组值宽容放行。
+    pub(crate) fn dispatch_check_var_lex_collision_env(&mut self, instr: u32) -> Result<(), String> {
+        let env_reg = opcode::rd(instr) as usize;
+        let idx = opcode::imm16(instr) as usize;
+        vm_trace!("CHECK_VAR_LEX_COLLISION_ENV env={env_reg} idx={idx}");
+        let key_val = self.immutables().get(idx).copied().unwrap_or(JsValue::undefined());
+        if !key_val.is_string() {
+            return Err(format!("CHECK_VAR_LEX_COLLISION_ENV constant index {idx} is not a string key"));
+        }
+        let env_val = self.regs[env_reg];
+        if !env_val.is_object() {
+            return Ok(());
+        }
+        let Some(env_ptr) = self.checked_object_ptr(env_val, "CHECK_VAR_LEX_COLLISION_ENV env")? else {
+            return Ok(());
+        };
+        let lex_si = self.string_key_text(opcode::EVAL_LEXICAL_KEY);
+        let Some(arr_val) = self.resolve_own_property(unsafe { &*env_ptr }, lex_si) else {
+            return Ok(());
+        };
+        if !arr_val.is_object() {
+            return Ok(());
+        }
+        let arr = unsafe { &*(arr_val.as_object_ptr() as *const JsObject) };
+        if !arr.is_array() {
+            return Ok(());
+        }
+        let Some(elems) = arr.array_elements_vec() else {
+            return Ok(());
+        };
+        // 按 array_prop_count 取在位段扫描，非字符串元素跳过。
+        let count = (arr.array_prop_count as usize).min(elems.len());
+        // SAFETY: key_val 已校验为字符串值；扫描比较走 lossy 文本。
+        let name = unsafe { (*key_val.as_string_ptr()).as_lossy_str() };
+        let hit = elems[..count]
+            .iter()
+            .any(|v| v.is_string() && unsafe { (*v.as_string_ptr()).as_lossy_str() } == name);
+        if hit {
+            // SAFETY: key_val 已校验为字符串值；错误消息走 lossy 文本。
+            self.raise_error_kind("SyntaxError", &format!("Identifier '{name}' has already been declared"))?;
+        }
+        Ok(())
+    }
+
     /// 全局对象属性定义体（DEFINE_GLOBAL_PROP_C 与严格变体共用）：全局词法镜像
     /// 自有属性命中时写镜像槽位并返回（顶层词法绑定遮蔽同名全局对象属性，词法
     /// 写的唯一真源是镜像）；未命中按描述符分流既有全局对象属性（accessor 走

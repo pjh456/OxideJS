@@ -359,14 +359,14 @@ impl Emitter {
             }
         }
 
-        // sloppy eval 声明实例化 HasLexicalDeclaration 检查（间接 eval 与顶层直接 eval）：
-        // var/函数声明名撞全局词法绑定（顶层 let/const/class）抛 SyntaxError。全局词法
-        // 环境是运行期结构（取决于已执行过哪些脚本），检查发为运行期指令：每名一条
-        // CHECK_VAR_LEX_COLLISION，运行期查全局词法镜像自有属性，命中抛错。发射点先于
-        // GDI 序言与声明实例化，抛错时任何绑定都不创建。严格 eval 无撞词法检查（规范
-        // strict 臂不做 HasLexicalDeclaration）；带调用方词法环境的直接 eval 不在本检查
-        // 范围（调用方作用域词法绑定在环境对象，另归缺口）。
-        if ctx.is_eval_script && !ctx.is_strict && !ctx.is_eval_script_with_env {
+        // sloppy eval 声明实例化 HasLexicalDeclaration 检查，按是否带调用方词法环境拆两臂：
+        // 不带环境（间接 eval 与顶层直接 eval）查全局词法镜像自有属性（顶层 let/const/
+        // class 真源），每名一条 CHECK_VAR_LEX_COLLISION；带环境（函数帧直接 eval）查环境
+        // 对象 @@eval_lexical 名字集（调用方帧词法绑定的物化快照），每名一条
+        // CHECK_VAR_LEX_COLLISION_ENV。全局词法环境是运行期结构（取决于已执行过哪些脚本），
+        // 检查发为运行期指令。发射点先于 GDI 序言与声明实例化，抛错时任何绑定都不创建。
+        // 严格 eval 无撞词法检查（规范 strict 臂不做 HasLexicalDeclaration），两臂同跳过。
+        if ctx.is_eval_script && !ctx.is_strict {
             let mut collision_names: Vec<String> = scope_names.var_binding_names.iter().cloned().collect();
             collision_names.extend(scope_names.top_level_function_names.iter().cloned());
             // 块级函数名并入：sloppy 下未被抑制的块级函数声明按 Annex B 泄漏进 eval
@@ -380,9 +380,18 @@ impl Emitter {
             // HashSet 迭代序带随机种子，排序去重后检查发射序跨进程稳定。
             collision_names.sort();
             collision_names.dedup();
+            // 带环境臂的环境对象来源是合成形参寄存器（上方声明预置，恒存在）。
+            let env_reg = if ctx.is_eval_script_with_env {
+                Some(ctx.eval_env_reg().expect("带环境的 eval 帧合成形参寄存器须已声明"))
+            } else {
+                None
+            };
             for name in &collision_names {
                 let key_idx = ctx.add_constant(Constant::String(name.clone()));
-                ctx.inst(Inst::check_var_lex_collision(key_idx));
+                match env_reg {
+                    Some(reg) => ctx.inst(Inst::check_var_lex_collision_env(reg, key_idx)),
+                    None => ctx.inst(Inst::check_var_lex_collision(key_idx)),
+                }
             }
         }
 
