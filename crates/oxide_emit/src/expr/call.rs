@@ -214,9 +214,12 @@ impl Emitter {
     ///    过滤后为空时写 undefined：eval 代码的自由标识符按全局解析，行为不变。
     /// 2. 按名字排序建稳定键序，NEW_OBJECT 携带键常量表一次预建 shape，
     ///    逐绑定 SET_PROP_BATCH 纯槽写（属性可写可枚举可配置）。
-    /// 3. 值来源按绑定类别分流：未被闭包捕获的绑定写当前寄存器值（值快照语义，
-    ///    覆盖 var 初值与已初始化词法绑定）；已捕获绑定与 TDZ 绑定写 undefined
-    ///    （cell 引用与不可删形态的物化属后续刀，本刀不承诺）。
+    /// 3. 值来源按绑定类别分流：继承进本帧作用域 0 的条目优先读本帧 upvalue 表
+    ///    的 cell 现值（eval 可见继承名注入点建好的 upvalue；TDZ 交给 cell 的
+    ///    运行期语义，未初始化 cell 抛 ReferenceError），upvalue 表未命中回退既有
+    ///    分流；其余绑定写当前寄存器值（值快照语义，覆盖 var 初值与已初始化词法
+    ///    绑定）；已捕获绑定与 TDZ 绑定写 undefined（cell 引用与不可删形态的
+    ///    物化属后续刀，本刀不承诺）。
     ///
     /// # 边界与前提
     /// - 调用方帧存在即符号表可用；全局脚本域的顶层声明经步骤 1 过滤排除。
@@ -228,7 +231,7 @@ impl Emitter {
     fn emit_direct_eval_env(&self, dst_reg: u32, ctx: &mut CompileCtx) -> Result<(), String> {
         // 收集可见绑定并过滤，按名字排序得到稳定键序（映射遍历序不稳定）。
         let bindings = ctx.scopes.symbols.collect_visible_bindings();
-        let mut entries: Vec<(String, u32, bool)> = bindings
+        let mut entries: Vec<(String, u32, bool, bool)> = bindings
             .into_iter()
             .filter(|(name, _, _)| Some(name.as_str()) != ctx.eval_env_param.as_deref())
             .filter(|(_, _, scope_idx)| *scope_idx != 0 || !ctx.is_global_scope)
@@ -238,7 +241,14 @@ impl Emitter {
             // 全局词法环境读），不被环境快照遮蔽——快照持调用时刻的陈旧寄存器值。
             .filter(|(name, _, scope_idx)| !(*scope_idx == 0 && ctx.global_tier_names.contains(name.as_str())))
             .filter(|(_, binding, _)| !ctx.is_implicit_global_reg(binding.reg))
-            .map(|(name, binding, _)| (name, binding.reg, binding.cell_idx.is_some() || !binding.initialized))
+            .map(|(name, binding, scope_idx)| {
+                // 占位：已捕获绑定（cell 引用不物化值）与 TDZ 绑定写 undefined。
+                let placeholder = binding.cell_idx.is_some() || !binding.initialized;
+                // 继承条目：父帧作用域 0 在本帧符号表中的拷贝，寄存器随父帧调用
+                // 失效。值来源优先本帧 upvalue 表（eval 可见继承名注入点），见写循环。
+                let inherited = scope_idx == 0 && ctx.inherited_outer_names.contains_key(name.as_str());
+                (name, binding.reg, placeholder, inherited)
+            })
             .collect();
         entries.sort_by(|a, b| a.0.cmp(&b.0));
 
@@ -252,19 +262,38 @@ impl Emitter {
         // 建对象：键常量表随 NEW_OBJECT 一次预建 shape。
         let key_idxs: Vec<u32> = entries
             .iter()
-            .map(|(name, _, _)| u32::from(ctx.add_constant(Constant::String(name.clone()))))
+            .map(|(name, _, _, _)| u32::from(ctx.add_constant(Constant::String(name.clone()))))
             .collect();
         ctx.inst(Inst::new_object(Operand::Reg(dst_reg), key_idxs.len() as u32, &key_idxs));
 
-        // 逐绑定写属性：值来源按绑定类别分流，TDZ 与已捕获绑定写 undefined。
-        for (i, (_, reg, placeholder)) in entries.into_iter().enumerate() {
-            let val_reg = if placeholder {
-                let idx = ctx.add_constant(Constant::Undefined);
-                let tmp = ctx.alloc_reg();
-                ctx.inst(Inst::load_const(Operand::Reg(tmp), idx));
-                tmp
-            } else {
-                reg
+        // 逐绑定写属性：值来源按绑定类别分流。继承条目优先读 upvalue cell 现值
+        // （TDZ 交给 cell 的运行期语义：未初始化 cell 抛 ReferenceError）；upvalue
+        // 表未命中时回退既有分流——TDZ 与已捕获绑定写 undefined，其余写寄存器值。
+        for (i, (name, reg, placeholder, inherited)) in entries.into_iter().enumerate() {
+            let uv_pos = inherited
+                .then(|| ctx.current_upvalue_captures.iter().position(|u| u.name == name))
+                .flatten();
+            let val_reg = match uv_pos {
+                Some(pos) => {
+                    let tmp = ctx.alloc_reg();
+                    ctx.inst(Inst::new(
+                        OpCode::LOAD_UPVALUE,
+                        Operand::Reg(tmp),
+                        Operand::Imm(pos as u16),
+                        Operand::None,
+                    ));
+                    tmp
+                }
+                None => {
+                    if placeholder {
+                        let idx = ctx.add_constant(Constant::Undefined);
+                        let tmp = ctx.alloc_reg();
+                        ctx.inst(Inst::load_const(Operand::Reg(tmp), idx));
+                        tmp
+                    } else {
+                        reg
+                    }
+                }
             };
             ctx.inst(Inst::set_prop_batch(Operand::Reg(dst_reg), Operand::Reg(val_reg), i as u16));
         }

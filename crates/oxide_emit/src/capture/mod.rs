@@ -8,12 +8,15 @@
 //! 四区严格单向分层（本文件 ← names ← scanner ← upvalues）：
 //! 跨区调用单向、无共享局部状态、无接收者状态。
 
+mod eval_prescan;
 mod names;
 mod scanner;
 mod upvalues;
 
 use std::collections::{HashMap, HashSet};
 
+pub(crate) use eval_prescan::collect_eval_prescan;
+pub(crate) use eval_prescan::merge_injected_capture_names;
 pub(crate) use names::collect_fn_scope_names;
 pub(crate) use names::FnScopeNames;
 pub(crate) use upvalues::collect_captured_bindings;
