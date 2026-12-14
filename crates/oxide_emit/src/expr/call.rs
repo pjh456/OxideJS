@@ -388,11 +388,13 @@ impl Emitter {
                         tmp
                     } else if let Some(ci) = cell_idx {
                         // cell 承载的已初始化绑定（如被嵌套闭包捕获的模块顶层词法名）：
-                        // 寄存器不是真源，物化 cell 现值；cell 未初始化时 CELL_GET 按
-                        // 运行期 TDZ 语义抛错。
+                        // 寄存器不是真源，物化 cell 现值。运行期 cell 可能未初始化
+                        // （调用点发射在声明点后、运行在初始化前，如 switch 跳 case）：
+                        // 走宽容臂落 TDZ 哨兵串，eval 未引用该名时调用点静默、引用时
+                        // 由 eval 帧动态读按 TDZ 语义抛错（node 的惰性读取口径）。
                         let tmp = ctx.alloc_reg();
                         ctx.inst(Inst::new(
-                            OpCode::CELL_GET,
+                            OpCode::CELL_GET_TOLERANT,
                             Operand::Reg(tmp),
                             Operand::Reg(reg),
                             Operand::Imm(ci as u16),

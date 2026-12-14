@@ -555,6 +555,44 @@ impl Vm {
         Ok(())
     }
 
+    /// 宽容版本帧 cell 读：与 [`Self::dispatch_cell_get`] 同形（空槽以 `regs[a]` 为初值
+    /// 惰性建已初始化 cell），差别仅在 cell 未初始化（TDZ）时落 TDZ 哨兵串不抛
+    /// ReferenceError。服务于直接 eval 环境物化的非继承 cell 条目：调用点发射在声明点
+    /// 之后、运行在初始化之前的形态（switch 跳 case 等）以哨兵物化进环境对象，eval 未
+    /// 引用该名时调用点静默、引用时由 eval 帧动态读按 TDZ 语义抛错（node 的惰性读取
+    /// 口径）。
+    ///
+    /// # 步骤
+    /// 1. 取 b 槽为 cell 下标，按需扩容 `cell_stack`。
+    /// 2. 槽位为空时以 `regs[a]` 为初值新建已初始化 cell。
+    /// 3. cell 未初始化写 [`opcode::EVAL_TDZ_SENTINEL`] 哨兵串，否则值写入 `regs[rd]`。
+    ///
+    /// # 边界与前提
+    /// - cell 下标越界按需扩容，不报错（与 `dispatch_cell_get` 一致）。
+    ///
+    /// # 注意事项
+    /// - 手写 IR 保留指令（同 `dispatch_make_cell`）。
+    #[allow(dead_code)]
+    pub(crate) fn dispatch_cell_get_tolerant(&mut self, rd: usize, a: usize, b: usize) -> Result<(), String> {
+        let cell_idx = b;
+        let current = self.cell_stack.last_mut().unwrap();
+        while current.len() <= cell_idx {
+            current.push(std::ptr::null_mut());
+        }
+        if current[cell_idx].is_null() {
+            let val = self.regs[a];
+            current[cell_idx] = self.realm.gc.borrow().alloc_cell(val, true);
+        }
+        let c = unsafe { &*current[cell_idx] };
+        self.regs[rd] = if c.is_initialized() {
+            c.value
+        } else {
+            let sf = self.kernel_core.perm_interner();
+            JsValue::perm_string(sf.string_ptr(sf.intern(opcode::EVAL_TDZ_SENTINEL).0))
+        };
+        Ok(())
+    }
+
     /// 写入当前帧 cell：越界或空槽静默 no-op，TDZ 写检查后写值并置已初始化。
     ///
     /// # 步骤
