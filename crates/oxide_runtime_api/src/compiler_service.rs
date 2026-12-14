@@ -30,9 +30,12 @@ pub trait CompilerService: Send + Sync {
     /// 词法环境对象，环境层预置进 with_stack，自由标识符读取经环境对象属性
     /// 优先解析。`with_chain_len` 为调用点 with 栈打包的域对象个数：大于 0 时
     /// 声明链合成形参（`@@eval_with_chain`），预置时逐元素物化进环境 cell 压成
-    /// with 层，先于环境层与静态回退参与自由名解析。
+    /// with 层，先于环境层与静态回退参与自由名解析。`chain_inner` 为链内标记
+    /// （环境对象隐藏属性 `@@eval_chain_inner`）：真表示调用点 with 栈最内层为
+    /// 帧自有 with 语句，with 对象在调用方帧环境之内，环境层压最外（链层最内）；
+    /// 假（继承层）时环境层最内。
     fn compile_eval_script(
-        &self, source: &str, has_eval_env: bool, with_chain_len: usize,
+        &self, source: &str, has_eval_env: bool, with_chain_len: usize, chain_inner: bool,
     ) -> Result<CompiledModule, String>;
 
     /// 编译 ES module（含依赖加载），返回完整模块树。

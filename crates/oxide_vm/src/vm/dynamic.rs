@@ -25,7 +25,7 @@ impl CompilerService for NoopCompilerService {
     }
 
     fn compile_eval_script(
-        &self, _source: &str, _has_eval_env: bool, _with_chain_len: usize,
+        &self, _source: &str, _has_eval_env: bool, _with_chain_len: usize, _chain_inner: bool,
     ) -> Result<CompiledModule, String> {
         Err("dynamic compilation unavailable: no compiler service installed".to_string())
     }
@@ -173,6 +173,18 @@ impl Vm {
         } else {
             0
         };
+        // 链内标记：环境对象隐藏属性（调用方帧自有 with 语句形态由物化侧写入）。
+        // 真表示 with 对象在调用方帧环境之内，eval 帧环境层压最外（链层最内）；
+        // 属性缺失（旧编译产物）或非布尔宽容为假（环境层最内）。
+        let chain_inner = if caller_env.is_object() {
+            // SAFETY: caller_env 经 is_object 判定，指针指向存活的 JsObject。
+            let env_obj = unsafe { &*caller_env.as_js_object_ptr() };
+            let flag_si = self.string_key_text(oxide_bytecode::opcode::EVAL_CHAIN_INNER_KEY);
+            self.resolve_own_property(env_obj, flag_si)
+                .is_some_and(|v| v.is_bool() && v.as_bool())
+        } else {
+            false
+        };
 
         // 直接 eval 字符串的严格性随外层脚本与直接调用函数传播（与共识引擎口径一致）：
         // oxc 的 SourceType 无 strict 入口，调用方严格性只能由引擎前置严格指令承载，
@@ -183,7 +195,9 @@ impl Vm {
             _ => code.to_string(),
         };
 
-        let module = self.compiler.compile_eval_script(&source, has_eval_env, with_chain_len)?;
+        let module = self
+            .compiler
+            .compile_eval_script(&source, has_eval_env, with_chain_len, chain_inner)?;
         // 根模块 flat_id=0 传 base+1，重编号后落 base（避开 sub_module_index()==0
         // 守卫）。make_mut 彼时平表 Arc 强引用唯一持有者是本表，原地扩展不分叉。
         let table = self.current_table_mut();

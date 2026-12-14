@@ -333,7 +333,16 @@ impl Emitter {
         // 把现值入 cell，隐式 @@with_N upvalue 捕获据此绑到真实环境对象；嵌套帧
         // LOAD_UPVALUE 读到 E1 而非未初始化占位。fetch_with_obj_at 仍按 eval_env_param
         // 特判直读寄存器，零指令。
-        if is_eval_script && has_env {
+        // 环境层与链层的压栈序由链内标记决定（[`CompileCtx::eval_env_outermost`]）：
+        // 调用点 with 栈最内层为帧自有 with 语句时，with 对象在调用方帧环境之内，
+        // 环境层先压（最外）、链层后压（最内）——自由名解析先查链层，with 对象
+        // 遮蔽调用方帧级绑定；继承层（调用方帧创建于 with 体内）时调用方帧环境在
+        // with 对象之内，环境层最后压入（最内层），解析由内向外先查环境层再查
+        // 链层，与 node 的词法先于 with 对象一致。嵌套打包跳过环境层（环境实参
+        // 自载）。预置指令发在程序头部，读取的寄存器由压帧实参拷贝写入，恒良定义。
+        let env_first = is_eval_script && has_env && self.eval_chain_inner;
+        if env_first {
+            ctx.eval_env_outermost = true;
             ctx.is_eval_script_with_env = true;
             ctx.eval_env_param = Some(crate::EVAL_ENV_PARAM_NAME.to_string());
             self.declare_eval_env_param(&mut ctx)?;
@@ -347,12 +356,6 @@ impl Emitter {
                 Operand::None,
             ));
         }
-
-        // 调用方 with 链预置：链数组经第二个合成形参（`@@eval_with_chain`，恒 1 号
-        // 寄存器，压帧实参拷贝写入）到达，逐元素物化进本帧环境 cell 压成 Frame 层，
-        // 与真实 with 层同形。层序保持调用点栈序（最外在前），解析由内向外先查链
-        // 层；环境层（若在场）恒在下标 0，嵌套打包跳过它（环境实参自载）。预置
-        // 指令发在程序头部，读取的寄存器由压帧实参拷贝写入，恒良定义。
         if is_eval_script && self.eval_with_chain_len > 0 {
             ctx.eval_with_chain_param = Some(crate::EVAL_WITH_CHAIN_PARAM_NAME.to_string());
             self.declare_eval_with_chain_param(&mut ctx)?;
@@ -383,6 +386,22 @@ impl Emitter {
                 // 语句，let 下标至少 1，天然免疫，两形态判定语义由此对齐）。
                 ctx.push_with(obj_reg, cell_idx, 0);
             }
+        }
+        // 环境层最后压入（最内层，链内标记为假时）：自由名解析先查调用方词法快照
+        // （环境层），再查链层，最后静态回退。
+        if !env_first && is_eval_script && has_env {
+            ctx.is_eval_script_with_env = true;
+            ctx.eval_env_param = Some(crate::EVAL_ENV_PARAM_NAME.to_string());
+            self.declare_eval_env_param(&mut ctx)?;
+            let env_cell = ctx.alloc_cell_idx();
+            let env_reg = ctx.eval_env_reg().expect("eval 环境层合成形参绑定已声明");
+            ctx.push_with(env_reg, env_cell, ctx.scopes.symbols.scopes.len());
+            ctx.inst(Inst::new(
+                OpCode::MAKE_CELL_FRESH,
+                Operand::Reg(env_reg),
+                Operand::Imm(env_cell as u16),
+                Operand::None,
+            ));
         }
 
         // 程序作用域八个名字面单趟收集（程序无形参，param_names 传空）：

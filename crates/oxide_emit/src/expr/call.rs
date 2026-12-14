@@ -1,6 +1,7 @@
 //! 调用表达式 emit：普通/原生/`new`/`super` 调用与调用域分发。
 //! 函数：`emit_call_expression`、`emit_call_domain`。
 
+use crate::compile_ctx::WithSrc;
 use crate::{CompileCtx, Emitter};
 use oxide_bytecode::module::Constant;
 use oxide_bytecode::opcode::OpCode;
@@ -151,6 +152,11 @@ impl Emitter {
             // 直接 eval 的环境寄存器与写回名单：写回名单在调用指令之后发射读回。
             let mut eval_env: Option<(u32, Vec<EvalWritebackEntry>)> = None;
             if is_direct_eval {
+                // 直接 eval 帧 this = 调用方帧 this 槽（规范 EvalCallBody 以调用方 this
+                // 作新执行上下文 this：严格裸调 undefined、方法调用随 receiver、模块顶层
+                // undefined）。裸调 arm 的 this 操作数是 undefined 常量，不携带调用方
+                // this，此处重载本帧 this 槽；运行期 dispatch 经该寄存器取调用方 this。
+                ctx.inst(Inst::new(OpCode::LOAD_VAR, Operand::Reg(this_reg), Operand::This, Operand::None));
                 let env_reg = ctx.alloc_reg();
                 let writeback = self.emit_direct_eval_env(env_reg, ctx)?;
                 let with_chain_reg = self.emit_eval_with_chain(ctx);
@@ -320,13 +326,20 @@ impl Emitter {
             // 对这些名字的读写回退全局对象（严格写经运行期自有属性回退，读经
             // 全局词法环境读），不被环境快照遮蔽——快照持调用时刻的陈旧寄存器值。
             .filter(|(name, _, scope_idx)| !(*scope_idx == 0 && ctx.global_tier_names.contains(name.as_str())))
-            // 全局层继承词法名不进环境对象：作用域 0 的继承拷贝中带词法标志者
-            // （宿主脚本顶层 let/const/class）的唯一真源是全局词法镜像。直接
-            // eval 对这些名字的读写回退全局路径（读经全局词法环境读命中镜像，
-            // 写经全局写臂镜像查询落镜像槽位），不被环境快照遮蔽。eval 脚本与
-            // 模块的顶层词法继承名（global_lexical_root 为 false）无镜像存储，
-            // 保留在环境对象走快照与写回。
-            .filter(|(_, binding, scope_idx)| !(*scope_idx == 0 && binding.lexical && ctx.global_lexical_root))
+            // 全局层继承词法名不进环境对象：作用域 0 的继承拷贝中带词法标志、且父帧
+            // 下标为 0 者（宿主脚本顶层 let/const/class 的继承拷贝）的唯一真源是全局
+            // 词法镜像。直接 eval 对这些名字的读写回退全局路径（读经全局词法环境读
+            // 命中镜像，写经全局写臂镜像查询落镜像槽位），不被环境快照遮蔽。父帧
+            // 自有函数作用域继承来的词法（下标 own_scope_floor，函数帧为 1）无镜像
+            // 存储，留在环境对象走快照与 upvalue 注入。eval 脚本与模块的顶层词法
+            // 继承名（global_lexical_root 为 false）无镜像存储，保留在环境对象走
+            // 快照与写回。
+            .filter(|(name, binding, scope_idx)| {
+                !(*scope_idx == 0
+                    && binding.lexical
+                    && ctx.global_lexical_root
+                    && ctx.inherited_outer_names.get(name.as_str()) == Some(&0))
+            })
             .filter(|(_, binding, _)| !ctx.is_implicit_global_reg(binding.reg))
             .map(|(name, binding, scope_idx)| {
                 // 占位标记：cell 承载或未初始化的绑定。写循环据此分流：继承条目
@@ -445,6 +458,32 @@ impl Emitter {
                 Operand::Reg(arr_reg),
             ));
         }
+        // 链内标记：调用点 with 栈最内非环境层为帧自有 with 语句（Frame 层且深度
+        // >= 1）时，with 对象在调用方帧环境之内，环境对象挂真值；动态编译入口读取
+        // 它决定 eval 帧环境层/链层压栈序。继承层（Upvalue 或物化深度 0）不挂
+        // （缺省假，环境层最内）。
+        let env_end = if ctx.is_eval_script_with_env {
+            ctx.with_stack.len().saturating_sub(1)
+        } else {
+            ctx.with_stack.len()
+        };
+        let chain_inner = env_end > 0
+            && matches!(ctx.with_stack[env_end - 1].1, WithSrc::Frame { .. })
+            && ctx.with_stack[env_end - 1].3 >= 1;
+        if chain_inner {
+            let key_reg = ctx.alloc_reg();
+            let key_idx = ctx.add_constant(Constant::String(oxide_bytecode::opcode::EVAL_CHAIN_INNER_KEY.to_string()));
+            ctx.inst(Inst::load_const(Operand::Reg(key_reg), key_idx));
+            let val_reg = ctx.alloc_reg();
+            let true_idx = ctx.add_constant(Constant::Boolean(true));
+            ctx.inst(Inst::load_const(Operand::Reg(val_reg), true_idx));
+            ctx.inst(Inst::new(
+                OpCode::SET_PROP_DYNAMIC,
+                Operand::Reg(dst_reg),
+                Operand::Reg(key_reg),
+                Operand::Reg(val_reg),
+            ));
+        }
         Ok(writeback)
     }
 
@@ -453,8 +492,9 @@ impl Emitter {
     /// 数组经隐藏实参通道到达 eval 帧，预置时逐元素物化进环境 cell 压成 with 层。
     ///
     /// # 边界与前提
-    /// - 嵌套帧（带环境的 eval 帧）跳过第 0 层：环境层的域对象是合成形参寄存器，
-    ///   由环境实参自载，重复打包会在 eval 帧形成双层环境查询。
+    /// - 嵌套帧（带环境的 eval 帧）跳过最内层环境层：环境层的域对象是合成形参
+    ///   寄存器，由环境实参自载，重复打包会在 eval 帧形成双层环境查询。链层按
+    ///   栈序（最外在前）打包。
     /// - 逐层取值经 `fetch_with_obj_at`：Frame 层发 CELL_GET 取环境 cell 现值，
     ///   Upvalue 层发 LOAD_UPVALUE，发射序即数组下标序。
     ///
@@ -462,15 +502,26 @@ impl Emitter {
     /// - 指令流追加逐层取值与 NEW_ARRAY/SET_ELEM 打包序列；消耗若干临时寄存器。
     fn emit_eval_with_chain(&self, ctx: &mut CompileCtx) -> u32 {
         let dst = ctx.alloc_reg();
-        let start = if ctx.is_eval_script_with_env { 1 } else { 0 };
-        let count = ctx.with_stack.len().saturating_sub(start);
+        // 环境层位置由链内标记决定（[`CompileCtx::eval_env_outermost`]）：调用方帧
+        // 自有 with 语句把链层压在环境层之内时环境层在 0 号（最外），否则恒在最内
+        // （最后压入）。嵌套打包跳过环境层，链层按栈序（最外在前）全取。
+        let (start, end) = if ctx.is_eval_script_with_env {
+            if ctx.eval_env_outermost {
+                (1usize, ctx.with_stack.len())
+            } else {
+                (0usize, ctx.with_stack.len().saturating_sub(1))
+            }
+        } else {
+            (0usize, ctx.with_stack.len())
+        };
+        let count = end - start;
         if count == 0 {
             let idx = ctx.add_constant(Constant::Undefined);
             ctx.inst(Inst::load_const(Operand::Reg(dst), idx));
             return dst;
         }
         let mut obj_regs = Vec::with_capacity(count);
-        for level in start..ctx.with_stack.len() {
+        for level in start..end {
             obj_regs.push(self.fetch_with_obj_at(ctx, level));
         }
         ctx.inst(Inst::new(OpCode::NEW_ARRAY, Operand::Reg(dst), Operand::Imm(count as u16), Operand::None));
