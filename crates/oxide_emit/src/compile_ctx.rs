@@ -1022,10 +1022,11 @@ impl CompileCtx {
         self.is_eval_script && !self.is_strict && self.block_fn_suppressed.contains(name)
     }
 
-    /// 进入 with 语句体：取环境标识、记录对象寄存器与环境 cell 索引及当前作用域深度，
-    /// 供动态标识符解析与闭包捕获合成名。
-    pub(crate) fn push_with(&mut self, obj_reg: u32, cell_idx: u8) {
-        let depth = self.scopes.symbols.scopes.len();
+    /// 进入 with 层：取环境标识、记录对象寄存器与环境 cell 索引及来源深度，
+    /// 供动态标识符解析与闭包捕获合成名。depth 由调用方给出：真实 with 语句取
+    /// 当前作用域深度；eval 帧链预置层取 0（eval 帧顶层声明即自身声明层，
+    /// 不被链对象遮蔽）。
+    pub(crate) fn push_with(&mut self, obj_reg: u32, cell_idx: u8, depth: usize) {
         let env_id = self.next_with_env_id;
         self.next_with_env_id = self.next_with_env_id.saturating_add(1);
         self.with_stack.push((env_id, WithSrc::Frame { reg: obj_reg }, cell_idx, depth));

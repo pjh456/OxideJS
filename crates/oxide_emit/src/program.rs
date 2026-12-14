@@ -329,13 +329,23 @@ impl Emitter {
         // 直接 eval 且带调用方词法环境：声明合成形参并把环境层预置进 with_stack。
         // 预置深度取 0（程序顶层，任何用户声明都在其内）：自由标识符一律先查
         // 环境对象属性，未命中回退 eval 自身声明与全局（回退顺序复核结论）。
-        // 环境层不建环境 cell：域对象直接取合成形参寄存器（压帧实参拷贝写入），
-        // 与 with 的 Frame 层不同，fetch_with_obj_at 按 eval_env_param 特判。
+        // 环境层建背书 cell：合成形参寄存器持 E1（压帧实参拷贝写入），MAKE_CELL_FRESH
+        // 把现值入 cell，隐式 @@with_N upvalue 捕获据此绑到真实环境对象；嵌套帧
+        // LOAD_UPVALUE 读到 E1 而非未初始化占位。fetch_with_obj_at 仍按 eval_env_param
+        // 特判直读寄存器，零指令。
         if is_eval_script && has_env {
             ctx.is_eval_script_with_env = true;
             ctx.eval_env_param = Some(crate::EVAL_ENV_PARAM_NAME.to_string());
             self.declare_eval_env_param(&mut ctx)?;
-            ctx.push_with(0, 0);
+            let env_cell = ctx.alloc_cell_idx();
+            let env_reg = ctx.eval_env_reg().expect("eval 环境层合成形参绑定已声明");
+            ctx.push_with(env_reg, env_cell, ctx.scopes.symbols.scopes.len());
+            ctx.inst(Inst::new(
+                OpCode::MAKE_CELL_FRESH,
+                Operand::Reg(env_reg),
+                Operand::Imm(env_cell as u16),
+                Operand::None,
+            ));
         }
 
         // 调用方 with 链预置：链数组经第二个合成形参（`@@eval_with_chain`，恒 1 号
@@ -368,7 +378,10 @@ impl Emitter {
                     Operand::Imm(cell_idx as u16),
                     Operand::None,
                 ));
-                ctx.push_with(obj_reg, cell_idx);
+                // 链层深度记 0：eval 帧顶层声明（作用域 0）即自身声明层，判定门
+                // 据此把声明判为内部绑定，不被链对象遮蔽（宿主形态 with 体是块
+                // 语句，let 下标至少 1，天然免疫，两形态判定语义由此对齐）。
+                ctx.push_with(obj_reg, cell_idx, 0);
             }
         }
 
@@ -499,7 +512,18 @@ impl Emitter {
             }
         }
         ctx.global_tier_names = tier_names;
+        // 合成 cell 错位：环境层背书 cell 与链预置 cell（及此前任何预声明 cell）
+        // 占据低段索引，捕获分析的名字排序索引从 0 起重算，两者原位相撞——入口
+        // TDZ 占位与声明写会覆掉链/环境 cell 现值。捕获名 cell 整体错位到合成段
+        // 之上，计数器同步抬升，后续追加索引不与两段重叠。
+        let synthetic_cells = ctx.next_cell_idx;
         ctx.set_captured_bindings(collect_captured_bindings(&program.body, &[], &ctx.own_bindings));
+        if synthetic_cells > 0 {
+            for idx in ctx.captured_bindings.values_mut() {
+                *idx = idx.saturating_add(synthetic_cells);
+            }
+            ctx.next_cell_idx = ctx.next_cell_idx.saturating_add(synthetic_cells);
+        }
         // 顶层 tier 名（顶层 var/函数）的全局对象属性是唯一存储，从捕获集剔除；
         // 被同名块级绑定（catch 参数 / 块级 let/const）遮蔽时保留，使块级绑定能
         // 追加新索引供闭包捕获（顶层 var 本身不建 cell，回填与解析点均跳过）。

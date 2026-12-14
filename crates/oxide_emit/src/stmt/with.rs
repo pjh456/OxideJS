@@ -31,7 +31,7 @@ impl Emitter {
             Operand::None,
         ));
         // 压入动态作用域栈，body 编译完成后弹出。
-        ctx.push_with(obj_reg, cell_idx);
+        ctx.push_with(obj_reg, cell_idx, ctx.scopes.symbols.scopes.len());
         // with 体是 `UpdateEmpty(_, undefined)` 站点：压边界帧，体内空体
         // break/continue 穿越时携值物化 undefined。
         ctx.push_completion_boundary();
