@@ -170,6 +170,7 @@ impl Vm {
             number_to_string_cache_vals: [JsValue::undefined(); 16],
             job_queue: VecDeque::new(),
             atomics_waiters: std::collections::HashMap::new(),
+            global_lexical_uninit: std::collections::HashSet::new(),
             math_rng_state: 0,
             // gen 0 预登记空表占位：函数对象恒在 run 内创建（彼时 current_gen
             // ≥ 1），gen 0 表只是首 run 前路径的占位，首 run 边界即被回收。
@@ -345,6 +346,7 @@ impl Vm {
             number_to_string_cache_vals: [JsValue::undefined(); 16],
             job_queue: VecDeque::new(),
             atomics_waiters: std::collections::HashMap::new(),
+            global_lexical_uninit: std::collections::HashSet::new(),
             math_rng_state: 0,
             // gen 0 预登记空表占位：函数对象恒在 run 内创建（彼时 current_gen
             // ≥ 1），gen 0 表只是首 run 前路径的占位，首 run 边界即被回收。
@@ -537,6 +539,8 @@ impl Vm {
         // 全局词法环境镜像随 session 隔离重建：顶层词法绑定不跨 run 存活，
         // 旧镜像属性区释放并重建空对象（防上一 run 残留值被新 run 读到）。
         self.realm.session.borrow_mut().clear_global_lexical();
+        // 未初始化名字集合与镜像同生命周期：镜像重建后旧登记全部失效。
+        self.global_lexical_uninit.clear();
         // 模板对象缓存中的 JsValue 指向将被重建的 session 对象：全量重置后悬垂，
         // 必须随 session 一并清空。
         self.template_objects.clear();

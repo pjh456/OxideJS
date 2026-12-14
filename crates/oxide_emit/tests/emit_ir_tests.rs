@@ -827,3 +827,27 @@ fn direct_eval_env_excludes_inherited_top_level_lexical() {
     );
     assert!(keys.contains("local_excl_lex"), "函数自身词法绑定照常进环境对象，got: {keys:?}");
 }
+
+// ── 预声明占位未初始化标记位 ──
+// STORE_GLOBAL_LEX ext 字第 16 位：预声明占位写带此位（运行期登记未初始化），
+// 声明点与赋值的普通镜像写不带（运行期移除登记，绑定就此初始化）。
+#[test]
+fn predeclare_placeholder_carries_uninit_marker_bit() {
+    let ir = emit_ir("let zz_marker_bit=9;");
+    let stores: Vec<&Inst> = ir.insts.iter().filter(|i| i.op == OpCode::STORE_GLOBAL_LEX).collect();
+    assert!(!stores.is_empty(), "顶层词法声明应有镜像写");
+    let bit = 1u32 << 16;
+    assert!(stores[0].ext[0] & bit != 0, "首条镜像写是预声明占位，应带未初始化标记位");
+    assert!(stores.iter().skip(1).all(|i| i.ext[0] & bit == 0), "声明点与赋值的镜像写不带标记位");
+}
+
+#[test]
+fn bare_let_declaration_point_writes_mirror() {
+    // 无初始化器声明也在声明点完成镜像初始化：占位（带位）+ 声明点普通写（不带位）。
+    let ir = emit_ir("let zz_bare_bit;");
+    let stores: Vec<&Inst> = ir.insts.iter().filter(|i| i.op == OpCode::STORE_GLOBAL_LEX).collect();
+    assert_eq!(stores.len(), 2, "占位与声明点镜像写各一条，got: {}", stores.len());
+    let bit = 1u32 << 16;
+    assert!(stores[0].ext[0] & bit != 0, "预声明占位写应带未初始化标记位");
+    assert_eq!(stores[1].ext[0] & bit, 0, "声明点普通镜像写不带标记位");
+}

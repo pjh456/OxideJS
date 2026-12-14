@@ -4,7 +4,7 @@
 //! 全部由 `inst_*` 构造 API 保证——emit 代码不直接触碰 `ext` 字段。
 //! 寄存器 def/use 契约与副作用判定在 `contract` 模块（`impl Inst`，DCE/liveness 共用）。
 
-use oxide_bytecode::opcode::{OpCode, IC_EXT_WORDS};
+use oxide_bytecode::opcode::{OpCode, IC_EXT_WORDS, STORE_GLOBAL_LEX_UNINIT_BIT};
 use smallvec::SmallVec;
 
 use crate::operand::{LabelId, Operand};
@@ -219,6 +219,20 @@ impl Inst {
     /// 赋值双写镜像，使跨脚本读经镜像可见。
     pub fn store_global_lex(value: Operand, key_idx: u16) -> Self {
         Self::with_ext(OpCode::STORE_GLOBAL_LEX, Operand::None, value, Operand::None, &[key_idx as u32])
+    }
+
+    /// 顶层词法绑定的预声明占位镜像写：与 [`Inst::store_global_lex`] 同形，ext 字
+    /// 第 16 位为未初始化标记。运行期镜像槽收 undefined，名字登记进未初始化集合；
+    /// 声明点与赋值的普通镜像写（无标记）移除该名字。严格隐式全局写据此区分
+    /// 处于时间死区（TDZ）的绑定并抛 ReferenceError。
+    pub fn store_global_lex_uninit(value: Operand, key_idx: u16) -> Self {
+        Self::with_ext(
+            OpCode::STORE_GLOBAL_LEX,
+            Operand::None,
+            value,
+            Operand::None,
+            &[key_idx as u32 | STORE_GLOBAL_LEX_UNINIT_BIT],
+        )
     }
 
     /// 顶层函数声明的全局绑定声明检查（GDI step 9）：target 为全局对象，key 为

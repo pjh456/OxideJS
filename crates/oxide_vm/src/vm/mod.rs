@@ -260,6 +260,11 @@ pub struct Vm {
     /// 登记的 promise FIFO。键取登记时刻视图的 `buffer` 现指针（同 run 无 GC 时
     /// notify 侧读同一指针恒匹配）；run 边界清空，清位后 promise 无强根自然回收。
     pub(crate) atomics_waiters: HashMap<(u64, usize), Vec<JsValue>>,
+    /// 全局词法镜像的未初始化名字集合（属性键 si）：顶层词法名的预声明占位期
+    /// 登记，声明点与赋值的普通镜像写移除。严格隐式全局写据此区分时间死区
+    /// （TDZ）绑定：镜像在场但未初始化时抛 ReferenceError。full_reset 随镜像
+    /// 重建一并清空。
+    pub(crate) global_lexical_uninit: std::collections::HashSet<u32>,
     pub math_rng_state: u64,
     /// 子模块平表的表代际注册表：键 = 表代际（`current_gen` 为当前 run 正在
     /// 装载的代际）。函数对象创建时记录自身所属代际（`JsObject::table_gen`），
