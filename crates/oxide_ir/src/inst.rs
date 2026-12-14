@@ -235,6 +235,15 @@ impl Inst {
         Self::new(OpCode::DEFINE_GLOBAL_FUNC_BIND, target, value, key)
     }
 
+    /// eval 脚本顶层函数声明的全局函数绑定（CreateGlobalFunctionBinding，eval 面
+    /// deletable=true）：ext = [key_idx]（键常量池下标），value 放 a 槽；全局对象由
+    /// VM 运行期从 session 解析（不依赖 this）。缺失或既有可配置属性定义可写/可枚举/
+    /// 可配置数据属性（全重配替换既有描述符）；既有不可配置可写数据属性仅更新值保
+    /// 描述符；既有不可配置不可写数据或 accessor 抛 TypeError。
+    pub fn define_global_func_bind_c(value: Operand, key_idx: u16) -> Self {
+        Self::with_ext(OpCode::DEFINE_GLOBAL_FUNC_BIND_C, Operand::None, value, Operand::None, &[key_idx as u32])
+    }
+
     /// 静态删除属性：obj 同时放 rd/a 槽，const_idx 为属性名常量下标。
     pub fn delete_prop_static(obj: Operand, const_idx: u32) -> Self {
         Self::with_ext(OpCode::DELETE_PROP_STATIC, obj, obj, Operand::None, &[const_idx])

@@ -616,6 +616,14 @@ define_opcodes! {
     WITH_HAS = 0xA2 => "WITH_HAS",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
         pure = false, jump = false, term = false, ic = false,
+    // eval 脚本顶层函数声明的全局函数绑定（CreateGlobalFunctionBinding，eval 传
+    // deterministic=true）：ext 字 = 键常量池下标（u16）、a 槽 = 值寄存器；全局对象
+    // 由 session 解析（不依赖 this）。缺失或既有 c:true → 定义可写/可枚举/可配置
+    // 数据属性（全重配替换既有描述符）；既有 c:false 可写数据 → 仅更新值保描述符；
+    // 既有 c:false 不可写数据或 accessor → TypeError。
+    DEFINE_GLOBAL_FUNC_BIND_C = 0xA3 => "DEFINE_GLOBAL_FUNC_BIND_C",
+        def = None, uses = [SlotSpec::Slot(Slot::A)],
+        pure = false, jump = false, term = false, ic = false,
 
     // ── 私有 (0x72-0x75) ──
     GET_PRIVATE = 0x72 => "GET_PRIVATE", // ext[0]=brand_reg，非 0 才产生 use
@@ -825,6 +833,7 @@ pub fn ext_word_count(bytecode: &[Instr], pc: usize) -> usize {
         | OpCode::DEFINE_PROP_ATTRS
         | OpCode::DEFINE_GLOBAL_PROP_C
         | OpCode::DEFINE_GLOBAL_PROP_C_STRICT
+        | OpCode::DEFINE_GLOBAL_FUNC_BIND_C
         | OpCode::DEFINE_GLOBAL_PROP_C_IF_ABSENT
         | OpCode::DELETE_GLOBAL_PROP_C
         | OpCode::DELETE_PROP_STATIC

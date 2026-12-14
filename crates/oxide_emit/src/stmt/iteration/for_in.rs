@@ -328,17 +328,20 @@ impl Emitter {
         } else {
             let is_tier = self.is_global_tier_name(ctx, name);
             let is_implicit = ctx.is_implicit_global_reg(var_reg);
-            if is_implicit && ctx.is_strict {
-                // 严格模式未声明写：抛 ReferenceError，跳过寄存器写（值无关）。
-                self.emit_strict_undeclared_write(name, ctx)?;
-            } else if is_tier {
+            if is_tier {
                 // 顶层 for-in 赋值头：迭代值写入全局对象属性——顶层 var 值的唯一存储是全局对象属性，引擎侧不另存副本。
                 // 同上：只读三常量已在拦截臂跳过，其余内置名属性可写。
                 self.emit_tier_global_write(name, key_reg, ctx);
             } else {
                 ctx.inst(Inst::new(OpCode::STORE_VAR, Operand::Reg(var_reg), Operand::Reg(key_reg), Operand::None));
                 if is_implicit {
-                    self.emit_implicit_global_write(name, var_reg, ctx);
+                    if ctx.is_strict {
+                        // 严格未声明写：运行期回退查全局对象自有属性，
+                        // 缺失抛 ReferenceError。
+                        self.emit_strict_undeclared_write(name, var_reg, ctx)?;
+                    } else {
+                        self.emit_implicit_global_write(name, var_reg, ctx);
+                    }
                 } else if ctx.targets_writable_builtin(name, var_reg) {
                     // 可写内置名：迭代键同步落全局对象属性。
                     self.emit_global_put_write(name, var_reg, ctx);

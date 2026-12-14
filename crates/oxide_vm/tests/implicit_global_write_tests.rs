@@ -1,5 +1,6 @@
 //! sloppy 未声明标识符写（隐式全局创建）语义测试：sloppy 未解析引用写在全局对象
-//! 建可写/可枚举/可配置数据属性；严格模式同一写抛 ReferenceError（编译期拦截）。
+//! 建可写/可枚举/可配置数据属性；严格模式同一写运行期回退查全局对象自有属性——
+//! 绑定在位按 PutValue 语义更值，缺失抛 ReferenceError。
 //! 覆盖脚本顶层、函数体（全局对象经 session 解析，不依赖 this）、解构目标、
 //! 更新式/逻辑赋值、for-in/for-of 左侧与不可扩展全局对象分支。
 
@@ -157,6 +158,30 @@ fn strict_undeclared_write_on_non_extensible_global_throws_reference() {
     assert_err_contains(result, "t is not defined");
 }
 
+// ── 严格未声明写全局对象既有自有属性：回退 PutValue 语义更值，不抛 ──
+#[test]
+fn strict_undeclared_write_to_existing_global_property_succeeds() {
+    let r = eval_many(&["'use strict'; globalThis.q = 1", "q = 2", "globalThis.q === 2"]).unwrap();
+    assert!(r.is_bool() && r.as_bool(), "严格写在位自有属性应更值，实际 {:?}", r);
+}
+
+// ── 严格未声明写不可写自有属性：TypeError（put 失败面与 sloppy 的静默 no-op 分流） ──
+#[test]
+fn strict_undeclared_write_to_non_writable_global_property_throws_type_error() {
+    let result = eval_many(&[
+        "'use strict'; Object.defineProperty(globalThis, 'nwr', { value: 0, writable: false, configurable: true })",
+        "nwr = 3",
+    ]);
+    assert_err_contains(result, "read-only");
+}
+
+// ── 原型链上的名字不算全局绑定：严格未声明写抛 ReferenceError ──
+#[test]
+fn strict_undeclared_write_to_prototype_chain_name_throws_reference() {
+    let result = eval("'use strict'; toString = 1");
+    assert_err_contains(result, "toString is not defined");
+}
+
 // ── 既有不可写非可配置全局属性：sloppy 未声明写静默 no-op 不抛错 ──
 #[test]
 fn sloppy_undeclared_write_to_readonly_global_property_silent() {
@@ -208,15 +233,24 @@ fn undeclared_read_then_for_of_write_reaches_global() {
     assert!(r.is_bool() && r.as_bool(), "先读后 for-of 左侧写应穿透全局对象，实际 {:?}", r);
 }
 
-// ── 严格模式：读侧已登记的全局槽同属未解析引用，后写抛 ReferenceError ──
+// ── 严格模式：读侧已登记的全局槽同属未解析引用，属性在位时写穿透全局对象 ──
+// 严格未声明写回退查全局对象自有属性：绑定在位按 PutValue 语义更值（与 sloppy
+// 同形穿透），缺失才抛 ReferenceError。此前为编译期无条件抛错，在位属性上的
+// 严格写被误抛。
 #[test]
-fn strict_undeclared_read_then_write_throws_reference() {
-    let result = eval("'use strict'; globalThis.s = 0; var seen = s; s = 5");
-    assert_err_contains(result, "s is not defined");
+fn strict_undeclared_read_then_write_reaches_global() {
+    let r = eval_many(&["'use strict'; globalThis.s = 0", "var seen = s", "s = 5", "globalThis.s === 5"]).unwrap();
+    assert!(r.is_bool() && r.as_bool(), "先读后写在位属性应穿透全局对象，实际 {:?}", r);
 }
 
 #[test]
-fn strict_undeclared_read_then_for_in_write_throws_reference() {
-    let result = eval("'use strict'; globalThis.k = 0; var seen = k; for (k in { a: 1 }) {}");
-    assert_err_contains(result, "k is not defined");
+fn strict_undeclared_read_then_for_in_write_reaches_global() {
+    let r = eval_many(&[
+        "'use strict'; globalThis.k = 0",
+        "var seen = k",
+        "for (k in { a: 1 }) {}",
+        "globalThis.k === 'a'",
+    ])
+    .unwrap();
+    assert!(r.is_bool() && r.as_bool(), "先读后 for-in 左侧写在位属性应穿透全局对象，实际 {:?}", r);
 }
