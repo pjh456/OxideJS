@@ -42,10 +42,10 @@ impl CompilerService for ProbeService {
         DefaultCompilerService.compile_script(source)
     }
     fn compile_eval_script(
-        &self, source: &str, has_eval_env: bool, with_chain_len: usize, chain_inner: bool,
+        &self, source: &str, has_eval_env: bool, with_chain_len: usize, chain_inner: bool, super_derived: bool,
     ) -> Result<CompiledModule, String> {
         self.eval_seen.store(true, Ordering::SeqCst);
-        DefaultCompilerService.compile_eval_script(source, has_eval_env, with_chain_len, chain_inner)
+        DefaultCompilerService.compile_eval_script(source, has_eval_env, with_chain_len, chain_inner, super_derived)
     }
     fn compile_module(
         &self, source: &str, module_path: &str, loader: &mut dyn ModuleSourceLoader,

@@ -20,6 +20,17 @@ impl Emitter {
             Operand::None,
             Operand::None,
         ));
+        // 构造器函数对象挂 home object = Class.prototype：实例字段初始化器与构造器体
+        // 运行于构造器帧，帧内 super 属性读经 callee.home_object() 取基
+        // （GetSuperBase = [[GetPrototypeOf]](Class.prototype) = 父类原型）。直接 eval
+        // 帧的 home 经运行期从调用方帧 callee 继承（见 create_dynamic_script）。
+        // 须排在 NEW_SESSION_OBJECT 之后：proto_reg 彼时才承载原型对象。
+        ctx.inst(Inst::new(
+            OpCode::SET_HOME_OBJECT,
+            Operand::Reg(ctor_reg),
+            Operand::Reg(proto_reg),
+            Operand::None,
+        ));
         if let Some(super_reg) = super_reg {
             let proto_key_idx = ctx.add_constant(Constant::String("prototype".to_string()));
             let parent_proto_key_reg = ctx.alloc_reg();

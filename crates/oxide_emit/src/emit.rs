@@ -41,6 +41,10 @@ pub struct Emitter {
     /// （环境层最内）。由调用点 with 栈形态判定，经环境对象隐藏属性到达
     /// 动态编译入口。
     pub(crate) eval_chain_inner: bool,
+    /// eval 帧的派生构造器 super 上下文：调用方帧为派生构造器（含其实例字段
+    /// 初始化器）时为真，eval 帧编译期据此放行 super 属性读（`in_derived_constructor`）。
+    /// 经调用方帧标志到达动态编译入口。
+    pub(crate) eval_super_derived: bool,
 }
 
 /// 判断 f64 是否为整数值且在 i32 范围内（整数常量编码用）。
@@ -78,6 +82,7 @@ impl Emitter {
             source_encoded: false,
             eval_with_chain_len: 0,
             eval_chain_inner: false,
+            eval_super_derived: false,
         }
     }
 
@@ -99,6 +104,13 @@ impl Emitter {
     /// 编译入口经编译器设置。
     pub fn with_eval_chain_inner(mut self, inner: bool) -> Self {
         self.eval_chain_inner = inner;
+        self
+    }
+
+    /// 置位 eval 帧的派生构造器 super 上下文（见 [`Emitter::eval_super_derived`]）：
+    /// 仅 eval 动态编译入口经编译器设置。
+    pub fn with_eval_super_derived(mut self, derived: bool) -> Self {
+        self.eval_super_derived = derived;
         self
     }
 }

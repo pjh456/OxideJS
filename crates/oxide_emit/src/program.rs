@@ -319,6 +319,12 @@ impl Emitter {
         ctx.is_global_scope = true;
         ctx.repl_persist = repl_persist;
         ctx.is_eval_script = is_eval_script;
+        // 派生构造器（含其实例字段初始化器）内的直接 eval：eval 帧放行 super 属性读。
+        // 运行期 home object 经调用方帧 callee 继承（见 create_dynamic_script），super()
+        // 调用在 eval 帧仍为 SyntaxError（eval 非构造器体词法位置）。
+        if is_eval_script && self.eval_super_derived {
+            ctx.in_derived_constructor = true;
+        }
         // eval 起源随嵌套函数继承，供 delete 分类判定 eval 顶层可删名；与
         // `is_eval_script` 区分——后者只标识当前顶层程序，传播会误改全局写点。
         ctx.is_eval_origin = is_eval_script;

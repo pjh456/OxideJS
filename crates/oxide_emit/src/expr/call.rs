@@ -37,6 +37,11 @@ struct EvalEnvMaterialized {
 impl Emitter {
     fn emit_call_expression(&self, call: &oxide_parser::CallExpression, ctx: &mut CompileCtx) -> Result<u32, String> {
         if matches!(&call.callee, Expression::Super(_)) {
+            // super() 仅在构造器体词法位置合法；直接 eval 体（含其中嵌套函数）非构造器
+            // StatementList，super() 为早期 SyntaxError（字段初始化器内 eval 的 super 调用）。
+            if ctx.is_eval_origin {
+                return Err("super() can only be referenced in the constructor body of a derived class".into());
+            }
             if !ctx.in_derived_constructor {
                 return Err("super() only supported in derived constructors".into());
             }

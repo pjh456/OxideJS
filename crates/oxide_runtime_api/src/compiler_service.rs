@@ -33,9 +33,11 @@ pub trait CompilerService: Send + Sync {
     /// with 层，先于环境层与静态回退参与自由名解析。`chain_inner` 为链内标记
     /// （环境对象隐藏属性 `@@eval_chain_inner`）：真表示调用点 with 栈最内层为
     /// 帧自有 with 语句，with 对象在调用方帧环境之内，环境层压最外（链层最内）；
-    /// 假（继承层）时环境层最内。
+    /// 假（继承层）时环境层最内。`super_derived` 为调用方派生构造器 super 上下文：
+    /// 真表示调用方帧是派生构造器（含其实例字段初始化器），eval 帧编译期放行
+    /// super 属性读（运行期 home object 经调用方帧 callee 继承）。
     fn compile_eval_script(
-        &self, source: &str, has_eval_env: bool, with_chain_len: usize, chain_inner: bool,
+        &self, source: &str, has_eval_env: bool, with_chain_len: usize, chain_inner: bool, super_derived: bool,
     ) -> Result<CompiledModule, String>;
 
     /// 编译 ES module（含依赖加载），返回完整模块树。
