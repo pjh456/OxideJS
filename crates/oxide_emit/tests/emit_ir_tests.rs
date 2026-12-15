@@ -800,10 +800,11 @@ fn with_unscopables_let_tdz_write_throws() {
     );
 }
 
-// ── 直接 eval 环境对象：全局层继承词法名排除 ──
-// 作用域 0 的继承词法名（宿主脚本顶层 let/const/class）唯一真源是全局词法
-// 镜像，不进调用方函数的直接 eval 环境对象；函数自身词法绑定（函数帧
-// 作用域 >=1）照常进环境对象走快照与写回。
+// ── 直接 eval 环境对象：继承顶层词法名经 cell 来源进环境对象 ──
+// 作用域 0 的继承词法名（宿主脚本顶层 let/const/class）：脚本帧 eval 预扫描为
+// 它们建 cell（捕获集并入 own_at_nested），函数帧注入点取到父帧 cell 来源后注入
+// upvalue 捕获，名字保留在环境对象走快照与 STORE_UPVALUE 写回（cell 是真源，
+// 镜像写与 cell 读不分叉）。无 cell 来源的镜像名仍排除（回退镜像路径）。
 #[test]
 fn direct_eval_env_excludes_inherited_top_level_lexical() {
     let ir = emit_ir("let zz_excl_lex=9; (function(){ let local_excl_lex=1; eval(\"local_excl_lex\"); })();");
@@ -822,8 +823,8 @@ fn direct_eval_env_excludes_inherited_top_level_lexical() {
         })
         .collect();
     assert!(
-        !keys.contains("zz_excl_lex"),
-        "继承顶层词法名应排除出环境对象（回退镜像路径），got: {keys:?}"
+        keys.contains("zz_excl_lex"),
+        "cell 来源的继承顶层词法名应经 upvalue 注入进环境对象，got: {keys:?}"
     );
     assert!(keys.contains("local_excl_lex"), "函数自身词法绑定照常进环境对象，got: {keys:?}");
 }

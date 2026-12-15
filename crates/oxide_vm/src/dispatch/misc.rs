@@ -399,7 +399,7 @@ impl Vm {
         if b != 0 {
             // const guard：检查目标槽是否已初始化。
             if !self.regs[rd].is_undefined() {
-                self.raise_error_kind("TypeError", "Assignment to constant variable")?;
+                self.raise_error_kind("TypeError", "Assignment to constant variable.")?;
                 return Ok(true);
             }
         }

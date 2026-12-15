@@ -823,8 +823,10 @@ impl Emitter {
         // eval 可见名注入：嵌套直接 eval 点可见的模块顶层名并入捕获集（eval
         // 字符串对 AST 分析不透明，仅被 eval 引用的名字不进静态捕获集）。模块帧
         // 为它们建 cell，嵌套函数帧经 upvalue 持有，eval 物化点读 upvalue 而非
-        // 继承拷贝的死寄存器。
-        let eval_prescan = collect_eval_prescan(&ctx.own_bindings, body);
+        // 继承拷贝的死寄存器。块级声明名一并纳入自身层（与函数帧同规则）。
+        let mut eval_own_layer = ctx.own_bindings.clone();
+        eval_own_layer.extend(scope_names.block_level_decl_names.iter().cloned());
+        let eval_prescan = collect_eval_prescan(&eval_own_layer, body);
         ctx.set_captured_bindings(merge_injected_capture_names(captured, &eval_prescan.own_at_nested));
         // 模块顶层函数级绑定 cell 索引回填：预声明已完成，绑定已齐。
         ctx.backfill_captured_cell_idxs();

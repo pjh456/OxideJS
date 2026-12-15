@@ -16,7 +16,9 @@ use oxide_ir::operand::Operand;
 use oxide_ir::IRFunction;
 use oxide_parser::{Statement, VariableDeclarationKind};
 
-use crate::capture::{collect_captured_bindings, collect_fn_scope_names};
+use crate::capture::{
+    collect_captured_bindings, collect_eval_prescan, collect_fn_scope_names, merge_injected_capture_names,
+};
 use crate::compile_ctx::CompileCtx;
 use crate::Emitter;
 
@@ -329,32 +331,24 @@ impl Emitter {
         // 直接 eval 且带调用方词法环境：声明合成形参并把环境层预置进 with_stack。
         // 预置深度取 0（程序顶层，任何用户声明都在其内）：自由标识符一律先查
         // 环境对象属性，未命中回退 eval 自身声明与全局（回退顺序复核结论）。
-        // 环境层建背书 cell：合成形参寄存器持 E1（压帧实参拷贝写入），MAKE_CELL_FRESH
-        // 把现值入 cell，隐式 @@with_N upvalue 捕获据此绑到真实环境对象；嵌套帧
-        // LOAD_UPVALUE 读到 E1 而非未初始化占位。fetch_with_obj_at 仍按 eval_env_param
-        // 特判直读寄存器，零指令。
         // 环境层与链层的压栈序由链内标记决定（[`CompileCtx::eval_env_outermost`]）：
-        // 调用点 with 栈最内层为帧自有 with 语句时，with 对象在调用方帧环境之内，
-        // 环境层先压（最外）、链层后压（最内）——自由名解析先查链层，with 对象
-        // 遮蔽调用方帧级绑定；继承层（调用方帧创建于 with 体内）时调用方帧环境在
-        // with 对象之内，环境层最后压入（最内层），解析由内向外先查环境层再查
-        // 链层，与 node 的词法先于 with 对象一致。嵌套打包跳过环境层（环境实参
-        // 自载）。预置指令发在程序头部，读取的寄存器由压帧实参拷贝写入，恒良定义。
+        // 调用点 with 栈最内层为帧自有 with 语句时，调用方物化把环境对象包裹进链
+        // 数组 0 号槽（最外）、块对象入末槽（最内），本帧不另推独立环境层，链预置
+        // 按数组序逐层压栈：块对象最后压入（最内），自由名解析先查块对象再查链层
+        // 最后查环境对象，与 node 的块环境在 with 对象之内、with 对象在函数环境
+        // 之内一致。继承层（Upvalue 或物化深度 0）时环境对象独立物化，最后压入
+        // （最内层），解析由内向外先查环境对象再查链层。嵌套打包跳过环境对象
+        // （环境实参自载）。预置指令发在程序头部，读取的寄存器由压帧实参拷贝
+        // 写入，恒良定义。
         let env_first = is_eval_script && has_env && self.eval_chain_inner;
         if env_first {
+            // 链内形态：环境对象经链数组 0 号槽承载（调用方包裹），本帧只声明
+            // 合成形参不推独立环境层；eval_env_outermost 置真供嵌套打包跳过
+            // 0 号元素（环境对象由合成形参寄存器承载）。
             ctx.eval_env_outermost = true;
             ctx.is_eval_script_with_env = true;
             ctx.eval_env_param = Some(crate::EVAL_ENV_PARAM_NAME.to_string());
             self.declare_eval_env_param(&mut ctx)?;
-            let env_cell = ctx.alloc_cell_idx();
-            let env_reg = ctx.eval_env_reg().expect("eval 环境层合成形参绑定已声明");
-            ctx.push_with(env_reg, env_cell, ctx.scopes.symbols.scopes.len());
-            ctx.inst(Inst::new(
-                OpCode::MAKE_CELL_FRESH,
-                Operand::Reg(env_reg),
-                Operand::Imm(env_cell as u16),
-                Operand::None,
-            ));
         }
         if is_eval_script && self.eval_with_chain_len > 0 {
             ctx.eval_with_chain_param = Some(crate::EVAL_WITH_CHAIN_PARAM_NAME.to_string());
@@ -536,7 +530,16 @@ impl Emitter {
         // TDZ 占位与声明写会覆掉链/环境 cell 现值。捕获名 cell 整体错位到合成段
         // 之上，计数器同步抬升，后续追加索引不与两段重叠。
         let synthetic_cells = ctx.next_cell_idx;
-        ctx.set_captured_bindings(collect_captured_bindings(&program.body, &[], &ctx.own_bindings));
+        let captured = collect_captured_bindings(&program.body, &[], &ctx.own_bindings);
+        // eval 可见名并入：嵌套直接 eval 点可见的顶层名建 cell（eval 字符串对 AST
+        // 分析不透明，仅被 eval 引用的名字不进静态捕获集）。块级声明名一并纳入
+        // 自身层（与函数帧/模块帧同规则）：块级词法名建 cell 后物化按运行期初始化
+        // 态判定，提升编译的嵌套帧不再因编译期未初始化标志误落 TDZ 哨兵。
+        let mut eval_own_layer = ctx.own_bindings.clone();
+        eval_own_layer.extend(scope_names.block_level_decl_names.iter().cloned());
+        let eval_prescan = collect_eval_prescan(&eval_own_layer, &program.body);
+        let captured = merge_injected_capture_names(captured, &eval_prescan.own_at_nested);
+        ctx.set_captured_bindings(captured);
         if synthetic_cells > 0 {
             for idx in ctx.captured_bindings.values_mut() {
                 *idx = idx.saturating_add(synthetic_cells);

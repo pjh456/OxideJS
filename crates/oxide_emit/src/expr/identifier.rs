@@ -202,9 +202,10 @@ impl Emitter {
         ));
         // eval 环境层 TDZ 哨兵检查：调用方 TDZ 期的继承条目以哨兵串物化进环境
         // 对象，读到哨兵按 TDZ 语义抛 ReferenceError（node 对调用方环境的惰性
-        // 读取口径：引用的 TDZ 名在读取时抛）。仅带环境的 eval 帧检查；with 链
-        // 层的值是真实域对象属性，恒不携哨兵，检查命中即环境层条目。
-        if ctx.is_eval_script_with_env {
+        // 读取口径：引用的 TDZ 名在读取时抛）。带环境的 eval 帧与其嵌套起源帧
+        // （is_eval_origin，经 @@with_N upvalue 持环境层）都检查；with 链层的值
+        // 是真实域对象属性，恒不携哨兵，检查命中即环境层条目。
+        if ctx.is_eval_script_with_env || ctx.is_eval_origin {
             let sentinel_idx =
                 ctx.add_constant(Constant::String(oxide_bytecode::opcode::EVAL_TDZ_SENTINEL.to_string()));
             let sentinel_reg = ctx.alloc_reg();
@@ -352,14 +353,14 @@ impl Emitter {
         let in_loop_update = ctx.register_update_names.iter().any(|n| n == name);
         // const 再赋值编译期抛 TypeError：赋值路径（含闭包捕获 const 写 cell）统一拦截。
         if const_flag != 0 && !in_loop_update {
-            let _ = self.emit_throw_error("TypeError", "Assignment to constant variable", ctx)?;
+            let _ = self.emit_throw_error("TypeError", "Assignment to constant variable.", ctx)?;
             return Ok(());
         }
         // 函数名不可写绑定：put 永不成功——sloppy 静默跳过写指令（RHS 已求值，副作用保留），
         // strict 抛 TypeError（与 const 路径同形，值无关）。with 回退写经本入口同形覆盖。
         if !in_loop_update && ctx.lookup_non_writable_flag(name) {
             if ctx.is_strict {
-                let _ = self.emit_throw_error("TypeError", "Assignment to constant variable", ctx)?;
+                let _ = self.emit_throw_error("TypeError", "Assignment to constant variable.", ctx)?;
             }
             return Ok(());
         }
@@ -529,6 +530,35 @@ impl Emitter {
         ));
         let recheck_false_label = ctx.next_label_id();
         ctx.inst(Inst::jmp_if_false(recheck_reg, recheck_false_label));
+
+        // eval 环境层 const 写门：调用方把 const 名集物化为命中对象的隐藏属性
+        // @@eval_const（名 → true）。对象携该属性且名在集内 → 写抛 TypeError
+        // （node 的 Assignment to constant variable）；链对象与无环境帧不携该
+        // 属性，经 nullish 跳过。
+        if ctx.is_eval_script_with_env {
+            let const_key_reg = ctx.alloc_reg();
+            let const_key_idx = ctx.add_constant(Constant::String(oxide_bytecode::opcode::EVAL_CONST_KEY.to_string()));
+            ctx.inst(Inst::load_const(Operand::Reg(const_key_reg), const_key_idx));
+            let cmap_reg = ctx.alloc_reg();
+            ctx.inst(Inst::new(
+                OpCode::GET_PROP,
+                Operand::Reg(obj_reg),
+                Operand::Reg(cmap_reg),
+                Operand::Reg(const_key_reg),
+            ));
+            let const_skip_label = ctx.next_label_id();
+            ctx.inst(Inst::jmp_if_nullish(cmap_reg, const_skip_label));
+            let const_hit_reg = ctx.alloc_reg();
+            ctx.inst(Inst::new(
+                OpCode::GET_PROP,
+                Operand::Reg(cmap_reg),
+                Operand::Reg(const_hit_reg),
+                Operand::Reg(key_reg),
+            ));
+            ctx.inst(Inst::jmp_if_false(const_hit_reg, const_skip_label));
+            let _ = self.emit_throw_error("TypeError", "Assignment to constant variable.", ctx)?;
+            ctx.labels.set_label_pos(const_skip_label, ctx.insts.len());
+        }
 
         // 写时点 HasProperty 检查（strict 缺失抛 ReferenceError，读侧 getter
         // 副作用可能已删除属性），与复合赋值同形。
