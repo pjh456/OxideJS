@@ -26,15 +26,35 @@ pub(super) fn inst_liveness(
     let exc_targets = crate::dataflow::exception_target_blocks(cfg);
     for (b, block) in cfg.blocks.iter().enumerate() {
         let mut live = block_live_out[b].clone(); // 从块级 liveOut 出发（非 liveIn）
+                                                  // 异常目标块 live-in 寄存器：异常可在 try 体任意指令点发生，handler 读异常点
+                                                  // 时刻的值。块级 liveOut 只覆盖块出口点，块内重 def（如写回 MOV）会沿反向扫描
+                                                  // 杀掉更早 def 值的活度，使临时寄存器与绑定同色、异常路径覆写绑定。
+                                                  // 反向扫过这类寄存器的 def 后将其 armed，armed 寄存器在块内保持活到入口。
+        let mut exc_keep = vec![0u64; words];
+        let mut armed = vec![0u64; words];
+        for &(succ, kind) in &block.succs {
+            if kind == oxide_cfg::EdgeKind::Exception {
+                let si = &block_live_in[succ];
+                for w in 0..words {
+                    exc_keep[w] |= si[w];
+                }
+            }
+        }
         for i in block.inst_range.clone().rev() {
             after[i * words..(i + 1) * words].copy_from_slice(&live);
             // kill 先于 gen：本指令先写后读。COMPOUND_ADD 等读-写同寄存器指令的
             // uses 含 Rd，见 oxide_ir::contract 的 def/use 约定。
             if let Some(d) = f.insts[i].def_reg() {
                 bitset_clear(&mut live, d as usize);
+                if crate::live_info::bitset_get(&exc_keep, d as usize) {
+                    bitset_set(&mut armed, d as usize);
+                }
             }
             for u in f.insts[i].use_regs() {
                 bitset_set(&mut live, u as usize);
+            }
+            for w in 0..words {
+                live[w] |= armed[w];
             }
             before[i * words..(i + 1) * words].copy_from_slice(&live);
         }

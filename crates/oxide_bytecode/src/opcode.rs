@@ -791,6 +791,14 @@ define_opcodes! {
     CHECK_VAR_LEX_COLLISION_ENV = 0xF7 => "CHECK_VAR_LEX_COLLISION_ENV",
         def = None, uses = [SlotSpec::Slot(Slot::Rd)],
         pure = false, jump = false, term = false, ic = false,
+    // 直接 eval 删除保护检查：rd = 结果寄存器，a = 环境对象寄存器，b = 键寄存器。
+    // 运行期读环境对象隐藏属性 @@eval_no_del 的名字集数组（调用方帧绑定的物化快照），
+    // 线性扫描键名，命中写 true——eval 帧内 delete 命中名集时空操作返回 false 且属性
+    // 保留（node 对调用方帧绑定是上下文槽，delete 空操作）；未命中写 false。环境对象
+    // 非对象、属性缺失（用户 with 对象或旧编译产物）与非数组值宽容写 false。
+    CHECK_EVAL_NO_DEL = 0xF8 => "CHECK_EVAL_NO_DEL",
+        def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
+        pure = false, jump = false, term = false, ic = false,
 }
 
 /// 直接 eval 环境对象的词法名集隐藏属性键（[`OpCode::CHECK_VAR_LEX_COLLISION_ENV`]
@@ -808,6 +816,13 @@ pub const EVAL_CHAIN_INNER_KEY: &str = "@@eval_chain_inner";
 /// 抛 TypeError（node 的 Assignment to constant variable）；链对象不携该属性，
 /// 写侧检查经 nullish 跳过。
 pub const EVAL_CONST_KEY: &str = "@@eval_const";
+
+/// 直接 eval 环境对象的删除保护名集隐藏属性键：随环境对象物化侧挂出的名字数组
+/// （帧级与块级对象各挂各的），承载调用方帧绑定。eval 帧内 delete 命中名集时
+/// 空操作返回 false 且属性保留（node 对调用方帧绑定是上下文槽，delete 空操作、
+/// 值保留）；eval 帧自有声明不进调用方物化，不在集内，delete 照常。发射侧
+/// （环境物化）与 VM 分发臂共用；用户标识符不含 @@ 字符。
+pub const EVAL_NO_DEL_KEY: &str = "@@eval_no_del";
 
 /// 直接 eval 环境物化的 TDZ 哨兵值：调用方词法环境里编译期 TDZ 的继承条目以
 /// 本串物化进环境对象，eval 帧读取该名字时按 TDZ 语义抛 ReferenceError
@@ -1002,6 +1017,7 @@ mod tests {
         assert_eq!(OpCode::CREATE_REST_ARRAY as u8, 0x6E);
         assert_eq!(OpCode::DEFINE_ACCESSOR_DYNAMIC as u8, 0x7F);
         assert_eq!(OpCode::SET_PROP_BATCH as u8, 0x92);
+        assert_eq!(OpCode::CHECK_EVAL_NO_DEL as u8, 0xF8);
         assert_eq!(OpCode::CONCAT_N as u8, 0x93);
         assert_eq!(OpCode::DEFINE_ACCESSOR_ATTRS_DYNAMIC as u8, 0x9F);
         assert_eq!(OpCode::ADD.to_string(), "ADD");

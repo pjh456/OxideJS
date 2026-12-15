@@ -295,6 +295,10 @@ impl Vm {
                     self.dispatch_check_var_lex_collision_env(instr)?;
                 }
 
+                OpCode::CHECK_EVAL_NO_DEL => {
+                    self.dispatch_check_eval_no_del(rd, a, b)?;
+                }
+
                 OpCode::LOAD_GLOBAL_TYPEOF => {
                     self.dispatch_load_global_typeof(rd, instr)?;
                 }
