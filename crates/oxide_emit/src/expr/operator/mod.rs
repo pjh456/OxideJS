@@ -157,7 +157,8 @@ impl Emitter {
     /// 删除并返回删除结果；非引用操作数返回 true。
     ///
     /// # 步骤
-    /// 1. 标识符：with 体动态解析、可删全局内置镜像槽先行；其余按 DeleteBinding
+    /// 1. 标识符：with 体动态解析（命中调用方物化环境的 @@eval_no_del 名集时空操作
+    ///    false、属性保留），可删全局内置镜像槽先行；其余按 DeleteBinding
     ///    三分类（见标识符臂注释）——局部绑定与脚本自身顶层已声明名发 false
     ///    常数，未声明名/隐式全局槽/eval 程序自身顶层 var/函数名发全局对象运行期
     ///    探针。严格模式的 delete 标识符是早期错误，由语义分析阶段拦截，不在此出现。
@@ -174,10 +175,29 @@ impl Emitter {
                 if !ctx.with_stack.is_empty() && !ctx.is_with_internal_binding(name) {
                     let (key_reg, has_reg, obj_reg) = self.emit_with_has(name, ctx);
                     let fallback_label = ctx.next_label_id();
+                    let del_label = ctx.next_label_id();
                     let end_label = ctx.next_label_id();
                     ctx.inst(Inst::jmp_if_false(has_reg, fallback_label));
-                    // 复制 obj 到临时寄存器执行删除：DELETE_PROP_DYNAMIC 把结果写回
-                    // rd 槽，直接用它会把 with 对象寄存器覆盖为布尔值。
+                    // 调用方物化条目的删除保护：环境对象 @@eval_no_del 名集命中
+                    // （调用方帧绑定；node 对调用方帧绑定是上下文槽，delete 空操作
+                    // 返回 false 且值保留）时属性保留，写回读现值无副作用。用户
+                    // with 对象不携该属性，检查宽容未命中，照常真删。
+                    let nd_reg = ctx.alloc_reg();
+                    ctx.inst(Inst::new(
+                        OpCode::CHECK_EVAL_NO_DEL,
+                        Operand::Reg(nd_reg),
+                        Operand::Reg(obj_reg),
+                        Operand::Reg(key_reg),
+                    ));
+                    ctx.inst(Inst::jmp_if_false(nd_reg, del_label));
+                    let result_reg = ctx.alloc_reg();
+                    let false_idx = ctx.add_constant(Constant::Boolean(false));
+                    ctx.inst(Inst::load_const(Operand::Reg(result_reg), false_idx));
+                    ctx.inst(Inst::jmp(end_label));
+                    // 名集未命中：真删对象属性。复制 obj 到临时寄存器执行删除：
+                    // DELETE_PROP_DYNAMIC 把结果写回 rd 槽，直接用它会把 with 对象
+                    // 寄存器覆盖为布尔值。
+                    ctx.labels.set_label_pos(del_label, ctx.insts.len());
                     let tmp_reg = ctx.alloc_reg();
                     ctx.inst(Inst::new(OpCode::LOAD_VAR, Operand::Reg(tmp_reg), Operand::Reg(obj_reg), Operand::None));
                     ctx.inst(Inst::new(
@@ -186,7 +206,6 @@ impl Emitter {
                         Operand::Reg(tmp_reg),
                         Operand::Reg(key_reg),
                     ));
-                    let result_reg = ctx.alloc_reg();
                     ctx.inst(Inst::new(
                         OpCode::LOAD_VAR,
                         Operand::Reg(result_reg),
@@ -340,12 +359,23 @@ impl Emitter {
         //   c 位已由各自写点物化，探针取值即规范值；独立编译的 eval 程序见
         //   不到调用方域变量，静态"当前程序内是否声明"粗于规范动态判定，故
         //   不可解析面一律运行期定值。
-        let local =
-            ctx.captured_bindings.contains_key(name) || ctx.current_upvalue_captures.iter().any(|u| u.name == name);
+        let binding_hit = ctx.scopes.symbols.lookup_any_binding(name);
+        // 带环境 eval 帧自有的顶层 var/函数声明：tier 名集为空（声明存储走环境对象
+        // 属性与 eval 局部绑定，不落全局属性臂），但 GDI 序言与函数声明点仍物化
+        // c:true 全局属性，node 对 eval 自有 var 声明的 delete 按 varEnv 移除定值
+        // （可删且 true）。此类名字判可删探针，删除时同步清局部寄存器（node 的
+        // varEnv 移除口径：删后读取见 undefined）。
+        let eval_own_top = ctx.is_eval_script_with_env
+            && matches!(&binding_hit, Some((b, scope_idx)) if *scope_idx == 0 && !b.lexical && !ctx.is_implicit_global_reg(b.reg));
+        // 拷出待清寄存器号，避免符号表借用与后续 ctx 可变借用冲突。
+        let eval_own_reg: Option<u32> = eval_own_top.then(|| binding_hit.map(|(b, _)| b.reg)).flatten();
+        let local = !eval_own_top
+            && (ctx.captured_bindings.contains_key(name)
+                || ctx.current_upvalue_captures.iter().any(|u| u.name == name));
         let probe = if local {
             false
         } else {
-            match ctx.scopes.symbols.lookup_any_binding(name) {
+            match binding_hit {
                 // 未声明名（引用不可解析）：运行期按全局属性定值。
                 None => true,
                 Some((binding, scope_idx)) => {
@@ -356,9 +386,12 @@ impl Emitter {
                         // 可删；eval 顶层 let/const 不在名集内（自身 lexical
                         // 环境不可删），与非 eval 脚本自身顶层 var/函数名
                         // （c:false）同保留 false。eval 起源随嵌套函数继承，
-                        // 子 ctx 内 delete 同一名同样判可删。
+                        // 子 ctx 内 delete 同一名同样判可删。带环境 eval 帧
+                        // 的 tier 名集为空，自有顶层 var/函数名经 eval_own_top
+                        // 判可删。
                         ctx.is_implicit_global_reg(binding.reg)
                             || (ctx.is_eval_origin && ctx.global_tier_names.contains(name))
+                            || eval_own_top
                     } else {
                         // 函数/块作用域局部绑定：非属性引用，恒 false。
                         false
@@ -380,6 +413,15 @@ impl Emitter {
                 if ctx.is_implicit_global_reg(binding.reg) {
                     ctx.implicit_global_reads.insert(binding.reg);
                 }
+            }
+            // 带环境 eval 帧自有顶层 var/函数声明：局部寄存器是真源（环境对象属性
+            // 只是快照，嵌套物化刷新读局部寄存器），删除时清成 undefined，删后读取
+            // 见 undefined（node 的 varEnv 移除口径）。
+            if let Some(clear_reg) = eval_own_reg {
+                let undef_idx = ctx.add_constant(Constant::Undefined);
+                let undef_reg = ctx.alloc_reg();
+                ctx.inst(Inst::load_const(Operand::Reg(undef_reg), undef_idx));
+                ctx.inst(Inst::inst_mov(Operand::Reg(clear_reg), Operand::Reg(undef_reg)));
             }
             return Ok(reg);
         }

@@ -85,9 +85,21 @@ pub(super) fn block_liveness(f: &IRFunction, cfg: &Cfg) -> (Vec<Vec<u64>>, Vec<V
                     *word |= si[w];
                 }
             }
-            // live_in[b] = gen[b] | (live_out[b] − kill[b])
+            // 异常目标块的 live-in 并入本块 live_in：异常可在 try 体任意指令点发生，
+            // handler 读取的是异常点时刻的寄存器值；块内 def 若按 kill 截断，会把
+            // 异常路径上仍需读取的寄存器（值来自块内更早的 def）从入口活集剔除。
+            let mut exc_floor = vec![0u64; words];
+            for &(succ, kind) in &cfg.blocks[b].succs {
+                if kind == EdgeKind::Exception {
+                    let si = &live_in[succ];
+                    for w in 0..words {
+                        exc_floor[w] |= si[w];
+                    }
+                }
+            }
+            // live_in[b] = gen[b] | (live_out[b] − kill[b]) | exc_floor
             for w in 0..words {
-                input[w] = gen[b][w] | (out[w] & !kill[b][w]);
+                input[w] = gen[b][w] | (out[w] & !kill[b][w]) | exc_floor[w];
             }
             if input != live_in[b] || out != live_out[b] {
                 changed = true;
