@@ -82,7 +82,7 @@ impl Emitter {
         // const 与 strict 函数名不可写同形抛 TypeError（值无关）；sloppy 函数名不可写不抛，
         // 由调用点跳过写指令。
         if ctx.lookup_const_flag(name) || (ctx.lookup_non_writable_flag(name) && ctx.is_strict) {
-            let _ = self.emit_throw_error("TypeError", "Assignment to constant variable", ctx)?;
+            let _ = self.emit_throw_error("TypeError", "Assignment to constant variable.", ctx)?;
         }
         Ok(())
     }

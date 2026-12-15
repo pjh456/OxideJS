@@ -174,14 +174,14 @@ impl ModuleSourceLoader for FileLoader {
     }
 }
 
-// ── 探针 7：写侧快照——eval 裸写落环境对象属性，模块绑定不变 ──
-// V8 实测为 7:7（eval 变量环境链可达模块环境，写穿透到模块绑定）；oxide 的
-// 环境对象快照语义（写落属性不传播）是既定中间态，写回传播归后续刀。
+// ── 探针 7：写侧穿透——eval 裸写经写回落模块绑定（V8/node 同口径 7:7）──
+// 模块 var 名进环境对象快照，eval 写环境属性后调用点读回：var 名经全局写臂/
+// 寄存器路径写回模块绑定，f() 与模块 m 同见 7。
 #[test]
 fn module_eval_write_lands_env_snapshot() {
     let source = "var m = 42; function f(){ eval('m = 7'); return m; } \
         globalThis.__r = String(f()) + ':' + String(m);";
-    assert_probe(source, "42:42");
+    assert_probe(source, "7:7");
 }
 
 // ── 探针 9：读侧 TDZ——顶层直接 eval 读 TDZ 模块 let，消息与 node 逐字一致 ──
