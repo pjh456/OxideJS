@@ -4,15 +4,15 @@
 //!
 //! 锁定判别面：C1-C6（var/let、有无静态捕获、两至三层嵌套）、A6（箭头帧读方法帧
 //! var）、P2b（接收者链方法帧 var）、I1（间接 eval 对照，两引擎均抛）、D3（顶层
-//! var 全局层回退对照）、W1（eval 写外层 var，写回跨帧另刀，钉 oxide 现状 1）、
+//! var 全局层回退对照）、W1（eval 写外层 var，写回经 upvalue/cell 跨帧传播）、
 //! A6c 与双读形态（eval 串连续两次引用同一调用方绑定：首读回退臂的隐式全局
 //! 登记不得把第二读翻转为静态全局读）、生成器挂起帧跨帧 eval（注入路径读
 //! cell，验证挂起形态不死读寄存器）、闭包逃逸已返回帧（父帧寄存器失效，cell
 //! 是唯一值源）。
 //!
 //! node 20.19.2 对照值：C1-C6 均 5，A6 7，P2b 9，D3 3，生成器与逃逸形态分别
-//! 7 与 42；I1 两引擎均 ReferenceError；W1 node 44、oxide 1（写回名单只含
-//! 本帧自声明绑定，继承条目写回无意义）。
+//! 7 与 42；I1 两引擎均 ReferenceError；W1 两引擎均 44（eval 写外层 var 经
+//! upvalue/cell 写回跨帧传播，125.4.7 落地）。
 
 use std::sync::Arc;
 
@@ -147,11 +147,11 @@ fn d3_top_var_nested_control() {
     assert_str(&run_str(source), "3", source);
 }
 
-// ── W1：eval 写外层 var，写回跨帧另刀，钉 oxide 现状 1（node 44） ──
+// ── W1：eval 写外层 var，写回经 upvalue/cell 跨帧传播（node 同口径 44）──
 #[test]
 fn w1_eval_write_outer_var_pinned() {
     let source = r#"function w1() { var x = 1; function inner() { eval("x = 44"); return x; } return inner(); } w1()"#;
-    assert_str(&run_str(source), "1", source);
+    assert_str(&run_str(source), "44", source);
 }
 
 // ── 生成器挂起帧：yield 后恢复调用内层直接 eval，注入路径读 cell ──

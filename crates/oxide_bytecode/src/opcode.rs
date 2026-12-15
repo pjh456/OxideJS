@@ -803,6 +803,12 @@ pub const EVAL_LEXICAL_KEY: &str = "@@eval_lexical";
 /// 继承层（Upvalue 或物化深度 0）时环境层最内。物化发射侧写，动态编译入口读。
 pub const EVAL_CHAIN_INNER_KEY: &str = "@@eval_chain_inner";
 
+/// 直接 eval 环境对象的 const 名集隐藏属性键：名 → true 的映射对象，物化侧随
+/// 环境对象挂出（帧级与块级对象各挂各的）。eval 帧动态写路径命中对象且名在集内
+/// 抛 TypeError（node 的 Assignment to constant variable）；链对象不携该属性，
+/// 写侧检查经 nullish 跳过。
+pub const EVAL_CONST_KEY: &str = "@@eval_const";
+
 /// 直接 eval 环境物化的 TDZ 哨兵值：调用方词法环境里编译期 TDZ 的继承条目以
 /// 本串物化进环境对象，eval 帧读取该名字时按 TDZ 语义抛 ReferenceError
 /// （node 对调用方环境的惰性读取口径：未引用的 TDZ 名不在调用点抛，引用的

@@ -307,13 +307,13 @@ fn direct_eval_writeback_innermost_shadowing() {
     assert_str(&run_str(source), "mid", source);
 }
 
-// ── 写回：被捕获绑定走 cell 路径跳过写回，cell 现值不被清 ──
+// ── 写回：被捕获绑定经 cell 写回，eval 的写对调用方与捕获闭包同时可见 ──
 #[test]
 fn direct_eval_writeback_captured_binding_keeps_cell() {
-    // m 被箭头函数捕获由 cell 承载：物化写 undefined 占位，写回跳过 cell 条目，
-    // 调用方读 m 经 cell 见 1；eval 的写只落环境对象属性，不更值 cell。
+    // m 被箭头函数捕获由 cell 承载：物化读 cell 现值入环境对象，eval 写环境属性后
+    // 调用点读回 cell（哨兵守卫：TDZ 期哨兵不写回），m 与 f() 同见 44（node 口径）。
     let source = "(function(){ let m = 1; let f = () => m; eval('m = 44'); return m + f(); })()";
-    assert_str(&run_str(source), "2", source);
+    assert_str(&run_str(source), "88", source);
 }
 
 // ── 写回：eval 抛错时展开跳过写回（与 V8 部分写入语义的偏差，钉现状） ──

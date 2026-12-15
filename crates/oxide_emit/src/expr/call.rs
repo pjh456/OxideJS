@@ -9,9 +9,30 @@ use oxide_ir::inst::Inst;
 use oxide_ir::operand::Operand;
 use oxide_parser::Expression;
 
-/// 直接 eval 写回名单条目：（键常量下标，绑定寄存器，cell 索引）。
-/// cell 索引为 Some 的条目由调用点跳过写回。
-type EvalWritebackEntry = (u16, u32, Option<u8>);
+/// 直接 eval 写回名单条目：（键常量下标，绑定寄存器，cell 索引，属性所在对象寄存器，
+/// upvalue 下标）。cell 索引为 Some 的条目读回进 cell；upvalue 下标为 Some 的条目
+/// （继承绑定经 upvalue 持有真源）读回经 STORE_UPVALUE 写回共享 cell。属性所在对象
+/// 寄存器：帧级条目为环境对象本身，块级拆分条目为块对象（链内形态下两类条目分居
+/// 两个对象）。
+type EvalWritebackEntry = (u16, u32, Option<u8>, u32, Option<u16>);
+
+/// eval 环境物化条目（带作用域下标）：（名，寄存器，占位，继承，cell 索引，已初始化，
+/// const，作用域下标）。作用域下标用于链内形态的帧级/块级拆分，物化前剥离。
+type EvalEnvEntry = (String, u32, bool, bool, Option<u8>, bool, bool, usize);
+
+/// eval 环境物化条目（剥离作用域下标后）：交给 [`Emitter::materialize_eval_entries`]。
+type EvalMaterializeEntry = (String, u32, bool, bool, Option<u8>, bool, bool);
+
+/// 直接 eval 调用方环境物化结果。
+///
+/// `chain_wrap`：`Some((环境对象寄存器, 块对象寄存器))` 表示链内形态（调用方帧自有
+/// with 语句）——链数组按 [环境对象, with 链层, 块对象] 排布：环境对象最外、块对象
+/// 最内，块级词法绑定先于 with 对象命中，与 node 的块环境在 with 对象之内一致。
+/// `None` 表示环境对象独立物化（链内标记为假：环境层最内，继承形态）。
+struct EvalEnvMaterialized {
+    writeback: Vec<EvalWritebackEntry>,
+    chain_wrap: Option<(u32, Option<u32>)>,
+}
 
 impl Emitter {
     fn emit_call_expression(&self, call: &oxide_parser::CallExpression, ctx: &mut CompileCtx) -> Result<u32, String> {
@@ -158,12 +179,12 @@ impl Emitter {
                 // this，此处重载本帧 this 槽；运行期 dispatch 经该寄存器取调用方 this。
                 ctx.inst(Inst::new(OpCode::LOAD_VAR, Operand::Reg(this_reg), Operand::This, Operand::None));
                 let env_reg = ctx.alloc_reg();
-                let writeback = self.emit_direct_eval_env(env_reg, ctx)?;
-                let with_chain_reg = self.emit_eval_with_chain(ctx);
+                let mat = self.emit_direct_eval_env(env_reg, ctx)?;
+                let with_chain_reg = self.emit_eval_with_chain(ctx, mat.chain_wrap);
                 static_regs.push(env_reg);
                 static_regs.push(with_chain_reg);
                 static_regs.push(ctx.alloc_reg());
-                eval_env = Some((env_reg, writeback));
+                eval_env = Some((env_reg, mat.writeback));
             }
             let first_arg_reg = if static_regs.is_empty() { 0u32 } else { pack_arg_regs(&mut static_regs, ctx) };
             match op {
@@ -185,23 +206,77 @@ impl Emitter {
                 }
                 _ => unreachable!(),
             }
-            // 直接 eval 写回：调用返回后把环境对象属性读回本帧绑定寄存器，eval 内
+            // 直接 eval 写回：调用返回后把环境对象属性读回本帧绑定，eval 内
             // 对调用方绑定的裸写由此对调用方帧可见。写回发射在调用指令之后，靠运行时
-            // 顺序在窗口恢复之后执行。cell 路径条目跳过：物化侧对已捕获绑定仍写
-            // undefined 占位，写回会把 cell 现值清成 undefined。
-            if let Some((env_reg, writeback)) = eval_env {
-                for (key_idx, reg, cell_idx) in writeback {
-                    if cell_idx.is_some() {
-                        continue;
-                    }
+            // 顺序在窗口恢复之后执行。cell 条目读回进 cell：物化侧对已捕获绑定写
+            // cell 现值（TDZ 落哨兵），eval 裸写更值后读回 cell 使调用方可见；
+            // eval 未写该名时读回值与 cell 现值相同，写回无副作用。
+            if let Some((_env_reg, writeback)) = eval_env {
+                for (key_idx, reg, cell_idx, obj_reg, uv_pos) in writeback {
                     let key_reg = ctx.alloc_reg();
                     ctx.inst(Inst::load_const(Operand::Reg(key_reg), key_idx));
+                    let val_reg = ctx.alloc_reg();
                     ctx.inst(Inst::new(
                         OpCode::GET_PROP,
-                        Operand::Reg(env_reg),
-                        Operand::Reg(reg),
+                        Operand::Reg(obj_reg),
+                        Operand::Reg(val_reg),
                         Operand::Reg(key_reg),
                     ));
+                    if let Some(uv) = uv_pos {
+                        // TDZ 哨兵守卫：cell 在调用点处于 TDZ 时环境对象持哨兵串，
+                        // 直接写回会把 cell 初始化成哨兵串（后续读到串而非抛）。
+                        // 非哨兵才写回共享 cell。
+                        let sentinel_reg = ctx.alloc_reg();
+                        let sentinel_idx =
+                            ctx.add_constant(Constant::String(oxide_bytecode::opcode::EVAL_TDZ_SENTINEL.to_string()));
+                        ctx.inst(Inst::load_const(Operand::Reg(sentinel_reg), sentinel_idx));
+                        let eq_reg = ctx.alloc_reg();
+                        ctx.inst(Inst::new(
+                            OpCode::STRICT_EQ,
+                            Operand::Reg(eq_reg),
+                            Operand::Reg(val_reg),
+                            Operand::Reg(sentinel_reg),
+                        ));
+                        let store_label = ctx.next_label_id();
+                        ctx.inst(Inst::jmp_if_false(eq_reg, store_label));
+                        let end_label = ctx.next_label_id();
+                        ctx.inst(Inst::jmp(end_label));
+                        ctx.labels.set_label_pos(store_label, ctx.insts.len());
+                        ctx.inst(Inst::new(
+                            OpCode::STORE_UPVALUE,
+                            Operand::Imm(0),
+                            Operand::Reg(val_reg),
+                            Operand::Imm(uv),
+                        ));
+                        ctx.labels.set_label_pos(end_label, ctx.insts.len());
+                    } else if let Some(ci) = cell_idx {
+                        // 同哨兵守卫：TDZ 期物化的哨兵不写回 cell。
+                        let sentinel_reg = ctx.alloc_reg();
+                        let sentinel_idx =
+                            ctx.add_constant(Constant::String(oxide_bytecode::opcode::EVAL_TDZ_SENTINEL.to_string()));
+                        ctx.inst(Inst::load_const(Operand::Reg(sentinel_reg), sentinel_idx));
+                        let eq_reg = ctx.alloc_reg();
+                        ctx.inst(Inst::new(
+                            OpCode::STRICT_EQ,
+                            Operand::Reg(eq_reg),
+                            Operand::Reg(val_reg),
+                            Operand::Reg(sentinel_reg),
+                        ));
+                        let store_label = ctx.next_label_id();
+                        ctx.inst(Inst::jmp_if_false(eq_reg, store_label));
+                        let end_label = ctx.next_label_id();
+                        ctx.inst(Inst::jmp(end_label));
+                        ctx.labels.set_label_pos(store_label, ctx.insts.len());
+                        ctx.inst(Inst::new(
+                            OpCode::CELL_SET,
+                            Operand::None,
+                            Operand::Reg(val_reg),
+                            Operand::Imm(ci as u16),
+                        ));
+                        ctx.labels.set_label_pos(end_label, ctx.insts.len());
+                    } else {
+                        ctx.inst(Inst::inst_mov(Operand::Reg(reg), Operand::Reg(val_reg)));
+                    }
                 }
             }
         }
@@ -286,7 +361,7 @@ impl Emitter {
     /// # 副作用
     /// - 消耗 dst_reg 与若干临时寄存器、常量槽；指令流追加物化序列；
     ///   写回名单返回调用方发射，本函数不发读回指令。
-    fn emit_direct_eval_env(&self, dst_reg: u32, ctx: &mut CompileCtx) -> Result<Vec<EvalWritebackEntry>, String> {
+    fn emit_direct_eval_env(&self, dst_reg: u32, ctx: &mut CompileCtx) -> Result<EvalEnvMaterialized, String> {
         // 嵌套分支：调用点处于带环境的 eval 帧内时，内层 eval 的调用方环境就是
         // 外层环境对象本身（合成形参寄存器），不新建物化对象，见 emit_nested_eval_env。
         if let Some(e1_reg) = ctx.eval_env_reg() {
@@ -313,7 +388,7 @@ impl Emitter {
             .collect();
         lexical_names.sort();
         lexical_names.dedup();
-        let mut entries: Vec<(String, u32, bool, bool, Option<u8>, bool)> = bindings
+        let mut entries: Vec<EvalEnvEntry> = bindings
             .into_iter()
             .filter(|(name, _, _)| Some(name.as_str()) != ctx.eval_env_param.as_deref())
             .filter(|(_, _, scope_idx)| *scope_idx != 0 || !ctx.is_global_scope || ctx.is_eval_script)
@@ -321,11 +396,15 @@ impl Emitter {
             // 继承拷贝，真源在 eval 帧自身环境。var/函数名经下方 tier 名集过滤排除，
             // 进入环境对象的恰好是词法名（严格帧为 var 名，严格 eval 的 var 绑定
             // eval 自身声明式环境）。
-            // 宿主帧的全局层名不进环境对象：作用域 0 的继承拷贝中，名字在 tier 名集内者
-            // （顶层 var/函数声明）的唯一存储是全局对象属性。直接 eval
-            // 对这些名字的读写回退全局对象（严格写经运行期自有属性回退，读经
+            // 宿主帧的全局层名不进环境对象：作用域 0 的继承拷贝中非词法（顶层
+            // var/函数声明）且名字在 tier 名集内者的唯一存储是全局对象属性。直接
+            // eval 对这些名字的读写回退全局对象（严格写经运行期自有属性回退，读经
             // 全局词法环境读），不被环境快照遮蔽——快照持调用时刻的陈旧寄存器值。
-            .filter(|(name, _, scope_idx)| !(*scope_idx == 0 && ctx.global_tier_names.contains(name.as_str())))
+            // 词法绑定豁免：块级 let/const 与 tier 名同名（遮蔽顶层 var）时真源在
+            // 块寄存器（经 upvalue 注入或调用点寄存器），留在环境对象。
+            .filter(|(name, binding, scope_idx)| {
+                !(*scope_idx == 0 && ctx.global_tier_names.contains(name.as_str()) && !binding.lexical)
+            })
             // 全局层继承词法名不进环境对象：作用域 0 的继承拷贝中带词法标志、且父帧
             // 下标为 0 者（宿主脚本顶层 let/const/class 的继承拷贝）的唯一真源是全局
             // 词法镜像。直接 eval 对这些名字的读写回退全局路径（读经全局词法环境读
@@ -335,10 +414,14 @@ impl Emitter {
             // 继承名（global_lexical_root 为 false）无镜像存储，保留在环境对象走
             // 快照与写回。
             .filter(|(name, binding, scope_idx)| {
+                // 豁免：名字已注入本帧 upvalue 捕获（父帧持 cell 来源）时保留在
+                // 环境对象——cell 是捕获绑定的真源，快照与写回经 upvalue 通道与
+                // cell 同步，镜像写与 cell 读不再分叉。
                 !(*scope_idx == 0
                     && binding.lexical
                     && ctx.global_lexical_root
-                    && ctx.inherited_outer_names.get(name.as_str()) == Some(&0))
+                    && ctx.inherited_outer_names.get(name.as_str()) == Some(&0)
+                    && !ctx.current_upvalue_captures.iter().any(|u| u.name == name.as_str()))
             })
             .filter(|(_, binding, _)| !ctx.is_implicit_global_reg(binding.reg))
             .map(|(name, binding, scope_idx)| {
@@ -349,32 +432,198 @@ impl Emitter {
                 // 继承条目：父帧作用域 0 在本帧符号表中的拷贝，寄存器随父帧调用
                 // 失效。值来源优先本帧 upvalue 表（eval 可见继承名注入点），见写循环。
                 let inherited = scope_idx == 0 && ctx.inherited_outer_names.contains_key(name.as_str());
-                (name, binding.reg, placeholder, inherited, binding.cell_idx, binding.initialized)
+                (
+                    name,
+                    binding.reg,
+                    placeholder,
+                    inherited,
+                    binding.cell_idx,
+                    binding.initialized,
+                    binding.is_const,
+                    scope_idx,
+                )
             })
             .collect();
+        // 调用方帧的 upvalue 捕获也进环境对象：函数帧的自由名经作用域链对 eval
+        // 可见（node 口径），快照须覆盖。值来源 = cell 现值（宽容臂：TDZ 落哨兵，
+        // eval 帧读取时惰性抛）；写回经 STORE_UPVALUE 写共享 cell。已在条目集的名
+        // （本帧自有作用域遮蔽）与合成形参名跳过。
+        let mut uv_entries: Vec<EvalEnvEntry> = Vec::new();
+        let uv_names: Vec<(String, bool)> = ctx
+            .current_upvalue_captures
+            .iter()
+            .map(|u| (u.name.clone(), ctx.lookup_const_flag(&u.name)))
+            .collect();
+        for (name, is_const) in uv_names {
+            if entries.iter().any(|(n, ..)| n == &name) {
+                continue;
+            }
+            if Some(name.as_str()) == ctx.eval_env_param.as_deref() {
+                continue;
+            }
+            // 全局层名不进环境对象（与绑定条目同规则）：顶层 var/函数声明的唯一
+            // 存储是全局对象属性，eval 帧回退全局解析正确；全局词法镜像名真源在
+            // 镜像，upvalue cell 可能从未初始化（var 捕获 cell 无声明点写）。
+            if ctx.global_tier_names.contains(name.as_str()) {
+                continue;
+            }
+            if ctx.global_lexical_root && ctx.inherited_outer_names.get(name.as_str()) == Some(&0) {
+                continue;
+            }
+            let reg = ctx.alloc_reg();
+            uv_entries.push((name, reg, true, true, None, true, is_const, ctx.own_scope_floor));
+        }
+        entries.extend(uv_entries);
         entries.sort_by(|a, b| a.0.cmp(&b.0));
 
+        // 链内标记：调用点 with 栈最内非环境层为帧自有 with 语句（Frame 层且深度
+        // >= 1）时，with 对象在调用方帧环境之内，环境对象挂真值；动态编译入口读取
+        // 它决定 eval 帧环境层/链层压栈序。继承层（Upvalue 或物化深度 0）不挂
+        // （缺省假，环境层最内）。
+        let env_end = if ctx.is_eval_script_with_env {
+            ctx.with_stack.len().saturating_sub(1)
+        } else {
+            ctx.with_stack.len()
+        };
+        let chain_inner = env_end > 0
+            && matches!(ctx.with_stack[env_end - 1].1, WithSrc::Frame { .. })
+            && ctx.with_stack[env_end - 1].3 >= 1;
+        // 链内形态拆分物化：块级绑定（作用域下标 > own_scope_floor）入块对象，帧级
+        // 绑定留在环境对象。链数组按 [环境对象, with 链层, 块对象] 排布：块对象最
+        // 内，块级词法绑定先于 with 对象命中，与 node 的块环境在 with 对象之内
+        // 一致；帧级绑定被 with 对象遮蔽（with 对象环境记录在函数环境之内）。
+        // 继承形态保持单对象（环境层最内）。
+        // partition 首元素为谓词真侧：作用域下标高于 own_scope_floor 的是块级条目。
+        let (block_entries, frame_entries): (Vec<_>, Vec<_>) = if chain_inner {
+            entries
+                .into_iter()
+                .partition(|(_, _, _, _, _, _, _, scope_idx)| *scope_idx > ctx.own_scope_floor)
+        } else {
+            (Vec::new(), entries)
+        };
+
         // 空绑定集写 undefined：eval 代码自由标识符按全局解析，行为不变。
-        if entries.is_empty() {
+        if frame_entries.is_empty() && block_entries.is_empty() {
             let idx = ctx.add_constant(Constant::Undefined);
             ctx.inst(Inst::load_const(Operand::Reg(dst_reg), idx));
-            return Ok(Vec::new());
+            return Ok(EvalEnvMaterialized {
+                writeback: Vec::new(),
+                chain_wrap: None,
+            });
         }
 
+        // 物化助手按（名, 寄存器, 占位, 继承, cell, 初始化, const）七元组消费；
+        // 作用域下标仅用于上面的拆分，剥离后传入。
+        let strip_scope = |entries: Vec<EvalEnvEntry>| {
+            entries
+                .into_iter()
+                .map(|(name, reg, placeholder, inherited, cell_idx, initialized, is_const, _)| {
+                    (name, reg, placeholder, inherited, cell_idx, initialized, is_const)
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut writeback = self.materialize_eval_entries(strip_scope(frame_entries), dst_reg, ctx);
+        let block_reg = if block_entries.is_empty() {
+            None
+        } else {
+            let r = ctx.alloc_reg();
+            writeback.extend(self.materialize_eval_entries(strip_scope(block_entries), r, ctx));
+            Some(r)
+        };
+        // @@eval_lexical 名集挂环境对象隐藏属性：NEW_ARRAY 预置个数，SET_ELEM 逐名
+        // 写入，SET_PROP_DYNAMIC 挂在属性区尾部。数组仅被 CHECK_VAR_LEX_COLLISION_ENV
+        // 线性扫描消费，环境对象不经用户代码可达。
+        if !lexical_names.is_empty() {
+            let arr_reg = ctx.alloc_reg();
+            ctx.inst(Inst::new(
+                OpCode::NEW_ARRAY,
+                Operand::Reg(arr_reg),
+                Operand::Imm(lexical_names.len() as u16),
+                Operand::None,
+            ));
+            for (i, name) in lexical_names.iter().enumerate() {
+                let val_reg = ctx.alloc_reg();
+                let name_idx = ctx.add_constant(Constant::String(name.clone()));
+                ctx.inst(Inst::load_const(Operand::Reg(val_reg), name_idx));
+                let idx_reg = ctx.alloc_reg();
+                let idx_const = ctx.add_constant(Constant::Int(i as i32));
+                ctx.inst(Inst::load_const(Operand::Reg(idx_reg), idx_const));
+                ctx.inst(Inst::new(
+                    OpCode::SET_ELEM,
+                    Operand::Reg(arr_reg),
+                    Operand::Reg(idx_reg),
+                    Operand::Reg(val_reg),
+                ));
+            }
+            let key_reg = ctx.alloc_reg();
+            let lex_key_idx = ctx.add_constant(Constant::String(oxide_bytecode::opcode::EVAL_LEXICAL_KEY.to_string()));
+            ctx.inst(Inst::load_const(Operand::Reg(key_reg), lex_key_idx));
+            ctx.inst(Inst::new(
+                OpCode::SET_PROP_DYNAMIC,
+                Operand::Reg(dst_reg),
+                Operand::Reg(key_reg),
+                Operand::Reg(arr_reg),
+            ));
+        }
+        // 链内标记挂环境对象：动态编译入口读取它决定 eval 帧的链包裹压栈序。
+        if chain_inner {
+            let key_reg = ctx.alloc_reg();
+            let key_idx = ctx.add_constant(Constant::String(oxide_bytecode::opcode::EVAL_CHAIN_INNER_KEY.to_string()));
+            ctx.inst(Inst::load_const(Operand::Reg(key_reg), key_idx));
+            let val_reg = ctx.alloc_reg();
+            let true_idx = ctx.add_constant(Constant::Boolean(true));
+            ctx.inst(Inst::load_const(Operand::Reg(val_reg), true_idx));
+            ctx.inst(Inst::new(
+                OpCode::SET_PROP_DYNAMIC,
+                Operand::Reg(dst_reg),
+                Operand::Reg(key_reg),
+                Operand::Reg(val_reg),
+            ));
+        }
+        Ok(EvalEnvMaterialized {
+            writeback,
+            chain_wrap: chain_inner.then_some((dst_reg, block_reg)),
+        })
+    }
+
+    /// 把一组 eval 环境条目物化成对象：NEW_OBJECT 键常量表一次预建 shape，逐条目
+    /// SET_PROP_BATCH 写值，构建写回名单并挂 @@eval_const 隐藏属性。
+    ///
+    /// # 步骤
+    /// 1. 值来源按绑定类别分流：继承条目优先读 upvalue cell 现值（TDZ 交给 cell
+    ///    的运行期语义：未初始化 cell 抛 ReferenceError）；upvalue 表未命中回退既有
+    ///    分流——TDZ 绑定写哨兵串（内层 eval 帧读到按 TDZ 语义抛 ReferenceError），
+    ///    cell 承载的已初始化条目读 cell 现值，其余写寄存器值。
+    /// 2. 写回条目（键常量下标，绑定寄存器，cell 索引，目标对象寄存器）：寄存器
+    ///    不低于 reserved_reg_start 且已初始化者入列；cell 条目由调用点跳过。
+    /// 3. const 名集非空时建 @@eval_const 对象（名 → true）挂目标对象隐藏属性：
+    ///    eval 帧动态写路径命中对象且名在集内抛 TypeError（node 的
+    ///    Assignment to constant variable）。链对象不携该属性，写侧检查经 nullish
+    ///    跳过。
+    ///
+    /// # 副作用
+    /// 指令流追加 NEW_OBJECT + 逐条目 SET_PROP_BATCH（+ @@eval_const 序列）；
+    /// 目标寄存器由调用方给定。
+    fn materialize_eval_entries(
+        &self, entries: Vec<EvalMaterializeEntry>, dst_reg: u32, ctx: &mut CompileCtx,
+    ) -> Vec<EvalWritebackEntry> {
+        let const_names: Vec<String> = entries
+            .iter()
+            .filter(|(_, _, _, _, _, _, is_const)| *is_const)
+            .map(|(name, ..)| name.clone())
+            .collect();
         // 建对象：键常量表随 NEW_OBJECT 一次预建 shape。
         let key_idxs: Vec<u32> = entries
             .iter()
-            .map(|(name, _, _, _, _, _)| u32::from(ctx.add_constant(Constant::String(name.clone()))))
+            .map(|(name, ..)| u32::from(ctx.add_constant(Constant::String(name.clone()))))
             .collect();
         ctx.inst(Inst::new_object(Operand::Reg(dst_reg), key_idxs.len() as u32, &key_idxs));
 
-        // 逐绑定写属性：值来源按绑定类别分流。继承条目优先读 upvalue cell 现值
-        // （TDZ 交给 cell 的运行期语义：未初始化 cell 抛 ReferenceError）；upvalue
-        // 表未命中时回退既有分流——TDZ 绑定写哨兵串（内层 eval 帧读到按 TDZ 语义
-        // 抛 ReferenceError），cell 承载的已初始化条目读 cell 现值，其余写寄存器值。
-        // 同步构建写回名单：本帧自声明且已初始化的绑定在调用后读回更值寄存器。
+        // 逐绑定写属性：值来源按绑定类别分流。
         let mut writeback: Vec<EvalWritebackEntry> = Vec::new();
-        for (i, (name, reg, placeholder, inherited, cell_idx, initialized)) in entries.into_iter().enumerate() {
+        for (i, (name, reg, placeholder, inherited, cell_idx, initialized, _is_const)) in
+            entries.into_iter().enumerate()
+        {
             let uv_pos = inherited
                 .then(|| ctx.current_upvalue_captures.iter().position(|u| u.name == name))
                 .flatten();
@@ -419,72 +668,39 @@ impl Emitter {
                 }
             };
             ctx.inst(Inst::set_prop_batch(Operand::Reg(dst_reg), Operand::Reg(val_reg), i as u16));
-            if reg >= ctx.reserved_reg_start && initialized {
-                writeback.push((key_idxs[i] as u16, reg, cell_idx));
+            // 继承条目恒入写回名单：编译期初始化标志是拷贝时刻的陈旧值（父帧
+            // 声明点前编译的子帧见 false），运行期 cell 可能已初始化；值经 upvalue
+            // 通道，写回经 STORE_UPVALUE 落共享 cell，与绑定寄存器号无关。非继承
+            // 条目沿用寄存器与初始化判据。
+            if inherited || (reg >= ctx.reserved_reg_start && initialized) {
+                writeback.push((key_idxs[i] as u16, reg, cell_idx, dst_reg, uv_pos.map(|p| p as u16)));
             }
         }
-        // @@eval_lexical 名集挂环境对象隐藏属性：NEW_ARRAY 预置个数，SET_ELEM 逐名
-        // 写入，SET_PROP_DYNAMIC 挂在属性区尾部。数组仅被 CHECK_VAR_LEX_COLLISION_ENV
-        // 线性扫描消费，环境对象不经用户代码可达。
-        if !lexical_names.is_empty() {
-            let arr_reg = ctx.alloc_reg();
-            ctx.inst(Inst::new(
-                OpCode::NEW_ARRAY,
-                Operand::Reg(arr_reg),
-                Operand::Imm(lexical_names.len() as u16),
-                Operand::None,
-            ));
-            for (i, name) in lexical_names.iter().enumerate() {
-                let val_reg = ctx.alloc_reg();
-                let name_idx = ctx.add_constant(Constant::String(name.clone()));
-                ctx.inst(Inst::load_const(Operand::Reg(val_reg), name_idx));
-                let idx_reg = ctx.alloc_reg();
-                let idx_const = ctx.add_constant(Constant::Int(i as i32));
-                ctx.inst(Inst::load_const(Operand::Reg(idx_reg), idx_const));
-                ctx.inst(Inst::new(
-                    OpCode::SET_ELEM,
-                    Operand::Reg(arr_reg),
-                    Operand::Reg(idx_reg),
-                    Operand::Reg(val_reg),
-                ));
-            }
-            let key_reg = ctx.alloc_reg();
-            let lex_key_idx = ctx.add_constant(Constant::String(oxide_bytecode::opcode::EVAL_LEXICAL_KEY.to_string()));
-            ctx.inst(Inst::load_const(Operand::Reg(key_reg), lex_key_idx));
-            ctx.inst(Inst::new(
-                OpCode::SET_PROP_DYNAMIC,
-                Operand::Reg(dst_reg),
-                Operand::Reg(key_reg),
-                Operand::Reg(arr_reg),
-            ));
-        }
-        // 链内标记：调用点 with 栈最内非环境层为帧自有 with 语句（Frame 层且深度
-        // >= 1）时，with 对象在调用方帧环境之内，环境对象挂真值；动态编译入口读取
-        // 它决定 eval 帧环境层/链层压栈序。继承层（Upvalue 或物化深度 0）不挂
-        // （缺省假，环境层最内）。
-        let env_end = if ctx.is_eval_script_with_env {
-            ctx.with_stack.len().saturating_sub(1)
-        } else {
-            ctx.with_stack.len()
-        };
-        let chain_inner = env_end > 0
-            && matches!(ctx.with_stack[env_end - 1].1, WithSrc::Frame { .. })
-            && ctx.with_stack[env_end - 1].3 >= 1;
-        if chain_inner {
-            let key_reg = ctx.alloc_reg();
-            let key_idx = ctx.add_constant(Constant::String(oxide_bytecode::opcode::EVAL_CHAIN_INNER_KEY.to_string()));
-            ctx.inst(Inst::load_const(Operand::Reg(key_reg), key_idx));
-            let val_reg = ctx.alloc_reg();
+        // @@eval_const 隐藏属性：const 名 → true 的映射对象。
+        if !const_names.is_empty() {
+            let map_key_idxs: Vec<u32> = const_names
+                .iter()
+                .map(|n| u32::from(ctx.add_constant(Constant::String(n.clone()))))
+                .collect();
+            let map_reg = ctx.alloc_reg();
+            ctx.inst(Inst::new_object(Operand::Reg(map_reg), map_key_idxs.len() as u32, &map_key_idxs));
+            let true_reg = ctx.alloc_reg();
             let true_idx = ctx.add_constant(Constant::Boolean(true));
-            ctx.inst(Inst::load_const(Operand::Reg(val_reg), true_idx));
+            ctx.inst(Inst::load_const(Operand::Reg(true_reg), true_idx));
+            for i in 0..const_names.len() {
+                ctx.inst(Inst::set_prop_batch(Operand::Reg(map_reg), Operand::Reg(true_reg), i as u16));
+            }
+            let key_reg = ctx.alloc_reg();
+            let const_key_idx = ctx.add_constant(Constant::String(oxide_bytecode::opcode::EVAL_CONST_KEY.to_string()));
+            ctx.inst(Inst::load_const(Operand::Reg(key_reg), const_key_idx));
             ctx.inst(Inst::new(
                 OpCode::SET_PROP_DYNAMIC,
                 Operand::Reg(dst_reg),
                 Operand::Reg(key_reg),
-                Operand::Reg(val_reg),
+                Operand::Reg(map_reg),
             ));
         }
-        Ok(writeback)
+        writeback
     }
 
     /// 直接 eval 调用点的调用方 with 链打包：把调用点 with 栈各层域对象按栈序
@@ -500,7 +716,7 @@ impl Emitter {
     ///
     /// # 副作用
     /// - 指令流追加逐层取值与 NEW_ARRAY/SET_ELEM 打包序列；消耗若干临时寄存器。
-    fn emit_eval_with_chain(&self, ctx: &mut CompileCtx) -> u32 {
+    fn emit_eval_with_chain(&self, ctx: &mut CompileCtx, chain_wrap: Option<(u32, Option<u32>)>) -> u32 {
         let dst = ctx.alloc_reg();
         // 环境层位置由链内标记决定（[`CompileCtx::eval_env_outermost`]）：调用方帧
         // 自有 with 语句把链层压在环境层之内时环境层在 0 号（最外），否则恒在最内
@@ -515,28 +731,46 @@ impl Emitter {
             (0usize, ctx.with_stack.len())
         };
         let count = end - start;
-        if count == 0 {
+        // 链内包裹：环境对象占 0 号槽（最外），块对象占末槽（最内），with 链层居中。
+        // 无包裹（继承形态）时链层独占全部槽位。
+        let wrap_extra = match &chain_wrap {
+            Some((_, block)) => 1 + usize::from(block.is_some()),
+            None => 0,
+        };
+        let total = count + wrap_extra;
+        if total == 0 {
             let idx = ctx.add_constant(Constant::Undefined);
             ctx.inst(Inst::load_const(Operand::Reg(dst), idx));
             return dst;
         }
-        let mut obj_regs = Vec::with_capacity(count);
-        for level in start..end {
-            obj_regs.push(self.fetch_with_obj_at(ctx, level));
+        ctx.inst(Inst::new(OpCode::NEW_ARRAY, Operand::Reg(dst), Operand::Imm(total as u16), Operand::None));
+        let mut slot = 0usize;
+        if let Some((frame_reg, _)) = chain_wrap {
+            self.emit_chain_slot(dst, slot, frame_reg, ctx);
+            slot += 1;
         }
-        ctx.inst(Inst::new(OpCode::NEW_ARRAY, Operand::Reg(dst), Operand::Imm(count as u16), Operand::None));
-        for (i, obj_reg) in obj_regs.into_iter().enumerate() {
-            let idx_const = ctx.add_constant(Constant::Int(i as i32));
-            let idx_reg = ctx.alloc_reg();
-            ctx.inst(Inst::load_const(Operand::Reg(idx_reg), idx_const));
-            ctx.inst(Inst::new(
-                OpCode::SET_ELEM,
-                Operand::Reg(dst),
-                Operand::Reg(idx_reg),
-                Operand::Reg(obj_reg),
-            ));
+        for level in start..end {
+            let obj_reg = self.fetch_with_obj_at(ctx, level);
+            self.emit_chain_slot(dst, slot, obj_reg, ctx);
+            slot += 1;
+        }
+        if let Some((_, Some(block_reg))) = chain_wrap {
+            self.emit_chain_slot(dst, slot, block_reg, ctx);
         }
         dst
+    }
+
+    /// 链数组单槽写入：槽下标常量 + SET_ELEM。
+    fn emit_chain_slot(&self, dst: u32, slot: usize, val_reg: u32, ctx: &mut CompileCtx) {
+        let idx_const = ctx.add_constant(Constant::Int(slot as i32));
+        let idx_reg = ctx.alloc_reg();
+        ctx.inst(Inst::load_const(Operand::Reg(idx_reg), idx_const));
+        ctx.inst(Inst::new(
+            OpCode::SET_ELEM,
+            Operand::Reg(dst),
+            Operand::Reg(idx_reg),
+            Operand::Reg(val_reg),
+        ));
     }
 
     /// 嵌套直接 eval 的环境继承：调用点处于带调用方环境的 eval 帧内时，内层
@@ -571,7 +805,7 @@ impl Emitter {
     ///   写回名单返回调用方发射，本函数不发读回指令。
     fn emit_nested_eval_env(
         &self, dst_reg: u32, e1_reg: u32, ctx: &mut CompileCtx,
-    ) -> Result<Vec<EvalWritebackEntry>, String> {
+    ) -> Result<EvalEnvMaterialized, String> {
         let bindings = ctx.scopes.symbols.collect_visible_bindings();
         // 本帧词法名与 E1 既有名集的并集素材：内层 eval 的撞词法检查须同时看到调用方
         // 绑定（E1 既有属性）与外层 eval 代码自身的 let/const。eval 帧无继承条目，
@@ -588,20 +822,45 @@ impl Emitter {
             .collect();
         frame_lexical.sort();
         frame_lexical.dedup();
-        let mut entries: Vec<(String, u32, bool, Option<u8>)> = bindings
+        let mut entries: Vec<(String, u32, bool, bool, Option<u8>, usize)> = bindings
             .into_iter()
             .filter(|(name, _, _)| Some(name.as_str()) != ctx.eval_env_param.as_deref())
             .filter(|(name, _, _)| Some(name.as_str()) != ctx.eval_with_chain_param.as_deref())
             .filter(|(_, binding, _)| !ctx.is_implicit_global_reg(binding.reg))
-            .map(|(name, binding, _)| (name, binding.reg, binding.initialized, binding.cell_idx))
+            .map(|(name, binding, scope_idx)| {
+                (name, binding.reg, binding.initialized, binding.is_const, binding.cell_idx, scope_idx)
+            })
             .collect();
         entries.sort_by(|a, b| a.0.cmp(&b.0));
+        // E1 自有 with 层：深度 >= 1 的 Frame 层（预置链层深度 0，唤醒快照层为
+        // Upvalue）；链内形态无独立环境层，非链内形态的最内层环境层（Frame 深度
+        // >= 1）从扫描范围排除。
+        let env_layer_present = !ctx.eval_env_outermost;
+        let scan_end = ctx.with_stack.len().saturating_sub(usize::from(env_layer_present));
+        let e1_own_with = ctx.with_stack[..scan_end]
+            .iter()
+            .any(|(_, src, _, depth)| matches!(src, WithSrc::Frame { .. }) && *depth >= 1);
+        // 链内形态块级拆分：E1 块级绑定（作用域下标 > own_scope_floor，eval 脚本帧
+        // 为 0）物化进块对象（内层 eval 的最内层），E1 对象继续承载全部声明刷新与
+        // 调用方快照（帧级解析与撞词法检查的既有消费面不变）。
+        let block_source: Vec<(String, u32, bool, bool, Option<u8>, usize)> = entries
+            .iter()
+            .filter(|(_, _, _, _, _, scope_idx)| *scope_idx > ctx.own_scope_floor)
+            .cloned()
+            .collect();
 
         // dst_reg 承载 E1：隐藏实参通道与调用后读回序列都以该寄存器为环境对象。
         ctx.inst(Inst::inst_mov(Operand::Reg(dst_reg), Operand::Reg(e1_reg)));
 
+        // E1 的 const 名集（帧级与块级都刷新进 E1）：@@eval_const 合并素材。
+        let const_names: Vec<String> = entries
+            .iter()
+            .filter(|(_, _, _, is_const, _, _)| *is_const)
+            .map(|(name, ..)| name.clone())
+            .collect();
+
         let mut writeback: Vec<EvalWritebackEntry> = Vec::new();
-        for (name, reg, initialized, cell_idx) in entries {
+        for (name, reg, initialized, _is_const, cell_idx, _scope_idx) in entries {
             let key_idx = ctx.add_constant(Constant::String(name.clone()));
             // 值源分流：未初始化写 TDZ 哨兵串（内层 eval 帧读到按 TDZ 语义抛
             // ReferenceError）；已捕获且已初始化读 cell 现值；其余写寄存器现值。
@@ -626,7 +885,7 @@ impl Emitter {
                 Operand::Reg(val_reg),
             ));
             if reg >= ctx.reserved_reg_start && initialized && cell_idx.is_none() {
-                writeback.push((key_idx, reg, None));
+                writeback.push((key_idx, reg, None, e1_reg, None));
             }
         }
         // @@eval_lexical 并集刷新：读 E1 既有名集，在场则从逻辑长度起就地追加本帧名
@@ -710,7 +969,94 @@ impl Emitter {
             ));
             ctx.labels.set_label_pos(end_label, ctx.insts.len());
         }
-        Ok(writeback)
+        // @@eval_const 合并：E1 既有 const 名集在场则逐名并入（name → true），缺失
+        // 则新建本帧 const 名映射挂 E1。内层 eval 动态写侧据此对 const 写抛
+        // TypeError。
+        if !const_names.is_empty() {
+            let const_key_reg = ctx.alloc_reg();
+            let const_key_idx = ctx.add_constant(Constant::String(oxide_bytecode::opcode::EVAL_CONST_KEY.to_string()));
+            ctx.inst(Inst::load_const(Operand::Reg(const_key_reg), const_key_idx));
+            let cmap_reg = ctx.alloc_reg();
+            ctx.inst(Inst::new(
+                OpCode::GET_PROP,
+                Operand::Reg(e1_reg),
+                Operand::Reg(cmap_reg),
+                Operand::Reg(const_key_reg),
+            ));
+            let missing_label = ctx.next_label_id();
+            ctx.inst(Inst::jmp_if_nullish(cmap_reg, missing_label));
+            // 在场臂：本帧 const 名逐个并入既有映射。
+            let true_reg = ctx.alloc_reg();
+            let true_idx = ctx.add_constant(Constant::Boolean(true));
+            ctx.inst(Inst::load_const(Operand::Reg(true_reg), true_idx));
+            for name in &const_names {
+                let name_key_reg = ctx.alloc_reg();
+                let name_idx = ctx.add_constant(Constant::String(name.clone()));
+                ctx.inst(Inst::load_const(Operand::Reg(name_key_reg), name_idx));
+                ctx.inst(Inst::new(
+                    OpCode::SET_PROP_DYNAMIC,
+                    Operand::Reg(cmap_reg),
+                    Operand::Reg(name_key_reg),
+                    Operand::Reg(true_reg),
+                ));
+            }
+            let end_label = ctx.next_label_id();
+            ctx.inst(Inst::jmp(end_label));
+            // 缺失臂：新建本帧 const 名映射挂 E1。
+            ctx.labels.set_label_pos(missing_label, ctx.insts.len());
+            let map_key_idxs: Vec<u32> = const_names
+                .iter()
+                .map(|n| u32::from(ctx.add_constant(Constant::String(n.clone()))))
+                .collect();
+            let fresh_reg = ctx.alloc_reg();
+            ctx.inst(Inst::new_object(Operand::Reg(fresh_reg), map_key_idxs.len() as u32, &map_key_idxs));
+            let true_reg = ctx.alloc_reg();
+            let true_idx = ctx.add_constant(Constant::Boolean(true));
+            ctx.inst(Inst::load_const(Operand::Reg(true_reg), true_idx));
+            for i in 0..const_names.len() {
+                ctx.inst(Inst::set_prop_batch(Operand::Reg(fresh_reg), Operand::Reg(true_reg), i as u16));
+            }
+            ctx.inst(Inst::new(
+                OpCode::SET_PROP_DYNAMIC,
+                Operand::Reg(e1_reg),
+                Operand::Reg(const_key_reg),
+                Operand::Reg(fresh_reg),
+            ));
+            ctx.labels.set_label_pos(end_label, ctx.insts.len());
+        }
+        // 链内形态：E1 自有 with 层 → E1 挂链内真值（内层 eval 预置按链包裹），块级
+        // 绑定物化进块对象（内层 eval 的最内层），E1 对象居链数组 0 号槽（最外）。
+        let mut block_reg = None;
+        if e1_own_with {
+            if !block_source.is_empty() {
+                let r = ctx.alloc_reg();
+                let mut block_entries: Vec<EvalMaterializeEntry> = block_source
+                    .into_iter()
+                    .map(|(name, reg, initialized, is_const, cell_idx, _scope_idx)| {
+                        (name, reg, cell_idx.is_some() || !initialized, false, cell_idx, initialized, is_const)
+                    })
+                    .collect();
+                block_entries.sort_by(|a, b| a.0.cmp(&b.0));
+                writeback.extend(self.materialize_eval_entries(block_entries, r, ctx));
+                block_reg = Some(r);
+            }
+            let key_reg = ctx.alloc_reg();
+            let key_idx = ctx.add_constant(Constant::String(oxide_bytecode::opcode::EVAL_CHAIN_INNER_KEY.to_string()));
+            ctx.inst(Inst::load_const(Operand::Reg(key_reg), key_idx));
+            let val_reg = ctx.alloc_reg();
+            let true_idx = ctx.add_constant(Constant::Boolean(true));
+            ctx.inst(Inst::load_const(Operand::Reg(val_reg), true_idx));
+            ctx.inst(Inst::new(
+                OpCode::SET_PROP_DYNAMIC,
+                Operand::Reg(dst_reg),
+                Operand::Reg(key_reg),
+                Operand::Reg(val_reg),
+            ));
+        }
+        Ok(EvalEnvMaterialized {
+            writeback,
+            chain_wrap: e1_own_with.then_some((dst_reg, block_reg)),
+        })
     }
 }
 
