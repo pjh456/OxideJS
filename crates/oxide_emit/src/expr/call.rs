@@ -178,12 +178,19 @@ impl Emitter {
                 // undefined）。裸调 arm 的 this 操作数是 undefined 常量，不携带调用方
                 // this，此处重载本帧 this 槽；运行期 dispatch 经该寄存器取调用方 this。
                 ctx.inst(Inst::new(OpCode::LOAD_VAR, Operand::Reg(this_reg), Operand::This, Operand::None));
+                // 三个隐藏寄存器（环境、with 链、标记）在实参块之后、物化临时寄存器
+                // 之前连续预分配：static_regs 保持连续，pack_arg_regs 走零拷贝路径，
+                // 环境对象直接落环境寄存器。物化临时寄存器插在中间会让 static_regs
+                // 非连续，pack 暂存载体被 regalloc 着色进绑定寄存器死窗口（物化读取
+                // 后、写回写入前）；eval 抛错展开跳过写回时绑定寄存器会留在载体值。
                 let env_reg = ctx.alloc_reg();
+                let with_chain_reg = ctx.alloc_reg();
+                let marker_reg = ctx.alloc_reg();
                 let mat = self.emit_direct_eval_env(env_reg, ctx)?;
-                let with_chain_reg = self.emit_eval_with_chain(ctx, mat.chain_wrap);
+                self.emit_eval_with_chain(ctx, mat.chain_wrap, with_chain_reg);
                 static_regs.push(env_reg);
                 static_regs.push(with_chain_reg);
-                static_regs.push(ctx.alloc_reg());
+                static_regs.push(marker_reg);
                 eval_env = Some((env_reg, mat.writeback));
             }
             let first_arg_reg = if static_regs.is_empty() { 0u32 } else { pack_arg_regs(&mut static_regs, ctx) };
@@ -344,13 +351,15 @@ impl Emitter {
     ///    的 cell 现值（eval 可见继承名注入点建好的 upvalue；TDZ 交给 cell 的
     ///    运行期语义，未初始化 cell 抛 ReferenceError），upvalue 表未命中回退既有
     ///    分流；其余绑定写当前寄存器值（值快照，覆盖 var 初值与已初始化词法
-    ///    绑定）；已捕获绑定写 undefined，TDZ 绑定写哨兵串（内层 eval 帧读到
-    ///    哨兵按 TDZ 语义抛 ReferenceError）。
+    ///    绑定）；cell 承载的已初始化绑定读 cell 现值（宽容臂：运行期未初始化
+    ///    落哨兵串），TDZ 绑定写哨兵串（内层 eval 帧读到哨兵按 TDZ 语义抛
+    ///    ReferenceError）。
     /// 4. 构建写回名单返回调用方：条目为（键常量下标，绑定寄存器，cell 索引）。
-    ///    过滤三条：寄存器低于 reserved_reg_start 的继承副本剔除（本帧死槽，
-    ///    活存储在其 cell，写回无意义）；未初始化 TDZ 条目剔除（无值可写回）；
-    ///    cell 条目保留并标记，由调用方跳过写回——物化侧对已捕获绑定仍写
-    ///    undefined 占位，写回会把 cell 现值清成 undefined。
+    ///    过滤两条：寄存器低于 reserved_reg_start 的继承副本剔除（本帧死槽，
+    ///    活存储在其 cell，写回无意义）；未初始化 TDZ 条目剔除（无值可写回）。
+    ///    cell 条目保留并标记，调用方写回发射读回进 cell（TDZ 哨兵守卫）：
+    ///    物化侧对已初始化 cell 条目读 cell 现值，eval 未写该名时读回值与
+    ///    cell 现值相同，写回无副作用。
     ///
     /// # 边界与前提
     /// - 调用方帧存在即符号表可用；全局脚本域的顶层声明经步骤 1 过滤排除。
@@ -595,15 +604,20 @@ impl Emitter {
     ///    分流——TDZ 绑定写哨兵串（内层 eval 帧读到按 TDZ 语义抛 ReferenceError），
     ///    cell 承载的已初始化条目读 cell 现值，其余写寄存器值。
     /// 2. 写回条目（键常量下标，绑定寄存器，cell 索引，目标对象寄存器）：寄存器
-    ///    不低于 reserved_reg_start 且已初始化者入列；cell 条目由调用点跳过。
+    ///    不低于 reserved_reg_start 且已初始化者入列；cell 条目由调用点读回进
+    ///    cell（TDZ 哨兵守卫），物化侧对已初始化 cell 条目读 cell 现值，读回写
+    ///    cell 无副作用。
     /// 3. const 名集非空时建 @@eval_const 对象（名 → true）挂目标对象隐藏属性：
     ///    eval 帧动态写路径命中对象且名在集内抛 TypeError（node 的
     ///    Assignment to constant variable）。链对象不携该属性，写侧检查经 nullish
     ///    跳过。
+    /// 4. 名集非空时建 @@eval_no_del 名字集数组挂目标对象隐藏属性：eval 帧内
+    ///    delete 命中名集空操作返回 false 且属性保留（node 对调用方帧绑定是上下文
+    ///    槽，delete 空操作、值保留）。帧级与块级对象各挂各的。
     ///
     /// # 副作用
-    /// 指令流追加 NEW_OBJECT + 逐条目 SET_PROP_BATCH（+ @@eval_const 序列）；
-    /// 目标寄存器由调用方给定。
+    /// 指令流追加 NEW_OBJECT + 逐条目 SET_PROP_BATCH（+ @@eval_const 与
+    /// @@eval_no_del 序列）；目标寄存器由调用方给定。
     fn materialize_eval_entries(
         &self, entries: Vec<EvalMaterializeEntry>, dst_reg: u32, ctx: &mut CompileCtx,
     ) -> Vec<EvalWritebackEntry> {
@@ -612,6 +626,8 @@ impl Emitter {
             .filter(|(_, _, _, _, _, _, is_const)| *is_const)
             .map(|(name, ..)| name.clone())
             .collect();
+        // 删除保护名集：本对象全部条目名（调用方帧绑定随环境对象物化）。
+        let no_del_names: Vec<String> = entries.iter().map(|(name, ..)| name.clone()).collect();
         // 建对象：键常量表随 NEW_OBJECT 一次预建 shape。
         let key_idxs: Vec<u32> = entries
             .iter()
@@ -676,6 +692,42 @@ impl Emitter {
                 writeback.push((key_idxs[i] as u16, reg, cell_idx, dst_reg, uv_pos.map(|p| p as u16)));
             }
         }
+        // @@eval_no_del 保护名集：eval 帧内 delete 命中名集时空操作返回 false 且属性
+        // 保留（node 对调用方帧绑定是上下文槽，delete 空操作、值保留），写回读现值
+        // 无副作用。eval 帧自有声明不进调用方物化，不在集内，delete 照常。
+        if !no_del_names.is_empty() {
+            let arr_reg = ctx.alloc_reg();
+            ctx.inst(Inst::new(
+                OpCode::NEW_ARRAY,
+                Operand::Reg(arr_reg),
+                Operand::Imm(no_del_names.len() as u16),
+                Operand::None,
+            ));
+            for (i, name) in no_del_names.iter().enumerate() {
+                let val_reg = ctx.alloc_reg();
+                let name_idx = ctx.add_constant(Constant::String(name.clone()));
+                ctx.inst(Inst::load_const(Operand::Reg(val_reg), name_idx));
+                let idx_reg = ctx.alloc_reg();
+                let idx_const = ctx.add_constant(Constant::Int(i as i32));
+                ctx.inst(Inst::load_const(Operand::Reg(idx_reg), idx_const));
+                ctx.inst(Inst::new(
+                    OpCode::SET_ELEM,
+                    Operand::Reg(arr_reg),
+                    Operand::Reg(idx_reg),
+                    Operand::Reg(val_reg),
+                ));
+            }
+            let key_reg = ctx.alloc_reg();
+            let no_del_key_idx =
+                ctx.add_constant(Constant::String(oxide_bytecode::opcode::EVAL_NO_DEL_KEY.to_string()));
+            ctx.inst(Inst::load_const(Operand::Reg(key_reg), no_del_key_idx));
+            ctx.inst(Inst::new(
+                OpCode::SET_PROP_DYNAMIC,
+                Operand::Reg(dst_reg),
+                Operand::Reg(key_reg),
+                Operand::Reg(arr_reg),
+            ));
+        }
         // @@eval_const 隐藏属性：const 名 → true 的映射对象。
         if !const_names.is_empty() {
             let map_key_idxs: Vec<u32> = const_names
@@ -716,8 +768,7 @@ impl Emitter {
     ///
     /// # 副作用
     /// - 指令流追加逐层取值与 NEW_ARRAY/SET_ELEM 打包序列；消耗若干临时寄存器。
-    fn emit_eval_with_chain(&self, ctx: &mut CompileCtx, chain_wrap: Option<(u32, Option<u32>)>) -> u32 {
-        let dst = ctx.alloc_reg();
+    fn emit_eval_with_chain(&self, ctx: &mut CompileCtx, chain_wrap: Option<(u32, Option<u32>)>, dst: u32) -> u32 {
         // 环境层位置由链内标记决定（[`CompileCtx::eval_env_outermost`]）：调用方帧
         // 自有 with 语句把链层压在环境层之内时环境层在 0 号（最外），否则恒在最内
         // （最后压入）。嵌套打包跳过环境层，链层按栈序（最外在前）全取。
@@ -822,6 +873,20 @@ impl Emitter {
             .collect();
         frame_lexical.sort();
         frame_lexical.dedup();
+        // 嵌套删除保护并入名集：eval 帧自有绑定中 node 上下文槽等价者（词法、cell
+        // 承载、块级）并入 E1 的 @@eval_no_del 名集——内层 eval delete 命中时
+        // 空操作返回 false 且属性保留。帧级 var/函数（varEnv 形态）不并入，
+        // delete 照常探针全局属性（node 对 eval 自有 var 声明判可删）。
+        let mut nested_no_del: Vec<String> = bindings
+            .iter()
+            .filter(|(_, binding, scope_idx)| {
+                binding.lexical || binding.cell_idx.is_some() || *scope_idx > ctx.own_scope_floor
+            })
+            .filter(|(name, _, _)| Some(name.as_str()) != ctx.eval_env_param.as_deref())
+            .map(|(name, _, _)| name.clone())
+            .collect();
+        nested_no_del.sort();
+        nested_no_del.dedup();
         let mut entries: Vec<(String, u32, bool, bool, Option<u8>, usize)> = bindings
             .into_iter()
             .filter(|(name, _, _)| Some(name.as_str()) != ctx.eval_env_param.as_deref())
@@ -884,9 +949,92 @@ impl Emitter {
                 Operand::Reg(key_reg),
                 Operand::Reg(val_reg),
             ));
-            if reg >= ctx.reserved_reg_start && initialized && cell_idx.is_none() {
-                writeback.push((key_idx, reg, None, e1_reg, None));
+            // 写回名单含 cell 条目：调用方（外层 eval 帧）侧写回发射对 cell 条目读回
+            // 进 cell（TDZ 哨兵守卫），内层 eval 对 E1 属性的写入由此回流外层 eval 帧
+            // 的捕获绑定（块级 let 被 eval 代码内闭包捕获的形态）。
+            if reg >= ctx.reserved_reg_start && initialized {
+                writeback.push((key_idx, reg, cell_idx, e1_reg, None));
             }
+        }
+        // @@eval_no_del 合并：E1 既有名集（调用方物化挂出）在场则从逻辑长度起就地
+        // 追加本帧名（SET_ELEM 越界写扩元素区），缺失（旧编译产物的环境对象无此属性）
+        // 则新建本帧名的数组挂上。调用方物化名已在集内，并集只增不减。
+        if !nested_no_del.is_empty() {
+            let key_reg = ctx.alloc_reg();
+            let key_idx = ctx.add_constant(Constant::String(oxide_bytecode::opcode::EVAL_NO_DEL_KEY.to_string()));
+            ctx.inst(Inst::load_const(Operand::Reg(key_reg), key_idx));
+            let arr_reg = ctx.alloc_reg();
+            ctx.inst(Inst::new(
+                OpCode::GET_PROP,
+                Operand::Reg(e1_reg),
+                Operand::Reg(arr_reg),
+                Operand::Reg(key_reg),
+            ));
+            let missing_label = ctx.next_label_id();
+            ctx.inst(Inst::jmp_if_nullish(arr_reg, missing_label));
+            // 在场臂：从逻辑长度起就地追加本帧名。
+            let len_key_reg = ctx.alloc_reg();
+            let len_idx = ctx.add_constant(Constant::String("length".to_string()));
+            ctx.inst(Inst::load_const(Operand::Reg(len_key_reg), len_idx));
+            let cur_reg = ctx.alloc_reg();
+            ctx.inst(Inst::new(
+                OpCode::GET_PROP,
+                Operand::Reg(arr_reg),
+                Operand::Reg(cur_reg),
+                Operand::Reg(len_key_reg),
+            ));
+            let one_reg = ctx.alloc_reg();
+            let one_idx = ctx.add_constant(Constant::Int(1));
+            ctx.inst(Inst::load_const(Operand::Reg(one_reg), one_idx));
+            for name in &nested_no_del {
+                let val_reg = ctx.alloc_reg();
+                let name_idx = ctx.add_constant(Constant::String(name.clone()));
+                ctx.inst(Inst::load_const(Operand::Reg(val_reg), name_idx));
+                ctx.inst(Inst::new(
+                    OpCode::SET_ELEM,
+                    Operand::Reg(arr_reg),
+                    Operand::Reg(cur_reg),
+                    Operand::Reg(val_reg),
+                ));
+                ctx.inst(Inst::new(
+                    OpCode::ADD,
+                    Operand::Reg(cur_reg),
+                    Operand::Reg(cur_reg),
+                    Operand::Reg(one_reg),
+                ));
+            }
+            let end_label = ctx.next_label_id();
+            ctx.inst(Inst::jmp(end_label));
+            // 缺失臂：新建本帧名的数组挂 E1。
+            ctx.labels.set_label_pos(missing_label, ctx.insts.len());
+            let fresh_reg = ctx.alloc_reg();
+            ctx.inst(Inst::new(
+                OpCode::NEW_ARRAY,
+                Operand::Reg(fresh_reg),
+                Operand::Imm(nested_no_del.len() as u16),
+                Operand::None,
+            ));
+            for (i, name) in nested_no_del.iter().enumerate() {
+                let val_reg = ctx.alloc_reg();
+                let name_idx = ctx.add_constant(Constant::String(name.clone()));
+                ctx.inst(Inst::load_const(Operand::Reg(val_reg), name_idx));
+                let idx_reg = ctx.alloc_reg();
+                let idx_const = ctx.add_constant(Constant::Int(i as i32));
+                ctx.inst(Inst::load_const(Operand::Reg(idx_reg), idx_const));
+                ctx.inst(Inst::new(
+                    OpCode::SET_ELEM,
+                    Operand::Reg(fresh_reg),
+                    Operand::Reg(idx_reg),
+                    Operand::Reg(val_reg),
+                ));
+            }
+            ctx.inst(Inst::new(
+                OpCode::SET_PROP_DYNAMIC,
+                Operand::Reg(e1_reg),
+                Operand::Reg(key_reg),
+                Operand::Reg(fresh_reg),
+            ));
+            ctx.labels.set_label_pos(end_label, ctx.insts.len());
         }
         // @@eval_lexical 并集刷新：读 E1 既有名集，在场则从逻辑长度起就地追加本帧名
         // （SET_ELEM 越界写扩元素区），缺失（旧编译产物的环境对象无此属性）则新建本帧

@@ -551,6 +551,55 @@ impl Vm {
         Ok(())
     }
 
+    /// 直接 eval 删除保护检查：rd = 结果寄存器、a = 环境对象寄存器、b = 键寄存器。
+    /// 读环境对象隐藏属性 @@eval_no_del 的名字集数组（调用方帧绑定的物化快照），
+    /// 线性扫描键名，命中写 true——eval 帧内 delete 命中名集时空操作返回 false 且
+    /// 属性保留，写回读现值；未命中写 false。环境对象非对象、属性缺失（用户 with
+    /// 对象或旧编译产物的环境对象）与非数组值宽容写 false。
+    pub(crate) fn dispatch_check_eval_no_del(&mut self, rd: usize, a: usize, b: usize) -> Result<(), String> {
+        let obj_val = self.regs[a];
+        let key_val = self.regs[b];
+        if !obj_val.is_object() {
+            self.regs[rd] = JsValue::bool(false);
+            return Ok(());
+        }
+        let Some(obj_ptr) = self.checked_object_ptr(obj_val, "CHECK_EVAL_NO_DEL env")? else {
+            self.regs[rd] = JsValue::bool(false);
+            return Ok(());
+        };
+        let no_del_si = self.string_key_text(opcode::EVAL_NO_DEL_KEY);
+        let Some(arr_val) = self.resolve_own_property(unsafe { &*obj_ptr }, no_del_si) else {
+            self.regs[rd] = JsValue::bool(false);
+            return Ok(());
+        };
+        if !arr_val.is_object() {
+            self.regs[rd] = JsValue::bool(false);
+            return Ok(());
+        }
+        let arr = unsafe { &*(arr_val.as_object_ptr() as *const JsObject) };
+        if !arr.is_array() {
+            self.regs[rd] = JsValue::bool(false);
+            return Ok(());
+        }
+        let Some(elems) = arr.array_elements_vec() else {
+            self.regs[rd] = JsValue::bool(false);
+            return Ok(());
+        };
+        // 按 array_prop_count 取在位段扫描，非字符串元素跳过；键非字符串宽容未命中。
+        let count = (arr.array_prop_count as usize).min(elems.len());
+        let hit = if key_val.is_string() {
+            // SAFETY: key_val 已校验为字符串值；扫描比较走 lossy 文本。
+            let name = unsafe { (*key_val.as_string_ptr()).as_lossy_str() };
+            elems[..count]
+                .iter()
+                .any(|v| v.is_string() && unsafe { (*v.as_string_ptr()).as_lossy_str() } == name)
+        } else {
+            false
+        };
+        self.regs[rd] = JsValue::bool(hit);
+        Ok(())
+    }
+
     /// 全局对象属性定义体（DEFINE_GLOBAL_PROP_C 与严格变体共用）：全局词法镜像
     /// 自有属性命中时写镜像槽位并返回（顶层词法绑定遮蔽同名全局对象属性，词法
     /// 写的唯一真源是镜像）；未命中按描述符分流既有全局对象属性（accessor 走

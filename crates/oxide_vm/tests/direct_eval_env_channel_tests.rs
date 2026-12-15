@@ -16,6 +16,11 @@
 //! 顶层 let 入内层 eval 环境对象与撞词法名集，写回本帧寄存器；TDZ 名以哨兵
 //! 串物化，内层读取按 TDZ 语义抛 ReferenceError；var 名仍经 tier 名集排除
 //! 回退全局解析；with 交叉形态同判。
+//! delete 与写回（125.5）：调用方物化条目（var/let/TDZ/块级/继承）的 delete
+//! 是空操作（false）且值保留（@@eval_no_del 保护名集，嵌套路径并入 eval 帧
+//! 上下文槽等价名）；eval 自有 var/函数 delete 真删（varEnv 移除口径，带环境
+//! 帧清局部寄存器）；eval 自有 let 与块级 let 不可删；嵌套 eval 写回覆盖
+//! cell 条目（eval 帧块级 let 被内层闭包捕获的写回流）。
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -872,4 +877,150 @@ fn with_chain_eval_closure_without_capture_unaffected() {
 fn host_frame_reads_eval_declared_let_after_return() {
     let source = "var o = {q:1}; with(o){ eval(\"let d=5\"); typeof d }";
     assert_str(&run_str(source), "undefined", source);
+}
+
+// ── delete 与调用方物化条目：调用方帧绑定是上下文槽，delete 空操作返回 false 且值保留 ──
+
+#[test]
+fn delete_caller_var_is_noop_false() {
+    // node：调用方 var 的 delete 是空操作（false），值保留；写回读现值无副作用。
+    let source = "(function(){ var x = 1; var r = eval('delete x'); return r + '/' + x; })()";
+    assert_str(&run_str(source), "false/1", source);
+}
+
+#[test]
+fn delete_caller_let_is_noop_false() {
+    // node：调用方帧级 let 的 delete 是空操作（false），值保留。
+    let source = "(function(){ let y = 1; var r = eval('delete y'); return r + '/' + y; })()";
+    assert_str(&run_str(source), "false/1", source);
+}
+
+#[test]
+fn delete_caller_tdz_let_is_noop_false() {
+    // node：调用方 TDZ let 的 delete 是空操作（false），声明后绑定正常初始化。
+    let source = "(function(){ var r = eval('delete y'); let y = 1; return r + '/' + typeof y; })()";
+    assert_str(&run_str(source), "false/number", source);
+}
+
+#[test]
+fn delete_block_let_is_noop_false() {
+    // node：宿主块级 let 的 delete 是空操作（false），值保留。
+    let source = "(function(){ var r; { let y = 1; r = eval('delete y'); return r + '/' + y; } })()";
+    assert_str(&run_str(source), "false/1", source);
+}
+
+#[test]
+fn delete_inherited_var_is_noop_false() {
+    // node：继承条目（外层函数 var 被内层闭包捕获，经 upvalue 持真源）的 delete
+    // 是空操作（false），值保留。
+    let source = "(function(){ function outer(){ var P = 9; function inner(){ eval('delete P'); return typeof P + '/' + P; } return inner(); } return outer(); })()";
+    assert_str(&run_str(source), "number/9", source);
+}
+
+#[test]
+fn delete_chain_block_let_is_noop_false() {
+    // node：链内形态（调用方帧自有 with）的块级 let 物化进块对象，块对象携保护
+    // 名集，delete 空操作（false），值保留。
+    let source = "(function(){ with ({k: 1}) { let B = 2; return eval('delete B') + '/' + B; } })()";
+    assert_str(&run_str(source), "false/2", source);
+}
+
+#[test]
+fn delete_with_property_still_true() {
+    // node：with 对象属性可配置，delete 真删返回 true；调用方同名 var 不受影响。
+    let source = "(function(){ var x = 1; with ({x: 5}) { return eval('delete x') + '/' + x; } })()";
+    assert_str(&run_str(source), "true/1", source);
+}
+
+// ── delete 与 eval 自有声明：var/函数可删（varEnv 移除），let 不可删 ──
+
+#[test]
+fn delete_eval_own_var_is_true() {
+    // node：eval 自声明 var（顶层直接 eval，varEnv 全局属性 c:true）delete 真删，
+    // 删后 typeof 见 undefined。
+    let source = "eval('var y = 1; delete y; typeof y')";
+    assert_str(&run_str(source), "undefined", source);
+}
+
+#[test]
+fn delete_eval_own_let_is_false() {
+    // node：eval 自声明 let（eval 自身词法环境）delete 空操作（false），值保留。
+    let source = "eval('let y = 1; delete y; typeof y')";
+    assert_str(&run_str(source), "number", source);
+}
+
+#[test]
+fn delete_eval_own_func_in_function_is_true() {
+    // node：函数调用方内 eval 自声明函数的 delete 真删（GDI/声明点物化 c:true
+    // 全局属性），删后 typeof 见 undefined。
+    let source = "(function(){ return eval('function g(){}; delete g; typeof g'); })()";
+    assert_str(&run_str(source), "undefined", source);
+}
+
+#[test]
+fn delete_eval_own_var_in_function_clears_local() {
+    // node：函数调用方内 eval 自声明 var 的 delete 真删且 varEnv 移除，删后读取
+    // 见 undefined（带环境 eval 帧 tier 名集为空，局部寄存器经探针臂清 undefined）。
+    let source = "(function(){ return eval('var h = 1; delete h; typeof h'); })()";
+    assert_str(&run_str(source), "undefined", source);
+}
+
+// ── delete 与嵌套 eval：调用方 var 经 E0 保护，eval 帧 var 照常探针 ──
+
+#[test]
+fn nested_delete_caller_var_is_noop_false() {
+    // node：嵌套 eval 删调用方 var：E0 保护名集命中，空操作（false），调用方值保留。
+    let source = "(function(){ var v = 1; eval('eval(\"delete v\")'); return typeof v + '/' + v; })()";
+    assert_str(&run_str(source), "number/1", source);
+}
+
+#[test]
+fn nested_delete_eval_frame_var_is_true() {
+    // node：嵌套 eval 删外层 eval 帧自有 var（varEnv 全局属性形态）：不在保护
+    // 名集，真删，删后 typeof 见 undefined。
+    let source = "eval('var w = 1; eval(\"delete w\"); typeof w')";
+    assert_str(&run_str(source), "undefined", source);
+}
+
+#[test]
+fn nested_delete_eval_block_let_is_noop_false() {
+    // node：嵌套 eval 删外层 eval 帧块级 let（块上下文槽）：保护名集并入命中，
+    // 空操作，值保留。
+    let source = "eval('{ let U = 1; eval(\"delete U\"); U }')";
+    assert_str(&run_str(source), "1", source);
+}
+
+#[test]
+fn nested_delete_caller_frame_let_in_function_is_noop_false() {
+    // node：函数调用方（带环境 eval 帧走嵌套路径）内层 eval 删外层 eval 帧块级
+    // let：保护名集并入命中，空操作，值保留。
+    let source = "(function(){ var pad = 1; return eval('{ let U = 1; eval(\"delete U\"); U }'); })()";
+    assert_str(&run_str(source), "1", source);
+}
+
+// ── 嵌套写回 cell 条目：eval 帧块级 let 被 eval 代码内闭包捕获，内层 eval 写回流 cell ──
+
+#[test]
+fn nested_block_let_cell_writeback() {
+    // node：eval 帧块级 let 被内层闭包捕获（cell 承载），内层 eval 写入经嵌套
+    // 写回（cell 条目读回进 cell）回流，外层读取见新值。
+    let source =
+        "(function(){ var out; eval('{ let Y = 1; var g = () => Y; eval(\"Y = 5\"); out = Y; }'); return out; })()";
+    assert_str(&run_str(source), "5", source);
+}
+
+// ── 缺口一锁定：捕获 var 写回（125.4.7 已吸收，探针钉死）──
+
+#[test]
+fn captured_var_writeback_via_cell() {
+    // 捕获 var 的 eval 写回流 cell，闭包读见新值（node 42）。
+    let source = "var get; function outer(){ var x = 1; get = () => x; eval('x = 42'); } outer(); get()";
+    assert_str(&run_str(source), "42", source);
+}
+
+#[test]
+fn nested_captured_var_writeback_via_cell() {
+    // 嵌套形态同判（node 9）：内层 eval 写调用方捕获 var 经 E0 与外层写回回流。
+    let source = "var get; function outer(){ var x = 1; get = () => x; eval('eval(\"x = 9\")'); } outer(); get()";
+    assert_str(&run_str(source), "9", source);
 }
