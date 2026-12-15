@@ -314,6 +314,9 @@ impl Emitter {
                 // 私有名环境按堆叠口径整表继承（字段初始化器内的嵌套类需要外类
                 // 私有名与 brand 链保持可解析）。
                 field_ctx.is_strict = true;
+                // 字段初始化器运行于派生构造器帧：super 上下文须随重发继承，否则
+                // 字段内直接 eval 体的 super 属性读（及嵌套箭头）落 superproperty 错误。
+                field_ctx.in_derived_constructor = is_derived;
                 field_ctx.scopes.private_name_map = ctx.scopes.private_name_map.clone();
                 field_ctx.scopes.private_element_kinds = ctx.scopes.private_element_kinds.clone();
                 field_ctx.scopes.private_brand_id = ctx.scopes.private_brand_id;
@@ -331,7 +334,20 @@ impl Emitter {
                 let undef_idx = field_ctx.add_constant(Constant::Undefined);
                 let undef_reg = field_ctx.alloc_reg();
                 field_ctx.inst(Inst::load_const(Operand::Reg(undef_reg), undef_idx));
+                // 重发字段指令接在隐式 super() 序言之后：字段初始化器内的跳转标签
+                // （直接 eval 写回的 TDZ 哨兵守卫等）以 field_ctx 内相对位置记录，须按
+                // 插入点偏移合并进模块标签表，否则 CFG 分块解析不到标签目标（unresolved label）。
+                let insert_inst = module.insts.len();
                 module.insts.extend(field_ctx.insts);
+                if let Some(top) = field_ctx.labels.label_pos.iter().rposition(|p| p.is_some()) {
+                    module.label_pos.resize(top + 1, None);
+                }
+                for (id, pos) in field_ctx.labels.label_pos.iter().enumerate() {
+                    if let Some(p) = pos {
+                        module.label_pos[id] = Some(insert_inst + p);
+                    }
+                }
+                module.label_count = module.label_count.max(field_ctx.labels.label_counter);
                 module.constants = field_ctx.constants;
                 module.n_registers = field_ctx.max_regs.max(1);
                 module.insts.push(Inst::ret(Operand::Reg(undef_reg), 0, 0, 0));

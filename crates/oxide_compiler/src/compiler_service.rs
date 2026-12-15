@@ -23,7 +23,7 @@ impl CompilerService for DefaultCompilerService {
     }
 
     fn compile_eval_script(
-        &self, source: &str, has_eval_env: bool, with_chain_len: usize, chain_inner: bool,
+        &self, source: &str, has_eval_env: bool, with_chain_len: usize, chain_inner: bool, super_derived: bool,
     ) -> Result<CompiledModule, String> {
         oxide_parser::with_parse_allocator(|allocator| {
             let program = parse_program(allocator, source)?;
@@ -40,6 +40,7 @@ impl CompilerService for DefaultCompilerService {
                 .with_eval_env(has_eval_env)
                 .with_eval_with_chain(with_chain_len)
                 .with_eval_chain_inner(chain_inner)
+                .with_eval_super_derived(super_derived)
                 .with_source_encoded(true)
                 .compile(&program)
         })

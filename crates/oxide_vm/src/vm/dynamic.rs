@@ -25,7 +25,7 @@ impl CompilerService for NoopCompilerService {
     }
 
     fn compile_eval_script(
-        &self, _source: &str, _has_eval_env: bool, _with_chain_len: usize, _chain_inner: bool,
+        &self, _source: &str, _has_eval_env: bool, _with_chain_len: usize, _chain_inner: bool, _super_derived: bool,
     ) -> Result<CompiledModule, String> {
         Err("dynamic compilation unavailable: no compiler service installed".to_string())
     }
@@ -186,18 +186,33 @@ impl Vm {
             false
         };
 
+        // 调用方派生构造器 super 上下文：调用方帧（构造器，含其实例字段初始化器）
+        // 为派生构造器时置真，eval 帧编译期据此放行 super 属性读。调用帧在动态编译
+        // 与函数对象创建期均在栈顶（eval 帧尚未压入），故此处读取即调用方上下文。
+        let super_derived = self.frames.last().is_some_and(|f| f.is_derived_constructor);
         // 直接 eval 字符串的严格性随外层脚本与直接调用函数传播（与共识引擎口径一致）：
         // oxc 的 SourceType 无 strict 入口，调用方严格性只能由引擎前置严格指令承载，
         // 使 oxc 既有 strict 绑定检查（catch 参数受限名 eval/arguments 等）报 SyntaxError。
         // 间接 eval 按规范恒为非严格，源码自带指令由编译器自行判定。
+        //
+        // 派生构造器内直接 eval 的 super 属性：oxc 把 eval 体当独立 script 解析，顶层
+        // super.x 无 class/method 祖先即报早期 SyntaxError。把体转逗号表达式挂成派生类
+        // 静态字段箭头（oxc 放行；箭头在 eval 帧顶层创建，经 needs_home_object 从 eval
+        // 函数对象继承 home，运行期 GetSuperBase 取父类原型），以 eval 的 this 调用，
+        // 返回值即原 eval 完成值。体不含 super 时不包，保持原 eval 语义。
+        let body = if super_derived && code.contains("super") {
+            wrap_derived_super_body(code)
+        } else {
+            code.to_string()
+        };
         let source = match form {
-            EvalCallForm::Direct if self.current_strict() => format!("\"use strict\";\n{code}"),
-            _ => code.to_string(),
+            EvalCallForm::Direct if self.current_strict() => format!("\"use strict\";\n{body}"),
+            _ => body,
         };
 
-        let module = self
-            .compiler
-            .compile_eval_script(&source, has_eval_env, with_chain_len, chain_inner)?;
+        let module =
+            self.compiler
+                .compile_eval_script(&source, has_eval_env, with_chain_len, chain_inner, super_derived)?;
         // 根模块 flat_id=0 传 base+1，重编号后落 base（避开 sub_module_index()==0
         // 守卫）。make_mut 彼时平表 Arc 强引用唯一持有者是本表，原地扩展不分叉。
         let table = self.current_table_mut();
@@ -215,7 +230,23 @@ impl Vm {
         // 平表变长后同步扩容常量缓存与 si 侧表，否则激活新模块常量时越界 panic。
         table.immutables.resize(table.modules.len(), OnceLock::new());
         table.si_tables.resize(table.modules.len(), OnceLock::new());
-        Ok(self.create_function_object(base, self.current_gen, FunctionFlags::none()))
+        let func = self.create_function_object(base, self.current_gen, FunctionFlags::none());
+        // eval 帧 home object 从调用方帧 callee 继承（派生构造器 home = Class.prototype，
+        // 方法 home = 其宿主对象）：eval 体内 super 属性读经 callee.home_object() 取基
+        // （GetSuperBase = [[GetPrototypeOf]](home) = 父类原型）。嵌套箭头经 CREATE_CLOSURE
+        // 的 needs_home_object 路径再继承本 eval 函数对象。
+        if super_derived {
+            if let Some(callee) = self.current_callee() {
+                if callee.is_object() {
+                    let home = unsafe { &*callee.as_js_object_ptr() }.home_object();
+                    if home.is_object() {
+                        let func_obj = unsafe { &mut *func.as_js_object_ptr() };
+                        func_obj.set_home_object(home);
+                    }
+                }
+            }
+        }
+        Ok(func)
     }
 
     /// 动态编译脚本（普通脚本模式）：顶层 var/function 声明落全局对象
@@ -290,4 +321,182 @@ fn rehome_subtree(module: &CompiledModule, base: u32, out: &mut Vec<Arc<Compiled
     for sub in &module.sub_modules {
         rehome_subtree(sub, base, out);
     }
+}
+
+/// 派生构造器内直接 eval 体的 super 包装：把顶层语句转逗号表达式作箭头函数体，挂成
+/// 派生类 `_E` 的静态字段 `_m`（oxc 放行派生类字段初始化器内 super.x；`_E` 在 eval 帧
+/// 顶层求值，静态字段箭头经 needs_home_object 从 eval 函数对象继承 home，运行期
+/// GetSuperBase = [[GetPrototypeOf]](调用方类原型) = 父类原型），取 `._m` 以 eval 的
+/// this 调用，返回值即原 eval 完成值（体末表达式）。
+///
+/// 顶层语句切分跟踪括号深度、字符串/模板字面量、行/块注释与正则字面量；仅顶层 `;`
+/// 视为语句分隔。体为空或切分后无语句时回退为原始体直包（不转逗号）。
+fn wrap_derived_super_body(code: &str) -> String {
+    let stmts = split_top_level_statements(code);
+    let inner = if stmts.is_empty() { code.trim().to_string() } else { stmts.join(", ") };
+    format!("(class _E extends (class{{}}){{ static _m = () => ({inner}); }})._m.call(this)")
+}
+
+/// 按顶层 `;` 切分语句串（深度 0、字符串/模板/注释/正则之外），返回各语句 trim 后的
+/// 非空片段（保持源码序）。顶层 `;` 之外的分号（for(;;) 等）随括号深度保留。
+fn split_top_level_statements(code: &str) -> Vec<String> {
+    let b = code.as_bytes();
+    let mut out: Vec<String> = Vec::new();
+    let mut depth = 0i32;
+    let mut start = 0usize;
+    let mut i = 0usize;
+    let mut prev_meaningful: Option<u8> = None;
+    while i < b.len() {
+        let c = b[i];
+        // 注释
+        if c == b'/' && i + 1 < b.len() && b[i + 1] == b'/' {
+            while i < b.len() && b[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if c == b'/' && i + 1 < b.len() && b[i + 1] == b'*' {
+            i += 2;
+            while i + 1 < b.len() && !(b[i] == b'*' && b[i + 1] == b'/') {
+                i += 1;
+            }
+            i = (i + 2).min(b.len());
+            continue;
+        }
+        // 正则字面量：`/` 在表达式位置（前一个有意义字符非标识符/数字/`)`/`]`/`}`）
+        if c == b'/' {
+            let regex_pos = match prev_meaningful {
+                None => true,
+                Some(p) => {
+                    !(p.is_ascii_alphanumeric()
+                        || p == b'_'
+                        || p == b')'
+                        || p == b']'
+                        || p == b'"'
+                        || p == b'\''
+                        || p == b'`')
+                }
+            };
+            if regex_pos {
+                i += 1;
+                let mut in_class = false;
+                while i < b.len() {
+                    let r = b[i];
+                    if r == b'\\' {
+                        i += 2;
+                        continue;
+                    }
+                    if r == b'[' {
+                        in_class = true;
+                    } else if r == b']' {
+                        in_class = false;
+                    } else if (r == b'/' && !in_class) || r == b'\n' {
+                        // 正则体内未转义的 `/`（非字符类）或裸换行：正则字面量结束。
+                        break;
+                    }
+                    i += 1;
+                }
+                i = (i + 1).min(b.len());
+                // 跳过后缀标志
+                while i < b.len() && b[i].is_ascii_alphabetic() {
+                    i += 1;
+                }
+                prev_meaningful = Some(b'/');
+                continue;
+            }
+        }
+        // 字符串
+        if c == b'\'' || c == b'"' {
+            let quote = c;
+            i += 1;
+            while i < b.len() && b[i] != quote {
+                if b[i] == b'\\' {
+                    i += 1;
+                }
+                i += 1;
+            }
+            i = (i + 1).min(b.len());
+            prev_meaningful = Some(quote);
+            continue;
+        }
+        // 模板字面量（含 ${} 插值）
+        if c == b'`' {
+            i += 1;
+            while i < b.len() {
+                let t = b[i];
+                if t == b'\\' {
+                    i += 2;
+                    continue;
+                }
+                if t == b'`' {
+                    i += 1;
+                    break;
+                }
+                if t == b'$' && i + 1 < b.len() && b[i + 1] == b'{' {
+                    // 进入插值：递归扫描到配对 `}`（用深度跟踪）
+                    i += 2;
+                    let mut td = 1i32;
+                    while i < b.len() && td > 0 {
+                        let u = b[i];
+                        if u == b'{' {
+                            td += 1;
+                        } else if u == b'}' {
+                            td -= 1;
+                        } else if u == b'`' || u == b'\'' || u == b'"' {
+                            // 插值内嵌套字符串：跳到结尾
+                            let q = u;
+                            i += 1;
+                            while i < b.len() && b[i] != q {
+                                if b[i] == b'\\' {
+                                    i += 1;
+                                }
+                                i += 1;
+                            }
+                        }
+                        i += 1;
+                    }
+                    continue;
+                }
+                i += 1;
+            }
+            prev_meaningful = Some(b'`');
+            continue;
+        }
+        // 括号深度
+        match c {
+            b'(' | b'[' | b'{' => {
+                depth += 1;
+                prev_meaningful = Some(c);
+            }
+            b')' | b']' | b'}' => {
+                depth -= 1;
+                prev_meaningful = Some(c);
+            }
+            b';' if depth == 0 => {
+                let seg = &code[start..i];
+                let trimmed = seg.trim();
+                if !trimmed.is_empty() {
+                    out.push(trimmed.to_string());
+                }
+                i += 1;
+                start = i;
+                prev_meaningful = Some(b';');
+                continue;
+            }
+            _ => {
+                if !c.is_ascii_whitespace() {
+                    prev_meaningful = Some(c);
+                }
+            }
+        }
+        i += 1;
+    }
+    let last = &code[start..];
+    let trimmed = last.trim();
+    if !trimmed.is_empty() {
+        out.push(trimmed.to_string());
+    }
+    // 去除末尾空片段由 trim 保证；语句内部分号（depth>0）原样保留在片段里。
+    out.retain(|s| !s.is_empty());
+    out
 }

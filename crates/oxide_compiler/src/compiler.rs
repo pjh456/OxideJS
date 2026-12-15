@@ -27,6 +27,9 @@ pub struct Compiler {
     /// eval 帧链内标记：调用点 with 栈最内层为帧自有 with 语句时为真，环境层
     /// 压最外（链层最内）；继承层为假（环境层最内）。
     eval_chain_inner: bool,
+    /// eval 帧的派生构造器 super 上下文：调用方帧为派生构造器时置真，eval 帧
+    /// 编译期放行 super 属性读。
+    eval_super_derived: bool,
     /// 源码是否为 `source_escape` 产物（动态编译入口：eval / Function 构造器）。
     is_source_encoded: bool,
 }
@@ -42,6 +45,7 @@ impl Compiler {
             has_eval_env: false,
             eval_with_chain_len: 0,
             eval_chain_inner: false,
+            eval_super_derived: false,
             is_source_encoded: false,
         }
     }
@@ -104,6 +108,15 @@ impl Compiler {
         }
     }
 
+    /// 标记 eval 帧的派生构造器 super 上下文（见 [`Compiler::eval_super_derived`]）：
+    /// 调用方帧为派生构造器时由动态编译入口设置。
+    pub fn with_eval_super_derived(self, derived: bool) -> Self {
+        Self {
+            eval_super_derived: derived,
+            ..self
+        }
+    }
+
     /// 编译整个 script program：AST → IR（`Emitter::emit_program`）→ 统一 IR 管线。
     pub fn compile(&self, program: &oxide_parser::Program) -> Result<CompiledModule, String> {
         crate::compiler_debug!("compile: starting...");
@@ -111,6 +124,7 @@ impl Compiler {
             .with_source_encoded(self.is_source_encoded)
             .with_eval_with_chain(self.eval_with_chain_len)
             .with_eval_chain_inner(self.eval_chain_inner)
+            .with_eval_super_derived(self.eval_super_derived)
             .emit_program(program, self.repl_persist, self.is_eval_script, self.has_eval_env)?;
         self.compile_ir(ir)
     }
