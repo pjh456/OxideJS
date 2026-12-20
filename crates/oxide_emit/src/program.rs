@@ -706,10 +706,12 @@ impl Emitter {
         // 把全局属性值预载进固定寄存器槽），既有属性不改动值，值幂等保留。
         // 序言名集 = 顶层 var 名 ∪ 顶层块级函数泄漏名（sloppy 模式浏览器兼容行为的
         // 外层绑定同样在求值前实例化，同走 define-if-absent）。
-        // 带环境的 eval：泄漏块函数名属调用方变量环境（环境对象），不建全局对象
-        // 属性；顶层 var 名仍建全局属性（既有文档化行为，另立任务收窄）。
-        let mut gdi_var_names: Vec<String> = scope_names.var_binding_names.iter().cloned().collect();
+        // 带环境的 eval：泄漏块函数名与顶层 var 名都属调用方变量环境（环境对象），
+        // 不建全局对象属性，序言整体跳过；var 声明在声明点经 emit_eval_env_decl_write
+        // 写回调用方变量环境。
+        let mut gdi_var_names: Vec<String> = Vec::new();
         if !ctx.is_eval_script_with_env {
+            gdi_var_names.extend(scope_names.var_binding_names.iter().cloned());
             gdi_var_names.extend(
                 block_fn_names
                     .iter()
@@ -720,7 +722,8 @@ impl Emitter {
         // HashSet 迭代序带随机种子，排序后 GDI 序言与内置镜像槽分配序跨进程稳定。
         gdi_var_names.sort();
         // 严格 eval 的 var 绑定是局部的（eval 自身声明式环境），无需全局对象属性，
-        // GDI 序言跳过；sloppy eval 与普通脚本照常建属性。
+        // GDI 序言跳过；带环境的 eval 名集为空，同样跳过；
+        // 无环境的 sloppy eval 与普通脚本照常建属性。
         if !(ctx.is_eval_script && ctx.is_strict) && !gdi_var_names.is_empty() {
             let undef_reg = self.emit_undefined(&mut ctx);
             for name in &gdi_var_names {
