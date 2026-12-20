@@ -380,6 +380,15 @@ impl Emitter {
         // eval 起源随作用域继承：eval 顶层 var/函数名在嵌套函数内同样可删（物化
         // c:true 全局属性），delete 分类判定读此标志。
         ctx.is_eval_origin = parent_ctx.is_eval_origin;
+        // eval 环境通道随作用域继承：带环境的 eval 帧内嵌套闭包激活写回守卫
+        // （驻留名判定读 is_eval_script_with_env），@@eval_env 经 upvalue 注入
+        // 并在帧入口物化（见下方注入点）。环境通道所属 eval 帧的严格性一并
+        // 继承：嵌套帧自身指令的严格性不改变环境通道落点。
+        if parent_ctx.is_eval_script_with_env {
+            ctx.is_eval_script_with_env = true;
+            ctx.eval_env_param = parent_ctx.eval_env_param.clone();
+            ctx.eval_env_frame_strict = parent_ctx.eval_env_frame_strict;
+        }
         // 宿主脚本根标志随作用域继承：嵌套函数帧的继承词法名据此回退镜像路径。
         ctx.global_lexical_root = parent_ctx.global_lexical_root;
         for (name, reg) in hooks.extra_bindings {
@@ -952,14 +961,30 @@ impl Emitter {
             // 深度与继承名父帧下标同属来源帧作用域空间，is_with_internal_binding
             // 据此在同空间内比较遮蔽关系。唤醒后快照清空，子侧自身 with 语句
             // 照常压入更内层。
-            for (env_id, _, _, depth) in &ctx.with_env_snapshot {
+            // eval 环境层例外：深度重锚为 0。eval 帧顶层声明（作用域 0）属环境
+            // 对象之内的绑定，来源帧自身判内部；嵌套帧继承名若按来源帧深度判
+            // 外部，写走 with 动态路径只落环境对象，eval 帧静态读见帧内绑定旧值。
+            // 重锚后继承名一律判内部：写走静态路径（upvalue/cell 加环境写回），
+            // 读命中帧内绑定，两个落点由写回守卫同步。环境层按来源寄存器与合成
+            // 形参寄存器同一性识别（与 fetch_with_obj_at 同口径）。
+            let env_probe = if parent_ctx.is_eval_script_with_env {
+                parent_ctx.eval_env_reg()
+            } else {
+                None
+            };
+            for (env_id, src, _, depth) in &ctx.with_env_snapshot {
                 let name = format!("@@with_{env_id}");
                 let pos = ctx
                     .current_upvalue_captures
                     .iter()
                     .position(|u| u.name == name)
                     .expect("with 环境捕获已追加或已存在捕获列表");
-                ctx.with_stack.push((*env_id, WithSrc::Upvalue { pos: pos as u8 }, 0, *depth));
+                let wake_depth = match (env_probe, src) {
+                    (Some(er), WithSrc::Frame { reg }) if *reg == er => 0,
+                    _ => *depth,
+                };
+                ctx.with_stack
+                    .push((*env_id, WithSrc::Upvalue { pos: pos as u8 }, 0, wake_depth));
             }
             ctx.with_env_snapshot.clear();
             // eval 可见继承名注入：继承进本帧作用域 0、本帧体内某个直接 eval 点
@@ -1007,6 +1032,43 @@ impl Emitter {
                     cell_idx,
                     parent_uv_idx,
                 });
+            }
+            // @@eval_env 注入：带环境的 eval 帧内嵌套帧经 upvalue 取调用方环境
+            // 对象，写回守卫经 eval_env_reg 物化访问。父帧是 eval 帧自身：环境
+            // cell 为帧来源；父帧是嵌套闭包（已持 @@eval_env upvalue）：按其捕获
+            // 位置透传（孙帧逐层位置拷贝，与 with 层同形）。
+            if parent_ctx.is_eval_script_with_env {
+                let env_name = crate::EVAL_ENV_PARAM_NAME;
+                if !ctx.own_bindings.contains(env_name)
+                    && !ctx.current_upvalue_captures.iter().any(|u| u.name == env_name)
+                {
+                    let (cell_idx, parent_uv_idx) =
+                        match parent_ctx.current_upvalue_captures.iter().position(|u| u.name == env_name) {
+                            Some(p) => (0, Some(p as u8)),
+                            None => (parent_ctx.eval_env_cell.expect("带环境的 eval 帧须已分配环境 cell"), None),
+                        };
+                    ctx.current_upvalue_captures.push(UpvalueCapture {
+                        name: env_name.to_string(),
+                        enclosing_reg: 0,
+                        cell_idx,
+                        parent_uv_idx,
+                    });
+                    // 嵌套帧入口物化：LOAD_UPVALUE 把环境对象落专用寄存器，
+                    // eval_env_reg 在嵌套帧优先返回它（继承绑定寄存器是死寄存器）。
+                    let pos = ctx
+                        .current_upvalue_captures
+                        .iter()
+                        .position(|u| u.name == env_name)
+                        .expect("上方注入点已追加 @@eval_env 捕获");
+                    let mat_reg = ctx.alloc_reg();
+                    ctx.inst(Inst::new(
+                        OpCode::LOAD_UPVALUE,
+                        Operand::Reg(mat_reg),
+                        Operand::Imm(pos as u16),
+                        Operand::None,
+                    ));
+                    ctx.eval_env_mat_reg = Some(mat_reg);
+                }
             }
         }
 
