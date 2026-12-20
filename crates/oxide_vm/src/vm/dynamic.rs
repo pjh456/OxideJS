@@ -196,11 +196,13 @@ impl Vm {
         // 间接 eval 按规范恒为非严格，源码自带指令由编译器自行判定。
         //
         // 派生构造器内直接 eval 的 super 属性：oxc 把 eval 体当独立 script 解析，顶层
-        // super.x 无 class/method 祖先即报早期 SyntaxError。把体转逗号表达式挂成派生类
-        // 静态字段箭头（oxc 放行；箭头在 eval 帧顶层创建，经 needs_home_object 从 eval
+        // super.x 无 class/method 祖先即报早期 SyntaxError。把体转块体箭头挂成派生类
+        // 静态字段（oxc 放行；箭头在 eval 帧顶层创建，经 needs_home_object 从 eval
         // 函数对象继承 home，运行期 GetSuperBase 取父类原型），以 eval 的 this 调用，
-        // 返回值即原 eval 完成值。体不含 super 时不包，保持原 eval 语义。
-        let body = if super_derived && code.contains("super") {
+        // 块完成值由末尾表达式语句承载，即原 eval 完成值。super 引用经 token 级判定
+        // （整词 super 后接 `.` `[` `(` `?`），子串误报不触发；体不含 super 引用时
+        // 不包，保持原 eval 语义。
+        let body = if super_derived && body_has_super_reference(code) {
             wrap_derived_super_body(code)
         } else {
             code.to_string()
@@ -323,29 +325,94 @@ fn rehome_subtree(module: &CompiledModule, base: u32, out: &mut Vec<Arc<Compiled
     }
 }
 
-/// 派生构造器内直接 eval 体的 super 包装：把顶层语句转逗号表达式作箭头函数体，挂成
-/// 派生类 `_E` 的静态字段 `_m`（oxc 放行派生类字段初始化器内 super.x；`_E` 在 eval 帧
+/// 派生构造器内直接 eval 体的 super 包装：把顶层语句转块体箭头函数体，挂成派生类
+/// `_E` 的静态字段 `_m`（oxc 放行派生类字段初始化器内 super.x；`_E` 在 eval 帧
 /// 顶层求值，静态字段箭头经 needs_home_object 从 eval 函数对象继承 home，运行期
 /// GetSuperBase = [[GetPrototypeOf]](调用方类原型) = 父类原型），取 `._m` 以 eval 的
-/// this 调用，返回值即原 eval 完成值（体末表达式）。
+/// this 调用。块体容纳任意顶层语句形态（控制语句、var/let/const 声明、顶层 return）。
 ///
-/// 顶层语句切分跟踪括号深度、字符串/模板字面量、行/块注释与正则字面量；仅顶层 `;`
-/// 视为语句分隔。体为空或切分后无语句时回退为原始体直包（不转逗号）。
+/// 完成值物化：函数体无隐式块完成值返回，末片段按形态承载——表达式、throw 等
+/// 可前缀 return 的片段转 `return <片段>;`；顶层 return 片段原样（已承载完成值）；
+/// 声明、控制语句、块、标签片段完成值为空或不可前缀 return，原样保留并追加
+/// `return undefined;`（控制语句作末片段时支臂完成值丢失，属已知边界）。
+///
+/// 顶层语句片段以 `\n;\n` 连接：分隔符独占一行，不会被片段末尾的行注释吞掉。
+/// 体为空时包成空块（完成值 undefined）。
 fn wrap_derived_super_body(code: &str) -> String {
-    let stmts = split_top_level_statements(code);
-    let inner = if stmts.is_empty() { code.trim().to_string() } else { stmts.join(", ") };
-    format!("(class _E extends (class{{}}){{ static _m = () => ({inner}); }})._m.call(this)")
+    let (stmts, _) = scan_eval_body(code);
+    let mut inner = String::new();
+    if let Some((last, rest)) = stmts.split_last() {
+        for s in rest {
+            inner.push_str(s);
+            inner.push_str("\n;\n");
+        }
+        match fragment_completion_shape(last) {
+            FragmentCompletion::Returnable => {
+                inner.push_str("return ");
+                inner.push_str(last);
+                inner.push(';');
+            }
+            FragmentCompletion::AlreadyReturn => inner.push_str(last),
+            FragmentCompletion::Empty => {
+                inner.push_str(last);
+                inner.push_str("\nreturn undefined;");
+            }
+        }
+    }
+    format!("(class _E extends (class{{}}){{ static _m = () => {{\n{inner}\n}}; }})._m.call(this)")
 }
 
-/// 按顶层 `;` 切分语句串（深度 0、字符串/模板/注释/正则之外），返回各语句 trim 后的
-/// 非空片段（保持源码序）。顶层 `;` 之外的分号（for(;;) 等）随括号深度保留。
-fn split_top_level_statements(code: &str) -> Vec<String> {
+/// 末片段的完成值承载形态。
+enum FragmentCompletion {
+    /// 表达式、throw 等：可直接前缀 return。
+    Returnable,
+    /// 顶层 return 片段：已承载完成值，原样保留。
+    AlreadyReturn,
+    /// 声明、控制语句、块、标签：完成值为空或 return 前缀非法，
+    /// 原样保留并追加 `return undefined;`。
+    Empty,
+}
+
+/// 判定末片段的完成值承载形态：按首个词（空白切分）分类。
+fn fragment_completion_shape(frag: &str) -> FragmentCompletion {
+    let first = frag.split_whitespace().next().unwrap_or("");
+    if first == "return" {
+        return FragmentCompletion::AlreadyReturn;
+    }
+    if matches!(first, "var" | "let" | "const" | "class" | "function" | "using") {
+        return FragmentCompletion::Empty;
+    }
+    if matches!(first, "if" | "for" | "while" | "switch" | "do" | "try" | "with")
+        || first.starts_with('{')
+        || first.ends_with(':')
+    {
+        return FragmentCompletion::Empty;
+    }
+    FragmentCompletion::Returnable
+}
+
+/// eval 体是否含 super 词引用（token 级判定）：整词 `super`（非更长标识符的子串）
+/// 后接 `.`、`[`、`(` 或 `?`（中间跳过空白与注释）。字符串、注释与模板文本里的
+/// super 不计，`superclass` 一类标识符不计。
+fn body_has_super_reference(code: &str) -> bool {
+    scan_eval_body(code).1
+}
+
+/// eval 体顶层切分与 super 引用检测，单次词法扫描完成。
+///
+/// 切分：跟踪括号深度、字符串/模板字面量、行/块注释与正则字面量；仅顶层 `;`
+/// 视为语句分隔（for(;;) 等内部分号随括号深度保留在片段内），返回各语句 trim 后的
+/// 非空片段（保持源码序）。
+/// super 检测：整词 `super` 后接下一个有意义字符 `.`、`[`、`(` 或 `?`（跳过空白与
+/// 注释）计为引用；模板插值内的 super 词同样计入。
+fn scan_eval_body(code: &str) -> (Vec<String>, bool) {
     let b = code.as_bytes();
     let mut out: Vec<String> = Vec::new();
     let mut depth = 0i32;
     let mut start = 0usize;
     let mut i = 0usize;
     let mut prev_meaningful: Option<u8> = None;
+    let mut super_seen = false;
     while i < b.len() {
         let c = b[i];
         // 注释
@@ -452,6 +519,14 @@ fn split_top_level_statements(code: &str) -> Vec<String> {
                                 }
                                 i += 1;
                             }
+                        } else if u == b's'
+                            && b[i..].starts_with(b"super")
+                            && prev_ident_byte(b, i)
+                            && next_ident_byte(b, i + 5)
+                            && super_ref_ahead(code, i + 5)
+                        {
+                            // 插值内 super 词引用：与顶层同判
+                            super_seen = true;
                         }
                         i += 1;
                     }
@@ -460,6 +535,18 @@ fn split_top_level_statements(code: &str) -> Vec<String> {
                 i += 1;
             }
             prev_meaningful = Some(b'`');
+            continue;
+        }
+        // 标识符：整词扫描；super 词按后随有意义字符判定引用
+        if c.is_ascii_alphabetic() || c == b'_' || c == b'$' {
+            let word_start = i;
+            while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_' || b[i] == b'$') {
+                i += 1;
+            }
+            if &code[word_start..i] == "super" && prev_ident_byte(b, word_start) && super_ref_ahead(code, i) {
+                super_seen = true;
+            }
+            prev_meaningful = b.get(i.wrapping_sub(1)).copied();
             continue;
         }
         // 括号深度
@@ -498,5 +585,125 @@ fn split_top_level_statements(code: &str) -> Vec<String> {
     }
     // 去除末尾空片段由 trim 保证；语句内部分号（depth>0）原样保留在片段里。
     out.retain(|s| !s.is_empty());
-    out
+    (out, super_seen)
+}
+
+/// 标识符前边界：位置 `i` 之前不是标识符字符（i=0 视为边界）。
+fn prev_ident_byte(b: &[u8], i: usize) -> bool {
+    i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_' || b[i - 1] == b'$')
+}
+
+/// 标识符后边界：位置 `i` 处不是标识符字符（越界视为边界）。
+fn next_ident_byte(b: &[u8], i: usize) -> bool {
+    i >= b.len() || !(b[i].is_ascii_alphanumeric() || b[i] == b'_' || b[i] == b'$')
+}
+
+/// super 词之后跳过空白与注释，下一个有意义字符是 `.`、`[`、`(` 或 `?` 时为引用
+/// （成员读写、调用与可选链）。无后随字符（super 为体末词）不算。
+fn super_ref_ahead(code: &str, from: usize) -> bool {
+    let b = code.as_bytes();
+    let mut i = from;
+    loop {
+        if i >= b.len() {
+            return false;
+        }
+        let c = b[i];
+        if c.is_ascii_whitespace() {
+            i += 1;
+        } else if c == b'/' && i + 1 < b.len() && b[i + 1] == b'/' {
+            while i < b.len() && b[i] != b'\n' {
+                i += 1;
+            }
+        } else if c == b'/' && i + 1 < b.len() && b[i + 1] == b'*' {
+            i += 2;
+            while i + 1 < b.len() && !(b[i] == b'*' && b[i + 1] == b'/') {
+                i += 1;
+            }
+            i = (i + 2).min(b.len());
+        } else {
+            return matches!(c, b'.' | b'[' | b'(' | b'?');
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // 多语句顶层切分：声明、控制语句、for(;;)、顶层 return 各成一片段，
+    // for(;;) 内部分号随括号深度保留。
+    #[test]
+    fn scan_eval_body_splits_statements() {
+        let (stmts, sup) = scan_eval_body(
+            "let x = 1; if (a) { b(); } else { c(); }; for (var i = 0; i < 3; i++) foo(); const z = 1; return super.x;",
+        );
+        assert_eq!(
+            stmts.join("|"),
+            "let x = 1|if (a) { b(); } else { c(); }|for (var i = 0; i < 3; i++) foo()|const z = 1|return super.x"
+        );
+        assert!(sup);
+    }
+
+    // 无分号 ASI 形态：两个表达式并入同一片段（块体包装后由 ASI 恢复两条语句）。
+    #[test]
+    fn scan_eval_body_asi_form_merges_fragments() {
+        let (stmts, sup) = scan_eval_body("super.x\nfoo()");
+        assert_eq!(stmts, vec!["super.x\nfoo()".to_string()]);
+        assert!(sup);
+    }
+
+    // super 引用的 token 级判定：整词后接 `.` `[` `(` `?` 计数；
+    // 标识符子串（superclass）、字符串、行/块注释里的 super 不计。
+    #[test]
+    fn body_super_reference_token_level() {
+        assert!(body_has_super_reference("super.x"));
+        assert!(body_has_super_reference("super[x]"));
+        assert!(body_has_super_reference("super()"));
+        assert!(body_has_super_reference("super?.x"));
+        assert!(body_has_super_reference("super . y"));
+        assert!(!body_has_super_reference("var superclass = 1; superclass"));
+        assert!(!body_has_super_reference("var s = 'super.x'; s"));
+        assert!(!body_has_super_reference("// super.x\nfoo()"));
+        assert!(!body_has_super_reference("x /* super.x */ foo()"));
+        assert!(!body_has_super_reference("foo()"));
+    }
+
+    // 模板插值内的 super 词引用计入检测。
+    #[test]
+    fn body_super_reference_in_template_interpolation() {
+        assert!(body_has_super_reference("`${super.x}`"));
+        assert!(!body_has_super_reference("`${x}`"));
+    }
+
+    // 包装形态：块体箭头，非末片段以独占一行的 `;` 连接，末片段 return 承载完成值，
+    // 末尾取 `._m` 以 this 调用。
+    #[test]
+    fn wrap_derived_super_body_uses_block_arrow() {
+        let wrapped = wrap_derived_super_body("let x = 1; super.x");
+        assert!(wrapped.contains("() => {"), "缺块体箭头: {wrapped}");
+        assert!(wrapped.contains("let x = 1\n;\nreturn super.x;"), "片段连接错误: {wrapped}");
+        assert!(wrapped.ends_with("._m.call(this)"), "末尾调用错误: {wrapped}");
+    }
+
+    // 末片段形态：顶层 return 原样；声明与控制语句追加 return undefined。
+    #[test]
+    fn wrap_derived_super_body_last_fragment_shapes() {
+        let ret = wrap_derived_super_body("super.x; return 5");
+        assert!(ret.contains("return 5"), "顶层 return 丢失: {ret}");
+        assert!(!ret.contains("return undefined"), "多余空完成值: {ret}");
+        let decl = wrap_derived_super_body("super.x; let y = 2");
+        assert!(decl.contains("let y = 2\nreturn undefined;"), "声明形态错误: {decl}");
+        let ctrl = wrap_derived_super_body("super.x; if (a) b()");
+        assert!(ctrl.contains("if (a) b()\nreturn undefined;"), "控制语句形态错误: {ctrl}");
+    }
+
+    // 控制语句与顶层 return 原样进块体；空体包成空块。
+    #[test]
+    fn wrap_derived_super_body_control_flow_and_empty() {
+        let wrapped = wrap_derived_super_body("if (super.x) return 1; let y = 2;");
+        assert!(wrapped.contains("if (super.x) return 1"), "控制语句丢失: {wrapped}");
+        assert!(wrapped.contains("let y = 2"), "声明丢失: {wrapped}");
+        let empty = wrap_derived_super_body("");
+        assert!(empty.contains("() => {"), "空体包装错误: {empty}");
+    }
 }
