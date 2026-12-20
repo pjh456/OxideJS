@@ -198,3 +198,22 @@ fn concat_n_packs_n_header_and_operand_regs() {
     assert_eq!(inst.b, Operand::None);
     assert_eq!(inst.ext.as_slice(), &[6, 5, 9, 12, 300, 7]);
 }
+
+#[test]
+fn eval_lex_member_probe_constructors_carry_expected_slots() {
+    // 0xF9 镜像探测：rd 为输出槽，键走 imm16 落 a 槽，ext 空。
+    let mirror = Inst::check_var_lex_mirror_member(5, 300);
+    assert_eq!(mirror.op, OpCode::CHECK_VAR_LEX_MIRROR_MEMBER);
+    assert_eq!(mirror.rd, Operand::Reg(5));
+    assert_eq!(mirror.a, Operand::Const(300));
+    assert_eq!(mirror.b, Operand::None);
+    assert!(mirror.ext.is_empty());
+
+    // 0xFA 环境探测：操作数布局与 CHECK_EVAL_NO_DEL 同形，三个寄存器槽。
+    let env = Inst::check_var_lex_env_member(7, 2, 3);
+    assert_eq!(env.op, OpCode::CHECK_VAR_LEX_ENV_MEMBER);
+    assert_eq!(env.rd, Operand::Reg(7));
+    assert_eq!(env.a, Operand::Reg(2));
+    assert_eq!(env.b, Operand::Reg(3));
+    assert!(env.ext.is_empty());
+}
