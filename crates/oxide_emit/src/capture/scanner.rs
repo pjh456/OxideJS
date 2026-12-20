@@ -286,6 +286,11 @@ pub(crate) fn collect_capture_names_stmt(stmt: &Statement, eng: &mut CaptureEngi
         Statement::SwitchStatement(sw) => {
             collect_capture_names_expr(&sw.discriminant, eng);
             for case in &sw.cases {
+                // 选择表达式先于 case 体扫描，与 CaseBlock 求值序一致：
+                // 选择器里的闭包引用的 case 体词法名同样要进捕获集。
+                if let Some(test) = &case.test {
+                    collect_capture_names_expr(test, eng);
+                }
                 for s in &case.consequent {
                     collect_capture_names_stmt(s, eng);
                 }

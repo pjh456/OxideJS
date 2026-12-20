@@ -131,6 +131,19 @@ fn switch_case_function_captured_by_outer() {
 }
 
 #[test]
+fn switch_case_test_closure_captures_case_lexical() {
+    // 只出现在 case 选择表达式里的闭包也要进捕获扫描：x 是 CaseBlock 词法绑定，
+    // 选择器求值时建立的闭包在 case 体声明后调用，必须读到 'inside'。
+    // 字符串比较收敛在引擎内完成，完成值取布尔，避免跨 Vm 生命周期读字符串指针。
+    assert!(
+        eval("switch(0){case (p=function(){return x;},0): let x='inside';} p() === 'inside'")
+            .unwrap()
+            .as_bool(),
+        "case 选择表达式里的闭包应捕获 case 体词法绑定"
+    );
+}
+
+#[test]
 fn switch_case_function_binding_independent_of_outer_var() {
     // 块级函数（Annex B.3.3）块绑定为可变 var 绑定：体内容器 `f = 123` 覆写块绑定，
     // currentBV 取 123；外层 var 绑定（globalThis.f）独立，仍为函数对象。
