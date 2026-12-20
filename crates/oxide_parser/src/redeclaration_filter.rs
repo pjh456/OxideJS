@@ -1,4 +1,4 @@
-//! 语义早期错误诊断的 AST 复核：剔除函数名与 var 声明合法合并的重名误报。
+//! 语义早期错误诊断的 AST 复核：剔除函数名与 var/嵌套块 lexical 声明合法合并的重名误报。
 //!
 //! "Identifier `x` has already been declared" 诊断按"声明子当前作用域 +
 //! 合并符号历史"粒度发射：var 声明子位于语句作用域（for-in/for-of 头、块、
@@ -7,6 +7,9 @@
 //! 声明才计入该列的 lexically declared 名，其与该列闭包内 var 声明同名
 //! 才是 SyntaxError；脚本顶层/函数体语句列直接成员的函数声明与同 var
 //! 作用域的 var 声明属提升后合法合并（var 步复用既有绑定），不应拒。
+//! lexical 新声明侧（let/const/class）：函数在 if/else 臂等非块语句列时，
+//! 嵌套块内的词法声明遮蔽顶层 var 绑定（合法）；顶层语句列直接成员的
+//! lexical 声明与顶层函数/var 同名才是真错。
 //!
 //! 关键不变式：只剔除可确认误报的既定消息形诊断；消息形不匹配、标签
 //! 缺失、模块模式、节点匹配失败一律原样保留，不吞任何真错。
@@ -18,7 +21,7 @@ use oxc_ast::ast::{
     VariableDeclarationKind,
 };
 use oxc_ast_visit::walk::{
-    walk_block_statement, walk_function_body, walk_if_statement, walk_program, walk_switch_statement,
+    walk_block_statement, walk_class, walk_function_body, walk_if_statement, walk_program, walk_switch_statement,
     walk_variable_declaration,
 };
 use oxc_ast_visit::Visit;
@@ -76,9 +79,11 @@ fn redeclaration_name(message: &str) -> Option<&str> {
 /// # 步骤
 /// 1. 消息形匹配取标识符名；标签取双标签（0 = 既有声明，1 = 新声明）。
 /// 2. 既有声明侧按 span 匹配同名函数声明，取其语句列归属。
-/// 3. 新声明侧在标签区间内匹配同名 var 绑定，取其块/case 链。
-/// 4. 函数不在任何块/case 语句列直接成员位 → 误报（合法合并形）；
-///    在 → 真错当且仅当 var 声明位于该语句列闭包内（块链含该列）。
+/// 3. 函数不在任何块/case 语句列直接成员位（含 if/else 臂与标签语句）：
+///    新声明侧是 var → 提升后合法合并（误报）；新声明侧是 lexical（let/const/
+///    class）→ 顶层语句列直接成员与顶层 var 绑定同作用域碰撞（真错），嵌套块
+///    词法遮蔽顶层 var（误报）。
+/// 4. 在 → 真错当且仅当新声明位于该语句列闭包内（块链含该列）。
 fn verdict(diag: &OxcDiagnostic, col: &Collector<'_>, is_module: bool) -> Option<bool> {
     let name = redeclaration_name(&diag.message)?;
     let labels = diag.labels.as_deref()?;
@@ -98,15 +103,23 @@ fn verdict(diag: &OxcDiagnostic, col: &Collector<'_>, is_module: bool) -> Option
 
     // 新声明标签可覆盖整个声明子（含初始化器），绑定名 span 必为其子区间。
     let (start, end) = (new.offset() as u32, new.offset() as u32 + new.len() as u32);
-    let chain = col
-        .var_chains
+    let (chain, is_var) = col
+        .decl_chains
         .iter()
-        .find(|(span, ident, _)| *ident == name && span.0 >= start && span.1 <= end)?
-        .2
-        .clone();
+        .find(|(span, ident, _, _)| *ident == name && span.0 >= start && span.1 <= end)
+        .map(|(_, _, chain, is_var)| (chain.clone(), *is_var))?;
 
     Some(match owner {
-        None => true,
+        None => {
+            if is_var {
+                // var 提升到函数/var 作用域，与顶层函数名合法合并。
+                true
+            } else {
+                // lexical 新声明：嵌套块词法遮蔽顶层 var 绑定（误报）；顶层语句列
+                // 直接成员与顶层 var 绑定同作用域（真错）。
+                !chain.is_empty()
+            }
+        }
         Some(list) => !chain.contains(list),
     })
 }
@@ -117,6 +130,9 @@ fn label_key(label: &oxc_diagnostics::LabeledSpan) -> u64 {
     let end = start + label.len() as u64;
     (start << 32) | end
 }
+
+/// 声明绑定链条目：(span 区间, 绑定名, 声明处的块/case 链, 是否 var 声明)。
+type DeclChain<'a> = ((u32, u32), &'a str, Vec<u64>, bool);
 
 /// AST 收集器：记录复核所需的声明归属信息。
 ///
@@ -130,8 +146,8 @@ struct Collector<'a> {
     /// 直接位于程序体/函数体/static block 或非块语句（if/else 臂、标签语句），
     /// 这些位置的函数名不计入任何语句列的 lexically declared 名。
     fn_owners: HashMap<u64, (&'a str, Option<u64>)>,
-    /// var 声明绑定名：(span, 名, 该声明处的块/case 链)；覆盖解构的全部绑定。
-    var_chains: Vec<((u32, u32), &'a str, Vec<u64>)>,
+    /// 声明绑定名（var/let/const/class）→ 链条目；覆盖解构的全部绑定。
+    decl_chains: Vec<DeclChain<'a>>,
     /// 当前位置外部的块/switch 容器 span 列（最外层在前）。
     block_chain: Vec<u64>,
     /// 当前语句直接所在语句列的块/switch span；非块语句列为 `None`。
@@ -208,16 +224,27 @@ impl<'a> Visit<'a> for Collector<'a> {
     }
 
     fn visit_variable_declaration(&mut self, decl: &VariableDeclaration<'a>) {
-        // 仅 var 声明是重名诊断的"新声明"侧（let/const/using 各有其裁定臂）。
-        if decl.kind == VariableDeclarationKind::Var {
-            for d in &decl.declarations {
-                let chain = self.block_chain.clone();
-                for ident in d.id.get_binding_identifiers() {
-                    self.var_chains
-                        .push(((ident.span.start, ident.span.end), ident.name.as_str(), chain.clone()));
-                }
+        // var/let/const 声明都可能是重名诊断的"新声明"侧：var 与 lexical 的
+        // 裁定差异在 verdict 按 is_var 分流。
+        let chain = self.block_chain.clone();
+        let is_var = decl.kind == VariableDeclarationKind::Var;
+        for d in &decl.declarations {
+            for ident in d.id.get_binding_identifiers() {
+                self.decl_chains
+                    .push(((ident.span.start, ident.span.end), ident.name.as_str(), chain.clone(), is_var));
             }
         }
         walk_variable_declaration(self, decl);
+    }
+
+    fn visit_class(&mut self, class: &oxc_ast::ast::Class<'a>) {
+        // class 名是 lexical 绑定：作为"新声明"侧入链（既有声明侧为函数时
+        // 参与裁定；既有侧为 class 时 fn_owners 无记录，原样保留）。
+        if let Some(id) = &class.id {
+            let chain = self.block_chain.clone();
+            self.decl_chains
+                .push(((id.span.start, id.span.end), id.name.as_str(), chain, false));
+        }
+        walk_class(self, class);
     }
 }

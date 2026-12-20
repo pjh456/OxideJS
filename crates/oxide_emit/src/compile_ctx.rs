@@ -12,12 +12,13 @@ use oxide_ir::inst::Inst;
 use oxide_ir::operand::{LabelId, Operand};
 use oxide_ir::IRFunction;
 
+use crate::capture::{collect_binding_pattern_names, collect_for_left_decl_names};
 use crate::emit_ctx::{
     CompletionCarry, CompletionFrame, LabelCtx, LabelScope, LoopEntry, LoopKind, ScopeCtx, SwitchEntry,
 };
 use crate::program::{BUILTIN_GLOBALS, NON_WRITABLE_GLOBAL_BUILTINS};
 use crate::symbol_table::{ScopeKind, SymbolTable};
-use oxide_parser::VariableDeclarationKind;
+use oxide_parser::{Statement, VariableDeclarationKind};
 
 pub(crate) struct FieldBuffer {
     pub(crate) insts: Vec<Inst>,
@@ -143,6 +144,18 @@ pub struct CompileCtx {
     /// 块级函数名按 sloppy 模式下与浏览器/web 实现惯例兼容的行为建外层绑定的抑制集
     /// （形参 ∪ 函数作用域树内词法声明名）：抑制集内名字退化为纯块作用域；预声明期定稿，实例化与声明点写回两侧同查。
     pub(crate) block_fn_suppressed: HashSet<String>,
+    /// 块函数名中至少存在一个未被词法压掉位置的名集（AST 位置收集，见
+    /// `collect_unsuppressed_block_fn_positions`）：非 eval 承载创建侧与预声明
+    /// 门控的承载检查同查此集，两侧判据同源。预声明期定稿。
+    pub(crate) unsuppressed_block_fn_positions: HashSet<String>,
+    /// if 支臂被位置词法压掉的函数声明节点地址集（预声明门控标记、声明点查）：
+    /// 命中走 var_only 物化，闭包丢弃不写任何绑定（与门控跳过块级绑定配对）。
+    /// 节点地址为解析产物 arena 地址，同一编译单元内稳定。
+    pub(crate) if_arm_lex_suppressed_nodes: HashSet<usize>,
+    /// 块函数预声明的携带词法名栈（按递归层级压/弹）：树根到当前列表外侧各层
+    /// 列表的直接词法声明名并集。词法预声明排在函数预声明之后，当前列表的词法
+    /// 名不在作用域栈上，门控的祖先半边由此栈补查。
+    pub(crate) block_fn_carried_lex: Vec<HashSet<String>>,
     /// 块入口已物化声明登记表（按块层级压/弹）：块直接子与标签直接子体
     /// 的函数声明在块入口物化闭包后，按 名 → 声明节点 arena 指针 登记（同名
     /// 重复声明只登记首个节点，任一直接子声明点都复用块槽取入口当前值）。
@@ -375,6 +388,9 @@ impl CompileCtx {
             param_names: HashSet::new(),
             param_tdz_names: HashSet::new(),
             block_fn_suppressed: HashSet::new(),
+            unsuppressed_block_fn_positions: HashSet::new(),
+            if_arm_lex_suppressed_nodes: HashSet::new(),
+            block_fn_carried_lex: Vec::new(),
             block_fn_entry_mats: Vec::new(),
             captured_bindings: BTreeMap::new(),
             next_cell_idx: 0,
@@ -1072,6 +1088,32 @@ impl CompileCtx {
         self.is_eval_script && !self.is_strict && self.block_fn_suppressed.contains(name)
     }
 
+    /// 位置词法压掉谓词（门控用）：自内向外扫全作用域栈，命中 lexical 为真的
+    /// 同名绑定即判被词法压掉。门控期最内层作用域只含函数预声明自建绑定与
+    /// 先前 case 已预声明的词法绑定（本源列表词法名尚未预声明，由携带集覆盖）；
+    /// 自建绑定引起的命中不构成误判——承载检查先于本谓词，无承载时源词法必在
+    /// 作用域链上。形参以 var kind 声明不在本谓词视野，形参半边由 `param_names`
+    /// 单独承担。
+    pub(crate) fn has_lexical_binding_in_scopes(&self, name: &str) -> bool {
+        self.scopes
+            .symbols
+            .scopes
+            .iter()
+            .rev()
+            .any(|scope| scope.bindings.get(name).is_some_and(|b| b.lexical))
+    }
+
+    /// 位置词法压掉谓词（写回用）：只扫最内层之外的祖先作用域链。最内层作用域
+    /// 在写回期含声明自身的块级绑定（不是压掉源）与同列表词法名（无承载时写回
+    /// 本就是空操作），故排除。
+    pub(crate) fn has_lexical_binding_in_enclosing_scopes(&self, name: &str) -> bool {
+        let scopes = &self.scopes.symbols.scopes;
+        scopes[..scopes.len().saturating_sub(1)]
+            .iter()
+            .rev()
+            .any(|scope| scope.bindings.get(name).is_some_and(|b| b.lexical))
+    }
+
     /// 进入 with 层：取环境标识、记录对象寄存器与环境 cell 索引及来源深度，
     /// 供动态标识符解析与闭包捕获合成名。depth 由调用方给出：真实 with 语句取
     /// 当前作用域深度；eval 帧链预置层取 0（eval 帧顶层声明即自身声明层，
@@ -1246,6 +1288,157 @@ impl ConstantKey {
             Constant::Boolean(v) => Some(Self::Boolean(*v)),
             Constant::Null => Some(Self::Null),
             Constant::Undefined => Some(Self::Undefined),
+        }
+    }
+}
+/// 收集块函数名中「至少存在一个未被词法压掉的位置」的名集（位置 = 树根直接子
+/// 之外的函数声明出现处：if 支臂、块/循环/catch/标签/with 体、switch case 等）。
+///
+/// 位置的压掉判据按作用域链求值：名落在树根到该位置之间任一语句列表的直接词法
+/// 声明名集内即被压掉（列表词法名含 let/const/class、export 词法变量与类、循环头
+/// 词法、解构 catch 参数叶名；绑定标识符 catch 参数按规范例外条款豁免不计）。
+/// 词法声明在列表内提升，列表内全部位置见整份列表词法名。树根直接子函数声明是
+/// 提升 var 绑定，不属块函数位置，不计入。
+///
+/// # 步骤
+/// 1. 每个语句列表先收集直接词法名并入携带集（携带集自树根逐层下传）。
+/// 2. 遇非树根直接子的函数声明，名不在携带集则记入输出集。
+/// 3. 嵌套结构按下钻各自携带集递归；循环头词法名并入该循环体的携带集。
+///
+/// # 边界与前提
+/// - 不递归嵌套函数体（独立编译单元）。
+/// - 副作用：无（纯收集）。
+/// - 注意事项：输出集只作成员判定，迭代序不进任何发射产物。
+pub(crate) fn collect_unsuppressed_block_fn_positions(stmts: &[Statement]) -> HashSet<String> {
+    let mut out = HashSet::new();
+    collect_unsuppressed_positions_impl(stmts, &mut out, &HashSet::new(), true);
+    out
+}
+
+/// 递归实现：`inherited` 为树根到当前列表外侧各层列表词法名的并集，`top` 标记
+/// 当前列表是否为树根直接子列表。
+fn collect_unsuppressed_positions_impl(
+    stmts: &[Statement], out: &mut HashSet<String>, inherited: &HashSet<String>, top: bool,
+) {
+    // 当前列表直接词法名入携带集：词法声明在列表内提升，列表内全部位置同见。
+    let mut carried = inherited.clone();
+    for stmt in stmts {
+        match stmt {
+            Statement::VariableDeclaration(vd) => {
+                if !matches!(vd.kind, VariableDeclarationKind::Var) {
+                    for d in &vd.declarations {
+                        collect_binding_pattern_names(&d.id, &mut carried);
+                    }
+                }
+            }
+            Statement::ClassDeclaration(cd) => {
+                if let Some(id) = &cd.id {
+                    carried.insert(id.name.to_string());
+                }
+            }
+            Statement::ExportNamedDeclaration(exp) => match &exp.declaration {
+                Some(oxide_parser::Declaration::VariableDeclaration(vd)) => {
+                    if !matches!(vd.kind, VariableDeclarationKind::Var) {
+                        for d in &vd.declarations {
+                            collect_binding_pattern_names(&d.id, &mut carried);
+                        }
+                    }
+                }
+                Some(oxide_parser::Declaration::ClassDeclaration(cd)) => {
+                    if let Some(id) = &cd.id {
+                        carried.insert(id.name.to_string());
+                    }
+                }
+                _ => {}
+            },
+            Statement::ExportDefaultDeclaration(exp) => {
+                if let oxide_parser::ExportDefaultDeclarationKind::ClassDeclaration(cd) = &exp.declaration {
+                    if let Some(id) = &cd.id {
+                        carried.insert(id.name.to_string());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    for stmt in stmts {
+        match stmt {
+            Statement::FunctionDeclaration(fd) => {
+                if let Some(id) = &fd.id {
+                    if !top && !carried.contains(id.name.as_str()) {
+                        out.insert(id.name.to_string());
+                    }
+                }
+            }
+            Statement::BlockStatement(b) => collect_unsuppressed_positions_impl(&b.body, out, &carried, false),
+            Statement::IfStatement(is) => {
+                collect_unsuppressed_positions_impl(std::slice::from_ref(&is.consequent), out, &carried, false);
+                if let Some(alt) = &is.alternate {
+                    collect_unsuppressed_positions_impl(std::slice::from_ref(alt), out, &carried, false);
+                }
+            }
+            Statement::WhileStatement(w) => {
+                collect_unsuppressed_positions_impl(std::slice::from_ref(&w.body), out, &carried, false)
+            }
+            Statement::DoWhileStatement(d) => {
+                collect_unsuppressed_positions_impl(std::slice::from_ref(&d.body), out, &carried, false)
+            }
+            Statement::ForStatement(f) => {
+                // 循环头词法名是循环作用域绑定，为循环体位置携带。
+                if let Some(oxide_parser::ForStatementInit::VariableDeclaration(vd)) = &f.init {
+                    if !matches!(vd.kind, VariableDeclarationKind::Var) {
+                        for d in &vd.declarations {
+                            collect_binding_pattern_names(&d.id, &mut carried);
+                        }
+                    }
+                }
+                collect_unsuppressed_positions_impl(std::slice::from_ref(&f.body), out, &carried, false);
+            }
+            Statement::ForInStatement(fi) => {
+                if let oxide_parser::ForStatementLeft::VariableDeclaration(vd) = &fi.left {
+                    if !matches!(vd.kind, VariableDeclarationKind::Var) {
+                        collect_for_left_decl_names(&fi.left, &mut carried);
+                    }
+                }
+                collect_unsuppressed_positions_impl(std::slice::from_ref(&fi.body), out, &carried, false);
+            }
+            Statement::ForOfStatement(fo) => {
+                if let oxide_parser::ForStatementLeft::VariableDeclaration(vd) = &fo.left {
+                    if !matches!(vd.kind, VariableDeclarationKind::Var) {
+                        collect_for_left_decl_names(&fo.left, &mut carried);
+                    }
+                }
+                collect_unsuppressed_positions_impl(std::slice::from_ref(&fo.body), out, &carried, false);
+            }
+            Statement::SwitchStatement(sw) => {
+                for case in &sw.cases {
+                    collect_unsuppressed_positions_impl(&case.consequent, out, &carried, false);
+                }
+            }
+            Statement::TryStatement(ts) => {
+                collect_unsuppressed_positions_impl(&ts.block.body, out, &carried, false);
+                if let Some(h) = &ts.handler {
+                    // 解构 catch 参数是 catch 作用域词法绑定；绑定标识符 catch 参数
+                    // 按规范例外条款豁免，不入携带集（与抑制集口径一致）。
+                    let mut carried_catch = carried.clone();
+                    if let Some(param) = &h.param {
+                        if !matches!(param.pattern, oxide_parser::BindingPattern::BindingIdentifier(_)) {
+                            collect_binding_pattern_names(&param.pattern, &mut carried_catch);
+                        }
+                    }
+                    collect_unsuppressed_positions_impl(&h.body.body, out, &carried_catch, false);
+                }
+                if let Some(f) = &ts.finalizer {
+                    collect_unsuppressed_positions_impl(&f.body, out, &carried, false);
+                }
+            }
+            Statement::LabeledStatement(ls) => {
+                collect_unsuppressed_positions_impl(std::slice::from_ref(&ls.body), out, &carried, false)
+            }
+            Statement::WithStatement(ws) => {
+                collect_unsuppressed_positions_impl(std::slice::from_ref(&ws.body), out, &carried, false)
+            }
+            _ => {}
         }
     }
 }

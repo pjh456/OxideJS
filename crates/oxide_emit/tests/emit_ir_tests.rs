@@ -412,7 +412,8 @@ fn block_fn_suppressed_by_destructured_param_leaf() {
 }
 
 /// 面 22：Annex B.3.3.3 早期错误跳过——sloppy eval 代码内块函数名撞同树词法
-/// 声明时编译不报重复声明错，且函数声明不覆写词法绑定（STORE_VAR 少一条写回）。
+/// 声明时编译不报重复声明错，且函数声明不覆写词法绑定（STORE_VAR 少一条写回）；
+/// 非 eval 脚本形按位置口径同判（同块 let 压掉支臂函数）。
 #[test]
 fn eval_early_error_skip_no_binding() {
     // base 形：碰撞在 eval 顶层 let。编译成功且函数不覆写词法绑定。
@@ -430,6 +431,19 @@ fn eval_early_error_skip_no_binding() {
     let _ir = Emitter::new()
         .emit_program(&program, false, true, false)
         .unwrap_or_else(|e| panic!("-block 形应编译成功：{e}"));
+
+    // 非 eval 脚本形态：同块 let 压掉支臂函数，指令面与 eval 形一致——
+    // `let f = 123` 初始化写（1）+ 函数声明不覆写词法绑定（0）= 1。
+    let alloc = oxide_parser::Allocator::default();
+    let program = oxide_parser::parse(&alloc, "{ let f = 123; if (true) function f() {} }").unwrap();
+    let ir = Emitter::new()
+        .emit_program(&program, false, false, false)
+        .unwrap_or_else(|e| panic!("非 eval 脚本形应编译成功：{e}"));
+    assert_eq!(
+        count_op(&ir.insts, OpCode::STORE_VAR),
+        1,
+        "非 eval 脚本形：支臂函数被同块 let 压掉，不覆写词法绑定"
+    );
 }
 
 /// 面 14：双常量折叠入口结构回归——双字面量算术编译后目标操作码计数为 0、

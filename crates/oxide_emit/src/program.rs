@@ -19,7 +19,7 @@ use oxide_parser::{Statement, VariableDeclarationKind};
 use crate::capture::{
     collect_captured_bindings, collect_eval_prescan, collect_fn_scope_names, merge_injected_capture_names,
 };
-use crate::compile_ctx::CompileCtx;
+use crate::compile_ctx::{collect_unsuppressed_block_fn_positions, CompileCtx};
 use crate::Emitter;
 
 pub(crate) const BUILTIN_GLOBALS: &[&str] = &[
@@ -512,13 +512,21 @@ impl Emitter {
         // Annex B.3.3.3，其名并入 eval 的 var 环境）：实例化 var 绑定
         // （新建 var 槽；顶层只读三常量名不可声明不建）、并入顶层 var 名集
         // （裸读/写路由全局对象属性）、GlobalDeclarationInstantiation 序言建属性
-        // （define-if-absent，既有属性不改动值）。strict 代码不建。
+        // （define-if-absent，既有属性不改动值）。strict 代码不建。非 eval 按位置
+        // 口径：全部位置被词法压掉的名不建承载（与门控/写回同源）；eval 依扁平
+        // 抑制集。
         let mut block_fn_names: Vec<String> = Vec::new();
         if !ctx.is_strict {
             ctx.block_fn_suppressed = scope_names.block_fn_suppressed.clone();
+            ctx.unsuppressed_block_fn_positions = collect_unsuppressed_block_fn_positions(&program.body);
             block_fn_names = scope_names.block_function_names.clone();
             for name in &block_fn_names {
-                if !ctx.block_fn_suppressed.contains(name) && !CompileCtx::is_non_writable_global_builtin(name) {
+                let carrier_ok = if ctx.is_eval_script {
+                    !ctx.block_fn_suppressed.contains(name)
+                } else {
+                    ctx.unsuppressed_block_fn_positions.contains(name)
+                };
+                if carrier_ok && !CompileCtx::is_non_writable_global_builtin(name) {
                     self.predeclare_var_name(name, &mut ctx);
                 }
             }

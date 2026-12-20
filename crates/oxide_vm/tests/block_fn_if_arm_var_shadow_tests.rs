@@ -5,7 +5,8 @@
 //! 覆盖：块内前读/typeof 前读/后读、`if(false)` 未求值支、标签包裹支臂、支臂
 //! 前 `var` 重赋值、块外后读、外层词法/形参同名不覆写、嵌套 `if`/`else if` 支臂
 //! （eval 顶层与形参抑制面）、容器（循环/`with`/标签）内嵌套 `if` 支臂、只读三
-//! 常量名支臂、strict 早期错误。
+//! 常量名支臂、strict 早期错误、非 eval 位置词法压掉（同块/祖先 let 压掉支臂
+//! 函数、catch 参数豁免写回承载）与对照表 8 行验收。
 
 use std::sync::Arc;
 
@@ -165,4 +166,75 @@ fn if_arm_fn_strict_is_early_error() {
     // strict 代码中 if 子句内的函数声明是早期错误（Annex B 仅 sloppy）。
     let err = eval("'use strict'; if(true) function g(){}").unwrap_err();
     assert!(err.contains("Invalid function declaration"), "got: {err}");
+}
+
+// ── 验收：对照表 8 行与 node v20.19.2 一致（任务 204）──
+
+#[test]
+fn acceptance_row1_let_then_if_arm_fn_typeof_undefined() {
+    // 行 1：块内 let 压掉支臂函数，typeof 见 undefined。
+    let source = "{ let f; if(true) function f(){} typeof f }";
+    assert_eq!(eval_str(source).unwrap(), "undefined");
+}
+
+#[test]
+fn acceptance_row2_let_init_then_if_arm_fn_keeps_value() {
+    // 行 2：支臂函数不覆写同块 let 的初始化值。
+    let source = "{ let f = 42; if(true) function f(){} f }";
+    assert_eq!(eval(source).unwrap().as_int(), 42);
+}
+
+#[test]
+fn acceptance_row3_function_body_let_then_if_arm_fn() {
+    // 行 3：函数体口径同判。IIFE 无 return，完成值为 undefined。
+    let source = "(function t(){ { let f; if(true) function f(){} typeof f } })()";
+    assert!(eval(source).unwrap().is_undefined());
+}
+
+#[test]
+fn acceptance_row4_if_arm_fn_then_let_typeof_undefined() {
+    // 行 4：let 声明在支臂函数之后，词法声明列表内提升仍压掉支臂。
+    let source = "{ if(true) function f(){} let f; typeof f }";
+    assert_eq!(eval_str(source).unwrap(), "undefined");
+}
+
+#[test]
+fn acceptance_row5_switch_case_let_then_if_arm_fn() {
+    // 行 5：switch case 内 let 压掉支臂函数。
+    let source = "(function(){ switch(0){default: let f; if(true) function f(){} return typeof f} })()";
+    assert_eq!(eval_str(source).unwrap(), "undefined");
+}
+
+#[test]
+fn acceptance_row6_ancestor_let_suppresses_carrier() {
+    // 行 6：祖先函数体 let 压掉支臂函数——不建外层 var 承载，块内 typeof 与
+    // 块外 typeof 均 undefined（对照表拆成两断言，避开既有 concat 形符号混淆）。
+    let inner = "(function F(){ let f; var r; { if(true) function f(){} r=typeof f } return r })()";
+    assert_eq!(eval_str(inner).unwrap(), "undefined");
+    let outer = "(function F(){ let f; { if(true) function f(){} } return typeof f })()";
+    assert_eq!(eval_str(outer).unwrap(), "undefined");
+}
+
+#[test]
+fn acceptance_row7_inner_block_let_only_shadows_inner() {
+    // 行 7：let 只压内层块内位置，支臂函数在块外仍见 var 承载的函数对象。
+    let inner = "(function u(){ var r; { { let g; } if(true) function g(){} r=typeof g } return r })()";
+    assert_eq!(eval_str(inner).unwrap(), "function");
+    let outer = "(function u(){ { { let g; } if(true) function g(){} } return typeof g })()";
+    assert_eq!(eval_str(outer).unwrap(), "function");
+}
+
+#[test]
+fn acceptance_row8_same_block_fn_and_let_is_real_error() {
+    // 行 8：同块直接成员的函数与 let 同名是真错，不得剔除。
+    let err = eval("{ let g; function g(){} }").unwrap_err();
+    assert!(err.contains("already been declared"), "got: {err}");
+}
+
+#[test]
+fn acceptance_catch_param_block_fn_writes_var_carrier() {
+    // B.3.5 豁免形：绑定标识符 catch 参数不入抑制集，catch 内块函数写回 var
+    // 承载，catch 块外 typeof 见函数对象（test262 no-skip-try 三面钉锁）。
+    let source = "try { throw null } catch (f) { { function f() { return 123 } } } typeof f";
+    assert_eq!(eval_str(source).unwrap(), "function");
 }
