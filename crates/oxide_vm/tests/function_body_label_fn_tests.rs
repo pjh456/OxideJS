@@ -111,6 +111,24 @@ fn labeled_fn_logical_call_no_reentry() {
 }
 
 #[test]
+fn labeled_fn_logical_last_expression_single_output() {
+    // 验收形（193）：标签函数名读入变量后，逻辑表达式作为末表达式，正文只执行一次。
+    // 第一形：typeof 判定与调用值同帧收敛为 11（typeof 为 function 记 10，调用返回 1）；
+    // 重入时内层 a 为 undefined，`a()` 抛 TypeError，整个求值失败。
+    let source = "(function(){ var a = g; l: function g(){return 1}; \
+                  return (typeof a === 'function' ? 10 : 0) + a() })()";
+    assert_eq!(eval(source).unwrap().as_int(), 11);
+    // 第二形：计数固定 n=1 且调用返回 1，收敛为 101；重入时内层自增到 2，
+    // 内层返回 2*100+undefined=NaN，外层得 NaN，断言失败。
+    let source = "(function(){ var a = g; l: function g(){return 1}; \
+                  globalThis.n = (globalThis.n||0)+1; \
+                  return globalThis.n * 100 + (a && a()) })()";
+    let value = eval(source).unwrap();
+    let number = if value.is_int() { value.as_int() as f64 } else { value.as_double() };
+    assert_eq!(number, 101.0, "got {value:?}");
+}
+
+#[test]
 fn labeled_fn_after_read_guard() {
     // 守卫：声明点后读仍为 function。
     let source = "(function(){ l: function g(){return 1}; return typeof g })()";
