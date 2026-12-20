@@ -710,6 +710,9 @@ impl CompileCtx {
         let v_reg = self.alloc_reg();
         let undef_idx = self.add_constant(Constant::Undefined);
         self.inst(Inst::load_const(Operand::Reg(v_reg), undef_idx));
+        // 循环对携值解析可见：出口目标帧与循环栈压弹配对，跨内层循环的标签
+        // break/continue 据此解析到本循环的出口值。
+        self.push_completion_target(v_reg);
         self.labels.loop_stack.push(LoopEntry {
             break_label,
             continue_label,
@@ -724,6 +727,7 @@ impl CompileCtx {
     }
 
     pub(crate) fn pop_loop(&mut self) {
+        self.pop_completion_target();
         if let Some(entry) = self.labels.loop_stack.pop() {
             if entry.kind.is_for_of() {
                 self.labels.for_of_depth -= 1;
@@ -778,6 +782,22 @@ impl CompileCtx {
         {
             *last = Some(reg);
         }
+    }
+
+    /// 只读查询嵌套标签出口寄存器初值：自栈顶向下，首个非空列表帧取该帧寄存器；
+    /// 空列表帧继续外扩（外层列表累积值仍可见）；边界帧阻断（支臂/with 体无列表
+    /// 语义，物化 undefined）；出口目标帧取该帧寄存器（循环/switch 出口已携累积值）。
+    /// 无列表帧则 None，调用方物化 undefined。
+    pub(crate) fn completion_list_last(&self) -> Option<u32> {
+        for frame in self.completion_frames.iter().rev() {
+            match frame {
+                CompletionFrame::List { last: Some(r) } => return Some(*r),
+                CompletionFrame::List { last: None } => {}
+                CompletionFrame::Boundary => return None,
+                CompletionFrame::Target { v_reg } => return Some(*v_reg),
+            }
+        }
+        None
     }
 
     /// 压一个边界帧（`UpdateEmpty(_, undefined)` 站点：if 支臂 / with 体）：

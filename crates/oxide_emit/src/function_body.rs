@@ -1268,6 +1268,9 @@ impl Emitter {
     /// 入口物化闭包，次 sub-pass 跳过声明语句本身，声明点不重编以保函数对象同一性。
     fn emit_body_stmts(&self, body_stmts: &[Statement], ctx: &mut CompileCtx) -> Result<Option<u32>, String> {
         let mut last_result_reg = None;
+        // 函数体语句列表帧：每条非空语句记最后非空值寄存器，嵌套标签出口寄存器
+        // 初值与 break 携值解析据此取函数体累积值（与程序体同口径）。
+        ctx.push_completion_list();
         // 提升 sub-pass 标志置位：声明点据此区分顶层函数声明（名绑定恒不可写）
         // 与块级函数声明（Annex B.3.3 块绑定为可变 var 绑定）。
         ctx.in_hoisting_subpass = true;
@@ -1275,6 +1278,7 @@ impl Emitter {
             if Self::is_body_hoisted_function_decl(stmt) {
                 if let Some(reg) = self.emit_statement(stmt, ctx)? {
                     last_result_reg = Some(reg);
+                    ctx.set_completion_last(reg);
                 }
             }
         }
@@ -1285,8 +1289,10 @@ impl Emitter {
             }
             if let Some(reg) = self.emit_statement(stmt, ctx)? {
                 last_result_reg = Some(reg);
+                ctx.set_completion_last(reg);
             }
         }
+        ctx.pop_completion_list();
         Ok(last_result_reg)
     }
 }

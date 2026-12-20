@@ -65,12 +65,18 @@ impl Emitter {
             ctx.queue_loop_label(name)?;
             self.emit_statement(&stmt.body, ctx)?
         } else if Self::body_contains_break_to_label(&stmt.body, name) {
-            // 体含指向本标签的 break：出口结果寄存器在此分配并初始 undefined，
-            // 体正常完成回写、break 携值就地写入（break 后死语句的寄存器不得
-            // 成为完成值）。
+            // 体含指向本标签的 break：出口结果寄存器在此分配，初值取外层语句列表
+            // 累积值（空携值标签 break 保持既有累积值，规范由外层列表补入空值；
+            // 边界帧阻断或无列表则 undefined）。体正常完成回写、break 携值就地
+            // 写入（break 后死语句的寄存器不得成为完成值）。
             let v_reg = ctx.alloc_reg();
-            let undef_idx = ctx.add_constant(Constant::Undefined);
-            ctx.inst(Inst::load_const(Operand::Reg(v_reg), undef_idx));
+            match ctx.completion_list_last() {
+                Some(r) => ctx.inst(Inst::new(OpCode::LOAD_VAR, Operand::Reg(v_reg), Operand::Reg(r), Operand::None)),
+                None => {
+                    let undef_idx = ctx.add_constant(Constant::Undefined);
+                    ctx.inst(Inst::load_const(Operand::Reg(v_reg), undef_idx));
+                }
+            }
             let id = ctx.next_label_id();
             ctx.push_label_scope(name, id, None, Some(v_reg))?;
             ctx.push_completion_target(v_reg);
