@@ -385,6 +385,70 @@ fn compound_statement_completion_values() {
     // 0 迭代块体：完成值 undefined（前值不沿用）。
     let result = eval(&mut vm, "9; for (var i = 0; false;) { 42 }").unwrap();
     assert_eq!(result, JsValue::undefined());
+    // 标签出口寄存器初值 = 外层语句列表累积值：空携值 break 保持既有累积值。
+    let result = eval(&mut vm, "7; a: { break a; }").unwrap();
+    assert_num(result, 7.0);
+    let result = eval(&mut vm, "9; a: { break a; 5; }").unwrap();
+    assert_num(result, 9.0);
+    let result = eval(&mut vm, "9; a: { 5; break a; }").unwrap();
+    assert_num(result, 5.0);
+    let result = eval(&mut vm, "9; a: { 5; { break a; } }").unwrap();
+    assert_num(result, 5.0);
+    let result = eval(&mut vm, "9; a: { 5; { 6; break a; } }").unwrap();
+    assert_num(result, 6.0);
+    let result = eval(&mut vm, "9; a: { 5; if(true){break a;} }").unwrap();
+    assert_eq!(result, JsValue::undefined());
+    let result = eval(&mut vm, "9; a: { 5; try { break a; } catch(e){} }").unwrap();
+    assert_eq!(result, JsValue::undefined());
+    let result = eval(&mut vm, "9; a: { 5; while(true){break a;} }").unwrap();
+    assert_eq!(result, JsValue::undefined());
+    let result = eval(&mut vm, "9; a: { 5; b: { break a; } }").unwrap();
+    assert_num(result, 5.0);
+    // 初值外扩规则：空块列表继续外取程序体累积值；if/try 边界帧阻断物化
+    // undefined；出口目标帧（循环/switch）取该帧寄存器；标签直套嵌套标签。
+    let result = eval(&mut vm, "7; { a: { break a; } }").unwrap();
+    assert_num(result, 7.0);
+    let result = eval(&mut vm, "9; if(true) a: { break a; }").unwrap();
+    assert_eq!(result, JsValue::undefined());
+    let result = eval(&mut vm, "9; do a: { break a; } while (false)").unwrap();
+    assert_eq!(result, JsValue::undefined());
+    let result = eval(&mut vm, "9; a: b: { break a; }").unwrap();
+    assert_num(result, 9.0);
+    let result = eval(&mut vm, "9; switch(1) { case 1: a: { break a; } }").unwrap();
+    assert_eq!(result, JsValue::undefined());
+    let result = eval(&mut vm, "switch(1){case 1: 5; case 2: a: { break a; }}").unwrap();
+    assert_num(result, 5.0);
+    let result = eval(&mut vm, "9; try { a: { break a; } } catch(e) {}").unwrap();
+    assert_eq!(result, JsValue::undefined());
+    let result = eval(&mut vm, "9; do { 5; a: { break a; } } while(false)").unwrap();
+    assert_num(result, 5.0);
+    let result = eval(&mut vm, "1; do { a: { break a; } } while(false)").unwrap();
+    assert_eq!(result, JsValue::undefined());
+    let result = eval(&mut vm, "9; while(true) { a: { break a; } break; }").unwrap();
+    assert_eq!(result, JsValue::undefined());
+    // 循环压出口目标帧：跨内层循环的标签 break/continue 解析到内层循环出口值。
+    let result = eval(&mut vm, "4; outer: do { for (var a in { x: 0 }) { continue outer; } } while (false)").unwrap();
+    assert_eq!(result, JsValue::undefined());
+    let result = eval(&mut vm, "9; outer: do { inner: while(true) { break outer; } } while(false)").unwrap();
+    assert_eq!(result, JsValue::undefined());
+    let result = eval(&mut vm, "9; outer: do { inner: while(true) { 5; break outer; } } while(false)").unwrap();
+    assert_num(result, 5.0);
+    // for-in/for-of 出口值 = 出口结果寄存器：标签 break 取循环出口，零迭代
+    // 循环 V 为 undefined（非空完成值，不触发外层列表补入）。
+    let result = eval(&mut vm, "9; a: for (var x of [1, 2]) { 5; break a; }").unwrap();
+    assert_num(result, 5.0);
+    let result = eval(&mut vm, "9; a: for (var k in { p: 1 }) { 5; break a; }").unwrap();
+    assert_num(result, 5.0);
+    let result = eval(&mut vm, "1; a: for (;;) { 2; break a; }").unwrap();
+    assert_num(result, 2.0);
+    let result = eval(&mut vm, "9; a: for (const k in {}) { break a; }").unwrap();
+    assert_eq!(result, JsValue::undefined());
+    let result = eval(&mut vm, "9; a: for (var k of []) { break a; }").unwrap();
+    assert_eq!(result, JsValue::undefined());
+    let result = eval(&mut vm, "9; a: { for (var k in {x:1}) { break a; } }").unwrap();
+    assert_eq!(result, JsValue::undefined());
+    let result = eval(&mut vm, "9; a: { for (;;) { b: { break a; } break; } }").unwrap();
+    assert_eq!(result, JsValue::undefined());
 }
 
 #[test]

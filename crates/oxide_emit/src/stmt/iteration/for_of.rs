@@ -41,9 +41,11 @@ impl Emitter {
             self.switch_for_head_env_to_body(env, ctx);
         }
         ctx.inst(Inst::new(OpCode::FOR_OF_INIT, Operand::None, Operand::Reg(iter_src_reg), Operand::None));
+        // 开环先于循环头标签落位：出口结果寄存器的 undefined 初始化须落在回边
+        // 外（入口执行一次），否则每迭代重置、末迭代出口读 undefined。
+        let v_reg = ctx.push_loop(end_label, start_label, crate::emit_ctx::LoopKind::ForOf);
+        let n_labeled = ctx.take_pending_loop_labels(end_label, start_label, v_reg);
         ctx.labels.set_label_pos(start_label, ctx.insts.len());
-        let _v_reg = ctx.push_loop(end_label, start_label, crate::emit_ctx::LoopKind::ForOf);
-        let n_labeled = ctx.take_pending_loop_labels(end_label, start_label, _v_reg);
         let has_reg = ctx.alloc_reg();
         ctx.inst(Inst::new(OpCode::FOR_OF_DONE, Operand::Reg(has_reg), Operand::None, Operand::None));
         ctx.inst(Inst::jmp_if_false(has_reg, end_label));
@@ -57,6 +59,11 @@ impl Emitter {
         }
         self.emit_for_of_left_assignment(&fo.left, val_reg, ctx)?;
         let body_result = self.emit_statement(&fo.body, ctx)?;
+        // 本迭代正常完成回写（回写点在 `jmp start` 前：体内 continue 绕过本点
+        // 直达循环头，不覆写本迭代累积值）。
+        if let Some(r) = body_result {
+            ctx.inst(Inst::new(OpCode::LOAD_VAR, Operand::Reg(v_reg), Operand::Reg(r), Operand::None));
+        }
         if let Some(env) = head_env {
             self.restore_for_head_env(env, ctx);
         }
@@ -70,13 +77,9 @@ impl Emitter {
         ctx.pop_label_scopes(n_labeled);
         ctx.pop_loop();
         ctx.pop_scope();
-        // 循环完成值 = 循环体最后一次非空完成值；空体物化 undefined 作为带值完成
-        // 返回，不沿用循环前的值。
-        let result = match body_result {
-            Some(r) => r,
-            None => self.emit_undefined(ctx),
-        };
-        Ok(Some(result))
+        // 循环完成值 = 出口结果寄存器：入口 undefined、体正常完成每迭代覆写、
+        // break/continue 携值写入（空携值不写，保持既有累积值）。
+        Ok(Some(v_reg))
     }
 
     /// for-await-of：异步迭代器协议遍历，每步经 `AWAIT` 挂起等待 next() 结果。
@@ -107,9 +110,11 @@ impl Emitter {
             Operand::Reg(iter_src_reg),
             Operand::None,
         ));
+        // 开环先于循环头标签落位：出口结果寄存器的 undefined 初始化须落在回边
+        // 外（入口执行一次），否则每迭代重置、末迭代出口读 undefined。
+        let v_reg = ctx.push_loop(end_label, start_label, crate::emit_ctx::LoopKind::ForAwaitOf);
+        let n_labeled = ctx.take_pending_loop_labels(end_label, start_label, v_reg);
         ctx.labels.set_label_pos(start_label, ctx.insts.len());
-        let _v_reg = ctx.push_loop(end_label, start_label, crate::emit_ctx::LoopKind::ForAwaitOf);
-        let n_labeled = ctx.take_pending_loop_labels(end_label, start_label, _v_reg);
         let next_reg = ctx.alloc_reg();
         ctx.inst(Inst::new(OpCode::FOR_AWAIT_OF_NEXT, Operand::Reg(next_reg), Operand::None, Operand::None));
         ctx.inst(Inst::await_expr(Operand::Reg(next_reg)));
@@ -133,6 +138,11 @@ impl Emitter {
         }
         self.emit_for_of_left_assignment(&fo.left, val_reg, ctx)?;
         let body_result = self.emit_statement(&fo.body, ctx)?;
+        // 本迭代正常完成回写（回写点在 `jmp start` 前：体内 continue 绕过本点
+        // 直达循环头，不覆写本迭代累积值）。
+        if let Some(r) = body_result {
+            ctx.inst(Inst::new(OpCode::LOAD_VAR, Operand::Reg(v_reg), Operand::Reg(r), Operand::None));
+        }
         if let Some(env) = head_env {
             self.restore_for_head_env(env, ctx);
         }
@@ -146,13 +156,9 @@ impl Emitter {
         ctx.pop_label_scopes(n_labeled);
         ctx.pop_loop();
         ctx.pop_scope();
-        // 循环完成值 = 循环体最后一次非空完成值；空体物化 undefined 作为带值完成
-        // 返回，不沿用循环前的值。
-        let result = match body_result {
-            Some(r) => r,
-            None => self.emit_undefined(ctx),
-        };
-        Ok(Some(result))
+        // 循环完成值 = 出口结果寄存器：入口 undefined、体正常完成每迭代覆写、
+        // break/continue 携值写入（空携值不写，保持既有累积值）。
+        Ok(Some(v_reg))
     }
 
     /// for-of/for-await-of 左侧绑定：把当前迭代值 `val_reg` 写入声明/赋值目标。

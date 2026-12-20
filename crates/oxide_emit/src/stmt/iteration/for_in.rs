@@ -177,9 +177,11 @@ impl Emitter {
             self.switch_for_head_env_to_body(env, ctx);
         }
         ctx.inst(Inst::new(OpCode::FOR_IN_INIT, Operand::None, Operand::Reg(obj_reg), Operand::None));
+        // 开环先于循环头标签落位：出口结果寄存器的 undefined 初始化须落在回边
+        // 外（入口执行一次），否则每迭代重置、末迭代出口读 undefined。
+        let v_reg = ctx.push_loop(end_label, start_label, crate::emit_ctx::LoopKind::ForIn);
+        let n_labeled = ctx.take_pending_loop_labels(end_label, start_label, v_reg);
         ctx.labels.set_label_pos(start_label, ctx.insts.len());
-        let _v_reg = ctx.push_loop(end_label, start_label, crate::emit_ctx::LoopKind::ForIn);
-        let n_labeled = ctx.take_pending_loop_labels(end_label, start_label, _v_reg);
         let done_reg = ctx.alloc_reg();
         ctx.inst(Inst::new(OpCode::FOR_IN_DONE, Operand::Reg(done_reg), Operand::None, Operand::None));
         // done=true 表示迭代结束：done=false 时跳过 end jmp 继续迭代
@@ -288,6 +290,11 @@ impl Emitter {
             _ => return Err("unsupported for-in left-hand side".into()),
         }
         let body_result = self.emit_statement(&fi.body, ctx)?;
+        // 本迭代正常完成回写（回写点在 `jmp start` 前：体内 continue 绕过本点
+        // 直达循环头，不覆写本迭代累积值）。
+        if let Some(r) = body_result {
+            ctx.inst(Inst::new(OpCode::LOAD_VAR, Operand::Reg(v_reg), Operand::Reg(r), Operand::None));
+        }
         if let Some(env) = head_env {
             self.restore_for_head_env(env, ctx);
         }
@@ -301,13 +308,9 @@ impl Emitter {
         ctx.pop_label_scopes(n_labeled);
         ctx.pop_loop();
         ctx.pop_scope();
-        // 循环完成值 = 循环体最后一次非空完成值；空体物化 undefined 作为带值完成
-        // 返回，不沿用循环前的值。
-        let result = match body_result {
-            Some(r) => r,
-            None => self.emit_undefined(ctx),
-        };
-        Ok(Some(result))
+        // 循环完成值 = 出口结果寄存器：入口 undefined、体正常完成每迭代覆写、
+        // break/continue 携值写入（空携值不写，保持既有累积值）。
+        Ok(Some(v_reg))
     }
 
     /// for-in 赋值头全局槽写：readonly 内置 / strict 未声明 / 顶层 tier / 普通槽

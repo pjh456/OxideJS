@@ -697,11 +697,16 @@ impl Emitter {
 
         // 第二个 sub-pass：发其余所有语句。
         let mut last_result: Option<u32> = None;
+        // 程序体语句列表帧：每条非空语句记最后非空值寄存器，嵌套标签出口寄存器
+        // 初值与 break 携值解析据此取程序体累积值。
+        ctx.push_completion_list();
         // directive 序言是 AST 独立字段（顶格字符串字面量，不在 body）：作为语句
         // 序列的头前缀按源序先于 body 发射。完成值即字符串值本身，参与"最后非空
         // 完成值"收敛；严格模式标志由 has_use_strict_directive 独立处理，此处不涉。
         for dir in &program.directives {
-            last_result = Some(self.emit_string_literal_expression(&dir.expression, &mut ctx)?);
+            let r = self.emit_string_literal_expression(&dir.expression, &mut ctx)?;
+            last_result = Some(r);
+            ctx.set_completion_last(r);
         }
         for stmt in &program.body {
             if matches!(stmt, Statement::FunctionDeclaration(_)) {
@@ -711,8 +716,10 @@ impl Emitter {
             // 完成值，与函数体 emit_body_stmts 的收敛口径一致。
             if let Some(r) = self.emit_statement(stmt, &mut ctx)? {
                 last_result = Some(r);
+                ctx.set_completion_last(r);
             }
         }
+        ctx.pop_completion_list();
         if let Some(r) = last_result {
             ctx.inst(Inst::new(OpCode::LOAD_VAR, Operand::None, Operand::Reg(r), Operand::None));
         } else {
