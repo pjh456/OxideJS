@@ -27,6 +27,46 @@ fn call_window_packs_upper_bound_from_live_after() {
 }
 
 #[test]
+fn call_window_covers_native_arg_extent() {
+    // 0: CALL_NATIVE（r1=callee, r2=this, r4 首参, 2 参 → 实参跨 [252, 254)）
+    // 1: ADD r5 = r4 + r4    r4 跨调用存活
+    // 2: RETURN r5
+    // 存活上界 {4} → 5；原生实参跨 252+2=254 并入 → 上界 254，覆盖参数窗口带。
+    let mut f = IRFunction::new();
+    f.insts
+        .push(Inst::call_native(Operand::Reg(1), Operand::Reg(2), Operand::Reg(252), 2));
+    f.insts
+        .push(Inst::new(OpCode::ADD, Operand::Reg(5), Operand::Reg(4), Operand::Reg(4)));
+    f.insts
+        .push(Inst::new(OpCode::RETURN, Operand::Reg(5), Operand::None, Operand::None));
+    let cfg = build_cfg(&f);
+    let live = oxide_liveness::liveness(&f, &cfg);
+    encode_call_window(&mut f, &live);
+    assert_eq!(f.insts[0].ext[0], 2 | (254 << 8));
+}
+
+#[test]
+fn spread_call_window_encodes_upper_in_header_bits_16_23() {
+    // 0: NEW_EXPRESSION_SPREAD（r1=结果, r2=ctor, 1 静态实参 + 1 spread 源）
+    // 1: ADD r5 = r4 + r4    r4 跨调用存活
+    // 2: RETURN r5
+    // spread 头低 16 位是 nstatic|nspread，存活上界写入位 16..23：ext = 0x101 | (5 << 16)。
+    let mut f = IRFunction::new();
+    f.insts
+        .push(Inst::new_expression_spread(Operand::Reg(1), Operand::Reg(2), &[1, 0x8000_0000 | 3]));
+    f.insts
+        .push(Inst::new(OpCode::ADD, Operand::Reg(5), Operand::Reg(4), Operand::Reg(4)));
+    f.insts
+        .push(Inst::new(OpCode::RETURN, Operand::Reg(5), Operand::None, Operand::None));
+    let cfg = build_cfg(&f);
+    let live = oxide_liveness::liveness(&f, &cfg);
+    encode_call_window(&mut f, &live);
+    assert_eq!(f.insts[0].ext[0], 0x0101 | (5 << 16));
+    assert_eq!(f.insts[0].ext[0] & 0xFF, 1, "nstatic 低 8 位不动");
+    assert_eq!((f.insts[0].ext[0] >> 8) & 0xFF, 1, "nspread 字节不动");
+}
+
+#[test]
 fn call_window_zero_when_nothing_survives() {
     // 0: CALL（结果未用）  1: LOAD_CONST r6  2: RETURN r6
     let mut f = IRFunction::new();

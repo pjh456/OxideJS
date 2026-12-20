@@ -62,6 +62,39 @@ fn call_native_def_is_implicit_reg0() {
 }
 
 #[test]
+fn native_dispatch_clobbers_cover_reserved_and_window_band() {
+    // 窗口基址 252（nargs=2 的连续参数调用）：冲毁集含结果槽 0、receiver/callee 槽
+    // 253/254 与窗口带 [252, 253]。
+    let call_native = Inst::call_native(Operand::Reg(1), Operand::Reg(2), Operand::Reg(3), 2);
+    let clobbers = call_native.clobbers(252);
+    for r in [0, 252, 253, 254] {
+        assert!(clobbers.contains(&r), "CALL_NATIVE 冲毁集应含 {r}");
+    }
+    // 无连续参数调用（基址 254）：窗口带为空，只冲毁保留三槽。
+    let spread = Inst::new_expression_spread(Operand::Reg(1), Operand::Reg(2), &[1, 0x8000_0000 | 3]);
+    let clobbers = spread.clobbers(254);
+    assert_eq!(clobbers.as_slice(), &[0, 253, 254], "spread 构造冲毁集只含保留三槽");
+    // 非原生派发指令不冲毁。
+    let add = Inst::new(OpCode::ADD, Operand::Reg(1), Operand::Reg(2), Operand::Reg(3));
+    assert!(add.clobbers(252).is_empty(), "ADD 无原生冲毁集");
+}
+
+#[test]
+fn call_arg_window_base_counts_range_and_spread_static_args() {
+    let mut f = IRFunction::new();
+    f.insts.push(Inst::call(Operand::Reg(1), Operand::Reg(2), Operand::Reg(3), 3));
+    assert_eq!(oxide_ir::contract::call_arg_window_base(&f), 251);
+    // spread 的 nstatic 计入窗口预留（ext[0] 低 8 位）；nspread 不计。
+    let mut g = IRFunction::new();
+    g.insts
+        .push(Inst::call_spread(Operand::Reg(1), Operand::Reg(2), &[2, 5, 0x8000_0000 | 6]));
+    assert_eq!(oxide_ir::contract::call_arg_window_base(&g), 252);
+    // 无参数调用：基址 254，窗口带为空。
+    let h = IRFunction::new();
+    assert_eq!(oxide_ir::contract::call_arg_window_base(&h), 254);
+}
+
+#[test]
 fn new_expression_uses_ctor_and_arg_range() {
     let inst = Inst::new_expression(Operand::Reg(3), Operand::Reg(0), Operand::Reg(1), 2);
     assert_eq!(inst.def_reg(), Some(3));

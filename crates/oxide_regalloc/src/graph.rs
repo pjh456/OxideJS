@@ -110,14 +110,8 @@ pub(super) fn build(f: &IRFunction, live: &LiveInfo, spill_set: &[u32], fresh: &
     let inst_count = live.inst_live_before.len() / live.words;
 
     // 窗口只为参数连续性 MOV 桥预留；spread 调用实参经 ext 逐个读寄存器，无连续性要求。
-    let max_nargs = f
-        .insts
-        .iter()
-        .filter(|i| matches!(i.op, OpCode::CALL | OpCode::CALL_NATIVE | OpCode::NEW_EXPRESSION | OpCode::SUPER_CALL))
-        .map(|i| i.ext.first().copied().unwrap_or(0))
-        .max()
-        .unwrap_or(0);
-    let arg_window_base = 254u32.saturating_sub(max_nargs);
+    // 窗口基址与 liveness 冲毁集同源（oxide_ir::contract::call_arg_window_base）。
+    let arg_window_base = oxide_ir::contract::call_arg_window_base(f);
 
     // ── 预着色 ──
     let mut pre_colors: BTreeMap<u32, u32> = BTreeMap::new();
@@ -289,6 +283,15 @@ pub(super) fn build(f: &IRFunction, live: &LiveInfo, spill_set: &[u32], fresh: &
         }
         if let Some(ids) = fresh_by_at.get(&i) {
             at_i.extend_from_slice(ids);
+        }
+        // 原生冲毁集按指令并入活点：原生派发覆写的槽位（结果槽、receiver/callee 槽、
+        // 参数窗口带）上若存在真实 vreg 节点，它们与此刻所有活值两两干涉，防止
+        // 跨原生调用复用同一物理槽。保留槽与窗口带通常不是节点，此处自然跳过。
+        for c in f.insts[i].clobbers(arg_window_base) {
+            let c = c as usize;
+            if c / 64 < is_node.len() && (is_node[c / 64] >> (c % 64)) & 1 == 1 && !at_i.contains(&(c as u32)) {
+                at_i.push(c as u32);
+            }
         }
         // 两两加边（基于 live_before：约束 use/def 与执行前存活值）
         for a in 0..at_i.len() {
@@ -502,6 +505,37 @@ mod tests {
         let g = build_graph(&f);
         assert_eq!(g.arg_window_base, 251, "max_nargs=3 → base 251");
         assert!(!g.allocatable.contains(&251) && !g.allocatable.contains(&252) && !g.allocatable.contains(&253));
+    }
+
+    #[test]
+    fn spread_static_args_reserve_arg_window() {
+        // spread 的 nstatic（ext[0] 低 8 位）计入窗口预留，与连续参数调用对齐。
+        let mut f = empty_function();
+        f.insts
+            .push(Inst::call_spread(Operand::Reg(1), Operand::Reg(2), &[5, 0x8000_0000 | 6]));
+        f.insts
+            .push(Inst::new(OpCode::RETURN, Operand::Reg(0), Operand::None, Operand::None));
+        let g = build_graph(&f);
+        assert_eq!(g.arg_window_base, 253, "nstatic=1 → base 253");
+        assert!(!g.allocatable.contains(&253));
+    }
+
+    #[test]
+    fn native_clobber_regs_join_interference_at_clobber_point() {
+        // 0: LOAD_CONST r253   1: IC_GET_PROP r0, r1, r2   2: ADD r4=r253+r253  3: RETURN r4
+        // liveness 在 IC 处冲毁 r253（指令前不活），但 r253 是真实节点：冲毁集把它
+        // 并入 IC 活点，与此刻存活的 r1/r2 干涉，防止跨原生派发复用物理槽。
+        let mut f = empty_function();
+        f.insts.push(Inst::load_const(Operand::Reg(253), 7));
+        f.insts.push(Inst::ic_get(Operand::Reg(1), Operand::Reg(2)));
+        f.insts
+            .push(Inst::new(OpCode::ADD, Operand::Reg(4), Operand::Reg(253), Operand::Reg(253)));
+        f.insts
+            .push(Inst::new(OpCode::RETURN, Operand::Reg(4), Operand::None, Operand::None));
+        let g = build_graph(&f);
+        assert!(g.nodes.contains_key(&253), "r253 应建节点");
+        assert!(g.nodes[&253].adj.contains(&1), "r253 在 IC 冲毁点与 r1 干涉");
+        assert!(g.nodes[&253].adj.contains(&2), "r253 在 IC 冲毁点与 r2 干涉");
     }
 
     #[test]

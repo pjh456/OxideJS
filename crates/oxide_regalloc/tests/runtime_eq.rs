@@ -69,6 +69,9 @@ fn regalloc_preserves_semantics() {
         "var f = (a, b) => a * b; f(6, 7);",
         // 内置函数（builtin vreg 移动）
         "function f(a) { return Math.max(a, Math.min(2, 3)); } f(5);",
+        // spread 展开构造夹原生调用：两次展开之间原生结果与窗口带
+        // 冲毁不得踩坏第二次展开的实参（clobbers 干涉边回归）
+        "var args = [5, 2]; function pick(x, y) { return x * 10 + y; } var a = pick(...args, Math.max(1, 2)); var b = pick(...args); a + b;",
         // 递归
         "function f(n) { return n <= 1 ? 1 : n * f(n - 1); } f(8);",
         // const 重赋值（两跑同抛）
