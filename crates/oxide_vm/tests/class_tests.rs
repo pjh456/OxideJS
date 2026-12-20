@@ -1209,3 +1209,69 @@ fn triple_nested_class_reaches_outermost_private_method() {
     .unwrap();
     assert_eq!(result.as_int(), 7);
 }
+
+// ── 静态块类名 const 写守卫：类名绑定在静态作用域内可见，写抛 TypeError ──
+
+// 类表达式形：静态块写类名，const 绑定守卫抛 TypeError（node 期望 TypeError）。
+#[test]
+fn static_block_class_name_write_throws_type_error() {
+    let mut vm = Vm::new();
+    let result = eval(
+        &mut vm,
+        "var r = 'none'; try { (class C { static { C = 1; } }); } catch (e) { r = e.name; } r",
+    )
+    .unwrap();
+    let s = vm.lookup_str(result).expect("expected string result");
+    assert_eq!(s, "TypeError");
+}
+
+// 类声明形（块级）：静态块写类名同样抛 TypeError，不落外层声明绑定的 TDZ 路径。
+#[test]
+fn static_block_class_declaration_write_throws_type_error() {
+    let mut vm = Vm::new();
+    let result = eval(
+        &mut vm,
+        "var r = 'none'; try { class C { static { C = 1; } } } catch (e) { r = e.name; } r",
+    )
+    .unwrap();
+    let s = vm.lookup_str(result).expect("expected string result");
+    assert_eq!(s, "TypeError");
+}
+
+// 静态块读类名：类名绑定已初始化，读到类构造器本身（node 期望 true）。
+#[test]
+fn static_block_class_name_read_self_reference() {
+    let mut vm = Vm::new();
+    let result = eval(
+        &mut vm,
+        "var seen = false; class C { static { seen = typeof C === 'function' && C.name === 'C'; } } seen",
+    )
+    .unwrap();
+    assert!(result.is_bool() && result.as_bool(), "expected static block to read class name");
+}
+
+// 方法形回归：方法体写类名仍抛 TypeError（extra_bindings 注入的 const 绑定）。
+#[test]
+fn method_class_name_write_throws_type_error() {
+    let mut vm = Vm::new();
+    let result = eval(
+        &mut vm,
+        "var r = 'none'; class C { m() { C = 1; } } try { new C().m(); } catch (e) { r = e.name; } r",
+    )
+    .unwrap();
+    let s = vm.lookup_str(result).expect("expected string result");
+    assert_eq!(s, "TypeError");
+}
+
+// 函数内类：类帧带 upvalue 捕获时静态块写类名仍抛 TypeError。
+#[test]
+fn static_block_in_function_class_name_write_throws_type_error() {
+    let mut vm = Vm::new();
+    let result = eval(
+        &mut vm,
+        "function f() { class C { static { C = 1; } } } var r = 'none'; try { f(); } catch (e) { r = e.name; } r",
+    )
+    .unwrap();
+    let s = vm.lookup_str(result).expect("expected string result");
+    assert_eq!(s, "TypeError");
+}
