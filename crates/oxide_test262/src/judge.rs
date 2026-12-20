@@ -168,7 +168,6 @@ pub(crate) fn classify_compile_error(e: &str, has_negative: bool, no_skip: bool)
         || e.contains("unsupported")
         || e.contains("SpreadElement")
         || e.contains("already been declared")
-        || e.contains("parser panicked")
         || e.contains("too many registers");
     // `is not defined` 仅当标识符在缺失全局白名单内才 skip；其余（引擎该有
     // 而未提供的标识符、回归）按真实失败计入，保证修复可见性。
