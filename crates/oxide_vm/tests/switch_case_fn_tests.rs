@@ -167,3 +167,69 @@ fn switch_case_completion_value_preserved() {
     assert_eq!(eval("switch(1){case 1: 42}").unwrap().as_int(), 42);
     assert_eq!(eval("switch(2){case 1: 42; default: 7}").unwrap().as_int(), 7);
 }
+
+#[test]
+fn switch_case_eval_discriminant_leaks_var_to_caller() {
+    // eval 调用点位于 switch 判别式：eval 顶层 var q 泄漏到调用方变量环境，
+    // switch 外读到 7（卡例形状）。
+    assert_eq!(
+        eval("function outer(){ switch(eval(\"var q = 7\")){case 1:} return q } outer()")
+            .unwrap()
+            .as_int(),
+        7
+    );
+}
+
+#[test]
+fn switch_case_eval_func_init_caller_no_param() {
+    // 带环境 eval（调用方无同名形参）：泄漏块函数名 f 实例化为调用方变量环境的
+    // undefined 绑定。init 见 undefined，f=123 更值后 changed 见 123，eval 结束后
+    // 全局不建 f 属性（裸 f 抛 ReferenceError）。
+    let src = "var init, changed, threw; \
+        (function() { eval('init = f; f = 123; changed = f; switch (1) { case 1: function f() { } }'); }()); \
+        threw = false; try { f; } catch (e) { threw = true; } \
+        (init === undefined) && (changed === 123) && threw";
+    assert!(eval(src).unwrap().as_bool(), "init=undefined, changed=123, 全局 f 抛 ReferenceError");
+}
+
+#[test]
+fn switch_case_eval_func_no_skip_param() {
+    // 带环境 eval（调用方有同名形参 f=123）：HasBinding 为真，实例化不覆盖形参值。
+    // init 见 123，case 函数声明更新绑定后 after 见函数对象。
+    let src = "var init, after; \
+        (function(f){ eval('init = f; switch (1) { case 1: function f() { } } after = f;'); }(123)); \
+        (init === 123) && (typeof after === 'function')";
+    assert!(eval(src).unwrap().as_bool(), "init=123（形参不被覆盖），after 为函数");
+}
+
+#[test]
+fn switch_dflt_eval_func_init_caller_no_param() {
+    // default 子句同 case：泄漏块函数名实例化为调用方变量环境的 undefined 绑定。
+    let src = "var init, changed, threw; \
+        (function() { eval('init = f; f = 123; changed = f; switch (1) { default: function f() { } }'); }()); \
+        threw = false; try { f; } catch (e) { threw = true; } \
+        (init === undefined) && (changed === 123) && threw";
+    assert!(eval(src).unwrap().as_bool(), "init=undefined, changed=123, 全局 f 抛 ReferenceError");
+}
+
+#[test]
+fn switch_dflt_eval_func_no_skip_param() {
+    // default 子句同 case：形参不被覆盖，default 函数声明更新绑定。
+    let src = "var init, after; \
+        (function(f){ eval('init = f; switch (1) { default: function f() { } } after = f;'); }(123)); \
+        (init === 123) && (typeof after === 'function')";
+    assert!(eval(src).unwrap().as_bool(), "init=123（形参不被覆盖），after 为函数");
+}
+
+#[test]
+fn switch_case_eval_in_case_test_captures_outer_var_for_nested_eval() {
+    // 嵌套 eval 在 case.test 内读外层 var z：own_at_nested 使 z 进 outer 捕获集，
+    // inner 的 eval 经 upvalue 见 z=5。补扫前 case.test 的 eval 点不被记录，z 无
+    // cell，inner 的 eval 读 z 抛 ReferenceError。
+    assert_eq!(
+        eval("function outer(){ var z = 5; var seen = -1; function inner(){ switch(1){case (seen = eval(\"z\"), 1):} } inner(); return seen; } outer()")
+            .unwrap()
+            .as_int(),
+        5
+    );
+}

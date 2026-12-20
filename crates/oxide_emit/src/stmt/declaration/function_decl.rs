@@ -72,20 +72,37 @@ impl Emitter {
             && !ctx.block_fn_suppressed.contains(&name)
             && !(ctx.is_global_scope && CompileCtx::is_non_writable_global_builtin(&name))
         {
-            let var_target = ctx.scopes.symbols.find_var_target_scope();
-            if let Some(outer) = ctx.scopes.symbols.scopes[var_target].bindings.get(&name) {
-                ctx.inst(Inst::new(
-                    OpCode::STORE_VAR,
-                    Operand::Reg(outer.reg),
-                    Operand::Reg(var_reg),
-                    Operand::None,
-                ));
-                // 全局对象属性写以「外层绑定的作用域层级是否为 0（全局作用域）」判定，
-                // 不按名字解析：此处块内 Let 绑定已占内层作用域，按名解析
-                // （`is_global_tier_name`）会命中块绑定误判为非顶层；嵌套函数作用域
-                // 的同名局部 var 不在全局 ctx 上，经 `is_global_scope` 门禁不走全局对象写。
-                if ctx.is_global_scope && var_target == 0 && ctx.global_tier_names.contains(&name) {
-                    self.emit_tier_global_write(&name, var_reg, ctx);
+            // 带环境的 eval：函数对象写调用方环境对象与 overlay（sloppy 语义声明落
+            // 调用方变量环境）。撞名（顶层 var/function 已有 eval 绑定）时读走静态
+            // eval 槽，须同时 STORE_VAR 写回该槽；环境对象写保留供调用返回后的
+            // overlay 可见与纯泄漏名的动态读命中。
+            if ctx.is_eval_script_with_env {
+                let var_target = ctx.scopes.symbols.find_var_target_scope();
+                if let Some(outer) = ctx.scopes.symbols.scopes[var_target].bindings.get(&name) {
+                    ctx.inst(Inst::new(
+                        OpCode::STORE_VAR,
+                        Operand::Reg(outer.reg),
+                        Operand::Reg(var_reg),
+                        Operand::None,
+                    ));
+                }
+                self.emit_eval_env_decl_write(&name, var_reg, ctx);
+            } else {
+                let var_target = ctx.scopes.symbols.find_var_target_scope();
+                if let Some(outer) = ctx.scopes.symbols.scopes[var_target].bindings.get(&name) {
+                    ctx.inst(Inst::new(
+                        OpCode::STORE_VAR,
+                        Operand::Reg(outer.reg),
+                        Operand::Reg(var_reg),
+                        Operand::None,
+                    ));
+                    // 全局对象属性写以「外层绑定的作用域层级是否为 0（全局作用域）」判定，
+                    // 不按名字解析：此处块内 Let 绑定已占内层作用域，按名解析
+                    // （`is_global_tier_name`）会命中块绑定误判为非顶层；嵌套函数作用域
+                    // 的同名局部 var 不在全局 ctx 上，经 `is_global_scope` 门禁不走全局对象写。
+                    if ctx.is_global_scope && var_target == 0 && ctx.global_tier_names.contains(&name) {
+                        self.emit_tier_global_write(&name, var_reg, ctx);
+                    }
                 }
             }
         }
