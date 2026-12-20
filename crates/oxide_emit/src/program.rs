@@ -341,11 +341,11 @@ impl Emitter {
         ctx.is_global_scope = true;
         ctx.repl_persist = repl_persist;
         ctx.is_eval_script = is_eval_script;
-        // 直接/间接调用形态标记：动态编译入口对直接形态在源头部（严格指令之后、
-        // 用户体之前）前置带标签空语句 `oxide_eval_direct:;`。标记完成值为空，
-        // 不改变 eval 完成值。只扫头部：首语句即标记，或首语句为指令（字符串
-        // 表达式）且次语句为标记；用户体自身的同名标签不计。直接形态的 Annex B
-        // 块函数泄漏名免撞词法检查（与调用方词法绑定共享绑定），间接形态照常。
+        // 直接/间接调用形态标记：动态编译入口对直接形态在指令序言终结符之后插入
+        // 带标签空语句 `oxide_eval_direct:;`（严格指令之后、用户体之前，不添新行）。
+        // 标记完成值为空，不改变 eval 完成值。只扫头部：首语句即标记，或首语句为
+        // 指令（字符串表达式）且次语句为标记；用户体自身的同名标签不计。直接形态的
+        // Annex B 块函数泄漏名免撞词法检查（与调用方词法绑定共享绑定），间接形态照常。
         let is_direct_marker = |stmt: &Statement| matches!(stmt, Statement::LabeledStatement(ls) if ls.label.name.as_str() == oxide_bytecode::opcode::EVAL_DIRECT_MARKER);
         // 标记置于指令序言之后（动态编译入口扫描序言后插入）：首个非字符串表达式
         // 语句即标记候选；全串皆字符串表达式（无标记）判否。

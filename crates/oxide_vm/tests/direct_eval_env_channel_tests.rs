@@ -1332,3 +1332,39 @@ fn nested_direct_eval_leaked_block_fn_name_exempts_collision() {
     let source = "(function(){ let g=1; return eval(\"eval('{function g(){}}'); g\"); })()";
     assert_str(&run_str(source), "1", source);
 }
+
+// ── 指令序言扫描器：ASI 指令链连续消费，标记插在最后一个指令终结符之后 ──
+
+#[test]
+fn direct_eval_asi_directive_chain_keeps_strict() {
+    // ASI 指令（换行结束的串）后跟严格指令：序言跨换行连续消费，严格指令留在
+    // 序言内，严格编译生效，未声明名赋值抛 ReferenceError（node 对照同抛）。
+    let source = "(function(){ var r; try { eval('\"a\"\\n\"use strict\"; undeclared_chain_probe = 1'); r = 'no-throw'; } catch (e) { r = e instanceof ReferenceError ? 'ref' : 'other'; } return r; })()";
+    assert_str(&run_str(source), "ref", source);
+    // 分号形多指令链同样整体留在序言内。
+    let source2 = "(function(){ var r; try { eval('\"a\";\"use strict\"; undeclared_chain_probe2 = 1'); r = 'no-throw'; } catch (e) { r = e instanceof ReferenceError ? 'ref' : 'other'; } return r; })()";
+    assert_str(&run_str(source2), "ref", source2);
+}
+
+#[test]
+fn direct_eval_asi_directive_then_code_runs() {
+    // ASI 指令后次行代码：标记插在指令终结符之后不切断序言也不吞代码，
+    // 对调用方 var 的写正常生效。
+    let source = "(function(){ var g = 1; eval('\"a\"\\ng = 9'); return g; })()";
+    assert_str(&run_str(source), "9", source);
+    // 指令之间夹行注释不终结序言，严格指令仍生效。
+    let source2 = "(function(){ var r; try { eval('\"a\"\\n// c\\n\"use strict\"; undeclared_comment_probe = 1'); r = 'no-throw'; } catch (e) { r = e instanceof ReferenceError ? 'ref' : 'other'; } return r; })()";
+    assert_str(&run_str(source2), "ref", source2);
+    // 指令串内转义引号成对跳过，ASI 指令链消费正确。
+    let source3 = "(function(){ var h = 1; eval('\"a\\\\\"b\"\\nh = 2'); return h; })()";
+    assert_str(&run_str(source3), "2", source3);
+}
+
+#[test]
+fn direct_eval_pure_directive_source_keeps_completion() {
+    // 纯指令源：无声明可免撞检查，不插标记，完成值保持最后一条指令的串
+    // （node 对照：`eval('"a"')` 返回 "a"，`eval('"a"\\n"use strict"')` 返回 "use strict"）。
+    assert_str(&run_str("eval('\"a\"')"), "a", "eval('\"a\"')");
+    assert_str(&run_str("eval('\"a\";')"), "a", "eval('\"a\";')");
+    assert_str(&run_str("eval('\"a\"\\n\"use strict\"')"), "use strict", "eval('\"a\"\\n\"use strict\"')");
+}

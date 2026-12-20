@@ -210,20 +210,32 @@ impl Vm {
             code.to_string()
         };
         let source = match form {
-            // 直接调用形态在指令序言之后前置标记标签语句：emit 侧据头部语句判定
+            // 直接调用形态在指令序言终结符之后插入标记标签语句：emit 侧据头部语句判定
             // 直接/间接形态（Annex B 泄漏名仅直接形态免撞词法检查）。标记是带标签
-            // 空语句：完成值为空，不改变 eval 完成值。标记置于序言之后：标记标签
-            // 不是指令，置于用户指令之前会终结 oxc 的指令序言，解析期严格检查
-            // （catch 受限名等）随之失效。
+            // 空语句：完成值为空，不改变 eval 完成值。标记标签不是指令：插在用户
+            // 指令之前会终结 oxc 的指令序言，解析期严格检查（catch 受限名等）随之
+            // 失效。紧随终结符插入不添新行，源码行号与字节偏移不错位；ASI 指令
+            // （无分号串）补分号；全源皆指令时不插（无声明可免撞检查，完成值保持）。
             EvalCallForm::Direct => {
                 let combined = if self.current_strict() { format!("\"use strict\";\n{body}") } else { body };
-                let offset = directive_prologue_end(&combined);
-                format!(
-                    "{}\n{}:;\n{}",
-                    &combined[..offset],
-                    oxide_bytecode::opcode::EVAL_DIRECT_MARKER,
-                    &combined[offset..]
-                )
+                let (offset, term_end, needs_semi) = directive_prologue_end(&combined);
+                if offset == combined.len() {
+                    // 全源皆指令：无声明，无需免撞检查。
+                    combined
+                } else if term_end == 0 {
+                    // 头部无指令：标记落源最前，不添新行。
+                    format!("{}:;{}", oxide_bytecode::opcode::EVAL_DIRECT_MARKER, &combined[offset..])
+                } else {
+                    // 最后一个指令终结符之后插入：ASI 指令补分号，其余内容原位保留。
+                    let semi = if needs_semi { ";" } else { "" };
+                    format!(
+                        "{}{}{}:;{}",
+                        &combined[..term_end],
+                        semi,
+                        oxide_bytecode::opcode::EVAL_DIRECT_MARKER,
+                        &combined[term_end..]
+                    )
+                }
             }
             _ => body,
         };
@@ -414,15 +426,19 @@ fn body_has_super_reference(code: &str) -> bool {
     scan_eval_body(code).1
 }
 
-/// 扫描源头部指令序言的结束字节偏移：跳过空白与注释，反复消费指令条目（引号字符串，
-/// 反斜杠转义成对跳过，串后跟可选空白加分号或换行/末尾）。返回最后一个指令条目之后
-/// 的偏移；头部非指令返回 0；串后接表达式延续字符（运算符/括号等）时该串不是指令，
+/// 扫描源头部指令序言，返回三个值：首个非指令记号的偏移（全是指令时等于源长度）、
+/// 最后一个指令终结符之后的偏移、最后一个指令是否为无分号的 ASI 形态（是则标记前
+/// 需补分号）。指令连续消费：换行结束的串（ASI 指令）之后若还有引号串继续消费，
+/// 序言只在非引号记号或源末尾终结。直接 eval 的形态标记插在最后一个指令终结符之后：
+/// 标记标签不是指令，插在用户指令之前会终结 oxc 的指令序言，解析期严格检查
+/// （catch 受限名等）随之失效；紧随终结符插入不添新行，源码行号与字节偏移不错位。
+/// 头部非指令返回 0；串后接表达式延续字符（运算符/括号等）时该串不是指令，
 /// 返回串前偏移；字符串未闭合返回扫描位置（标记落该处，解析器照常报错）。
-/// 直接 eval 的形态标记据此插在序言之后：标记标签不是指令，插在用户指令之前会终结
-/// oxc 的指令序言，解析期严格检查（catch 受限名等）随之失效。
-fn directive_prologue_end(source: &str) -> usize {
+fn directive_prologue_end(source: &str) -> (usize, usize, bool) {
     let b = source.as_bytes();
     let mut i = 0usize;
+    let mut term_end = 0usize;
+    let mut needs_semi = false;
     loop {
         // 跳过空白与注释。
         while i < b.len() {
@@ -445,7 +461,7 @@ fn directive_prologue_end(source: &str) -> usize {
         }
         // 指令条目：引号字符串。
         if i >= b.len() || (b[i] != b'"' && b[i] != b'\'') {
-            return i;
+            return (i, term_end, needs_semi);
         }
         let string_start = i;
         let quote = b[i];
@@ -465,11 +481,12 @@ fn directive_prologue_end(source: &str) -> usize {
             i += 1;
         }
         if !closed {
-            return i;
+            return (i, term_end, needs_semi);
         }
-        // 串后判定：跳过空白与注释后，分号（分号形指令）则消费分号继续；换行/末尾
-        // （ASI 指令）则序言止于串后；其他字符（运算符/括号/调用等表达式延续）说明
-        // 该串是指令序言之外的表达式语句，序言止于串前。
+        // 串后判定：跳过同行空白与注释后，分号（分号形指令）消费分号继续；末尾或
+        // 换行（ASI 指令）记录终结符位置并跨换行继续消费后续指令；其他字符
+        // （运算符/括号/调用等表达式延续）说明该串是指令序言之外的表达式语句，
+        // 序言止于串前。
         let mut j = i;
         loop {
             while j < b.len() && (b[j] == b' ' || b[j] == b'\t' || b[j] == b'\r') {
@@ -492,13 +509,23 @@ fn directive_prologue_end(source: &str) -> usize {
             break;
         }
         if j < b.len() && b[j] == b';' {
-            i = j + 1;
+            term_end = j + 1;
+            needs_semi = false;
+            i = term_end;
             continue;
         }
         if j >= b.len() || b[j] == b'\n' || b[j] == b'\r' {
-            return i;
+            // ASI 指令：串本身是终结符。源末尾则序言止于此；换行则跨换行继续，
+            // 下一条指令（若存在）由外层循环消费。
+            term_end = i;
+            needs_semi = true;
+            if j >= b.len() {
+                return (i, term_end, needs_semi);
+            }
+            i = j;
+            continue;
         }
-        return string_start;
+        return (string_start, term_end, needs_semi);
     }
 }
 
