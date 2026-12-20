@@ -153,11 +153,12 @@ fn strict_var_builtin_object_with_init() {
 
 #[test]
 fn eval_var_readonly_builtin() {
-    // #11：eval var 路径（0x98 判 writable 而非 configurable）——sloppy no-op、
-    // strict（eval 脚本内）TypeError，描述符不变。
+    // #11：eval var 路径——sloppy 对不可写全局属性 no-op、描述符不变；
+    // strict eval 的 var 声明落 eval 自身声明式环境（不碰全局对象、不抛），
+    // eval 完成值是 directive 表达式（node 口径）。
     assert_eq!(run_string("eval('var undefined = 3'); undefined"), "undefined");
-    let strict = eval("eval('\"use strict\"; var undefined = 3')");
-    assert!(strict.contains("TypeError"), "expected TypeError, got: {strict}");
+    assert_eq!(run_string("eval('\"use strict\"; var undefined = 3')"), "use strict");
+    assert_eq!(run_string("eval('\"use strict\"; var undefined = 3'); undefined"), "undefined");
     run_truthy(
         "eval('var undefined = 3'); \
          var d = Object.getOwnPropertyDescriptor(globalThis, 'undefined'); \

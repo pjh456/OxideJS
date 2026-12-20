@@ -210,6 +210,28 @@ impl Emitter {
             Operand::Reg(key_reg),
             Operand::Reg(val_reg),
         ));
+        // 声明 overlay 追加落点：声明同步写环境对象保留键挂出的 overlay 对象
+        // （sloppy 语义声明落调用方变量环境，调用返回后的读取见声明值）。
+        // overlay 缺失（环境对象未挂保留键）时跳过，声明维持环境对象单落点。
+        let ov_key_idx = ctx.add_constant(Constant::String(oxide_bytecode::opcode::EVAL_OVERLAY_KEY.to_string()));
+        let ov_key_reg = ctx.alloc_reg();
+        ctx.inst(Inst::load_const(Operand::Reg(ov_key_reg), ov_key_idx));
+        let ov_reg = ctx.alloc_reg();
+        ctx.inst(Inst::new(
+            OpCode::GET_PROP,
+            Operand::Reg(env_reg),
+            Operand::Reg(ov_reg),
+            Operand::Reg(ov_key_reg),
+        ));
+        let ov_skip = ctx.next_label_id();
+        ctx.inst(Inst::jmp_if_nullish(ov_reg, ov_skip));
+        ctx.inst(Inst::new(
+            OpCode::SET_PROP_DYNAMIC,
+            Operand::Reg(ov_reg),
+            Operand::Reg(key_reg),
+            Operand::Reg(val_reg),
+        ));
+        ctx.labels.set_label_pos(ov_skip, ctx.insts.len());
         true
     }
 
@@ -530,6 +552,14 @@ impl Emitter {
                 tier_names.insert(name.clone());
             }
         }
+        // eval 自身的声明名集：声明落 eval 帧本地绑定。严格 eval 落自身声明式
+        // 环境（读写不触全局对象）；sloppy 带环境 eval 落环境对象与 overlay。
+        // 名集 = 顶层 var 名 ∪ 顶层函数声明名。
+        if ctx.is_eval_script {
+            let mut local_names = var_names.clone();
+            local_names.extend(scope_names.top_level_function_names.iter().cloned());
+            ctx.eval_local_var_names = local_names;
+        }
         ctx.global_tier_names = tier_names;
         // 合成 cell 错位：环境层背书 cell 与链预置 cell（及此前任何预声明 cell）
         // 占据低段索引，捕获分析的名字排序索引从 0 起重算，两者原位相撞——入口
@@ -551,6 +581,11 @@ impl Emitter {
                 *idx = idx.saturating_add(synthetic_cells);
             }
             ctx.next_cell_idx = ctx.next_cell_idx.saturating_add(synthetic_cells);
+        }
+        // 帧入口预置 eval overlay cell：含直接 eval 调用点的脚本帧在指令流最前段
+        // 把空 overlay 对象放进保留 cell，消费端不受调用点被分支跳转跳过的影响。
+        if !eval_prescan.site_decls.is_empty() {
+            self.emit_eval_overlay_cell_init(&mut ctx);
         }
         // 顶层 tier 名（顶层 var/函数）的全局对象属性是唯一存储，从捕获集剔除；
         // 被同名块级绑定（catch 参数 / 块级 let/const）遮蔽时保留，使块级绑定能

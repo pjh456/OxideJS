@@ -834,6 +834,11 @@ impl Emitter {
         let eval_prescan = collect_eval_prescan(&eval_own_layer, body_stmts);
         let captured_map = merge_injected_capture_names(captured_map, &eval_prescan.own_at_nested);
         ctx.set_captured_bindings(captured_map);
+        // 帧入口预置 eval overlay cell：含直接 eval 调用点的帧在指令流最前段把空
+        // overlay 对象放进保留 cell，消费端不受调用点被分支跳转跳过的影响。
+        if !eval_prescan.site_decls.is_empty() {
+            self.emit_eval_overlay_cell_init(ctx);
+        }
         // 自由变量分析：收集 upvalue 捕获（类方法也是普通函数，可捕获外层变量）。
         if is_closure_context {
             ctx.current_upvalue_captures = upvalue_vec;

@@ -830,6 +830,11 @@ impl Emitter {
         ctx.set_captured_bindings(merge_injected_capture_names(captured, &eval_prescan.own_at_nested));
         // 模块顶层函数级绑定 cell 索引回填：预声明已完成，绑定已齐。
         ctx.backfill_captured_cell_idxs();
+        // 帧入口预置 eval overlay cell：含直接 eval 调用点的模块帧在体语句发射前
+        // 把空 overlay 对象放进保留 cell，消费端不受调用点被分支跳转跳过的影响。
+        if !eval_prescan.site_decls.is_empty() {
+            self.emit_eval_overlay_cell_init(ctx);
+        }
 
         // —— 模块命名空间对象 ——
         let ns_reg = self.emit_module_call(ctx, "__moduleObject", &[])?;

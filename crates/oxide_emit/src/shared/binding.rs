@@ -90,12 +90,18 @@ impl Emitter {
             }
         }
         if ctx.targets_readonly_builtin(name, target_reg) {
-            // 声明撞全局不可写内置：声明不更新既有全局绑定——sloppy 静默跳过
-            // （槽保留入口预载原值），strict 在初始化求值后抛 TypeError。
-            if ctx.is_strict {
-                self.emit_throw_error("TypeError", "cannot assign to read-only property", ctx)?;
+            // 声明撞全局只读内置：eval（严格与 sloppy 同臂）的声明落 eval 自身
+            // 声明式环境或调用方变量环境（PerformEval 的 variableEnv），不撞全局
+            // 属性，放行到下方正常绑定路径：sloppy 带环境时声明写环境对象与
+            // overlay（帧内读与调用返回后的读见声明值），严格 eval 落本地槽。
+            // 全局脚本的声明实例化才撞不可写属性：sloppy 静默跳过写（槽保留
+            // 入口预载原值），strict 在初始化求值后抛 TypeError。
+            if !ctx.is_eval_script {
+                if ctx.is_strict {
+                    self.emit_throw_error("TypeError", "cannot assign to read-only property", ctx)?;
+                }
+                return Ok(());
             }
-            return Ok(());
         }
         // 索引按绑定实例取（`resolve_bind_cell_idx` 已含可见性判定）：函数级
         // 绑定走回填索引，块级遮蔽绑定走预声明追加索引，catch 参数等块作用域
@@ -223,7 +229,9 @@ impl Emitter {
                     return Ok(());
                 }
                 let var_reg = ctx.lookup_or_global(name);
-                if ctx.targets_readonly_builtin(name, var_reg) {
+                // 严格 eval 自身声明名（eval_local_var_names）是本地绑定：撞只读内置
+                // 名不抛（写落本地槽），下方可写内置全局写同步跳过。
+                if ctx.targets_readonly_builtin(name, var_reg) && !ctx.is_eval_local_binding(name) {
                     // 全局不可写内置：sloppy 静默跳过写（槽保留入口预载原值）；
                     // strict 抛 TypeError（put 失败）。
                     if ctx.is_strict {
@@ -252,8 +260,9 @@ impl Emitter {
                     } else {
                         self.emit_implicit_global_write(name, var_reg, ctx);
                     }
-                } else if ctx.targets_writable_builtin(name, var_reg) {
-                    // 可写内置名：值同步落全局对象属性。
+                } else if ctx.targets_writable_builtin(name, var_reg) && !ctx.is_eval_local_binding(name) {
+                    // 可写内置名：值同步落全局对象属性。严格 eval 自身声明名跳过：
+                    // 赋值只落 eval 本地槽，globalThis 保持原生值。
                     self.emit_global_put_write(name, var_reg, ctx);
                 }
                 // 顶层词法双写镜像：值同步写镜像，使跨脚本（间接 eval）读经镜像见当前值。
@@ -457,7 +466,9 @@ impl Emitter {
                     return Ok(());
                 }
                 let var_reg = ctx.lookup_or_global(name);
-                if ctx.targets_readonly_builtin(name, var_reg) {
+                // 严格 eval 自身声明名（eval_local_var_names）是本地绑定：撞只读内置
+                // 名不抛（写落本地槽），下方可写内置全局写同步跳过。
+                if ctx.targets_readonly_builtin(name, var_reg) && !ctx.is_eval_local_binding(name) {
                     // 全局不可写内置：sloppy 静默跳过写（槽保留入口预载原值）；
                     // strict 抛 TypeError（put 失败）。
                     if ctx.is_strict {
@@ -486,8 +497,9 @@ impl Emitter {
                     } else {
                         self.emit_implicit_global_write(name, var_reg, ctx);
                     }
-                } else if ctx.targets_writable_builtin(name, var_reg) {
-                    // 可写内置名：值同步落全局对象属性。
+                } else if ctx.targets_writable_builtin(name, var_reg) && !ctx.is_eval_local_binding(name) {
+                    // 可写内置名：值同步落全局对象属性。严格 eval 自身声明名跳过：
+                    // 赋值只落 eval 本地槽，globalThis 保持原生值。
                     self.emit_global_put_write(name, var_reg, ctx);
                 }
                 // 顶层词法双写镜像：值同步写镜像，使跨脚本（间接 eval）读经镜像见当前值。
@@ -581,7 +593,8 @@ impl Emitter {
                         continue;
                     }
                     let var_reg = ctx.lookup_or_global(name);
-                    if ctx.targets_readonly_builtin(name, var_reg) {
+                    // 严格 eval 自身声明名是本地绑定：撞只读内置名不抛（写落本地槽）。
+                    if ctx.targets_readonly_builtin(name, var_reg) && !ctx.is_eval_local_binding(name) {
                         // 全局不可写内置：sloppy 静默跳过该属性写（其余属性继续赋值）；
                         // strict 抛 TypeError（put 失败）。
                         if ctx.is_strict {
@@ -610,8 +623,9 @@ impl Emitter {
                         } else {
                             self.emit_implicit_global_write(name, var_reg, ctx);
                         }
-                    } else if ctx.targets_writable_builtin(name, var_reg) {
+                    } else if ctx.targets_writable_builtin(name, var_reg) && !ctx.is_eval_local_binding(name) {
                         // 可写内置名：值同步落全局对象属性（其余属性继续赋值）。
+                        // 严格 eval 自身声明名跳过：赋值只落 eval 本地槽。
                         self.emit_global_put_write(name, var_reg, ctx);
                     }
                     // 顶层词法双写镜像：值同步写镜像，使跨脚本（间接 eval）读经镜像见当前值。
