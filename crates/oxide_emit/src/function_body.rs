@@ -875,8 +875,16 @@ impl Emitter {
                 .map(|u| u.name.clone())
                 .collect();
             // 类字段 computed key 数组等合成捕获：直接追加 upvalue（cell_idx 由父分配）。
+            // 类名已被正常捕获（方法体引用类名）时，正常捕获落外层名字排序 cell；
+            // 此处以类自身的 class_self_cell 覆写，使类自引用不受外层同名绑定写穿透。
             for (name, cell_idx) in extra_upvalue_names {
-                if !ctx.own_bindings.contains(name) && !ctx.current_upvalue_captures.iter().any(|u| u.name == *name) {
+                if ctx.own_bindings.contains(name) {
+                    continue;
+                }
+                if let Some(existing) = ctx.current_upvalue_captures.iter_mut().find(|u| u.name == *name) {
+                    existing.cell_idx = *cell_idx;
+                    existing.parent_uv_idx = None;
+                } else {
                     ctx.current_upvalue_captures.push(UpvalueCapture {
                         name: name.clone(),
                         enclosing_reg: 0,

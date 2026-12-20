@@ -876,6 +876,71 @@ fn class_declaration_outer_binding_is_mutable() {
     assert_num(result, 1.0);
 }
 
+// ── 块级类声明遮蔽：内层类绑定走绑定级追加 cell，不与外层同名共用名字排序索引 ──
+
+// 外层类声明被闭包捕获、块内同名类声明也被捕获：内层类取块级追加 cell，
+// 两个闭包各读各自的类值（V4 形，node 期望 A|B）。
+#[test]
+fn block_class_declaration_shadow_closures_read_own_class() {
+    let mut vm = Vm::new();
+    let result = eval(
+        &mut vm,
+        "class C { static tag(){ return 'A'; } } var f = () => C.tag(); \
+         { class C { static tag(){ return 'B'; } } var g = () => C.tag(); } \
+         f() + '|' + g()",
+    )
+    .unwrap();
+    let s = vm.lookup_str(result).expect("expected string result");
+    assert_eq!(s, "A|B");
+}
+
+// 内层块类声明无闭包捕获：声明点追加绑定级 cell，不原位覆写外层已捕获类的
+// cell，外层闭包与块外读仍取外层类值（V2 类决定性变体，node 期望 A|A）。
+#[test]
+fn uncaptured_block_class_declaration_does_not_clobber_outer_cell() {
+    let mut vm = Vm::new();
+    let result = eval(
+        &mut vm,
+        "class D { static tag(){ return 'A'; } } var f = () => D.tag(); \
+         { class D { static tag(){ return 'B'; } } } \
+         f() + '|' + D.tag()",
+    )
+    .unwrap();
+    let s = vm.lookup_str(result).expect("expected string result");
+    assert_eq!(s, "A|A");
+}
+
+// 块内类声明的 TDZ 占位：声明前读类名抛 ReferenceError，声明后读内层类值。
+#[test]
+fn block_class_declaration_tdz_before_decl_throws() {
+    let mut vm = Vm::new();
+    let result = eval(
+        &mut vm,
+        "class E { static tag(){ return 'A'; } } var f = () => E.tag(); \
+         { var h = () => E.tag(); var before = 'none'; try { before = h(); } catch (e) { before = e.name; } \
+         class E { static tag(){ return 'B'; } } before + '|' + h() }",
+    )
+    .unwrap();
+    let s = vm.lookup_str(result).expect("expected string result");
+    assert_eq!(s, "ReferenceError|B");
+}
+
+// scope-name-lex-close 形：类名自引用由类自身不可变绑定承载，外层名置 null
+// 后方法读类名仍返回类本身。
+#[test]
+fn class_name_self_reference_survives_outer_null() {
+    let mut vm = Vm::new();
+    let result = eval(
+        &mut vm,
+        "class C { method(){ return C; } } var cls = C; C = null; cls.prototype.method() === cls",
+    )
+    .unwrap();
+    assert!(
+        result.is_bool() && result.as_bool(),
+        "expected method self-reference to survive outer null"
+    );
+}
+
 // ── delete super 属性引用 ──
 
 // 派生构造器内 delete super.x：运行期抛 ReferenceError，不落入成员删除。

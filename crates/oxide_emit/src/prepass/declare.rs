@@ -344,6 +344,8 @@ impl Emitter {
                     if let Some(id) = &cd.id {
                         let reg = ctx.alloc_reg();
                         let _ = ctx.declare_predeclared(id.name.as_str(), reg, VariableDeclarationKind::Let);
+                        // class 与 let/const 同为词法绑定：块级遮蔽时同样追加绑定级 cell。
+                        self.predeclare_block_shadow_cell(id.name.as_str(), ctx);
                     }
                 }
                 Statement::ExportNamedDeclaration(exp) => {
@@ -363,6 +365,7 @@ impl Emitter {
                                     let reg = ctx.alloc_reg();
                                     let _ =
                                         ctx.declare_predeclared(id.name.as_str(), reg, VariableDeclarationKind::Let);
+                                    self.predeclare_block_shadow_cell(id.name.as_str(), ctx);
                                 }
                             }
                             _ => {}
@@ -376,6 +379,7 @@ impl Emitter {
                         if let Some(id) = &cd.id {
                             let reg = ctx.alloc_reg();
                             let _ = ctx.declare_predeclared(id.name.as_str(), reg, VariableDeclarationKind::Let);
+                            self.predeclare_block_shadow_cell(id.name.as_str(), ctx);
                         }
                     }
                 }
@@ -383,6 +387,37 @@ impl Emitter {
             }
         }
         Ok(())
+    }
+
+    /// 块级遮蔽绑定的 cell 追加：名字在捕获集且最内层为块作用域时，追加新
+    /// cell 索引并写回绑定、登记每迭代 TDZ 占位、发未初始化 MAKE_CELL。
+    /// let/const/class 预声明共用：声明点与闭包捕获据绑定字段走新索引，不原位
+    /// 覆写函数级同名绑定的名字排序索引；函数作用域调用点（函数体/顶层直接
+    /// 子级）名字排序索引归该绑定所有，不追加。
+    fn predeclare_block_shadow_cell(&self, name: &str, ctx: &mut CompileCtx) {
+        if ctx.captured_bindings.contains_key(name)
+            && ctx
+                .scopes
+                .symbols
+                .scopes
+                .last()
+                .is_some_and(|s| s.kind == ScopeKind::BlockScope)
+        {
+            let idx = ctx.alloc_cell_idx();
+            ctx.set_binding_cell_idx(name, idx);
+            // 登记每迭代 TDZ 占位：循环体内块重执行时该 MAKE_CELL 每迭代
+            // 新建未初始化 cell，声明点据此改发原位 MAKE_CELL（闭包捕获
+            // 占位 cell 后跟随初始化），替换式 fresh 会孤儿化声明前创建的
+            // 闭包（提升函数声明）致 TDZ 误报。
+            ctx.per_iter_predeclared_cells.insert(idx);
+            let undef_reg = self.emit_undefined(ctx);
+            ctx.inst(Inst::new(
+                OpCode::MAKE_CELL,
+                Operand::Reg(undef_reg),
+                Operand::Imm(idx as u16 | 0x0100),
+                Operand::None,
+            ));
+        }
     }
 
     /// 递归预声明绑定 pattern 内的全部标识符（含数组/对象/默认值解构）。
@@ -413,33 +448,8 @@ impl Emitter {
                     ctx.inst(Inst::store_global_lex_uninit(Operand::Reg(undef_reg), key_idx));
                 }
                 // 块级遮蔽绑定：名字在捕获集且最内层为块作用域时，追加新 cell
-                // 索引并发未初始化 MAKE_CELL（TDZ 占位）。声明点与闭包捕获据
-                // 绑定字段走新索引，不原位覆写函数级同名绑定的名字排序索引；
-                // 函数作用域调用点（函数体/顶层直接子级）名字排序索引归该
-                // 绑定所有，不追加。
-                if ctx.captured_bindings.contains_key(bi.name.as_str())
-                    && ctx
-                        .scopes
-                        .symbols
-                        .scopes
-                        .last()
-                        .is_some_and(|s| s.kind == ScopeKind::BlockScope)
-                {
-                    let idx = ctx.alloc_cell_idx();
-                    ctx.set_binding_cell_idx(bi.name.as_str(), idx);
-                    // 登记每迭代 TDZ 占位：循环体内块重执行时该 MAKE_CELL 每迭代
-                    // 新建未初始化 cell，声明点据此改发原位 MAKE_CELL（闭包捕获
-                    // 占位 cell 后跟随初始化），替换式 fresh 会孤儿化声明前创建的
-                    // 闭包（提升函数声明）致 TDZ 误报。
-                    ctx.per_iter_predeclared_cells.insert(idx);
-                    let undef_reg = self.emit_undefined(ctx);
-                    ctx.inst(Inst::new(
-                        OpCode::MAKE_CELL,
-                        Operand::Reg(undef_reg),
-                        Operand::Imm(idx as u16 | 0x0100),
-                        Operand::None,
-                    ));
-                }
+                // 索引并发未初始化 MAKE_CELL（TDZ 占位）。
+                self.predeclare_block_shadow_cell(bi.name.as_str(), ctx);
             }
             BindingPattern::ArrayPattern(ap) => {
                 for e in ap.elements.iter().flatten() {

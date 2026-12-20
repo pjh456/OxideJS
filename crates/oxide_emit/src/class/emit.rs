@@ -38,20 +38,29 @@ impl Emitter {
         // （None，类名是类体内独立 const 绑定）。真实名 cell 仅声明路径指向
         // 本作用域绑定；表达式路径按名查 captured_bindings 会命中外层同名绑定。
         let is_class_decl = binding_reg.is_some();
-        let mut pushed_scope = false;
-        let binding_reg = if let Some(name) = ctor_name.as_deref() {
+        // 类名自引用 cell：类头之前分配，类作用域绑定指向它。类作用域内的函数
+        // （heritage 表达式嵌套函数）经 lookup_any_binding 把类名解析到此 cell，
+        // 使类自引用不受外层同名绑定写穿透；合成键 @@class_self_N 不影响外层绑定。
+        let class_self_cell: Option<u8> = ctor_name.as_deref().map(|_| {
+            let cell_idx = ctx.alloc_cell_idx();
+            ctx.captured_bindings.insert(format!("@@class_self_{cell_idx}"), cell_idx);
+            // TDZ 占位：类名 cell 初始未初始化，声明前读取（如 `class x extends x`
+            // 的 heritage 自引用、块内声明前读）命中时间死区；类构建完成期的
+            // MAKE_CELL 翻转为已初始化。无占位则 CELL_GET 对 null 槽惰性建已初始化
+            // cell，heritage 自引用丢 TDZ。
+            let undef_reg = self.emit_undefined(ctx);
+            ctx.inst(Inst::new(
+                OpCode::MAKE_CELL,
+                Operand::Reg(undef_reg),
+                Operand::Imm(cell_idx as u16 | 0x0100),
+                Operand::None,
+            ));
+            cell_idx
+        });
+        let binding_reg = if ctor_name.is_some() {
             match binding_reg {
-                Some(reg) => {
-                    pushed_scope = false;
-                    reg
-                }
-                None => {
-                    let reg = ctx.alloc_reg();
-                    ctx.push_scope_with_kind(ScopeKind::BlockScope);
-                    ctx.declare(name, reg, VariableDeclarationKind::Const)?;
-                    pushed_scope = true;
-                    reg
-                }
+                Some(reg) => reg,
+                None => ctx.alloc_reg(),
             }
         } else {
             0
@@ -131,17 +140,43 @@ impl Emitter {
             .collect();
         let any_computed = computed_slot > 0;
 
+        // 类作用域：类名为指向 class_self_cell 的 const 绑定。heritage 表达式内的
+        // 函数把类名解析到类自身绑定（不可变、与外层同名声明隔离）；类头发射后
+        // 弹出，类元素（构造器/方法/字段）仍经 self_binding 与额外 upvalue 捕获
+        // class_self_cell。
+        let mut class_scope_pushed = false;
+        if let Some(name) = ctor_name.as_deref() {
+            let scope_reg = ctx.alloc_reg();
+            ctx.push_scope_with_kind(ScopeKind::BlockScope);
+            ctx.declare(name, scope_reg, VariableDeclarationKind::Const)?;
+            if let Some(c) = class_self_cell {
+                ctx.set_binding_cell_idx(name, c);
+            }
+            class_scope_pushed = true;
+        }
+        // heritage 函数捕获类名：捕获映射的类名临时指向 class_self_cell，使 heritage
+        // 表达式内嵌套函数经 upvalue 路径把类名解析到类自身绑定。顶层同名 var 是
+        // tier 名会被剔出捕获集，不临时注入则 heritage 函数的类名落 TDZ。类头后恢复；
+        // 方法/构造器经额外 upvalue 捕获 class_self_cell，不受此临时映射影响。
+        let saved_captured_name = match (ctor_name.as_deref(), class_self_cell) {
+            (Some(name), Some(c)) => Some((name.to_string(), ctx.captured_bindings.insert(name.to_string(), c))),
+            _ => None,
+        };
         let (ctor_reg, proto_reg, super_reg) = self.emit_class_header(class, ctx)?;
+        if let Some((name, saved)) = saved_captured_name {
+            match saved {
+                Some(v) => {
+                    ctx.captured_bindings.insert(name, v);
+                }
+                None => {
+                    ctx.captured_bindings.remove(&name);
+                }
+            }
+        }
+        if class_scope_pushed {
+            ctx.pop_scope();
+        }
         let self_binding = ctor_name.as_deref().map(|name| vec![(name, binding_reg)]).unwrap_or_default();
-        // 类名绑定 cell：引用类名的类元素（构造器/方法/字段）经此专用 cell 捕获。
-        // 类体内的读取经 LOAD_UPVALUE 命中同一 cell，使类名与其它引用在 epoch 晋升
-        // （会改写 cell 值）与内联 accessor 调用（会清空寄存器文件）之后仍保持 identity
-        // 一致；合成键 @@class_self_N 不影响外层作用域的同名用户绑定。
-        let class_self_cell: Option<u8> = ctor_name.as_deref().map(|_| {
-            let cell_idx = ctx.alloc_cell_idx();
-            ctx.captured_bindings.insert(format!("@@class_self_{cell_idx}"), cell_idx);
-            cell_idx
-        });
 
         let saved_derived = ctx.in_derived_constructor;
         let saved_private_names = ctx.scopes.private_name_map.clone();
@@ -472,9 +507,6 @@ impl Emitter {
             }
         }
 
-        if pushed_scope {
-            ctx.pop_scope();
-        }
         ctx.scopes.private_name_map = saved_private_names;
         ctx.scopes.private_element_kinds = saved_private_kinds;
         ctx.scopes.private_brand_id = saved_brand_id;
