@@ -1110,11 +1110,13 @@ impl Vm {
 impl Vm {
     /// 解析 spread 调用系 ext：读走 `nstatic | (nspread<<8)` 首字与 `nstatic+nspread`
     /// 个有序实参字（静态字 = 寄存器号，spread 字高位标记）。
+    /// 首字位 16..23 是 RegAlloc 回填的存活上界，nspread 必须掩码低 8 位读取，
+    /// 否则上界位会污染实参字数（与 opcode::ext_word_count 的取字口径一致）。
     fn read_spread_ext(&mut self) -> Vec<usize> {
         let header = self.bytecode[self.pc];
         self.pc += 1;
         let nstatic = (header & 0xFF) as usize;
-        let nspread = (header >> 8) as usize;
+        let nspread = ((header >> 8) & 0xFF) as usize;
         let mut words = Vec::with_capacity(nstatic + nspread);
         for _ in 0..nstatic + nspread {
             words.push(self.bytecode[self.pc] as usize);

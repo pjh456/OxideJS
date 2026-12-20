@@ -84,6 +84,76 @@ impl Inst {
         let base = self.op.semantics().pure;
         base && !(self.op == OpCode::LOAD_VAR && self.a == Operand::This && f.is_derived_constructor)
     }
+
+    /// 原生派发冲毁集：本指令在运行期实际覆写、但 def/use 表不登记的寄存器。
+    ///
+    /// # 步骤
+    /// 原生派发的实存写入面固定为结果槽 regs[0]、receiver 槽 regs[253]、
+    /// callee 槽 regs[254]，外加调用点参数窗口带 `[arg_window_base, 253]`。
+    /// 涉及指令：CALL_NATIVE、IC_GET_PROP（未命中原生 getter）、三个 spread
+    /// 调用变体（物化后按 native/字节码分派，native 臂走 call_function_sync）。
+    ///
+    /// # 边界与前提
+    /// - `arg_window_base` 由 `call_arg_window_base` 从同一指令集求得，消费方
+    ///   须传入该值而不是自行推算。
+    /// - `arg_window_base == 254`（无连续参数调用）时窗口带为空。
+    /// - 其余指令返回空集：它们的写入面已由 def/use 表完整登记。
+    ///
+    /// # 注意事项
+    /// 消费方是 RegAlloc 干涉图（冲毁寄存器并入冲毁点活集，与同时存活值干涉）
+    /// 与调用窗编码。liveness 不把冲毁集当 kill：原生派发路径（call_function_sync
+    /// 与压帧保存）都按窗口回拷，冲毁槽位跨指令透明；逐指令 kill 会截断窗口带
+    /// vreg 的复用链，实测破坏 Temporal 断言链（LOAD_VAR 被精确 DCE 误删）。
+    pub fn clobbers(&self, arg_window_base: u32) -> SmallVec<[u32; 8]> {
+        let mut clobbers = SmallVec::new();
+        if !matches!(
+            self.op,
+            OpCode::CALL_NATIVE
+                | OpCode::IC_GET_PROP
+                | OpCode::CALL_SPREAD
+                | OpCode::NEW_EXPRESSION_SPREAD
+                | OpCode::SUPER_CALL_SPREAD
+        ) {
+            return clobbers;
+        }
+        clobbers.extend([0, 253, 254]);
+        if arg_window_base <= 253 {
+            clobbers.extend(arg_window_base..=253);
+        }
+        clobbers
+    }
+}
+
+/// 调用点参数窗口基址：`254 − max_nargs`，与 RegAlloc 干涉图同源。
+///
+/// # 步骤
+/// 取连续参数调用族（CALL/CALL_NATIVE/NEW_EXPRESSION/SUPER_CALL）的 ext[0]
+/// 低 8 位 nargs 与 spread 调用族（CALL_SPREAD/NEW_EXPRESSION_SPREAD/
+/// SUPER_CALL_SPREAD）的 ext[0] 低 8 位 nstatic 的最大值，回推窗口基址。
+///
+/// # 边界与前提
+/// 无参数调用时返回 254（窗口带为空）。spread 的 nspread 不计入：展开实参
+/// 物化为值序列，不占连续参数窗口。
+pub fn call_arg_window_base(f: &IRFunction) -> u32 {
+    let max_nargs = f
+        .insts
+        .iter()
+        .filter(|i| {
+            matches!(
+                i.op,
+                OpCode::CALL
+                    | OpCode::CALL_NATIVE
+                    | OpCode::NEW_EXPRESSION
+                    | OpCode::SUPER_CALL
+                    | OpCode::CALL_SPREAD
+                    | OpCode::NEW_EXPRESSION_SPREAD
+                    | OpCode::SUPER_CALL_SPREAD
+            )
+        })
+        .map(|i| i.ext.first().copied().unwrap_or(0) & 0xFF)
+        .max()
+        .unwrap_or(0);
+    254u32.saturating_sub(max_nargs)
 }
 
 /// 槽位 → 对应操作数（表解析用；Const/Imm/Label 由 reg_of 过滤）。
