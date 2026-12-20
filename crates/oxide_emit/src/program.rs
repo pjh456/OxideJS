@@ -356,6 +356,9 @@ impl Emitter {
         ctx.source_encoded = self.source_encoded;
         // 脚本顶层严格模式由源码 "use strict" directive 决定（嵌套函数经父 ctx 继承）。
         ctx.is_strict = program.has_use_strict_directive();
+        // 环境通道所属 eval 帧的严格性：驻留名写回判定看本帧（严格 eval 帧的 var
+        // 绑定是局部的不写回；sloppy eval 帧内的严格嵌套闭包仍写回）。
+        ctx.eval_env_frame_strict = ctx.is_strict;
         // 直接 eval 且带调用方词法环境：声明合成形参并把环境层预置进 with_stack。
         // 预置深度取 0（程序顶层，任何用户声明都在其内）：自由标识符一律先查
         // 环境对象属性，未命中回退 eval 自身声明与全局（回退顺序复核结论）。
@@ -377,6 +380,18 @@ impl Emitter {
             ctx.is_eval_script_with_env = true;
             ctx.eval_env_param = Some(crate::EVAL_ENV_PARAM_NAME.to_string());
             self.declare_eval_env_param(&mut ctx)?;
+            // 链式帧另分配 @@eval_env 专用环境 cell：环境对象占链数组 0 号槽、
+            // 帧无独立环境层，嵌套帧注入的 upvalue 需要一个帧内 cell 来源。
+            // 程序头部把合成形参寄存器的环境对象初始化进该 cell。
+            let env_cell = ctx.alloc_cell_idx();
+            let env_reg = ctx.eval_env_reg().expect("链式 eval 帧环境合成形参寄存器须已声明");
+            ctx.eval_env_cell = Some(env_cell);
+            ctx.inst(Inst::new(
+                OpCode::MAKE_CELL_FRESH,
+                Operand::Reg(env_reg),
+                Operand::Imm(env_cell as u16),
+                Operand::None,
+            ));
         }
         if is_eval_script && self.eval_with_chain_len > 0 {
             ctx.eval_with_chain_param = Some(crate::EVAL_WITH_CHAIN_PARAM_NAME.to_string());
@@ -418,6 +433,7 @@ impl Emitter {
             let env_cell = ctx.alloc_cell_idx();
             let env_reg = ctx.eval_env_reg().expect("eval 环境层合成形参绑定已声明");
             ctx.push_with(env_reg, env_cell, ctx.scopes.symbols.scopes.len());
+            ctx.eval_env_cell = Some(env_cell);
             ctx.inst(Inst::new(
                 OpCode::MAKE_CELL_FRESH,
                 Operand::Reg(env_reg),
@@ -593,10 +609,15 @@ impl Emitter {
             names
         };
         // 块级函数泄漏名并入：求值期写回与块入口头写同走全局对象属性（全局对象
-        // 属性为唯一存储）。泄漏名不在收窄范围内，照常并入。
-        for name in &block_fn_names {
-            if !ctx.block_fn_suppressed.contains(name) && !CompileCtx::is_non_writable_global_builtin(name) {
-                tier_names.insert(name.clone());
+        // 属性为唯一存储）。泄漏名不在收窄范围内，照常并入。带环境的 eval 例外：
+        // 泄漏名落调用方变量环境（环境对象），不并入 tier 名集——tier 语义是全局
+        // 对象属性唯一存储，并入会使泄漏名被捕获集剔除而不建 cell，嵌套闭包写
+        // 落环境对象后 eval 帧静态读见声明旧值。
+        if !ctx.is_eval_script_with_env {
+            for name in &block_fn_names {
+                if !ctx.block_fn_suppressed.contains(name) && !CompileCtx::is_non_writable_global_builtin(name) {
+                    tier_names.insert(name.clone());
+                }
             }
         }
         // eval 自身的声明名集：声明落 eval 帧本地绑定。严格 eval 落自身声明式

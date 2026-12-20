@@ -22,6 +22,9 @@
 //! 上下文槽等价名）；eval 自有 var/函数 delete 真删（varEnv 移除口径，带环境
 //! 帧清局部寄存器）；eval 自有 let 与块级 let 不可删；嵌套 eval 写回覆盖
 //! cell 条目（eval 帧块级 let 被内层闭包捕获的写回流）。
+//! eval 帧内嵌套闭包写回：环境标志与 @@eval_env 经 upvalue 注入嵌套帧并在
+//! 入口物化，嵌套闭包写泄漏 var、泄漏块函数名、自增/复合赋值同步帧内绑定与
+//! 调用方环境，严格嵌套闭包同样写回（node 口径），双层嵌套按捕获位置透传。
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -1221,4 +1224,76 @@ fn eval_uncaptured_var_destructured_assign_writes_back_caller_env() {
     // 调用方变量环境：eval 后调用方裸读见解构值（node 对照）。
     let source = "(function(){ eval('var y = 1; [y] = [3];'); return y; })()";
     assert_str(&run_str(source), "3", source);
+}
+
+// ── eval 帧内嵌套闭包写回：环境标志继承激活写回守卫，@@eval_env 经 upvalue
+// 注入嵌套帧（node v20.19.2 对照）。嵌套帧继承名判内部走静态路径：cell 写与
+// 环境对象/overlay 写回同步，eval 帧静态读见新值。 ──
+
+#[test]
+fn direct_eval_nested_closure_writes_leaked_var() {
+    // 嵌套闭包写泄漏 var 后 eval 帧内读：环境对象与帧内绑定同步更值，得 6。
+    let source = "(function(){ var out; eval(\"var z=1; (function(){ z=6; })(); out=z;\"); return out; })()";
+    assert_str(&run_str(source), "6", source);
+}
+
+#[test]
+fn direct_eval_nested_closure_assign_and_update() {
+    // 嵌套闭包裸赋值与自增：eval 帧内读分别见 9 与 1（node 对照）。
+    let source_assign = "(function(){ var out; eval(\"var v=0; (function(){ v=9; })(); out=v;\"); return out; })()";
+    assert_str(&run_str(source_assign), "9", source_assign);
+    let source_update = "(function(){ var out; eval(\"var v=0; (function(){ v++; })(); out=v;\"); return out; })()";
+    assert_str(&run_str(source_update), "1", source_update);
+}
+
+#[test]
+fn direct_eval_nested_closure_update_then_frame_update() {
+    // 嵌套闭包自增后 eval 帧再自增：两个落点同步，最终得 2（node 对照）。
+    let source = "(function(){ var out; eval(\"var v=0; (function(){ v++; })(); v++; out=v;\"); return out; })()";
+    assert_str(&run_str(source), "2", source);
+}
+
+#[test]
+fn direct_eval_nested_closure_compound_assign() {
+    // 嵌套闭包复合赋值 v+=2：eval 帧内读见 2（node 对照）。
+    let source = "(function(){ var out; eval(\"var v=0; (function(){ v+=2; })(); out=v;\"); return out; })()";
+    assert_str(&run_str(source), "2", source);
+}
+
+#[test]
+fn direct_eval_nested_closure_writes_leaked_block_func() {
+    // 嵌套闭包写泄漏块函数名（带环境 eval）：泄漏名建 cell 落调用方变量环境，
+    // 嵌套写同步 cell 与环境对象，eval 帧内 typeof 见 "number"（node 对照；
+    // 此前泄漏名被 tier 名集剔除不建 cell，eval 帧静态读见声明旧函数）。
+    let source = "(function(){ var out; eval(\"function bf(){ return 1; } { function bf(){ return 2; } (function(){ bf = 5; })(); out=typeof bf; }\"); return out; })()";
+    assert_str(&run_str(source), "number", source);
+    // 纯泄漏形态（无顶层同名声明）：泄漏名经环境绑定初始化通道建 cell，同转绿。
+    let source_pure = "(function(){ var out; eval(\"{ function bf(){ return 2; } (function(){ bf = 5; })(); out=typeof bf; }\"); return out; })()";
+    assert_str(&run_str(source_pure), "number", source_pure);
+}
+
+#[test]
+fn direct_eval_strict_nested_closure_writes_leaked_var() {
+    // 严格嵌套闭包写泄漏 var：环境通道所属 eval 帧是 sloppy，写回照常生效，
+    // eval 帧内读见 6（node 对照；嵌套帧自身严格性不改变环境通道落点）。
+    let source =
+        "(function(){ var out; eval(\"var z=1; (function(){ \\\"use strict\\\"; z=6; })(); out=z;\"); return out; })()";
+    assert_str(&run_str(source), "6", source);
+}
+
+#[test]
+fn direct_eval_nested_closure_write_visible_to_caller() {
+    // 嵌套闭包写泄漏 var 后 eval 返回，调用方裸读见新值：环境对象写回通道
+    // 对调用方可见（node 对照）。
+    let source = "(function(){ eval(\"var z=1; (function(){ z=6; })()\"); return z; })()";
+    assert_str(&run_str(source), "6", source);
+}
+
+#[test]
+fn direct_eval_deep_nested_closure_writes_leaked_var() {
+    // 双层嵌套闭包写泄漏 var：@@eval_env 按父帧捕获位置逐层透传，eval 帧内读
+    // 见 6（node 对照）。
+    let source =
+        "(function(){ var out; eval(\"var z=1; (function(){ (function(){ z=6; })(); })(); out=z;\"); return out; })()";
+    assert_str(&run_str(source), "6", source);
 }

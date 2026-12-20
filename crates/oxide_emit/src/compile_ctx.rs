@@ -103,6 +103,19 @@ pub struct CompileCtx {
     /// 不依赖调用点指令被执行——switch case 等分支跳转可跳过调用点，入口预置
     /// 保证 cell 恒已初始化，跳过路径读到空对象（无声明落下，语义正确）。
     pub(crate) eval_overlay_cell: Option<u8>,
+    /// 直接 eval 帧环境对象的承载 cell：非链式形态是环境层的背书 cell（push_with
+    /// 分配、程序头部 MAKE_CELL_FRESH 初始化）；链式形态环境对象占链数组 0 号槽、
+    /// 帧无独立环境层，另为合成形参分配专用 cell。嵌套帧把它注入为 @@eval_env
+    /// upvalue 并在帧入口物化环境对象，写回守卫据此访问环境对象。仅 eval 帧置位。
+    pub(crate) eval_env_cell: Option<u8>,
+    /// 嵌套帧入口物化的环境对象专用寄存器：@@eval_env upvalue 经 LOAD_UPVALUE
+    /// 落该寄存器，[`CompileCtx::eval_env_reg`] 嵌套帧优先返回它。eval 帧为 None
+    /// （环境对象即合成形参寄存器），仅嵌套帧置位。
+    pub(crate) eval_env_mat_reg: Option<u32>,
+    /// 环境通道所属 eval 帧的严格性：驻留名写回判定据此裁决（严格 eval 帧的 var
+    /// 绑定是局部的不写回；sloppy eval 帧内的严格嵌套闭包仍写回，node 口径——
+    /// 嵌套帧自身指令的严格性不改变环境通道落点）。仅 eval 帧置位，随嵌套继承。
+    pub(crate) eval_env_frame_strict: bool,
     /// 根帧是否为宿主脚本（主脚本 + 宿主 evalScript）：宿主脚本顶层词法绑定
     /// 落全局词法镜像，嵌套函数帧作用域 0 的继承词法名据此回退镜像路径
     /// （直接 eval 环境对象排除）。eval 脚本与模块的顶层词法无镜像存储，
@@ -375,6 +388,9 @@ impl CompileCtx {
             is_eval_origin: false,
             eval_local_var_names: HashSet::new(),
             eval_overlay_cell: None,
+            eval_env_cell: None,
+            eval_env_mat_reg: None,
+            eval_env_frame_strict: false,
             global_lexical_root: false,
             in_hoisting_subpass: false,
             source_encoded: false,
@@ -1040,10 +1056,12 @@ impl CompileCtx {
     /// （顶层 var/函数声明、泄漏块函数名、块级 var），名字住调用方变量环境
     /// （node 的 varEnv），赋值须写回调用方。未声明名也判真（隐式全局臂由
     /// 调用点另行排除）。eval 自身词法绑定（顶层与块级 let/const/class）属
-    /// eval 自身声明式环境，调用方不可见，判假。严格 eval 与无环境 eval 恒假。
+    /// eval 自身声明式环境，调用方不可见，判假。严格性看环境通道所属 eval 帧：
+    /// 严格 eval 帧恒假（var 绑定局部）；sloppy eval 帧内的严格嵌套闭包判真
+    /// （node 口径，嵌套帧自身指令不改变环境通道落点）。无环境 eval 恒假。
     pub(crate) fn is_eval_env_resident_name(&self, name: &str) -> bool {
         self.is_eval_script_with_env
-            && !self.is_strict
+            && !(self.is_strict && self.eval_env_frame_strict)
             && !self
                 .scopes
                 .symbols
@@ -1208,10 +1226,14 @@ impl CompileCtx {
 
     /// 直接 eval 脚本的环境对象寄存器：合成形参 `@@eval_env` 的绑定寄存器
     /// （恒 0 号，压帧实参拷贝写入）。未接收环境（间接调用 / 调用方帧不存在）
-    /// 时返回 None，自由标识符按原路径解析。
+    /// 时返回 None，自由标识符按原路径解析。嵌套帧优先返回入口物化的专用寄存器
+    /// （继承的绑定寄存器在嵌套帧是死寄存器）。
     pub(crate) fn eval_env_reg(&self) -> Option<u32> {
         if !self.is_eval_script_with_env {
             return None;
+        }
+        if let Some(reg) = self.eval_env_mat_reg {
+            return Some(reg);
         }
         let name = self.eval_env_param.as_deref()?;
         self.scopes.symbols.lookup_any(name)
