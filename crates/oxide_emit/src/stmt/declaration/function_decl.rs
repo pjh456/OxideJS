@@ -1,6 +1,7 @@
 //! 函数声明语句 emit：`emit_function_declaration_statement` 创建闭包并绑定函数名。
 
 use crate::{CompileCtx, Emitter, FunctionBodyContext, FunctionFlags, ParamSpec};
+use oxide_bytecode::module::Constant;
 use oxide_bytecode::opcode::OpCode;
 use oxide_ir::inst::Inst;
 use oxide_ir::operand::Operand;
@@ -94,7 +95,20 @@ impl Emitter {
                         Operand::None,
                     ));
                 }
-                self.emit_eval_env_decl_write(&name, var_reg, ctx);
+                // 调用方词法快照成员探测：命中时泄漏名与调用方词法绑定共享（Annex B.3.3.3
+                // 的 bindingExists 共享循环），函数对象丢弃（node 对照：读取命中调用方
+                // 词法值，函数对象不可达），跳过环境同步，调用返回后的写回保留调用方值。
+                if let Some(env_reg) = ctx.eval_env_reg() {
+                    let member_reg = ctx.alloc_reg();
+                    let key_reg = ctx.alloc_reg();
+                    let key_idx = ctx.add_constant(Constant::String(name.clone()));
+                    ctx.inst(Inst::load_const(Operand::Reg(key_reg), key_idx));
+                    ctx.inst(Inst::check_var_lex_env_member(member_reg, env_reg, key_reg));
+                    let skip_label = ctx.next_label_id();
+                    ctx.inst(Inst::jmp_if_true(member_reg, skip_label));
+                    self.emit_eval_env_decl_write(&name, var_reg, ctx);
+                    ctx.labels.set_label_pos(skip_label, ctx.insts.len());
+                }
             } else {
                 let var_target = ctx.scopes.symbols.find_var_target_scope();
                 if let Some(outer) = ctx.scopes.symbols.scopes[var_target].bindings.get(&name) {
@@ -109,7 +123,18 @@ impl Emitter {
                     // （`is_global_tier_name`）会命中块绑定误判为非顶层；嵌套函数作用域
                     // 的同名局部 var 不在全局 ctx 上，经 `is_global_scope` 门禁不走全局对象写。
                     if ctx.is_global_scope && var_target == 0 && ctx.global_tier_names.contains(&name) {
+                        // 全局词法镜像成员探测：命中时泄漏名与调用方（顶层）词法绑定共享，
+                        // 函数对象丢弃（node 对照：globalThis 无该属性名，读取命中词法值），
+                        // 跳过全局属性写，镜像保留词法值。var/函数声明名的镜像命中已被程序
+                        // 入口的撞名检查拦截（间接与顶层直接共用检查），本探测对直接形态的
+                        // 泄漏名才实际生效。
+                        let member_reg = ctx.alloc_reg();
+                        let key_idx = ctx.add_constant(Constant::String(name.clone()));
+                        ctx.inst(Inst::check_var_lex_mirror_member(member_reg, key_idx));
+                        let skip_label = ctx.next_label_id();
+                        ctx.inst(Inst::jmp_if_true(member_reg, skip_label));
                         self.emit_tier_global_write(&name, var_reg, ctx);
+                        ctx.labels.set_label_pos(skip_label, ctx.insts.len());
                     }
                 }
             }

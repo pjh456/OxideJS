@@ -14,7 +14,7 @@ use oxide_bytecode::opcode::OpCode;
 use oxide_ir::inst::Inst;
 use oxide_ir::operand::Operand;
 use oxide_ir::IRFunction;
-use oxide_parser::{Statement, VariableDeclarationKind};
+use oxide_parser::{Expression, Statement, VariableDeclarationKind};
 
 use crate::capture::{
     collect_captured_bindings, collect_eval_prescan, collect_fn_scope_names, merge_injected_capture_names,
@@ -341,6 +341,21 @@ impl Emitter {
         ctx.is_global_scope = true;
         ctx.repl_persist = repl_persist;
         ctx.is_eval_script = is_eval_script;
+        // 直接/间接调用形态标记：动态编译入口对直接形态在源头部（严格指令之后、
+        // 用户体之前）前置带标签空语句 `oxide_eval_direct:;`。标记完成值为空，
+        // 不改变 eval 完成值。只扫头部：首语句即标记，或首语句为指令（字符串
+        // 表达式）且次语句为标记；用户体自身的同名标签不计。直接形态的 Annex B
+        // 块函数泄漏名免撞词法检查（与调用方词法绑定共享绑定），间接形态照常。
+        let is_direct_marker = |stmt: &Statement| matches!(stmt, Statement::LabeledStatement(ls) if ls.label.name.as_str() == oxide_bytecode::opcode::EVAL_DIRECT_MARKER);
+        // 标记置于指令序言之后（动态编译入口扫描序言后插入）：首个非字符串表达式
+        // 语句即标记候选；全串皆字符串表达式（无标记）判否。
+        let eval_direct = is_eval_script
+            && program
+                .body
+                .iter()
+                .position(|stmt| !matches!(stmt, Statement::ExpressionStatement(e) if matches!(e.expression, Expression::StringLiteral(_))))
+                .and_then(|idx| program.body.get(idx))
+                .is_some_and(is_direct_marker);
         // 派生构造器（含其实例字段初始化器）内的直接 eval：eval 帧放行 super 属性读。
         // 运行期 home object 经调用方帧 callee 继承（见 create_dynamic_script），super()
         // 调用在 eval 帧仍为 SyntaxError（eval 非构造器体词法位置）。
@@ -355,6 +370,7 @@ impl Emitter {
         ctx.global_lexical_root = !is_eval_script;
         ctx.source_encoded = self.source_encoded;
         // 脚本顶层严格模式由源码 "use strict" directive 决定（嵌套函数经父 ctx 继承）。
+        // 形态标记置于指令序言之后，指令序言完整保留，解析期严格检查不受标记影响。
         ctx.is_strict = program.has_use_strict_directive();
         // 环境通道所属 eval 帧的严格性：驻留名写回判定看本帧（严格 eval 帧的 var
         // 绑定是局部的不写回；sloppy eval 帧内的严格嵌套闭包仍写回）。
@@ -479,9 +495,14 @@ impl Emitter {
             // 块级函数名并入：sloppy 下未被抑制的块级函数声明按 Annex B 泄漏进 eval
             // var 环境，与 var/函数声明同受撞词法检查。抑制面与泄漏门控同源
             // （block_fn_suppressed：词法与形参名），被抑制的名不建 var 绑定，不检查。
-            for name in &scope_names.block_function_names {
-                if !scope_names.block_fn_suppressed.contains(name) {
-                    collision_names.push(name.clone());
+            // 直接调用形态豁免：泄漏名走 Annex B.3.3.3 的 bindingExists 共享循环，
+            // 撞调用方词法绑定时不抛（读取与写入都命中既有绑定）；仅间接调用的
+            // 泄漏名（varEnv 为全局环境记录）撞全局词法声明仍抛。
+            if !eval_direct {
+                for name in &scope_names.block_function_names {
+                    if !scope_names.block_fn_suppressed.contains(name) {
+                        collision_names.push(name.clone());
+                    }
                 }
             }
             // HashSet 迭代序带随机种子，排序去重后检查发射序跨进程稳定。

@@ -299,6 +299,14 @@ impl Vm {
                     self.dispatch_check_eval_no_del(rd, a, b)?;
                 }
 
+                OpCode::CHECK_VAR_LEX_MIRROR_MEMBER => {
+                    self.dispatch_check_var_lex_mirror_member(rd, instr)?;
+                }
+
+                OpCode::CHECK_VAR_LEX_ENV_MEMBER => {
+                    self.dispatch_check_var_lex_env_member(rd, a, b)?;
+                }
+
                 OpCode::LOAD_GLOBAL_TYPEOF => {
                     self.dispatch_load_global_typeof(rd, instr)?;
                 }

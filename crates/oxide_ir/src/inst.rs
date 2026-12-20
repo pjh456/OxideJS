@@ -255,6 +255,31 @@ impl Inst {
         )
     }
 
+    /// 全局词法镜像成员探测：rd = 结果寄存器（布尔），imm16 = 键常量池下标。运行期
+    /// 查镜像自有属性，命中写 true 未命中写 false（泄漏名撞全局词法的探测，命中时
+    /// 泄漏声明写跳过全局属性落点）。键走 imm16 拆字（与 0xF6 同形），rd 槽为输出。
+    pub fn check_var_lex_mirror_member(rd: u32, key_idx: u16) -> Self {
+        Self::new(
+            OpCode::CHECK_VAR_LEX_MIRROR_MEMBER,
+            Operand::Reg(rd),
+            Operand::Const(key_idx),
+            Operand::None,
+        )
+    }
+
+    /// 调用方词法快照成员探测：rd = 结果寄存器（布尔），a = 环境对象寄存器，
+    /// b = 键寄存器。运行期读环境对象 @@eval_lexical 名字集数组线性扫描，命中写
+    /// true 未命中写 false（泄漏名撞调用方词法的探测，命中时声明写跳过环境同步）。
+    /// 操作数布局与 CHECK_EVAL_NO_DEL 同形。
+    pub fn check_var_lex_env_member(rd: u32, env_reg: u32, key_reg: u32) -> Self {
+        Self::new(
+            OpCode::CHECK_VAR_LEX_ENV_MEMBER,
+            Operand::Reg(rd),
+            Operand::Reg(env_reg),
+            Operand::Reg(key_reg),
+        )
+    }
+
     /// 顶层函数声明的全局绑定声明检查（GDI step 9）：target 为全局对象，key 为
     /// 声明名寄存器。运行期按 CanDeclareGlobalFunction 判定——撞既有不可配置
     /// 非可写数据属性（或不可扩展上的缺失名）抛 TypeError。

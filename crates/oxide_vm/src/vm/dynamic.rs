@@ -132,7 +132,9 @@ impl Vm {
     /// # 步骤
     /// 1. 按调用形态路由严格性：直接调用且调用方上下文严格（`current_strict()` 三级
     ///    回退）时源串前置 `"use strict";` 指令，使整串按严格编译；间接调用不前置，
-    ///    源码自带指令由编译器自行判定。
+    ///    源码自带指令由编译器自行判定。直接调用另在源头部（指令之后）前置标记
+    ///    标签语句，emit 侧据其判定直接形态（Annex B 泄漏名免撞词法检查）；标记
+    ///    完成值为空，不改变 eval 完成值。
     /// 2. parse（脚本模式）→ compile（emit_program 置 is_global_scope=true，
     ///    Compiler 置 is_eval_script=true）。调用方词法环境对象存在（对象形态，
     ///    直接调用且调用方帧存在）时另置 has_eval_env：emit 声明合成形参承接
@@ -208,7 +210,21 @@ impl Vm {
             code.to_string()
         };
         let source = match form {
-            EvalCallForm::Direct if self.current_strict() => format!("\"use strict\";\n{body}"),
+            // 直接调用形态在指令序言之后前置标记标签语句：emit 侧据头部语句判定
+            // 直接/间接形态（Annex B 泄漏名仅直接形态免撞词法检查）。标记是带标签
+            // 空语句：完成值为空，不改变 eval 完成值。标记置于序言之后：标记标签
+            // 不是指令，置于用户指令之前会终结 oxc 的指令序言，解析期严格检查
+            // （catch 受限名等）随之失效。
+            EvalCallForm::Direct => {
+                let combined = if self.current_strict() { format!("\"use strict\";\n{body}") } else { body };
+                let offset = directive_prologue_end(&combined);
+                format!(
+                    "{}\n{}:;\n{}",
+                    &combined[..offset],
+                    oxide_bytecode::opcode::EVAL_DIRECT_MARKER,
+                    &combined[offset..]
+                )
+            }
             _ => body,
         };
 
@@ -396,6 +412,94 @@ fn fragment_completion_shape(frag: &str) -> FragmentCompletion {
 /// super 不计，`superclass` 一类标识符不计。
 fn body_has_super_reference(code: &str) -> bool {
     scan_eval_body(code).1
+}
+
+/// 扫描源头部指令序言的结束字节偏移：跳过空白与注释，反复消费指令条目（引号字符串，
+/// 反斜杠转义成对跳过，串后跟可选空白加分号或换行/末尾）。返回最后一个指令条目之后
+/// 的偏移；头部非指令返回 0；串后接表达式延续字符（运算符/括号等）时该串不是指令，
+/// 返回串前偏移；字符串未闭合返回扫描位置（标记落该处，解析器照常报错）。
+/// 直接 eval 的形态标记据此插在序言之后：标记标签不是指令，插在用户指令之前会终结
+/// oxc 的指令序言，解析期严格检查（catch 受限名等）随之失效。
+fn directive_prologue_end(source: &str) -> usize {
+    let b = source.as_bytes();
+    let mut i = 0usize;
+    loop {
+        // 跳过空白与注释。
+        while i < b.len() {
+            let c = b[i];
+            if c == b' ' || c == b'\t' || c == b'\r' || c == b'\n' {
+                i += 1;
+            } else if c == b'/' && i + 1 < b.len() && b[i + 1] == b'/' {
+                while i < b.len() && b[i] != b'\n' {
+                    i += 1;
+                }
+            } else if c == b'/' && i + 1 < b.len() && b[i + 1] == b'*' {
+                i += 2;
+                while i + 1 < b.len() && !(b[i] == b'*' && b[i + 1] == b'/') {
+                    i += 1;
+                }
+                i = (i + 2).min(b.len());
+            } else {
+                break;
+            }
+        }
+        // 指令条目：引号字符串。
+        if i >= b.len() || (b[i] != b'"' && b[i] != b'\'') {
+            return i;
+        }
+        let string_start = i;
+        let quote = b[i];
+        i += 1;
+        let mut closed = false;
+        while i < b.len() {
+            let c = b[i];
+            if c == b'\\' {
+                i = (i + 2).min(b.len());
+                continue;
+            }
+            if c == quote {
+                i += 1;
+                closed = true;
+                break;
+            }
+            i += 1;
+        }
+        if !closed {
+            return i;
+        }
+        // 串后判定：跳过空白与注释后，分号（分号形指令）则消费分号继续；换行/末尾
+        // （ASI 指令）则序言止于串后；其他字符（运算符/括号/调用等表达式延续）说明
+        // 该串是指令序言之外的表达式语句，序言止于串前。
+        let mut j = i;
+        loop {
+            while j < b.len() && (b[j] == b' ' || b[j] == b'\t' || b[j] == b'\r') {
+                j += 1;
+            }
+            if j + 1 < b.len() && b[j] == b'/' && b[j + 1] == b'/' {
+                while j < b.len() && b[j] != b'\n' {
+                    j += 1;
+                }
+                continue;
+            }
+            if j + 1 < b.len() && b[j] == b'/' && b[j + 1] == b'*' {
+                j += 2;
+                while j + 1 < b.len() && !(b[j] == b'*' && b[j + 1] == b'/') {
+                    j += 1;
+                }
+                j = (j + 2).min(b.len());
+                continue;
+            }
+            break;
+        }
+        if j < b.len() && b[j] == b';' {
+            i = j + 1;
+            continue;
+        }
+        if j >= b.len() || b[j] == b'\n' || b[j] == b'\r' {
+            return i;
+        }
+        return string_start;
+    }
 }
 
 /// eval 体顶层切分与 super 引用检测，单次词法扫描完成。
