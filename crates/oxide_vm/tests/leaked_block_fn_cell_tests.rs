@@ -1,0 +1,102 @@
+//! 泄漏块函数名的块绑定 cell 验收（node v20.19.2 对照）：无环境顶层 eval 与
+//! 脚本帧里，泄漏块函数名有块绑定与专属 cell——嵌套闭包经 upvalue 捕获块绑定，
+//! 帧内读取见 cell 现值；外层 var 承载与全局对象属性保留块入口的函数对象，
+//! 块退出后的读取见函数对象（node 的双绑定模型）。覆盖无环境 eval、脚本、
+//! 间接 eval、函数帧、循环、声明点后写与块外嵌套写形态。
+
+use std::sync::Arc;
+
+use oxide_compiler::compiler::Compiler;
+use oxide_compiler::DefaultCompilerService;
+use oxide_vm::vm::Vm;
+
+/// 求值源串（脚本或 eval 字符串由调用方自含），把完成值按字符串提取。
+fn eval_str(source: &str) -> String {
+    let allocator = oxide_parser::Allocator::default();
+    let program = oxide_parser::parse(&allocator, source).expect("parse");
+    let module = Compiler::new().compile(&program).expect("compile");
+    let mut vm = Vm::new();
+    vm.set_compiler_service(Arc::new(DefaultCompilerService));
+    let result = vm.run(&Arc::new(module)).expect("run");
+    vm.lookup_str(result).unwrap_or_else(|| format!("{result}"))
+}
+
+// ── 形态 1：无环境顶层 eval，嵌套写后块内读见 number ──
+#[test]
+fn envless_eval_nested_write_inblock_sees_number() {
+    let s = eval_str("eval('{ function bf(){} (function(){ bf=5; })(); typeof bf; }')");
+    assert_eq!(s, "number", "无环境 eval 嵌套写后块内读应为 number，实际 {s}");
+}
+
+// ── 形态 2：脚本块，嵌套写后块内读 number、块后读函数对象 ──
+#[test]
+fn script_nested_write_inblock_number_after_block_function() {
+    let inblock = eval_str("{ function f1(){} (function(){ f1=5; })(); typeof f1; }");
+    assert_eq!(inblock, "number", "脚本块嵌套写后块内读应为 number，实际 {inblock}");
+    let after = eval_str("{ function f2(){} (function(){ f2=5; })(); } typeof f2");
+    assert_eq!(after, "function", "脚本块退出后读应为函数对象，实际 {after}");
+}
+
+// ── 形态 3：间接 eval，块后读函数对象（全局属性不被嵌套写覆盖） ──
+#[test]
+fn indirect_eval_after_block_function() {
+    let s = eval_str("(0, eval)('{ function f3(){} (function(){ f3=5; })(); }'); typeof f3");
+    assert_eq!(s, "function", "间接 eval 块后读应为函数对象，实际 {s}");
+}
+
+// ── 形态 4 回归：块内直接改写，块内 number、块后函数对象 ──
+#[test]
+fn direct_rewrite_inblock_number_after_block_function() {
+    let inblock = eval_str("{ function f4(){} f4=5; typeof f4; }");
+    assert_eq!(inblock, "number", "块内直接改写后块内读应为 number，实际 {inblock}");
+    let after = eval_str("{ function f5(){} f5=5; } typeof f5");
+    assert_eq!(after, "function", "块内直接改写后块后读应为函数对象，实际 {after}");
+}
+
+// ── 形态 5 回归：纯泄漏，块后函数对象 ──
+#[test]
+fn pure_leak_after_block_function() {
+    let s = eval_str("{ function f7(){} } typeof f7");
+    assert_eq!(s, "function", "纯泄漏块后读应为函数对象，实际 {s}");
+}
+
+// ── 形态 6：函数帧块函数，嵌套写后块内 number、块后函数对象 ──
+#[test]
+fn function_frame_nested_write_inblock_number_after_block_function() {
+    let inblock =
+        eval_str("function outer() { { function f6(){} (function(){ f6=5; })(); return typeof f6; } } outer()");
+    assert_eq!(inblock, "number", "函数帧嵌套写后块内读应为 number，实际 {inblock}");
+    let after =
+        eval_str("function outer2() { { function f8(){} (function(){ f8=5; })(); } return typeof f8; } outer2()");
+    assert_eq!(after, "function", "函数帧块后读应为函数对象，实际 {after}");
+}
+
+// ── 循环：每迭代块函数，嵌套写不污染泄漏值 ──
+#[test]
+fn loop_block_function_leak_and_cell() {
+    let leak = eval_str("{ for(var i=0;i<2;i++){ function lf(){} var c=(function(){ return lf; }); } typeof lf; }");
+    assert_eq!(leak, "function", "循环块函数泄漏值应为函数对象，实际 {leak}");
+    let cell = eval_str("{ for(var i=0;i<2;i++){ function mf(){} (function(){ mf=5; })(); } typeof mf; }");
+    assert_eq!(cell, "function", "循环块函数嵌套写后泄漏值应为函数对象，实际 {cell}");
+}
+
+// ── 声明语句在嵌套调用之后：块入口先物化，结果与 node 一致 ──
+#[test]
+fn declaration_after_nested_call_matches_node() {
+    let s = eval_str("eval('{ (function(){ f=5; })(); function f(){} typeof f; }')");
+    assert_eq!(s, "number", "声明点后嵌套写形态块内读应为 number，实际 {s}");
+}
+
+// ── 块外嵌套写：落全局对象属性，块后读见写入值 ──
+#[test]
+fn after_block_nested_write_hits_global_property() {
+    let s = eval_str("{ function af(){} } (function(){ af=5; })(); typeof af");
+    assert_eq!(s, "number", "块外嵌套写后读应为 number（写落全局属性），实际 {s}");
+}
+
+// ── 嵌套写后直接读块绑定现值 ──
+#[test]
+fn read_block_binding_current_value_after_nested_write() {
+    let s = eval_str("{ function rf(){} (function(){ rf=5; })(); rf; }");
+    assert_eq!(s, "5", "嵌套写后直接读应为块绑定现值 5，实际 {s}");
+}

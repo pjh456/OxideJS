@@ -111,13 +111,30 @@ impl Emitter {
                 }
             } else {
                 let var_target = ctx.scopes.symbols.find_var_target_scope();
-                if let Some(outer) = ctx.scopes.symbols.scopes[var_target].bindings.get(&name) {
+                let outer_slot = ctx.scopes.symbols.scopes[var_target]
+                    .bindings
+                    .get(&name)
+                    .map(|b| (b.reg, b.cell_idx));
+                if let Some((outer_reg, outer_cell)) = outer_slot {
                     ctx.inst(Inst::new(
                         OpCode::STORE_VAR,
-                        Operand::Reg(outer.reg),
+                        Operand::Reg(outer_reg),
                         Operand::Reg(var_reg),
                         Operand::None,
                     ));
+                    // 外层 var 承载 cell 写穿（函数帧）：泄漏块函数名被嵌套闭包捕获时
+                    // 承载持 cell，嵌套写入落块绑定 cell，承载 cell 在此写入入口函数值，
+                    // 块退出后的读取经承载 cell 见函数对象（node 的 varEnv 绑定不被块内
+                    // 修改覆盖）。程序帧 tier 承载无 cell（全局对象属性为唯一存储），
+                    // 自然跳过。
+                    if let Some(cell_idx) = outer_cell {
+                        ctx.inst(Inst::new(
+                            OpCode::CELL_SET,
+                            Operand::None,
+                            Operand::Reg(var_reg),
+                            Operand::Imm(cell_idx as u16),
+                        ));
+                    }
                     // 全局对象属性写以「外层绑定的作用域层级是否为 0（全局作用域）」判定，
                     // 不按名字解析：此处块内 Let 绑定已占内层作用域，按名解析
                     // （`is_global_tier_name`）会命中块绑定误判为非顶层；嵌套函数作用域

@@ -133,7 +133,13 @@ fn collect_fn_scope_names_impl(stmts: &[Statement], out: &mut FnScopeNames, top:
                         // 源序去重，重名只记一次。
                         let name = id.name.to_string();
                         if !out.block_function_names.contains(&name) {
-                            out.block_function_names.push(name);
+                            out.block_function_names.push(name.clone());
+                        }
+                        // 块级声明面：块函数名并入（泄漏名需要块绑定与 cell，嵌套帧
+                        // 经 upvalue 捕获块绑定而非作用域 0 承载）。被抑制的名不记：
+                        // 形参同名由参数面承载，词法同名的块绑定走词法声明路径。
+                        if !out.block_fn_suppressed.contains(&name) {
+                            out.block_level_decl_names.insert(name);
                         }
                     }
                 }
@@ -773,7 +779,7 @@ mod tests {
             &[],
             &[],
             &["bf", "bf2", "bf3"],
-            &[],
+            &["bf", "bf2", "bf3"],
             &[],
             &[],
             &[],
@@ -785,7 +791,7 @@ mod tests {
             &[],
             &["i"],
             &["bf4", "bf5", "i"],
-            &[],
+            &["bf4", "bf5"],
             &[],
             &[],
             &[],
@@ -797,7 +803,7 @@ mod tests {
             &[],
             &[],
             &["bf6", "bf7", "bf8", "e"],
-            &["e"],
+            &["bf6", "bf7", "bf8", "e"],
             &[],
             &[],
             &[],
@@ -809,7 +815,7 @@ mod tests {
             &[],
             &[],
             &["bf10", "bf9"],
-            &[],
+            &["bf9", "bf10"],
             &[],
             &[],
             &[],
@@ -835,7 +841,7 @@ mod tests {
             &[],
             &[],
             &["direct", "inner"],
-            &[],
+            &["inner"],
             &[],
             &["direct"],
             &["direct"],
@@ -848,7 +854,7 @@ mod tests {
             &[],
             &[],
             &["a"],
-            &[],
+            &["a"],
             &[],
             &[],
             &[],
@@ -947,7 +953,7 @@ mod tests {
             &[],
             &["v"],
             &["g", "v"],
-            &[],
+            &["g"],
             &[],
             &[],
             &[],

@@ -292,6 +292,11 @@ impl Emitter {
                     }
                     let reg = ctx.alloc_reg();
                     let _ = ctx.declare_initialized(name, reg, VariableDeclarationKind::Let);
+                    // 块函数绑定 cell：捕获名（被嵌套闭包或 eval 引用）为块绑定追加
+                    // 专属 cell，嵌套帧经 upvalue 捕获块绑定、帧内读取见 cell 现值；
+                    // 外层 var 承载与全局对象属性保留入口函数值（node 双绑定模型：
+                    // 块内修改只动块绑定）。未捕获名不建 cell，维持槽位路径。
+                    self.predeclare_block_shadow_cell(name, ctx);
                 }
                 Statement::BlockStatement(bs) => {
                     ctx.push_scope();
