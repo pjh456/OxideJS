@@ -3,7 +3,8 @@
 //! 再转传动态编译入口。本文件钉住通道不破坏既有语义：物化发射在函数帧与
 //! 全局脚本域都正常执行，eval 代码的自由标识符先查环境对象属性（环境对象属性优先通道），
 //! 未命中回退 eval 自身声明与全局。覆盖：函数内 var 绑定的直接 eval、带用户
-//! 实参的直接 eval、eval 内 var 声明仍落全局、严格函数内直接 eval、间接 eval
+//! 实参的直接 eval、eval 内 var 声明落调用方变量环境且 globalThis 不建属性、
+//! 严格函数内直接 eval、间接 eval
 //! 不变、顶层直接 eval、嵌套函数内直接 eval、eval 内函数声明仍落全局、eval
 //! 代码走 eval 编译入口、调用方绑定读写、同名遮蔽时物化收集保留最内层绑定、
 //! 全局层名（宿主顶层 var）不进环境对象而回退全局对象属性读写、间接 eval
@@ -129,6 +130,42 @@ fn direct_eval_in_function_var_decl_lands_on_caller_env() {
     // 声明初始化值不进全局属性：全局对象上该属性不存在。
     let source2 = "(function(){ eval('var ev_probe_2 = 7'); return globalThis.ev_probe_2 === undefined; })()";
     assert_str(&run_str(source2), "true", source2);
+}
+
+// ── 带环境 eval 的 var 名不建全局属性（属性存在性断言，区分「无属性」与「undefined」）──
+
+#[test]
+fn direct_eval_top_level_var_no_global_property() {
+    // 顶层 var 落调用方变量环境：globalThis 不建属性（in 与描述符均不见），
+    // 调用返回后的自由读经 overlay 命中声明值（node v20.19.2 对照 false:true:7）。
+    let source =
+        "(function(){ eval('var gp1 = 7'); return ('gp1' in globalThis) + ':' + (Object.getOwnPropertyDescriptor(globalThis, 'gp1') === undefined) + ':' + gp1; })()";
+    assert_str(&run_str(source), "false:true:7", source);
+}
+
+#[test]
+fn direct_eval_bare_var_no_global_property() {
+    // 裸 var 无初始化器同形：globalThis 不建属性，调用方读到 undefined 绑定。
+    let source =
+        "(function(){ eval('var gp2'); return ('gp2' in globalThis) + ':' + (Object.getOwnPropertyDescriptor(globalThis, 'gp2') === undefined) + ':' + typeof gp2; })()";
+    assert_str(&run_str(source), "false:true:undefined", source);
+}
+
+#[test]
+fn direct_eval_block_var_no_global_property() {
+    // 块内 var 提升到 eval 的变量环境（即调用方变量环境）：globalThis 不建属性。
+    let source =
+        "(function(){ eval('{ var gp3 = 3; }'); return ('gp3' in globalThis) + ':' + (Object.getOwnPropertyDescriptor(globalThis, 'gp3') === undefined) + ':' + gp3; })()";
+    assert_str(&run_str(source), "false:true:3", source);
+}
+
+#[test]
+fn direct_eval_for_var_no_global_property() {
+    // for 内 var 声明同落调用方变量环境；循环条件立即为假且无增量，
+    // 避开裸赋值不写回调用方的已知缺口，调用方读声明值（node 对照 false:true:4）。
+    let source =
+        "(function(){ eval('for (var gp4 = 4; gp4 < 3;) ;'); return ('gp4' in globalThis) + ':' + (Object.getOwnPropertyDescriptor(globalThis, 'gp4') === undefined) + ':' + gp4; })()";
+    assert_str(&run_str(source), "false:true:4", source);
 }
 
 // ── 严格函数内直接 eval：严格编译与物化共存 ──
