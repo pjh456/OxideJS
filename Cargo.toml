@@ -86,6 +86,7 @@ debug = 0
 panic = "abort"
 
 [profile.dev]
+incremental = false  # sccache 兜底重建，关 incremental 防碎片堆积(2026-12-16)
 # 行表级调试信息：产物体积降 5 至 10 倍（单个 oxide CLI 约 160M 降到 30M 量级），
 # 堆栈回溯仍带行号，日常单测与断点不受影响。
 debug = 1
