@@ -1053,3 +1053,69 @@ fn nested_captured_var_writeback_via_cell() {
     let source = "var get; function outer(){ var x = 1; get = () => x; eval('eval(\"x = 9\")'); } outer(); get()";
     assert_str(&run_str(source), "9", source);
 }
+
+// ── 裸赋值写回条件收窄（P1 回归修复）：eval 自身词法绑定不写回调用方 ──
+
+#[test]
+fn eval_block_let_bare_assign_invisible_to_caller() {
+    // node：eval 局部块级 let 的裸赋值属 eval 自身声明式环境，调用方不可见：
+    // 写回不触发，eval 后调用方 typeof 见 undefined。
+    let source = "(function(){ eval('{ let x = 1; x = 2; }'); return typeof x; })()";
+    assert_str(&run_str(source), "undefined", source);
+}
+
+#[test]
+fn eval_top_let_bare_assign_invisible_to_caller() {
+    // eval 顶层 let 同判：裸赋值只落 eval 本地槽，调用方 typeof 见 undefined。
+    let source = "(function(){ eval('let y = 1; y = 2;'); return typeof y; })()";
+    assert_str(&run_str(source), "undefined", source);
+}
+
+#[test]
+fn eval_block_const_bare_assign_invisible_to_caller() {
+    // eval 局部 const 同判（const 再赋值先经编译期 TypeError，此处用 let 遮蔽
+    // 形态钉住词法绑定面）：块级 class 名裸赋值亦不写回。
+    let source = "(function(){ eval('{ class C2 {}; C2 = 5; }'); return typeof C2; })()";
+    assert_str(&run_str(source), "undefined", source);
+}
+
+// ── CELL_SET/STORE_VAR 写回补全（P2）：捕获名与泄漏名的解构/裸赋值写回 ──
+
+#[test]
+fn eval_captured_var_bare_assign_writes_back_caller_env() {
+    // 被闭包捕获的 varEnv 驻留 var：裸赋值走 CELL_SET，同步写回调用方环境对象
+    // 与 overlay，eval 后调用方裸读见新值（node 对照），不是声明旧值。
+    let source = "(function(){ eval('var z = 1; (function(){ return z; }); z = 7;'); return z; })()";
+    assert_str(&run_str(source), "7", source);
+}
+
+#[test]
+fn eval_captured_var_destructured_assign_writes_back_caller_env() {
+    // 捕获 var 的数组解构赋值同走 CELL_SET 写回：调用方裸读见解构值（node 对照）。
+    let source = "(function(){ eval('var z = 1; (function(){ return z; }); [z] = [7];'); return z; })()";
+    assert_str(&run_str(source), "7", source);
+}
+
+#[test]
+fn eval_leaked_func_destructured_assign_writes_back_caller_env() {
+    // 泄漏块函数名属 tier 名集不建 cell，解构赋值落 STORE_VAR 路径，同样写回
+    // 调用方变量环境：eval 后调用方裸读见赋值值（node 对照）。
+    let source =
+        "(function(){ eval('if (true) function f(){}; (function(){ return f; }); [f] = [99];'); return f; })()";
+    assert_str(&run_str(source), "99", source);
+}
+
+#[test]
+fn eval_captured_leaked_func_bare_assign_writes_back_caller_env() {
+    // 捕获泄漏名裸赋值（node 见 99 形态）：eval 后调用方裸读见 99。
+    let source = "(function(){ eval('if (true) function f(){}; (function(){ return f; }); f = 99;'); return f; })()";
+    assert_str(&run_str(source), "99", source);
+}
+
+#[test]
+fn eval_uncaptured_var_destructured_assign_writes_back_caller_env() {
+    // 无闭包捕获的 varEnv 驻留 var：解构赋值无 cell 落 STORE_VAR 路径，写回
+    // 调用方变量环境：eval 后调用方裸读见解构值（node 对照）。
+    let source = "(function(){ eval('var y = 1; [y] = [3];'); return y; })()";
+    assert_str(&run_str(source), "3", source);
+}

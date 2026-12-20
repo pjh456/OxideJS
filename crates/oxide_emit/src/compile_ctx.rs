@@ -1036,6 +1036,22 @@ impl CompileCtx {
             && self.eval_local_var_names.contains(name)
     }
 
+    /// 带环境 sloppy eval 的 varEnv 驻留名判定：最内层可见绑定为非词法绑定
+    /// （顶层 var/函数声明、泄漏块函数名、块级 var），名字住调用方变量环境
+    /// （node 的 varEnv），赋值须写回调用方。未声明名也判真（隐式全局臂由
+    /// 调用点另行排除）。eval 自身词法绑定（顶层与块级 let/const/class）属
+    /// eval 自身声明式环境，调用方不可见，判假。严格 eval 与无环境 eval 恒假。
+    pub(crate) fn is_eval_env_resident_name(&self, name: &str) -> bool {
+        self.is_eval_script_with_env
+            && !self.is_strict
+            && !self
+                .scopes
+                .symbols
+                .lookup_any_binding(name)
+                .map(|(binding, _)| binding.lexical)
+                .unwrap_or(false)
+    }
+
     /// 写目标是否为可写全局内置（全局对象上数据属性 {writable:true,
     /// configurable:true}）。标识符写须双写镜像槽 + 全局对象属性，否则裸读
     /// （镜像）与 globalThis 反射（属性）失步。

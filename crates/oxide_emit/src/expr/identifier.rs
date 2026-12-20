@@ -415,6 +415,14 @@ impl Emitter {
                 Operand::Reg(val_reg),
                 Operand::Imm(cell_idx as u16),
             ));
+            // 带环境 sloppy eval 的 varEnv 驻留名（被闭包捕获的 var/函数声明与泄漏
+            // 块函数名）cell 写同步写回调用方环境对象与 overlay：cell 是 eval 帧内
+            // 真源，overlay 才是调用返回后自由读的命中目标，不写回则调用方裸读见
+            // 声明旧值或抛 ReferenceError。eval 自身词法绑定的 cell 写调用方不可见，
+            // 不写回。
+            if ctx.is_eval_env_resident_name(name) {
+                self.emit_eval_env_decl_write(name, val_reg, ctx);
+            }
             self.emit_global_lex_mirror_write(name, val_reg, ctx);
             self.emit_module_write_through(name, val_reg, ctx)?;
             return Ok(());
@@ -463,8 +471,9 @@ impl Emitter {
         // 与 eval 自身顶层 var/函数声明名都住调用方变量环境（node 的 varEnv）。本地槽
         // 写后同步写环境对象与 overlay：环境对象属性是 eval 帧内动态读写目标，overlay
         // 是调用返回后自由读的动态命中目标。写后 eval 后裸读见新值，不落隐式全局
-        // ReferenceError。严格 eval 的 var 绑定是局部的，调用方不可见，不写回。
-        if ctx.is_eval_script_with_env && !ctx.is_strict && !is_implicit {
+        // ReferenceError。eval 自身词法绑定（顶层与块级 let/const/class）属 eval 自身
+        // 声明式环境，调用方不可见，不写回；严格 eval 的 var 绑定是局部的，同样不写回。
+        if ctx.is_eval_env_resident_name(name) && !is_implicit {
             self.emit_eval_env_decl_write(name, val_reg, ctx);
         }
         // 顶层词法双写镜像：宿主脚本（主脚本 + 宿主 evalScript）顶层 let/const 赋值
