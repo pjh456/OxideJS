@@ -235,6 +235,12 @@ fn scan_stmt(stmt: &Statement, layers: &mut Vec<HashSet<String>>, out: &mut Eval
         Statement::SwitchStatement(sw) => {
             scan_expr(&sw.discriminant, layers, out);
             for case in &sw.cases {
+                // 选择表达式先于 case 体扫描，与 CaseBlock 求值序一致：
+                // 选择器里的 eval 调用点同样要进 prescan，否则调用点不被记录，
+                // 帧入口的 eval overlay 初始化与继承名注入落空。
+                if let Some(test) = &case.test {
+                    scan_expr(test, layers, out);
+                }
                 scan_stmts(&case.consequent, layers, out);
             }
         }

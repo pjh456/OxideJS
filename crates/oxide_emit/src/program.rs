@@ -524,6 +524,45 @@ impl Emitter {
             }
         }
 
+        // 带环境的 eval 帧入口为泄漏块函数名补调用方变量环境绑定。规范
+        // B.3.3.3 步骤 a.ii：varEnv 非全局环境记录时，名字不在声明集内且
+        // HasBinding 为假则 CreateMutableBinding + InitializeBinding(undefined)。
+        // 调用方已有同名绑定（形参或外层 var）时 HasBinding 为真，不动其值。
+        // 随后用环境对象值初始化 eval var 槽：调用方有绑定见其值，无则见
+        // undefined，静态读（eval 槽）即见正确初值。WITH_HAS 判定与
+        // SET_PROP_DYNAMIC / GET_PROP_DYNAMIC 配对，与 emit_with_dynamic_write
+        // 的判定分支相同。
+        if ctx.is_eval_script_with_env {
+            let env_reg = ctx.eval_env_reg();
+            for name in &block_fn_names {
+                if ctx.block_fn_suppressed.contains(name) || CompileCtx::is_non_writable_global_builtin(name) {
+                    continue;
+                }
+                let Some(env_reg) = env_reg else { continue };
+                let (key_reg, has_reg, _obj_reg) = self.emit_with_has(name, &mut ctx);
+                let end_label = ctx.next_label_id();
+                // 调用方已有绑定（HasBinding 真）：保留其值，不置 undefined。
+                ctx.inst(Inst::jmp_if_true(has_reg, end_label));
+                let undef_reg = self.emit_undefined(&mut ctx);
+                ctx.inst(Inst::new(
+                    OpCode::SET_PROP_DYNAMIC,
+                    Operand::Reg(env_reg),
+                    Operand::Reg(key_reg),
+                    Operand::Reg(undef_reg),
+                ));
+                ctx.labels.set_label_pos(end_label, ctx.insts.len());
+                // eval var 槽用环境对象值初始化：调用方有绑定见其值，无则 undefined。
+                if let Some(slot_reg) = ctx.scopes.symbols.lookup_any(name) {
+                    ctx.inst(Inst::new(
+                        OpCode::GET_PROP_DYNAMIC,
+                        Operand::Reg(env_reg),
+                        Operand::Reg(key_reg),
+                        Operand::Reg(slot_reg),
+                    ));
+                }
+            }
+        }
+
         // 闭包捕获分析（AST 级，emit 前确定）
         ctx.own_bindings = scope_names.own_binding_names.clone();
         // 顶层已声明名（全局对象属性为唯一存储）：裸读走全局对象属性、裸写走感知
@@ -659,13 +698,17 @@ impl Emitter {
         // 把全局属性值预载进固定寄存器槽），既有属性不改动值，值幂等保留。
         // 序言名集 = 顶层 var 名 ∪ 顶层块级函数泄漏名（sloppy 模式浏览器兼容行为的
         // 外层绑定同样在求值前实例化，同走 define-if-absent）。
+        // 带环境的 eval：泄漏块函数名属调用方变量环境（环境对象），不建全局对象
+        // 属性；顶层 var 名仍建全局属性（既有文档化行为，另立任务收窄）。
         let mut gdi_var_names: Vec<String> = scope_names.var_binding_names.iter().cloned().collect();
-        gdi_var_names.extend(
-            block_fn_names
-                .iter()
-                .filter(|n| !ctx.block_fn_suppressed.contains(*n) && !CompileCtx::is_non_writable_global_builtin(n))
-                .cloned(),
-        );
+        if !ctx.is_eval_script_with_env {
+            gdi_var_names.extend(
+                block_fn_names
+                    .iter()
+                    .filter(|n| !ctx.block_fn_suppressed.contains(*n) && !CompileCtx::is_non_writable_global_builtin(n))
+                    .cloned(),
+            );
+        }
         // HashSet 迭代序带随机种子，排序后 GDI 序言与内置镜像槽分配序跨进程稳定。
         gdi_var_names.sort();
         // 严格 eval 的 var 绑定是局部的（eval 自身声明式环境），无需全局对象属性，
