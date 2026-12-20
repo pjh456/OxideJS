@@ -145,6 +145,7 @@ impl Emitter {
         // 弹出，类元素（构造器/方法/字段）仍经 self_binding 与额外 upvalue 捕获
         // class_self_cell。
         let mut class_scope_pushed = false;
+        let mut class_scope_reg: Option<u32> = None;
         if let Some(name) = ctor_name.as_deref() {
             let scope_reg = ctx.alloc_reg();
             ctx.push_scope_with_kind(ScopeKind::BlockScope);
@@ -153,6 +154,7 @@ impl Emitter {
                 ctx.set_binding_cell_idx(name, c);
             }
             class_scope_pushed = true;
+            class_scope_reg = Some(scope_reg);
         }
         // heritage 函数捕获类名：捕获映射的类名临时指向 class_self_cell，使 heritage
         // 表达式内嵌套函数经 upvalue 路径把类名解析到类自身绑定。顶层同名 var 是
@@ -467,11 +469,35 @@ impl Emitter {
             &key_slots,
             ctx,
         )?;
-        self.emit_class_static_elements(&class.body.body, ctor_reg, &key_slots, ctx)?;
-
-        // 类构建完成：初始化类名绑定并写入类构造器（类内方法引用该寄存器/捕获）。
-        if let Some(name) = ctor_name.as_deref() {
+        // 静态元素（静态字段/静态块）在类构建期求值：类名绑定须在静态作用域内
+        // 可见（const 且已初始化），class_self_cell 须在此前解除 TDZ，否则静态块
+        // 读类名落 TDZ、写类名绕过 const 守卫落外层同名绑定或隐式全局。
+        let mut static_class_scope_pushed = false;
+        if let (Some(name), Some(reg)) = (ctor_name.as_deref(), class_scope_reg) {
+            ctx.push_scope_with_kind(ScopeKind::BlockScope);
+            ctx.declare(name, reg, VariableDeclarationKind::Const)?;
+            if let Some(c) = class_self_cell {
+                ctx.set_binding_cell_idx(name, c);
+            }
             ctx.init_var(name);
+            static_class_scope_pushed = true;
+        }
+        if let Some(cell_idx) = class_self_cell {
+            // 以构造器初始化类名 cell 并解除 TDZ（占位 cell 已在类头之前创建）。
+            ctx.inst(Inst::new(
+                OpCode::MAKE_CELL,
+                Operand::Reg(ctor_reg),
+                Operand::Imm(cell_idx as u16),
+                Operand::None,
+            ));
+        }
+        self.emit_class_static_elements(&class.body.body, ctor_reg, &key_slots, ctx)?;
+        if static_class_scope_pushed {
+            ctx.pop_scope();
+        }
+
+        // 类构建完成：类构造器写入类名绑定槽（类内方法引用该寄存器/捕获）。
+        if let Some(name) = ctor_name.as_deref() {
             ctx.inst(Inst::new(
                 OpCode::STORE_VAR,
                 Operand::Reg(binding_reg),
@@ -481,15 +507,9 @@ impl Emitter {
             // 顶层词法双写镜像：类声明值同步写镜像，使跨脚本（间接 eval）读经
             // 镜像见当前值。
             self.emit_global_lex_mirror_write(name, ctor_reg, ctx);
-            if let Some(cell_idx) = class_self_cell {
-                // 以构造器初始化类名 cell 并解除 TDZ（占位 cell 已由类元素闭包在 hoist 期创建）。
-                ctx.inst(Inst::new(
-                    OpCode::MAKE_CELL,
-                    Operand::Reg(binding_reg),
-                    Operand::Imm(cell_idx as u16),
-                    Operand::None,
-                ));
-            }
+            // 外层绑定初始化：静态类作用域已弹出，init_var 命中外层绑定（静态
+            // 类作用域内的绑定已在静态元素前初始化）。
+            ctx.init_var(name);
             // 类名被外层嵌套函数捕获时，真实名 cell 同样须初始化（类元素自引用走
             // @@class_self_* 合成 cell，二者 cell_idx 不同则各发一次）。
             // 仅类声明：类名是本作用域绑定，可见绑定解析到的是它的 cell；类表达式
