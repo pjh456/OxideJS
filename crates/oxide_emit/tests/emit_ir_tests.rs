@@ -809,10 +809,12 @@ fn with_unscopables_let_tdz_write_throws() {
 fn direct_eval_env_excludes_inherited_top_level_lexical() {
     let ir = emit_ir("let zz_excl_lex=9; (function(){ let local_excl_lex=1; eval(\"local_excl_lex\"); })();");
     let f = &ir.nested[0];
+    // 帧入口预置的 overlay 空对象 NEW_OBJECT（0 键）在指令流最前，环境对象是
+    // 第一个带键的 NEW_OBJECT。
     let new_obj = f
         .insts
         .iter()
-        .find(|i| i.op == OpCode::NEW_OBJECT)
+        .find(|i| i.op == OpCode::NEW_OBJECT && !i.ext.is_empty())
         .expect("env object NEW_OBJECT");
     let keys: HashSet<String> = new_obj
         .ext

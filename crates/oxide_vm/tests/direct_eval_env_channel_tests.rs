@@ -116,21 +116,17 @@ fn direct_eval_in_function_with_user_args() {
     assert_str(&run_str(source), "3", source);
 }
 
-// ── 边界：eval 内 var 声明落调用者环境，不污染全局属性值 ──
+// ── 边界：eval 内 var 声明落调用者变量环境，不污染全局属性值 ──
 #[test]
 fn direct_eval_in_function_var_decl_lands_on_caller_env() {
-    // eval 内 var 声明改写调用方词法环境对象属性（直接 eval 环境通道），不再更值
-    // 全局对象属性：声明实例化序言只建属性（值 undefined），声明初始化写落环境
-    // 对象，全局属性值保持 undefined。调用方帧内裸读该声明名走隐式全局解析，
-    // 同样得 undefined（声明不泄漏进调用方帧，只落环境对象）。
+    // eval 内 var 声明落调用方变量环境（声明 overlay）：调用返回后的自由读经
+    // overlay 命中声明值（node 口径 typeof 得 number），全局对象属性不建不写
+    // （globalThis.ev_probe_1 保持 undefined）。声明初始化值同样不进全局属性。
     let source =
         "(function(){ eval('var ev_probe_1 = 7'); return typeof ev_probe_1 + ':' + typeof globalThis.ev_probe_1; })()";
     let val = run_str(source);
-    assert!(
-        val == "undefined:undefined",
-        "expected undefined:undefined, got {val:?}\nsource: {source}"
-    );
-    // 声明初始化值不进全局属性：序言建的属性值保持 undefined，而非声明值 7。
+    assert!(val == "number:undefined", "expected number:undefined, got {val:?}\nsource: {source}");
+    // 声明初始化值不进全局属性：全局对象上该属性不存在。
     let source2 = "(function(){ eval('var ev_probe_2 = 7'); return globalThis.ev_probe_2 === undefined; })()";
     assert_str(&run_str(source2), "true", source2);
 }
@@ -165,18 +161,14 @@ fn direct_eval_in_nested_function_completes() {
     assert_str(&run_str(source), "5", source);
 }
 
-// ── 边界：eval 内函数声明落调用者环境，不污染全局属性值 ──
+// ── 边界：eval 内函数声明落调用者变量环境，不污染全局属性值 ──
 #[test]
 fn direct_eval_in_function_func_decl_lands_on_caller_env() {
-    // eval 内函数声明改写调用方词法环境对象属性（直接 eval 环境通道），不再更值
-    // 全局对象属性：全局属性值保持 undefined，调用方帧内裸读该声明名同样得
-    // undefined（声明不泄漏进调用方帧，只落环境对象）。
+    // eval 内函数声明落调用方变量环境（声明 overlay）：调用返回后的自由读经
+    // overlay 命中函数值（node 口径 typeof 得 function），全局对象属性不建不写。
     let source = "(function(){ eval('function ef_probe(){ return 9; }'); return typeof ef_probe + ':' + typeof globalThis.ef_probe; })()";
     let val = run_str(source);
-    assert!(
-        val == "undefined:undefined",
-        "expected undefined:undefined, got {val:?}\nsource: {source}"
-    );
+    assert!(val == "function:undefined", "expected function:undefined, got {val:?}\nsource: {source}");
     let source2 =
         "(function(){ eval('function ef_probe2(){ return 9; }'); return globalThis.ef_probe2 === undefined; })()";
     assert_str(&run_str(source2), "true", source2);
@@ -551,12 +543,12 @@ fn direct_eval_closure_frame_cut() {
     assert_str(&run_str(source), "2", source);
 }
 
-// ── 不撞：弹出块级 let（块环境已弹，不撞；值差是既定的 var 落环境对象偏差，
-// 调用方帧裸读走隐式全局得 undefined，node 得 2，偏差由既有测试锁定不在本任务改） ──
+// ── 不撞：弹出块级 let（块环境已弹，不撞；eval var 声明落调用方变量环境，
+// 调用返回后的自由读经 overlay 命中声明值，与 node 一致） ──
 #[test]
 fn direct_eval_popped_block_let_no_collision() {
     let source = "(function(){ { let c = 1; } eval(\"var c = 2\"); return typeof c; })()";
-    assert_str(&run_str(source), "undefined", source);
+    assert_str(&run_str(source), "number", source);
 }
 
 // ── 不撞：严格直接 eval（strict 臂无撞词法检查，调用方 let 原值不变） ──

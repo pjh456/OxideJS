@@ -824,6 +824,12 @@ pub const EVAL_CONST_KEY: &str = "@@eval_const";
 /// （环境物化）与 VM 分发臂共用；用户标识符不含 @@ 字符。
 pub const EVAL_NO_DEL_KEY: &str = "@@eval_no_del";
 
+/// 直接 eval 环境对象的声明 overlay 隐藏属性键：overlay 是本次 eval 的 var/函数
+/// 声明落点对象（sloppy 语义下声明落调用方变量环境，调用返回后的读取见声明值）。
+/// 调用点物化侧取或建并挂环境对象，eval 帧声明写经此键追加落点；嵌套 eval 继承
+/// 外层环境对象复用同一 overlay。用户标识符不含 @@ 字符，自由标识符解析不会命中。
+pub const EVAL_OVERLAY_KEY: &str = "@@eval_overlay";
+
 /// 直接 eval 环境物化的 TDZ 哨兵值：调用方词法环境里编译期 TDZ 的继承条目以
 /// 本串物化进环境对象，eval 帧读取该名字时按 TDZ 语义抛 ReferenceError
 /// （node 对调用方环境的惰性读取口径：未引用的 TDZ 名不在调用点抛，引用的

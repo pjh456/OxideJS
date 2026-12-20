@@ -91,6 +91,17 @@ pub struct CompileCtx {
     /// `is_eval_script`——该标志只标识当前顶层程序，且还控制顶层全局写点与块级
     /// 函数门控，整体传播语义过宽。
     pub(crate) is_eval_origin: bool,
+    /// eval 自身的 var/顶层函数声明名集（声明实例化收集）：声明落 eval 帧本地
+    /// 绑定——严格 eval 落自身声明式环境（PerformEval 的 variableEnv），sloppy
+    /// 带环境 eval 落环境对象与 overlay。撞全局内置名不抛 TypeError、写不落全局
+    /// 对象、读命中本地槽。仅 eval 脚本顶层帧置位。
+    pub(crate) eval_local_var_names: HashSet<String>,
+    /// 帧入口预置的 eval 声明 overlay cell：含直接 eval 调用点的帧在入口把空
+    /// overlay 对象放进该 cell（dominate 全帧）。调用点物化真实 overlay 对象后
+    /// CELL_SET 原位覆写；消费端（调用点之后的自由读写）经 CELL_GET 读该 cell，
+    /// 不依赖调用点指令被执行——switch case 等分支跳转可跳过调用点，入口预置
+    /// 保证 cell 恒已初始化，跳过路径读到空对象（无声明落下，语义正确）。
+    pub(crate) eval_overlay_cell: Option<u8>,
     /// 根帧是否为宿主脚本（主脚本 + 宿主 evalScript）：宿主脚本顶层词法绑定
     /// 落全局词法镜像，嵌套函数帧作用域 0 的继承词法名据此回退镜像路径
     /// （直接 eval 环境对象排除）。eval 脚本与模块的顶层词法无镜像存储，
@@ -349,6 +360,8 @@ impl CompileCtx {
             eval_with_chain_param: None,
             eval_env_outermost: false,
             is_eval_origin: false,
+            eval_local_var_names: HashSet::new(),
+            eval_overlay_cell: None,
             global_lexical_root: false,
             in_hoisting_subpass: false,
             source_encoded: false,
@@ -976,6 +989,17 @@ impl CompileCtx {
         NON_WRITABLE_GLOBAL_BUILTINS.contains(&name) && self.resolves_to_global_builtin_slot(name, reg)
     }
 
+    /// eval 自身声明名的本地落点判定：eval 脚本顶层 var/函数声明名，且 eval 帧的
+    /// 声明落点是本地——严格 eval 落自身声明式环境（PerformEval 的 variableEnv），
+    /// sloppy 带环境 eval 落环境对象与 overlay。命中时撞全局内置名不抛
+    /// TypeError、赋值与声明写都不落全局对象、读命中本地槽。sloppy 无环境 eval
+    /// 的声明落全局对象（V8 全局语义），不命中。
+    pub(crate) fn is_eval_local_binding(&self, name: &str) -> bool {
+        self.is_eval_script
+            && (self.is_strict || self.is_eval_script_with_env)
+            && self.eval_local_var_names.contains(name)
+    }
+
     /// 写目标是否为可写全局内置（全局对象上数据属性 {writable:true,
     /// configurable:true}）。标识符写须双写镜像槽 + 全局对象属性，否则裸读
     /// （镜像）与 globalThis 反射（属性）失步。
@@ -1036,6 +1060,17 @@ impl CompileCtx {
         let env_id = self.next_with_env_id;
         self.next_with_env_id = self.next_with_env_id.saturating_add(1);
         self.with_stack.push((env_id, WithSrc::Frame { reg: obj_reg }, cell_idx, depth));
+    }
+
+    /// 以最外层（下标 0）压入 with 层：eval 声明 overlay 专用。overlay 建模调用方
+    /// 变量环境——位于调用方全部 with 层之外（node 口径：with 对象遮蔽变量环境名）。
+    /// bottom 插入保证 with 语句体的 pop_with 仍弹出自身层（顶层），overlay 不被
+    /// 误弹、随帧持久。
+    pub(crate) fn push_with_bottom(&mut self, obj_reg: u32, cell_idx: u8, depth: usize) {
+        let env_id = self.next_with_env_id;
+        self.next_with_env_id = self.next_with_env_id.saturating_add(1);
+        self.with_stack
+            .insert(0, (env_id, WithSrc::Frame { reg: obj_reg }, cell_idx, depth));
     }
 
     /// 离开 with 语句体。

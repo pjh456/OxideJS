@@ -32,6 +32,11 @@ type EvalMaterializeEntry = (String, u32, bool, bool, Option<u8>, bool, bool);
 struct EvalEnvMaterialized {
     writeback: Vec<EvalWritebackEntry>,
     chain_wrap: Option<(u32, Option<u32>)>,
+    /// 声明 overlay 寄存器：本次 eval 的 var/函数声明追加落点（挂环境对象保留键
+    /// [`EVAL_OVERLAY_KEY`]）。调用方在调用返回后把它压入 with 栈，后续自由读取经
+    /// 它见声明值（sloppy 语义声明落调用方变量环境）。环境对象为 undefined 的路径
+    /// （空绑定集）为 None。
+    overlay: Option<u32>,
 }
 
 impl Emitter {
@@ -175,8 +180,9 @@ impl Emitter {
             // （剥括号壳后）且未遮蔽内置名即直接调用。
             let is_direct_eval = op == OpCode::CALL_NATIVE
                 && matches!(strip_parentheses(&call.callee), Expression::Identifier(ident) if ident.name.as_str() == "eval");
-            // 直接 eval 的环境寄存器与写回名单：写回名单在调用指令之后发射读回。
-            let mut eval_env: Option<(u32, Vec<EvalWritebackEntry>)> = None;
+            // 直接 eval 的环境寄存器、写回名单与声明 overlay：写回名单在调用指令之后
+            // 发射读回；overlay 在写回后压入调用方 with 栈。
+            let mut eval_env: Option<(u32, Vec<EvalWritebackEntry>, Option<u32>)> = None;
             if is_direct_eval {
                 // 直接 eval 帧 this = 调用方帧 this 槽（规范 EvalCallBody 以调用方 this
                 // 作新执行上下文 this：严格裸调 undefined、方法调用随 receiver、模块顶层
@@ -196,7 +202,7 @@ impl Emitter {
                 static_regs.push(env_reg);
                 static_regs.push(with_chain_reg);
                 static_regs.push(marker_reg);
-                eval_env = Some((env_reg, mat.writeback));
+                eval_env = Some((env_reg, mat.writeback, mat.overlay));
             }
             let first_arg_reg = if static_regs.is_empty() { 0u32 } else { pack_arg_regs(&mut static_regs, ctx) };
             match op {
@@ -223,7 +229,7 @@ impl Emitter {
             // 顺序在窗口恢复之后执行。cell 条目读回进 cell：物化侧对已捕获绑定写
             // cell 现值（TDZ 落哨兵），eval 裸写更值后读回 cell 使调用方可见；
             // eval 未写该名时读回值与 cell 现值相同，写回无副作用。
-            if let Some((_env_reg, writeback)) = eval_env {
+            if let Some((_env_reg, writeback, overlay)) = eval_env {
                 for (key_idx, reg, cell_idx, obj_reg, uv_pos) in writeback {
                     let key_reg = ctx.alloc_reg();
                     ctx.inst(Inst::load_const(Operand::Reg(key_reg), key_idx));
@@ -289,6 +295,40 @@ impl Emitter {
                     } else {
                         ctx.inst(Inst::inst_mov(Operand::Reg(reg), Operand::Reg(val_reg)));
                     }
+                }
+                // 声明 overlay：overlay 以调用方变量环境身份压入 with 栈最外层
+                // （bottom 插入）：位于调用方全部 with 层之外（node 口径 with 对象
+                // 遮蔽变量环境名），with 语句体的 pop_with 仍弹自身层，overlay 随帧
+                // 持久。调用返回后的自由读写经它动态命中（sloppy 语义声明落调用方
+                // 变量环境）。深度取本帧自有作用域下界：自有绑定（下标 >=
+                // own_scope_floor）判内部走静态解析，不被 overlay 与更外 with 链
+                // 遮蔽；eval 声明的名（符号表无绑定）判外部走动态命中。
+                // cell 用帧入口预置槽（dominate 全帧，分支跳转跳过调用点时消费端
+                // 仍读到空对象）；CELL_SET 把真实 overlay 对象原位覆写进 cell，cell
+                // 身份不变。无预置槽的帧（eval 脚本帧等）回退调用点新建。
+                if let Some(overlay_reg) = overlay {
+                    let cell_idx = match ctx.eval_overlay_cell {
+                        Some(c) => {
+                            ctx.inst(Inst::new(
+                                OpCode::CELL_SET,
+                                Operand::None,
+                                Operand::Reg(overlay_reg),
+                                Operand::Imm(c as u16),
+                            ));
+                            c
+                        }
+                        None => {
+                            let c = ctx.alloc_cell_idx();
+                            ctx.inst(Inst::new(
+                                OpCode::MAKE_CELL_FRESH,
+                                Operand::Reg(overlay_reg),
+                                Operand::Imm(c as u16),
+                                Operand::None,
+                            ));
+                            c
+                        }
+                    };
+                    ctx.push_with_bottom(overlay_reg, cell_idx, ctx.own_scope_floor);
                 }
             }
         }
@@ -516,13 +556,26 @@ impl Emitter {
             (Vec::new(), entries)
         };
 
-        // 空绑定集写 undefined：eval 代码自由标识符按全局解析，行为不变。
+        // 空绑定集：调用方帧存在（函数帧或 eval 脚本帧）时物化空对象——has_env
+        // 成立，声明落环境对象与 overlay（node 把 sloppy eval 的 var 落调用方变量
+        // 环境，全局对象不动），调用返回后的读取经 overlay 见声明值。顶层脚本域
+        // （无帧）仍写 undefined：eval 代码自由标识符按全局解析，行为不变。
         if frame_entries.is_empty() && block_entries.is_empty() {
+            if !ctx.is_global_scope || ctx.is_eval_script {
+                ctx.inst(Inst::new(OpCode::NEW_OBJECT, Operand::Reg(dst_reg), Operand::None, Operand::None));
+                let overlay = self.emit_eval_overlay_fetch_or_create(dst_reg, ctx);
+                return Ok(EvalEnvMaterialized {
+                    writeback: Vec::new(),
+                    chain_wrap: None,
+                    overlay: Some(overlay),
+                });
+            }
             let idx = ctx.add_constant(Constant::Undefined);
             ctx.inst(Inst::load_const(Operand::Reg(dst_reg), idx));
             return Ok(EvalEnvMaterialized {
                 writeback: Vec::new(),
                 chain_wrap: None,
+                overlay: None,
             });
         }
 
@@ -594,10 +647,82 @@ impl Emitter {
                 Operand::Reg(val_reg),
             ));
         }
+        let overlay = self.emit_eval_overlay_fetch_or_create(dst_reg, ctx);
         Ok(EvalEnvMaterialized {
             writeback,
             chain_wrap: chain_inner.then_some((dst_reg, block_reg)),
+            overlay: Some(overlay),
         })
+    }
+
+    /// 取或建 eval 声明 overlay：overlay 是本次 eval 的 var/函数声明追加落点
+    /// （sloppy 语义声明落调用方变量环境，调用返回后的读取见声明值）。overlay 挂
+    /// 调用方词法环境对象保留键 [`EVAL_OVERLAY_KEY`]，嵌套 eval 继承外层环境对象
+    /// 复用同一 overlay；取未命中（本帧首次物化）时新建空对象写回环境对象。
+    ///
+    /// # 边界与前提
+    /// - 环境对象须为真实对象（调用方帧存在且绑定集非空的物化路径）；环境对象为
+    ///   undefined 的路径不调用本函数。
+    ///
+    /// # 副作用
+    /// - 指令流追加取或建序列（命中臂一条跳转，新建臂 NEW_OBJECT + 写回）；返回
+    ///   overlay 寄存器。
+    fn emit_eval_overlay_fetch_or_create(&self, env_reg: u32, ctx: &mut CompileCtx) -> u32 {
+        let key_idx = ctx.add_constant(Constant::String(oxide_bytecode::opcode::EVAL_OVERLAY_KEY.to_string()));
+        let key_reg = ctx.alloc_reg();
+        ctx.inst(Inst::load_const(Operand::Reg(key_reg), key_idx));
+        let ov_reg = ctx.alloc_reg();
+        ctx.inst(Inst::new(
+            OpCode::GET_PROP,
+            Operand::Reg(env_reg),
+            Operand::Reg(ov_reg),
+            Operand::Reg(key_reg),
+        ));
+        // 取未命中：新建空对象写回环境对象，后续嵌套 eval 经此键命中同一 overlay。
+        let create_label = ctx.next_label_id();
+        ctx.inst(Inst::jmp_if_nullish(ov_reg, create_label));
+        let end_label = ctx.next_label_id();
+        ctx.inst(Inst::jmp(end_label));
+        ctx.labels.set_label_pos(create_label, ctx.insts.len());
+        let fresh_reg = ctx.alloc_reg();
+        ctx.inst(Inst::new(OpCode::NEW_OBJECT, Operand::Reg(fresh_reg), Operand::None, Operand::None));
+        ctx.inst(Inst::inst_mov(Operand::Reg(ov_reg), Operand::Reg(fresh_reg)));
+        ctx.inst(Inst::new(
+            OpCode::SET_PROP_DYNAMIC,
+            Operand::Reg(env_reg),
+            Operand::Reg(key_reg),
+            Operand::Reg(ov_reg),
+        ));
+        ctx.labels.set_label_pos(end_label, ctx.insts.len());
+        ov_reg
+    }
+
+    /// 帧入口预置 eval 声明 overlay cell：保留一个 cell 并把空对象放入。
+    ///
+    /// # 步骤
+    /// 1. 分配 cell 下标（须在捕获集定号之后调用，避免与捕获 cell 撞号）。
+    /// 2. 发射 NEW_OBJECT 空对象 + MAKE_CELL_FRESH 放入该 cell。
+    ///
+    /// # 边界与前提
+    /// - 在帧指令流最前段调用（dominate 全帧）：overlay 的调用点压栈可被分支
+    ///   跳转跳过（switch case 等），入口预置保证消费端 CELL_GET 时 cell 恒已
+    ///   初始化；跳过路径读到空对象（无声明落下，语义正确）。
+    /// - 幂等：一帧只预置一次，多个 eval 调用点共享同一 cell（调用点 CELL_SET
+    ///   原位覆写为真实 overlay 对象，cell 身份不变，闭包捕获保值）。
+    pub(crate) fn emit_eval_overlay_cell_init(&self, ctx: &mut CompileCtx) {
+        if ctx.eval_overlay_cell.is_some() {
+            return;
+        }
+        let cell_idx = ctx.alloc_cell_idx();
+        let tmp = ctx.alloc_reg();
+        ctx.inst(Inst::new(OpCode::NEW_OBJECT, Operand::Reg(tmp), Operand::None, Operand::None));
+        ctx.inst(Inst::new(
+            OpCode::MAKE_CELL_FRESH,
+            Operand::Reg(tmp),
+            Operand::Imm(cell_idx as u16),
+            Operand::None,
+        ));
+        ctx.eval_overlay_cell = Some(cell_idx);
     }
 
     /// 把一组 eval 环境条目物化成对象：NEW_OBJECT 键常量表一次预建 shape，逐条目
@@ -1206,9 +1331,11 @@ impl Emitter {
                 Operand::Reg(val_reg),
             ));
         }
+        let overlay = self.emit_eval_overlay_fetch_or_create(dst_reg, ctx);
         Ok(EvalEnvMaterialized {
             writeback,
             chain_wrap: e1_own_with.then_some((dst_reg, block_reg)),
+            overlay: Some(overlay),
         })
     }
 }

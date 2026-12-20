@@ -78,7 +78,11 @@ impl Emitter {
         // 裸读须经属性在位判定抛 ReferenceError。
         if self.is_global_tier_name(ctx, name)
             || ctx.is_implicit_global_reg(var_reg)
-            || (ctx.is_builtin(name) && !ctx.is_local_shadowing_builtin(name))
+            || (ctx.is_builtin(name)
+                && !ctx.is_local_shadowing_builtin(name)
+                // 严格 eval 自身声明名：声明与赋值都落本地槽，读经本地槽见声明值，
+                // 全局属性的原生值不遮蔽（自由引用未声明时仍走全局属性臂）。
+                && !ctx.is_eval_local_binding(name))
             // 宿主脚本顶层词法绑定（顶层 let/const/class）：镜像是跨脚本真源
             // （间接 eval 写、严格写经全局写臂镜像查询只更新镜像），帧槽仅由
             // 同脚本双写维持，读必须镜像优先才能见跨脚本更新。未捕获绑定无
@@ -277,8 +281,11 @@ impl Emitter {
         } else if let Some(reg) = ctx.scopes.symbols.lookup_any(name) {
             // 与静态读臂同形：隐式全局槽（宿主注入名）与已知 builtin 名（非局部
             // 遮蔽）都读全局词法环境（镜像优先，未命中回退全局对象属性）；
-            // 局部遮蔽绑定保持 LOAD_VAR 读局部槽。
-            if ctx.is_implicit_global_reg(reg) || (ctx.is_builtin(name) && !ctx.is_local_shadowing_builtin(name)) {
+            // 局部遮蔽绑定保持 LOAD_VAR 读局部槽。严格 eval 自身声明名同静态读臂
+            // 走本地槽（全局属性的原生值不遮蔽声明值）。
+            if ctx.is_implicit_global_reg(reg)
+                || (ctx.is_builtin(name) && !ctx.is_local_shadowing_builtin(name) && !ctx.is_eval_local_binding(name))
+            {
                 let key_idx = ctx.add_constant(Constant::String(name.to_string()));
                 ctx.inst(Inst::new(
                     global_read_op,
@@ -369,7 +376,8 @@ impl Emitter {
         // 闭包捕获的 cell（机制见 `compile_ctx.rs` 的 `register_update_names` 字段文档）。
         if in_loop_update {
             if let Some(reg) = ctx.scopes.symbols.lookup_any(name) {
-                if ctx.targets_readonly_builtin(name, reg) {
+                // 严格 eval 自身声明名是本地绑定：撞只读内置名不抛，可写内置全局写跳过。
+                if ctx.targets_readonly_builtin(name, reg) && !ctx.is_eval_local_binding(name) {
                     // 全局不可写内置：put 永不成功——sloppy 静默跳过，strict 抛错。
                     if ctx.is_strict {
                         let _ = self.emit_throw_error("TypeError", "cannot assign to read-only property", ctx);
@@ -378,7 +386,7 @@ impl Emitter {
                 }
                 ctx.inst(Inst::new(OpCode::STORE_VAR, Operand::Reg(reg), Operand::Reg(val_reg), Operand::Imm(0)));
                 // 可写内置名：值同步落全局对象属性，裸读（镜像）与反射不失步。
-                if ctx.targets_writable_builtin(name, reg) {
+                if ctx.targets_writable_builtin(name, reg) && !ctx.is_eval_local_binding(name) {
                     self.emit_global_put_write(name, reg, ctx);
                 }
                 return Ok(());
@@ -412,7 +420,9 @@ impl Emitter {
             return Ok(());
         }
         let var_reg = ctx.lookup_or_global(name);
-        if ctx.targets_readonly_builtin(name, var_reg) {
+        // 严格 eval 自身声明名是本地绑定：撞只读内置名不抛（写落本地槽），
+        // 下方可写内置全局写同步跳过。
+        if ctx.targets_readonly_builtin(name, var_reg) && !ctx.is_eval_local_binding(name) {
             // 全局不可写内置槽：sloppy 跳过寄存器写（槽保留运行入口预载原值，
             // 静默 no-op）；strict 在 RHS 已求值后抛 TypeError（put 失败）。
             if ctx.is_strict {
@@ -442,10 +452,11 @@ impl Emitter {
             } else {
                 self.emit_implicit_global_write(name, var_reg, ctx);
             }
-        } else if ctx.targets_writable_builtin(name, var_reg) {
+        } else if ctx.targets_writable_builtin(name, var_reg) && !ctx.is_eval_local_binding(name) {
             // 可写内置名：值同步写入全局对象属性——`DEFINE_GLOBAL_PROP_C`（`0x98`，
             // 见 `crates/oxide_bytecode/src/opcode.rs`）对既有可写属性仅更新值、不改变
             // enumerable/configurable 位；否则内置名镜像槽与 globalThis 反射读到不同值。
+            // 严格 eval 自身声明名跳过：赋值只落 eval 本地槽，globalThis 保持原生值。
             self.emit_global_put_write(name, var_reg, ctx);
         }
         // 顶层词法双写镜像：宿主脚本（主脚本 + 宿主 evalScript）顶层 let/const 赋值
