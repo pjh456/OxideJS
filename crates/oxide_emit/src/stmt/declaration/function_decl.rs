@@ -87,13 +87,29 @@ impl Emitter {
             // overlay 可见与纯泄漏名的动态读命中。
             if ctx.is_eval_script_with_env {
                 let var_target = ctx.scopes.symbols.find_var_target_scope();
-                if let Some(outer) = ctx.scopes.symbols.scopes[var_target].bindings.get(&name) {
+                let outer_slot = ctx.scopes.symbols.scopes[var_target]
+                    .bindings
+                    .get(&name)
+                    .map(|b| (b.reg, b.cell_idx));
+                if let Some((outer_reg, outer_cell)) = outer_slot {
                     ctx.inst(Inst::new(
                         OpCode::STORE_VAR,
-                        Operand::Reg(outer.reg),
+                        Operand::Reg(outer_reg),
                         Operand::Reg(var_reg),
                         Operand::None,
                     ));
+                    // 承载 cell 写穿：泄漏块函数名被嵌套闭包捕获时承载绑定持有 cell，
+                    // 且块退出后的读取以承载 cell 为唯一落点。入口 cell 只覆盖 var 名，
+                    // 承载 cell 此时为 NULL，MAKE_CELL 以函数对象创建并初始化它，
+                    // 使块后创建的闭包经 CREATE_CLOSURE 命中已初始化 cell。
+                    if let Some(cell_idx) = outer_cell {
+                        ctx.inst(Inst::new(
+                            OpCode::MAKE_CELL,
+                            Operand::Reg(var_reg),
+                            Operand::Imm(cell_idx as u16),
+                            Operand::None,
+                        ));
+                    }
                 }
                 // 调用方词法快照成员探测：命中时泄漏名与调用方词法绑定共享（Annex B.3.3.3
                 // 的 bindingExists 共享循环），函数对象丢弃（node 对照：读取命中调用方

@@ -2,7 +2,7 @@
 //! 脚本帧里，泄漏块函数名有块绑定与专属 cell——嵌套闭包经 upvalue 捕获块绑定，
 //! 帧内读取见 cell 现值；外层 var 承载与全局对象属性保留块入口的函数对象，
 //! 块退出后的读取见函数对象（node 的双绑定模型）。覆盖无环境 eval、脚本、
-//! 间接 eval、函数帧、循环、声明点后写与块外嵌套写形态。
+//! 间接 eval、函数帧、带环境 eval 帧、循环、声明点后写与块外嵌套写形态。
 
 use std::sync::Arc;
 
@@ -99,4 +99,38 @@ fn after_block_nested_write_hits_global_property() {
 fn read_block_binding_current_value_after_nested_write() {
     let s = eval_str("{ function rf(){} (function(){ rf=5; })(); rf; }");
     assert_eq!(s, "5", "嵌套写后直接读应为块绑定现值 5，实际 {s}");
+}
+
+// ── 形态 11：脚本帧直接 eval，块后嵌套写后读见写入值 ──
+#[test]
+fn script_frame_eval_after_block_nested_write_matches_node() {
+    let value = eval_str("eval('{ function hf(){} } (function(){ hf=17; })(); r = hf; ')");
+    assert_eq!(value, "17", "脚本帧直接 eval 块后嵌套写后读应为 17，实际 {value}");
+    let kind =
+        eval_str("eval('{ for (var k=0;k<2;k++) { function gf(){} } (function(){ gf=13; })(); r = typeof gf; }')");
+    assert_eq!(kind, "number", "脚本帧直接 eval 循环形块后 typeof 应为 number，实际 {kind}");
+}
+
+// ── 形态 12：带环境 eval 帧，块后嵌套写后读与 node 一致 ──
+#[test]
+fn eval_env_frame_after_block_nested_write_matches_node() {
+    let value = eval_str("function f(){ return eval('{ function n2(){} } (function(){ n2=12; })(); r = n2;'); } f()");
+    assert_eq!(value, "12", "带环境 eval 帧块后嵌套写后读应为 12，实际 {value}");
+    let loop_value = eval_str(
+        "function f(){ return eval('{ for (var k=0;k<2;k++) { function n3(){} } (function(){ n3=13; })(); r = n3; }'); } f()",
+    );
+    assert_eq!(loop_value, "13", "带环境 eval 帧循环形块后嵌套写后读应为 13，实际 {loop_value}");
+    let nested =
+        eval_str("function f(){ return eval('{ { function n4(){} } (function(){ n4=14; })(); r = n4; }'); } f()");
+    assert_eq!(nested, "14", "带环境 eval 帧两层嵌套块后读应为 14，实际 {nested}");
+    let kind =
+        eval_str("function f(){ return eval('{ function n5(){} } (function(){ n5=15; })(); r = typeof n5;'); } f()");
+    assert_eq!(kind, "number", "带环境 eval 帧块后 typeof 应为 number，实际 {kind}");
+}
+
+// ── 形态 13：带环境 eval 帧无撞名直接写，完成值与 node 一致 ──
+#[test]
+fn eval_env_frame_direct_write_no_collision_matches_node() {
+    let s = eval_str("function mf(){ return eval('{ function nf(){} nf=7; }'); } typeof mf()");
+    assert_eq!(s, "number", "带环境 eval 帧无撞名直接写后 eval 完成值应为 number，实际 {s}");
 }
