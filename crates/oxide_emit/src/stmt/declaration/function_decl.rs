@@ -40,9 +40,10 @@ impl Emitter {
         // 其余 sub-pass 发的函数声明皆为块级（if/while/for/switch/try 支臂与块直接子）。
         let is_block_function = !ctx.in_hoisting_subpass;
         let var_reg = if is_block_function {
-            if ctx.is_eval_early_error_suppressed(&name) {
-                // 早期错误跳过（Annex B.3.3.3）：不写入任何绑定，函数体只求值
-                // 副作用（CREATE_CLOSURE 照发，结果寄存器丢弃，不发 STORE_VAR）。
+            if ctx.is_eval_early_error_suppressed(&name) || ctx.if_arm_lex_suppressed_nodes.contains(&(node as usize)) {
+                // 早期错误跳过（Annex B.3.3.3）与非 eval 位置词法压掉（门控登记）：
+                // 不写入任何绑定，函数体只求值副作用（CREATE_CLOSURE 照发，结果
+                // 寄存器丢弃，不发 STORE_VAR）。
                 self.materialize_function_declaration_var_only(fd, &name, ctx, true)?
             } else {
                 match ctx.block_fn_entry_mats.last().and_then(|m| m.get(&name)) {
@@ -61,15 +62,22 @@ impl Emitter {
         // async 函数、生成器与 async 生成器是块级词法绑定，不在 Annex B.3.3 改写
         // 范围，块外不可见，不写回外层 var。
         //
-        // 形参或函数作用域树内同名词法声明（抑制集）不写回：该名被同名声明遮蔽。
+        // 形参（`param_names`，var kind 不入词法谓词视野）或位置词法压掉不写回：
+        // 该名被同名声明遮蔽。词法半边按「祖先作用域 lexical 绑定 ∧ 扁平抑制集」
+        // 合取：扁平集覆盖树内全部 let/const/class/循环头/解构 catch 参数，而
+        // 绑定标识符 catch 参数按规范例外条款豁免 var 碰撞（不入扁平集），合取
+        // 恰好豁免它；eval 无位置面差异，依扁平抑制集（Annex B.3.3.3）。
         //
         // 顶层不可写内置名不写回：sloppy 下对其赋值（put）永不成功，跳过与执行等价；
         // 顶层情形另补全局对象属性写（与 for-in 循环头的顶层写同形）。
+        let writeback_lex_suppressed = ctx.block_fn_suppressed.contains(&name)
+            && (ctx.is_eval_script || ctx.has_lexical_binding_in_enclosing_scopes(&name));
         if !ctx.is_strict
             && !fd.generator
             && !fd.r#async
             && ctx.scopes.symbols.scopes.len() > 1
-            && !ctx.block_fn_suppressed.contains(&name)
+            && !ctx.param_names.contains(&name)
+            && !writeback_lex_suppressed
             && !(ctx.is_global_scope && CompileCtx::is_non_writable_global_builtin(&name))
         {
             // 带环境的 eval：函数对象写调用方环境对象与 overlay（sloppy 语义声明落

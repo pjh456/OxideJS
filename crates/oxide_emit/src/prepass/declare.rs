@@ -1,6 +1,9 @@
 //! emit 前置 pass，声明预登记：函数/var 声明提升预声明、块级函数声明按 ES2015
 //! 块绑定预声明、let/const/class 建 TDZ 占位。
 
+use std::collections::HashSet;
+
+use crate::capture::collect_binding_pattern_names;
 use crate::symbol_table::ScopeKind;
 use crate::{CompileCtx, Emitter};
 use oxide_bytecode::module::Constant;
@@ -214,6 +217,10 @@ impl Emitter {
     ///   块直接子不受影响。
     /// - 支臂为容器（循环/`try`/`with`/标签/显式块）时按各自作用域规则继续下钻，
     ///   使嵌套 `if` 支臂的函数声明同样到达门控。
+    /// - `carried_lex` 栈（`ctx.block_fn_carried_lex`）携带树根到当前列表外侧
+    ///   各层列表的直接词法声明名并集：词法预声明排在函数预声明之后，当前列表
+    ///   的词法名不在作用域栈上，须随递归压栈下传（嵌套 if 与容器下钻时并入
+    ///   当前列表词法名）。
     /// - 与 lexical 预声明的顺序：本函数在前，`{ let g; function g(){} }` 时
     ///   lexical 的 `declare_predeclared` 命中已存在的函数绑定自然报重复声明错，
     ///   避免函数预声明被 lexical 占位静默覆盖而破坏 let 的 TDZ。
@@ -224,23 +231,67 @@ impl Emitter {
     pub(crate) fn predeclare_block_function_declarations(
         &self, statements: &[Statement], ctx: &mut CompileCtx, if_arm: bool,
     ) {
+        // 当前列表直接词法名入携带集：词法声明在列表内提升，列表内全部位置
+        // （含 if 支臂）同见整份列表词法名。携带集按递归层级压/弹。
+        let mut carried: HashSet<String> = ctx.block_fn_carried_lex.last().cloned().unwrap_or_default();
+        for statement in statements {
+            match statement {
+                Statement::VariableDeclaration(vd) => {
+                    if !matches!(vd.kind, VariableDeclarationKind::Var) {
+                        for d in &vd.declarations {
+                            collect_binding_pattern_names(&d.id, &mut carried);
+                        }
+                    }
+                }
+                Statement::ClassDeclaration(cd) => {
+                    if let Some(id) = &cd.id {
+                        carried.insert(id.name.to_string());
+                    }
+                }
+                Statement::ExportNamedDeclaration(exp) => {
+                    if let Some(Declaration::VariableDeclaration(vd)) = &exp.declaration {
+                        if !matches!(vd.kind, VariableDeclarationKind::Var) {
+                            for d in &vd.declarations {
+                                collect_binding_pattern_names(&d.id, &mut carried);
+                            }
+                        }
+                    }
+                }
+                Statement::ExportDefaultDeclaration(exp) => {
+                    if let ExportDefaultDeclarationKind::ClassDeclaration(cd) = &exp.declaration {
+                        if let Some(id) = &cd.id {
+                            carried.insert(id.name.to_string());
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        ctx.block_fn_carried_lex.push(carried.clone());
         for statement in statements {
             match statement {
                 Statement::FunctionDeclaration(f) => {
                     let Some(identifier) = &f.id else {
                         continue;
                     };
-                    // 早期错误跳过（Annex B.3.3.3）：sloppy eval 代码内支臂函数名撞
-                    // 同树词法声明时不建块 Let 绑定，使词法预声明不撞名报重复声明
-                    // 错（函数体只求值副作用，不写任何绑定）。
-                    if if_arm
-                        && (Self::if_arm_has_outer_var_carrier(ctx, identifier.name.as_str())
-                            || ctx.is_eval_early_error_suppressed(identifier.name.as_str()))
-                    {
-                        continue;
+                    let name = identifier.name.as_str();
+                    if if_arm {
+                        if Self::if_arm_has_outer_var_carrier(ctx, name) || ctx.is_eval_early_error_suppressed(name) {
+                            continue;
+                        }
+                        // 位置词法压掉（sloppy Annex B）：祖先作用域链或携带列表
+                        // 存在同名 lexical 绑定时，var 承载被早期错误压掉，块级绑定
+                        // 也不建——登记节点地址，声明点据此走 var_only 物化丢弃闭包
+                        // （与发射侧配对）。strict 帧无 Annex B 改写，if 支臂函数
+                        // 是块作用域绑定，不受词法压掉。
+                        let carried_hit = ctx.block_fn_carried_lex.last().is_some_and(|c| c.contains(name));
+                        if !ctx.is_strict && (carried_hit || ctx.has_lexical_binding_in_scopes(name)) {
+                            ctx.if_arm_lex_suppressed_nodes.insert(&**f as *const _ as *const () as usize);
+                            continue;
+                        }
                     }
                     let reg = ctx.alloc_reg();
-                    let _ = ctx.declare_initialized(identifier.name.as_str(), reg, VariableDeclarationKind::Let);
+                    let _ = ctx.declare_initialized(name, reg, VariableDeclarationKind::Let);
                 }
                 Statement::BlockStatement(bs) => {
                     ctx.push_scope();
@@ -299,16 +350,23 @@ impl Emitter {
                 _ => {}
             }
         }
+        ctx.block_fn_carried_lex.pop();
     }
 
-    /// `if` 支臂裸函数声明的名是否已有外层 var/函数绑定承载：非 eval 脚本顶层
-    /// 与 sloppy eval 顶层的非抑制名由实例化阶段建外层 var 绑定（eval 面依
-    /// Annex B.3.3.3），唯一例外是脚本顶层的只读三常量（全局属性不可配置，
-    /// 声明实例化刻意不建外层绑定），其名须退回块级绑定。strict eval 不建外层
-    /// 承载（其块函数绑定 eval 自身词法环境），与 eval 非顶层同判。
+    /// `if` 支臂裸函数声明的名是否已有外层 var/函数绑定承载：sloppy eval 顶层查
+    /// 扁平抑制集（Annex B.3.3.3 口径，树内任一词法声明/形参同名即无承载）；
+    /// 非 eval 查位置口径——形参集与「至少一个未压掉位置」集（与承载创建侧同源），
+    /// 唯一例外是脚本顶层的只读三常量（全局属性不可配置，声明实例化刻意不建外层
+    /// 绑定），其名须退回块级绑定。strict eval 不建外层承载（其块函数绑定 eval
+    /// 自身词法环境），与 eval 非顶层同判。
     fn if_arm_has_outer_var_carrier(ctx: &CompileCtx, name: &str) -> bool {
-        (!ctx.is_eval_script || !ctx.is_strict)
-            && !ctx.block_fn_suppressed.contains(name)
+        if ctx.is_eval_script {
+            return !ctx.is_strict
+                && !ctx.block_fn_suppressed.contains(name)
+                && !(ctx.is_global_scope && CompileCtx::is_non_writable_global_builtin(name));
+        }
+        !ctx.param_names.contains(name)
+            && ctx.unsuppressed_block_fn_positions.contains(name)
             && !(ctx.is_global_scope && CompileCtx::is_non_writable_global_builtin(name))
     }
 

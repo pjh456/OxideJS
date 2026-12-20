@@ -19,7 +19,7 @@ use crate::capture::{
     collect_binding_pattern_names, collect_captures_and_upvalues, collect_eval_prescan, collect_fn_scope_names,
     merge_injected_capture_names, FnScopeNames,
 };
-use crate::compile_ctx::{CompileCtx, FieldBuffer, WithSrc};
+use crate::compile_ctx::{collect_unsuppressed_block_fn_positions, CompileCtx, FieldBuffer, WithSrc};
 use crate::symbol_table::{Binding, ScopeKind};
 use crate::Emitter;
 
@@ -452,13 +452,19 @@ impl Emitter {
         let _ = self.predeclare_lexical_declarations(body_stmts, &mut ctx);
 
         // 块级函数名 web-compat 外层 var 绑定（sloppy）：块内函数声明名在实例化
-        // 期于函数作用域建外层 var 绑定——无同名绑定则新建 var 槽；名在抑制集
-        // （形参/词法声明同名，该形退化为纯块作用域）则不建。求值期声明点把
-        // 函数对象写回此绑定（见函数声明 emit）。
+        // 期于函数作用域建外层 var 绑定。非 eval 按位置口径：形参集内、或全部
+        // 位置被词法压掉的名不建（承载与门控/写回同源）；eval 依扁平抑制集
+        // （Annex B.3.3.3）。求值期声明点把函数对象写回此绑定（见函数声明 emit）。
         if !ctx.is_strict {
             ctx.block_fn_suppressed = scope_names.block_fn_suppressed.clone();
+            ctx.unsuppressed_block_fn_positions = collect_unsuppressed_block_fn_positions(body_stmts);
             for name in &scope_names.block_function_names {
-                if !ctx.block_fn_suppressed.contains(name) {
+                let carrier_ok = if ctx.is_eval_script {
+                    !ctx.block_fn_suppressed.contains(name)
+                } else {
+                    !ctx.param_names.contains(name) && ctx.unsuppressed_block_fn_positions.contains(name)
+                };
+                if carrier_ok {
                     self.predeclare_var_name(name, &mut ctx);
                 }
             }
