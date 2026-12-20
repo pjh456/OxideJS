@@ -400,6 +400,12 @@ impl Emitter {
                 Operand::Reg(val_reg),
                 Operand::Imm(uv_idx as u16),
             ));
+            // 带环境 sloppy eval 的 varEnv 驻留名裸赋值写回调用方变量环境：
+            // upvalue 写落调用方绑定，环境对象与 overlay 同值同步，与 cell、槽
+            // 写点同形。外层词法绑定（let/const）经驻留判定排除。
+            if ctx.is_eval_env_resident_name(name) {
+                self.emit_eval_env_decl_write(name, val_reg, ctx);
+            }
             self.emit_global_lex_mirror_write(name, val_reg, ctx);
             self.emit_module_write_through(name, val_reg, ctx)?;
             return Ok(());

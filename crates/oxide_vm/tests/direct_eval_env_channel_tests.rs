@@ -369,6 +369,109 @@ fn direct_eval_writeback_per_loop_iteration() {
     assert_str(&run_str(source), "3", source);
 }
 
+// ── 读改写：eval 自身顶层 var 的自增/自减（槽路径）写回调用方变量环境 ──
+#[test]
+fn direct_eval_writeback_update_postfix() {
+    // v 声明在 eval 顶层落调用方 varEnv：后缀自增落 eval 槽后同步写环境对象与
+    // overlay，调用返回后读见 1（node v20.19.2 对照）。
+    let source = "(function(){ eval('var v = 0; v++;'); return v; })()";
+    assert_str(&run_str(source), "1", source);
+}
+
+#[test]
+fn direct_eval_writeback_update_prefix() {
+    // 前缀形新值直接落槽寄存器，写回取同一寄存器。
+    let source = "(function(){ eval('var v = 0; ++v'); return v; })()";
+    assert_str(&run_str(source), "1", source);
+}
+
+#[test]
+fn direct_eval_writeback_update_decrement() {
+    // 自减与自增同形：初值 2 自减后调用方读见 1。
+    let source = "(function(){ eval('var v = 2; v--;'); return v; })()";
+    assert_str(&run_str(source), "1", source);
+}
+
+// ── 读改写：eval 自身顶层 var 的复合赋值写回 ──
+#[test]
+fn direct_eval_writeback_compound_assign() {
+    // 复合赋值是独立读改写指令序列：v+=2、v-=2、v*=2 各自写回（node 对照 3/3/6）。
+    let source_add = "(function(){ eval('var v = 1; v += 2'); return v; })()";
+    assert_str(&run_str(source_add), "3", source_add);
+    let source_sub = "(function(){ eval('var v = 5; v -= 2'); return v; })()";
+    assert_str(&run_str(source_sub), "3", source_sub);
+    let source_mul = "(function(){ eval('var v = 3; v *= 2'); return v; })()";
+    assert_str(&run_str(source_mul), "6", source_mul);
+}
+
+// ── 读改写：for 更新段与循环体的自增写回 ──
+#[test]
+fn direct_eval_writeback_for_update_and_body() {
+    // for 更新段 i++ 与体内 i++ 都是自增形：调用方读 for 变量见终值（node 对照 3）。
+    let source_update = "(function(){ eval('var iu = 0; for (; iu < 3; iu++) {}'); return iu; })()";
+    assert_str(&run_str(source_update), "3", source_update);
+    let source_body = "(function(){ eval('var ib = 0; for (;;) { ib++; if (ib >= 3) break; }'); return ib; })()";
+    assert_str(&run_str(source_body), "3", source_body);
+}
+
+// ── 读改写：被 eval 内闭包捕获的名走 cell 路径写回 ──
+#[test]
+fn direct_eval_writeback_captured_update() {
+    // v 被 eval 内闭包捕获由 cell 承载：自增与复合赋值经 cell 写后同形写回
+    // （node 对照 1 与 3）。
+    let source_update = "(function(){ eval('var v = 0; (function(){ v; }); v++;'); return v; })()";
+    assert_str(&run_str(source_update), "1", source_update);
+    let source_compound = "(function(){ eval('var v = 1; (function(){ v; }); v += 2'); return v; })()";
+    assert_str(&run_str(source_compound), "3", source_compound);
+}
+
+// ── 读改写：后缀形表达式值不回归 ──
+#[test]
+fn direct_eval_writeback_postfix_value_unchanged() {
+    // 后缀形表达式值是旧值：eval 返回 0，写回只追加指令不改返回值。
+    let source = "(function(){ return eval('var v = 0; v++'); })()";
+    assert_str(&run_str(source), "0", source);
+}
+
+// ── 读改写：严格 eval 的 var 是局部绑定，不写回 ──
+#[test]
+fn direct_eval_writeback_strict_eval_local() {
+    // 严格指令压掉写回守卫：自增只落 eval 局部槽，调用方自由读 undefined。
+    let source = "(function(){ eval('\"use strict\"; var v = 0; v++;'); return typeof v; })()";
+    assert_str(&run_str(source), "undefined", source);
+}
+
+// ── 读改写：未声明名走隐式全局臂，驻留判定不写回 ──
+#[test]
+fn direct_eval_writeback_undeclared_implicit_global() {
+    // 未声明名 v = 5 落隐式全局属性，v++ 走隐式全局臂读旧值更值，
+    // 调用方读见 6（node 对照）；写回守卫经 is_implicit 门排除。
+    let source = "(function(){ eval('v5 = 5; v5++'); return v5; })()";
+    assert_str(&run_str(source), "6", source);
+}
+
+// ── 读改写：逻辑赋值短路通过的写写回（||=、&&=、??=） ──
+#[test]
+fn direct_eval_writeback_logical_assign() {
+    // 短路通过时新值写回调用方变量环境（node 对照：v=0 的 ||= 得 2、v=1 的
+    // &&= 得 2、v=null 的 ??= 得 2）；短路未通过不写，调用方见声明初值。
+    let source_or = "(function(){ eval('var v = 0; v ||= 2'); return v; })()";
+    assert_str(&run_str(source_or), "2", source_or);
+    let source_or_keep = "(function(){ eval('var v = 1; v ||= 2'); return v; })()";
+    assert_str(&run_str(source_or_keep), "1", source_or_keep);
+    let source_and = "(function(){ eval('var v = 1; v &&= 2'); return v; })()";
+    assert_str(&run_str(source_and), "2", source_and);
+    let source_nullish = "(function(){ eval('var v = null; v ??= 2'); return v; })()";
+    assert_str(&run_str(source_nullish), "2", source_nullish);
+}
+
+#[test]
+fn direct_eval_writeback_logical_captured() {
+    // 被 eval 内闭包捕获的名走 cell 路径，逻辑赋值写回同形（node 对照 2）。
+    let source = "(function(){ eval('var v = 0; (function(){ v; }); v ||= 2'); return v; })()";
+    assert_str(&run_str(source), "2", source);
+}
+
 // ── 嵌套 eval：内层直接 eval 继承外层 eval 帧的环境对象 E1 ──
 
 // ── 嵌套：内层读外层 eval 的 var 声明（test262 global-env-rec-eval 形状） ──
