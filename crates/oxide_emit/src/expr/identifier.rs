@@ -459,6 +459,14 @@ impl Emitter {
             // 严格 eval 自身声明名跳过：赋值只落 eval 本地槽，globalThis 保持原生值。
             self.emit_global_put_write(name, var_reg, ctx);
         }
+        // 带环境 sloppy eval 的 varEnv 绑定裸赋值写回调用方变量环境：泄漏块函数名
+        // 与 eval 自身顶层 var/函数声明名都住调用方变量环境（node 的 varEnv）。本地槽
+        // 写后同步写环境对象与 overlay：环境对象属性是 eval 帧内动态读写目标，overlay
+        // 是调用返回后自由读的动态命中目标。写后 eval 后裸读见新值，不落隐式全局
+        // ReferenceError。严格 eval 的 var 绑定是局部的，调用方不可见，不写回。
+        if ctx.is_eval_script_with_env && !ctx.is_strict && !is_implicit {
+            self.emit_eval_env_decl_write(name, val_reg, ctx);
+        }
         // 顶层词法双写镜像：宿主脚本（主脚本 + 宿主 evalScript）顶层 let/const 赋值
         // 同步写镜像，使跨脚本（间接 eval）读经镜像可见当前值。
         self.emit_global_lex_mirror_write(name, val_reg, ctx);
