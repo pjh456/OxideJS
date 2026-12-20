@@ -233,3 +233,24 @@ fn switch_case_eval_in_case_test_captures_outer_var_for_nested_eval() {
         5
     );
 }
+
+#[test]
+fn switch_case_eval_func_bare_assign_writes_back_env() {
+    // P1 形态：纯泄漏名（case 未命中、调用方无同名绑定）的裸赋值写回调用方变量
+    // 环境。赋值同步落环境对象与 overlay，eval 后调用方内裸读 f 见 123（node
+    // 行为），不落隐式全局 ReferenceError。
+    let src = "var after; \
+        (function() { eval('switch (2) { case 1: function f() { } } f = 123;'); after = f; }()); \
+        after === 123";
+    assert!(eval(src).unwrap().as_bool(), "eval 后裸读纯泄漏名应见赋值 123");
+}
+
+#[test]
+fn switch_case_eval_var_bare_assign_writes_back_env() {
+    // eval 自身顶层 var 的裸赋值同写回调用方变量环境：赋值后 eval 后调用方内
+    // 裸读见 5（node 行为），不是声明旧值 undefined。
+    let src = "var after; \
+        (function() { eval('var q; q = 5;'); after = q; }()); \
+        after === 5";
+    assert!(eval(src).unwrap().as_bool(), "eval 后裸读 eval var 应见赋值 5");
+}
