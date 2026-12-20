@@ -224,6 +224,11 @@ impl Emitter {
                         Operand::Reg(src_reg),
                         Operand::Imm(cell_idx as u16),
                     ));
+                    // 带环境 sloppy eval 的 varEnv 驻留名 cell 写同步写回调用方环境
+                    // 对象与 overlay，与裸赋值写点同形；eval 自身词法绑定不写回。
+                    if ctx.is_eval_env_resident_name(name) {
+                        self.emit_eval_env_decl_write(name, src_reg, ctx);
+                    }
                     self.emit_global_lex_mirror_write(name, src_reg, ctx);
                     self.emit_module_write_through(name, src_reg, ctx)?;
                     return Ok(());
@@ -264,6 +269,11 @@ impl Emitter {
                     // 可写内置名：值同步落全局对象属性。严格 eval 自身声明名跳过：
                     // 赋值只落 eval 本地槽，globalThis 保持原生值。
                     self.emit_global_put_write(name, var_reg, ctx);
+                }
+                // 带环境 sloppy eval 的 varEnv 驻留名写回调用方变量环境，与裸赋值
+                // 写点同形；eval 自身词法绑定与隐式全局不写回。
+                if ctx.is_eval_env_resident_name(name) && !is_implicit {
+                    self.emit_eval_env_decl_write(name, src_reg, ctx);
                 }
                 // 顶层词法双写镜像：值同步写镜像，使跨脚本（间接 eval）读经镜像见当前值。
                 self.emit_global_lex_mirror_write(name, src_reg, ctx);
@@ -461,6 +471,11 @@ impl Emitter {
                         Operand::Reg(src_reg),
                         Operand::Imm(cell_idx as u16),
                     ));
+                    // 带环境 sloppy eval 的 varEnv 驻留名 cell 写同步写回调用方环境
+                    // 对象与 overlay，与裸赋值写点同形；eval 自身词法绑定不写回。
+                    if ctx.is_eval_env_resident_name(name) {
+                        self.emit_eval_env_decl_write(name, src_reg, ctx);
+                    }
                     self.emit_global_lex_mirror_write(name, src_reg, ctx);
                     self.emit_module_write_through(name, src_reg, ctx)?;
                     return Ok(());
@@ -501,6 +516,11 @@ impl Emitter {
                     // 可写内置名：值同步落全局对象属性。严格 eval 自身声明名跳过：
                     // 赋值只落 eval 本地槽，globalThis 保持原生值。
                     self.emit_global_put_write(name, var_reg, ctx);
+                }
+                // 带环境 sloppy eval 的 varEnv 驻留名写回调用方变量环境，与裸赋值
+                // 写点同形；eval 自身词法绑定与隐式全局不写回。
+                if ctx.is_eval_env_resident_name(name) && !is_implicit {
+                    self.emit_eval_env_decl_write(name, src_reg, ctx);
                 }
                 // 顶层词法双写镜像：值同步写镜像，使跨脚本（间接 eval）读经镜像见当前值。
                 self.emit_global_lex_mirror_write(name, src_reg, ctx);
@@ -588,6 +608,11 @@ impl Emitter {
                             Operand::Reg(prop_reg),
                             Operand::Imm(cell_idx as u16),
                         ));
+                        // 带环境 sloppy eval 的 varEnv 驻留名 cell 写同步写回调用方环境
+                        // 对象与 overlay，与裸赋值写点同形；eval 自身词法绑定不写回。
+                        if ctx.is_eval_env_resident_name(name) {
+                            self.emit_eval_env_decl_write(name, prop_reg, ctx);
+                        }
                         self.emit_global_lex_mirror_write(name, prop_reg, ctx);
                         self.emit_module_write_through(name, prop_reg, ctx)?;
                         continue;
@@ -627,6 +652,11 @@ impl Emitter {
                         // 可写内置名：值同步落全局对象属性（其余属性继续赋值）。
                         // 严格 eval 自身声明名跳过：赋值只落 eval 本地槽。
                         self.emit_global_put_write(name, var_reg, ctx);
+                    }
+                    // 带环境 sloppy eval 的 varEnv 驻留名写回调用方变量环境，与裸赋值
+                    // 写点同形；eval 自身词法绑定与隐式全局不写回。
+                    if ctx.is_eval_env_resident_name(name) && !is_implicit {
+                        self.emit_eval_env_decl_write(name, prop_reg, ctx);
                     }
                     // 顶层词法双写镜像：值同步写镜像，使跨脚本（间接 eval）读经镜像见当前值。
                     self.emit_global_lex_mirror_write(name, prop_reg, ctx);
