@@ -1297,3 +1297,38 @@ fn direct_eval_deep_nested_closure_writes_leaked_var() {
         "(function(){ var out; eval(\"var z=1; (function(){ (function(){ z=6; })(); })(); out=z;\"); return out; })()";
     assert_str(&run_str(source), "6", source);
 }
+
+// ── Annex B 泄漏名撞调用方词法：直接调用形态免撞词法检查（node 20.19.2 对照） ──
+#[test]
+fn direct_eval_leaked_block_fn_name_collides_caller_let() {
+    // pI 形态：泄漏名撞调用方函数帧 let。直接 eval 免抛错，读取命中调用方
+    // 词法绑定（泄漏名与调用方词法共享绑定，eval var 槽不遮蔽调用方帧）。
+    let source = "(function(){ let g=123; eval(\"{function g(){}}\"); return g; })()";
+    assert_str(&run_str(source), "123", source);
+}
+
+#[test]
+fn direct_eval_leaked_block_fn_name_collides_caller_const() {
+    // pF 形态：泄漏名撞调用方函数帧 const。赋值命中调用方 const 寄存器，
+    // 运行期抛 TypeError（共享绑定语义：const 绑定不可写）。
+    let source =
+        "(function(){ const g=123; eval(\"{function g(){}}\"); try { g=456; } catch(e) { return e.constructor.name; } })()";
+    assert_str(&run_str(source), "TypeError", source);
+}
+
+#[test]
+fn direct_eval_leaked_block_fn_name_top_level() {
+    // 顶层直接 eval（无调用方帧，不带环境）：泄漏名免撞全局词法 let。读取命中
+    // 全局词法镜像的 let（GDI 序言建的全局对象属性 g 被词法镜像遮蔽）。
+    let source = "let g=1; eval(\"{function g(){}}\"); g";
+    assert_str(&run_str(source), "1", source);
+}
+
+#[test]
+fn nested_direct_eval_leaked_block_fn_name_exempts_collision() {
+    // 嵌套直接 eval：内层 eval 帧同为直接形态，泄漏名免撞调用方词法；外层 eval
+    // 帧内读 g 经环境链命中调用方函数帧的 let。内层 eval 的完成值为空（块语句），
+    // 验收值由 `; g` 读取承载（node 对照返回 1）。
+    let source = "(function(){ let g=1; return eval(\"eval('{function g(){}}'); g\"); })()";
+    assert_str(&run_str(source), "1", source);
+}

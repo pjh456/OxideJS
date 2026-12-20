@@ -600,6 +600,76 @@ impl Vm {
         Ok(())
     }
 
+    /// 全局词法镜像成员探测：rd = 结果寄存器（布尔），imm16 = 键常量池下标。
+    /// resolve_own_property 查镜像自有属性（顶层 let/const/class 真源），命中写
+    /// true 未命中写 false。泄漏名撞全局词法的探测：命中时泄漏声明写跳过全局
+    /// 属性落点（函数对象丢弃，镜像保留调用方词法值）。
+    pub(crate) fn dispatch_check_var_lex_mirror_member(&mut self, rd: usize, instr: u32) -> Result<(), String> {
+        let idx = (instr >> 16) as usize;
+        vm_trace!("CHECK_VAR_LEX_MIRROR_MEMBER rd={rd} idx={idx}");
+        let key_val = self.immutables().get(idx).copied().unwrap_or(JsValue::undefined());
+        if !key_val.is_string() {
+            return Err(format!("CHECK_VAR_LEX_MIRROR_MEMBER constant index {idx} is not a string key"));
+        }
+        let si = self.property_key_si(key_val)?;
+        let lexical_hit = {
+            let session = self.realm.session.borrow();
+            self.resolve_own_property(session.global_lexical(), si).is_some()
+        };
+        self.regs[rd] = JsValue::bool(lexical_hit);
+        Ok(())
+    }
+
+    /// 调用方词法快照成员探测：rd = 结果寄存器（布尔），a = 环境对象寄存器，
+    /// b = 键寄存器。读环境对象 @@eval_lexical 名字集数组（调用方帧词法绑定的
+    /// 物化快照），线性扫描键名，命中写 true 未命中写 false。泄漏名撞调用方
+    /// 词法的探测：命中时声明写跳过环境同步（函数对象丢弃，写回保留调用方值）。
+    /// 环境对象非对象、属性缺失（旧编译产物的环境对象）与非数组值宽容写 false。
+    pub(crate) fn dispatch_check_var_lex_env_member(&mut self, rd: usize, a: usize, b: usize) -> Result<(), String> {
+        vm_trace!("CHECK_VAR_LEX_ENV_MEMBER rd={rd} env={a} key={b}");
+        let obj_val = self.regs[a];
+        let key_val = self.regs[b];
+        if !obj_val.is_object() {
+            self.regs[rd] = JsValue::bool(false);
+            return Ok(());
+        }
+        let Some(obj_ptr) = self.checked_object_ptr(obj_val, "CHECK_VAR_LEX_ENV_MEMBER env")? else {
+            self.regs[rd] = JsValue::bool(false);
+            return Ok(());
+        };
+        let lex_si = self.string_key_text(opcode::EVAL_LEXICAL_KEY);
+        let Some(arr_val) = self.resolve_own_property(unsafe { &*obj_ptr }, lex_si) else {
+            self.regs[rd] = JsValue::bool(false);
+            return Ok(());
+        };
+        if !arr_val.is_object() {
+            self.regs[rd] = JsValue::bool(false);
+            return Ok(());
+        }
+        let arr = unsafe { &*(arr_val.as_object_ptr() as *const JsObject) };
+        if !arr.is_array() {
+            self.regs[rd] = JsValue::bool(false);
+            return Ok(());
+        }
+        let Some(elems) = arr.array_elements_vec() else {
+            self.regs[rd] = JsValue::bool(false);
+            return Ok(());
+        };
+        // 按 array_prop_count 取在位段扫描，非字符串元素跳过；键非字符串宽容未命中。
+        let count = (arr.array_prop_count as usize).min(elems.len());
+        let hit = if key_val.is_string() {
+            // SAFETY: key_val 已校验为字符串值；扫描比较走 lossy 文本。
+            let name = unsafe { (*key_val.as_string_ptr()).as_lossy_str() };
+            elems[..count]
+                .iter()
+                .any(|v| v.is_string() && unsafe { (*v.as_string_ptr()).as_lossy_str() } == name)
+        } else {
+            false
+        };
+        self.regs[rd] = JsValue::bool(hit);
+        Ok(())
+    }
+
     /// 全局对象属性定义体（DEFINE_GLOBAL_PROP_C 与严格变体共用）：全局词法镜像
     /// 自有属性命中时写镜像槽位并返回（顶层词法绑定遮蔽同名全局对象属性，词法
     /// 写的唯一真源是镜像）；未命中按描述符分流既有全局对象属性（accessor 走

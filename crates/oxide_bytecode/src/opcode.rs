@@ -799,6 +799,22 @@ define_opcodes! {
     CHECK_EVAL_NO_DEL = 0xF8 => "CHECK_EVAL_NO_DEL",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
         pure = false, jump = false, term = false, ic = false,
+    // 全局词法镜像成员探测：rd = 结果寄存器（布尔），imm16 = 键常量池下标。运行期
+    // resolve_own_property 查镜像自有属性（顶层 let/const/class 真源），命中写 true
+    // 未命中写 false（镜像原型是 Object.prototype，走原型链会让方法名假命中）。
+    // 泄漏名撞全局词法的探测：命中时泄漏声明写跳过全局属性落点，函数对象丢弃，
+    // 镜像保留调用方词法值（node 的共享绑定语义）。
+    CHECK_VAR_LEX_MIRROR_MEMBER = 0xF9 => "CHECK_VAR_LEX_MIRROR_MEMBER",
+        def = Some(SlotSpec::Slot(Slot::Rd)), uses = [],
+        pure = false, jump = false, term = false, ic = false,
+    // 调用方词法快照成员探测：rd = 结果寄存器（布尔），a = 环境对象寄存器，b = 键寄存器。
+    // 运行期读环境对象 @@eval_lexical 名字集数组（调用方帧词法绑定的物化快照），线性
+    // 扫描键名，命中写 true 未命中写 false。泄漏名撞调用方词法的探测：命中时声明写
+    // 跳过环境同步，函数对象丢弃，调用返回后的写回保留调用方值。环境对象非对象、
+    // 属性缺失（旧编译产物的环境对象）与非数组值宽容写 false（与 0xF7 同宽容）。
+    CHECK_VAR_LEX_ENV_MEMBER = 0xFA => "CHECK_VAR_LEX_ENV_MEMBER",
+        def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
+        pure = false, jump = false, term = false, ic = false,
 }
 
 /// 直接 eval 环境对象的词法名集隐藏属性键（[`OpCode::CHECK_VAR_LEX_COLLISION_ENV`]
@@ -823,6 +839,12 @@ pub const EVAL_CONST_KEY: &str = "@@eval_const";
 /// 值保留）；eval 帧自有声明不进调用方物化，不在集内，delete 照常。发射侧
 /// （环境物化）与 VM 分发臂共用；用户标识符不含 @@ 字符。
 pub const EVAL_NO_DEL_KEY: &str = "@@eval_no_del";
+
+/// eval 源直接调用形态的标记标签名：动态编译入口对直接形态把带标签空语句
+/// `oxide_eval_direct:;` 插在指令序言之后（用户体之前），emit 侧扫描头部语句
+/// 判定直接/间接形态（Annex B 泄漏名仅直接形态免撞词法检查）。标记完成值为空，
+/// 不改变 eval 完成值；置于序言之后保住 oxc 的指令序言（解析期严格检查依赖它）。
+pub const EVAL_DIRECT_MARKER: &str = "oxide_eval_direct";
 
 /// 直接 eval 环境对象的声明 overlay 隐藏属性键：overlay 是本次 eval 的 var/函数
 /// 声明落点对象（sloppy 语义下声明落调用方变量环境，调用返回后的读取见声明值）。
@@ -1024,6 +1046,8 @@ mod tests {
         assert_eq!(OpCode::DEFINE_ACCESSOR_DYNAMIC as u8, 0x7F);
         assert_eq!(OpCode::SET_PROP_BATCH as u8, 0x92);
         assert_eq!(OpCode::CHECK_EVAL_NO_DEL as u8, 0xF8);
+        assert_eq!(OpCode::CHECK_VAR_LEX_MIRROR_MEMBER as u8, 0xF9);
+        assert_eq!(OpCode::CHECK_VAR_LEX_ENV_MEMBER as u8, 0xFA);
         assert_eq!(OpCode::CONCAT_N as u8, 0x93);
         assert_eq!(OpCode::DEFINE_ACCESSOR_ATTRS_DYNAMIC as u8, 0x9F);
         assert_eq!(OpCode::ADD.to_string(), "ADD");
@@ -1032,7 +1056,7 @@ mod tests {
         assert_eq!(OpCode::UNSPILL.to_string(), "UNSPILL");
         assert_eq!(OpCode::SPREAD_OBJECT.to_string(), "SPREAD_OBJECT");
 
-        assert!(OpCode::try_from(0xFA).is_err());
+        assert!(OpCode::try_from(0xFB).is_err());
         assert!(OpCode::try_from(0xFF).is_err());
     }
 
