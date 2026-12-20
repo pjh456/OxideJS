@@ -209,7 +209,7 @@ impl CompiledModule {
             let instr = module.bytecode[offset];
             let op = opcode::opcode(instr);
             write!(f, "{indent}{offset:04}  {op}")?;
-            render_operands(f, op, instr, &module.bytecode, offset)?;
+            render_operands(f, op, instr, &module.bytecode, offset, &module.constants)?;
             writeln!(f)?;
             offset += 1 + opcode::ext_word_count(&module.bytecode, offset);
         }
@@ -226,8 +226,13 @@ impl CompiledModule {
 /// 常量池下标族渲染 `const[N]`，upvalue 下标族 `uv[N]`，闭包模块下标
 /// `module[N]`，跳转族渲染相对偏移（单位 = 指令字，含 ext 字）；ext 字并入
 /// 本行。ext 字越界回退 0（Display 面不 panic）。
+///
+/// # 边界与前提
+/// - `constants` 为指令所属模块的常量池，供键族渲染池值；下标越界回退裸下标。
+/// - 逃出计数与调用窗口后缀全零时省略（0 = 无逃出 / 全量窗口）。
 fn render_operands(
     f: &mut fmt::Formatter<'_>, op: OpCode, instr: opcode::Instr, bytecode: &[opcode::Instr], offset: usize,
+    constants: &[Constant],
 ) -> fmt::Result {
     let rd = opcode::rd(instr);
     let a = opcode::a(instr);
@@ -240,7 +245,11 @@ fn render_operands(
             write!(f, " +{} (rel)", opcode::offset16(instr))
         }
         OpCode::JMP_IF_FALSE | OpCode::JMP_IF_TRUE | OpCode::JMP_IF_NULLISH | OpCode::BREAK | OpCode::CONTINUE => {
-            write!(f, " r{rd}, +{} (rel)", opcode::offset16(instr))
+            write!(f, " r{rd}, +{} (rel)", opcode::offset16(instr))?;
+            if matches!(op, OpCode::BREAK | OpCode::CONTINUE) {
+                write_escape_counts(f, ext(0), ext(1))?;
+            }
+            Ok(())
         }
         // imm16 常量池/下标族。
         OpCode::LOAD_CONST | OpCode::LOAD_GLOBAL | OpCode::LOAD_GLOBAL_TYPEOF => {
@@ -254,14 +263,32 @@ fn render_operands(
         // 单 ext 字族。
         OpCode::SPILL | OpCode::UNSPILL => write!(f, " r{rd}, slot[{}]", ext(0)),
         OpCode::CALL | OpCode::CALL_NATIVE | OpCode::NEW_EXPRESSION => {
-            write!(f, " r{rd}, r{a}, r{b}, nargs={}", ext(0) & 0xFF)
+            write!(f, " r{rd}, r{a}, r{b}, nargs={}", ext(0) & 0xFF)?;
+            write_call_window(f, ext(0))
         }
-        OpCode::SUPER_CALL => write!(f, " r{rd}, r{a}, nargs={}", ext(0) & 0xFF),
+        OpCode::SUPER_CALL => {
+            write!(f, " r{rd}, r{a}, nargs={}", ext(0) & 0xFF)?;
+            write_call_window(f, ext(0))
+        }
         OpCode::DEFINE_ACCESSOR => write!(f, " r{rd}, r{a}, r{b}, const[{}]", ext(0)),
         OpCode::DEFINE_ACCESSOR_DYNAMIC => write!(f, " r{rd}, r{a}, r{b}, key=r{}", ext(0) & 0x7FFF_FFFF),
         OpCode::DEFINE_PROP_ATTRS => write!(f, " r{rd}, r{a}, r{b}, attrs={:#x}", ext(0)),
         OpCode::DEFINE_GLOBAL_PROP_C | OpCode::DEFINE_GLOBAL_PROP_C_IF_ABSENT => {
-            write!(f, " r{a}, const[{}]", ext(0))
+            write!(f, " r{a}, ")?;
+            write_key_const(f, constants, ext(0))
+        }
+        OpCode::DEFINE_GLOBAL_PROP_C_STRICT | OpCode::DEFINE_GLOBAL_FUNC_BIND_C => {
+            write!(f, " r{a}, ")?;
+            write_key_const(f, constants, ext(0))
+        }
+        OpCode::STORE_GLOBAL_LEX => {
+            // ext[0] 低 16 位为键常量池下标，第 16 位是预声明占位的未初始化标记。
+            write!(f, " r{a}, ")?;
+            write_key_const(f, constants, ext(0) & 0xFFFF)?;
+            if ext(0) & opcode::STORE_GLOBAL_LEX_UNINIT_BIT != 0 {
+                write!(f, ", uninit")?;
+            }
+            Ok(())
         }
         OpCode::DELETE_GLOBAL_PROP_C => write!(f, " r{rd}, r{a}, const[{}]", ext(0)),
         OpCode::DELETE_PROP_STATIC => write!(f, " r{rd}, r{a}, const[{}]", ext(0)),
@@ -348,8 +375,47 @@ fn render_operands(
         }
         // 单操作数族。
         OpCode::NEG => write!(f, " r{rd}, r{a}"),
-        OpCode::RETURN | OpCode::HALT | OpCode::NOP => write!(f, " r{rd}"),
+        OpCode::HALT | OpCode::NOP => write!(f, " r{rd}"),
+        OpCode::RETURN => {
+            write!(f, " r{rd}")?;
+            write_escape_counts(f, ext(0), ext(1))
+        }
         _ => write!(f, " r{rd}, r{a}, r{b}"),
+    }
+}
+
+/// 渲染 BREAK/CONTINUE/RETURN 的逃出计数后缀：第一 ext 字低 16 位是 for-of 逃出
+/// 层数、高 16 位是 for-in 层数，第二字是资源逃出条数（解码规则与 VM 侧
+/// read_escape_counts 同步）。
+///
+/// # 边界与前提
+/// - 三个计数全零表示无迭代器与资源逃出，省略后缀。
+/// - 计数来自 ext 字，越界已由调用方兜底为 0。
+fn write_escape_counts(f: &mut fmt::Formatter<'_>, ext0: u32, ext1: u32) -> fmt::Result {
+    let for_of = ext0 & 0xFFFF;
+    let for_in = ext0 >> 16;
+    if for_of | for_in | ext1 == 0 {
+        return Ok(());
+    }
+    write!(f, " esc=for_of:{for_of},for_in:{for_in},dispose:{ext1}")
+}
+
+/// 渲染调用指令的窗口后缀：ext[0] 高 8 位是 RegAlloc 编码的物理存活上界，
+/// 0 表示全量窗口，省略后缀。
+fn write_call_window(f: &mut fmt::Formatter<'_>, ext0: u32) -> fmt::Result {
+    let window = ext0 >> 8;
+    if window == 0 {
+        return Ok(());
+    }
+    write!(f, ", window={window}")
+}
+
+/// 渲染键常量：下标在常量池内且为字符串时附池值 `const[N]:"键名"`，
+/// 非字符串常量与越界下标回落裸下标 `const[N]`。
+fn write_key_const(f: &mut fmt::Formatter<'_>, constants: &[Constant], idx: u32) -> fmt::Result {
+    match constants.get(idx as usize) {
+        Some(Constant::String(s)) => write!(f, "const[{idx}]:{s:?}"),
+        _ => write!(f, "const[{idx}]"),
     }
 }
 
@@ -357,8 +423,9 @@ fn render_operands(
 mod tests {
     use super::*;
 
-    /// 手工构造反汇编夹具：顶层 5 条指令（NEW_OBJECT 1 字键表、CALL 1 ext 字、
-    /// IC_GET_PROP 8 ext 字），子模块 1 个（3 条指令，RETURN 带 2 个逃出计数 ext 字）。
+    /// 手工构造反汇编夹具：顶层 9 条指令（NEW_OBJECT 1 字键表、CALL 1 ext 字带
+    /// 非零窗口、DEFINE_GLOBAL_PROP_C 三族与 STORE_GLOBAL_LEX 各 1 ext 字、
+    /// IC_GET_PROP 8 ext 字），子模块 1 个（3 条指令，RETURN 带非零逃出计数）。
     fn fixture() -> CompiledModule {
         let sub = CompiledModule {
             function_name: Some("f".into()),
@@ -368,8 +435,9 @@ mod tests {
             bytecode: Arc::from([
                 opcode::encode(OpCode::LOAD_CONST, 1, 0, 0),
                 opcode::encode(OpCode::RETURN, 1, 0, 0),
-                0, // RETURN 迭代器打包 ext 字
-                0, // RETURN dispose_count ext 字
+                // RETURN 逃出计数：for_of=1、for_in=2 打包进第一字，dispose=3。
+                1 | (2 << 16),
+                3,
                 opcode::encode(OpCode::HALT, 0, 0, 0),
             ]),
             ..Default::default()
@@ -382,7 +450,15 @@ mod tests {
             opcode::encode(OpCode::NEW_OBJECT, 2, 1, 0),
             1, // NEW_OBJECT 键表：const[1]
             opcode::encode(OpCode::CALL, 3, 0, 1),
-            1, // CALL ext：nargs=1
+            1 | (5 << 8), // CALL ext：nargs=1，调用窗口=5
+            opcode::encode(OpCode::DEFINE_GLOBAL_PROP_C, 0, 2, 0),
+            1, // ext：键常量池下标 1（字符串 "a"）
+            opcode::encode(OpCode::DEFINE_GLOBAL_PROP_C_STRICT, 0, 2, 0),
+            1,
+            opcode::encode(OpCode::DEFINE_GLOBAL_FUNC_BIND_C, 0, 2, 0),
+            1,
+            opcode::encode(OpCode::STORE_GLOBAL_LEX, 0, 0, 0),
+            1 | opcode::STORE_GLOBAL_LEX_UNINIT_BIT, // ext：键下标 1 + 未初始化标记
             opcode::encode(OpCode::IC_GET_PROP, 0, 2, 3),
             0xAAAA_AAAA,
             0xBBBB_BBBB,
@@ -402,20 +478,24 @@ mod tests {
     fn disassembly_ext_words_merge_into_instruction_lines() {
         let text = fixture().to_string();
         let lines: Vec<&str> = text.lines().collect();
-        // 指令行数 = 真实指令数（顶层 5 + 子模块 3），ext 字不单独成行。
+        // 指令行数 = 真实指令数（顶层 9 + 子模块 3），ext 字不单独成行。
         let instr_lines = lines
             .iter()
             .filter(|l| l.trim_start().chars().next().is_some_and(|c| c.is_ascii_digit()));
-        assert_eq!(instr_lines.count(), 8, "指令行数 = 真实指令数\n{text}");
+        assert_eq!(instr_lines.count(), 12, "指令行数 = 真实指令数\n{text}");
         // 逐行形态：offset 列 = 字序号（与 VM pc 同单位），操作数按语义渲染。
         let expected = [
             "  0000  LOAD_CONST r1, const[0]",
             "  0001  NEW_OBJECT r2, 1 keys [const[1]]",
-            "  0003  CALL r3, r0, r1, nargs=1",
-            "  0005  IC_GET_PROP r0, r2, r3, ic x8",
-            "  0014  HALT r0",
+            "  0003  CALL r3, r0, r1, nargs=1, window=5",
+            "  0005  DEFINE_GLOBAL_PROP_C r2, const[1]:\"a\"",
+            "  0007  DEFINE_GLOBAL_PROP_C_STRICT r2, const[1]:\"a\"",
+            "  0009  DEFINE_GLOBAL_FUNC_BIND_C r2, const[1]:\"a\"",
+            "  0011  STORE_GLOBAL_LEX r0, const[1]:\"a\", uninit",
+            "  0013  IC_GET_PROP r0, r2, r3, ic x8",
+            "  0022  HALT r0",
             "    0000  LOAD_CONST r1, const[0]",
-            "    0001  RETURN r1",
+            "    0001  RETURN r1 esc=for_of:1,for_in:2,dispose:3",
             "    0004  HALT r0",
         ];
         for line in &expected {
