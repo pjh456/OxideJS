@@ -4,7 +4,7 @@
 use std::io::Write;
 
 use num_traits::Zero;
-use oxide_bytecode::opcode::{self, OpCode, STORE_GLOBAL_LEX_UNINIT_BIT};
+use oxide_bytecode::opcode::{self, OpCode, STORE_GLOBAL_LEX_CONST_BIT, STORE_GLOBAL_LEX_UNINIT_BIT};
 use oxide_runtime_api as coercion;
 use oxide_types::value::JsValue;
 
@@ -623,8 +623,14 @@ impl Vm {
                     let ext = self.bytecode[self.pc];
                     let key_idx = ext as u16;
                     self.pc += 1;
-                    // ext 字第 16 位：预声明占位的未初始化标记（低 16 位为键常量池下标）。
-                    self.dispatch_store_global_lex(a, key_idx, ext & STORE_GLOBAL_LEX_UNINIT_BIT != 0)?;
+                    // ext 字第 16 位：预声明占位的未初始化标记；第 17 位：const 登记标记
+                    // （低 16 位为键常量池下标）。
+                    self.dispatch_store_global_lex(
+                        a,
+                        key_idx,
+                        ext & STORE_GLOBAL_LEX_UNINIT_BIT != 0,
+                        ext & STORE_GLOBAL_LEX_CONST_BIT != 0,
+                    )?;
                 }
 
                 OpCode::CAN_DECLARE_GLOBAL_FUNC => {

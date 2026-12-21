@@ -334,10 +334,21 @@ impl Emitter {
     /// 镜像，使跨脚本（间接 eval）读经镜像见当前值。eval 脚本顶层词法落自身声明
     /// 环境，不写镜像；非顶层词法（块级）与顶层 var/隐式全局不属全局词法环境，
     /// 不写镜像。
+    ///
+    /// const/class 声明以 const 标志写镜像：运行期把名字登记进镜像隐藏 const 集，
+    /// 直接 eval 泄漏名撞顶层 const 的裸写经 DEFINE_GLOBAL_PROP_C 落镜像前查集抛
+    /// TypeError（node 的 Assignment to constant variable）。let 无标志，不登记。
     pub(crate) fn emit_global_lex_mirror_write(&self, name: &str, val_reg: u32, ctx: &mut CompileCtx) {
         if ctx.is_global_scope && !ctx.is_eval_script && ctx.is_global_lexical_binding(name) {
             let key_idx = ctx.add_constant(Constant::String(name.to_string()));
-            ctx.inst(Inst::store_global_lex(Operand::Reg(val_reg), key_idx));
+            // const 登记判定直查绑定声明 kind，不依赖 initialized 态：声明初始化点
+            // 绑定尚未 init_var（在镜像写之后），lookup_const_flag 会因未初始化返回假。
+            let is_const = ctx.scopes.symbols.lookup_any_binding(name).is_some_and(|(b, _)| b.is_const);
+            if is_const {
+                ctx.inst(Inst::store_global_lex_const(Operand::Reg(val_reg), key_idx));
+            } else {
+                ctx.inst(Inst::store_global_lex(Operand::Reg(val_reg), key_idx));
+            }
         }
     }
 
@@ -394,18 +405,21 @@ impl Emitter {
         }
         // 目标若是 upvalue 引用，走 STORE_UPVALUE
         if let Some(uv_idx) = ctx.current_upvalue_captures.iter().position(|u| u.name == name) {
+            // 带环境 sloppy eval 的 varEnv 驻留名裸赋值写回调用方变量环境：
+            // upvalue 写落调用方绑定，环境对象与 overlay 同值同步，与 cell、槽
+            // 写点同形。外层词法绑定（let/const）经驻留判定排除。
+            // const 门先于 cell 写：撞调用方词法 const 时赋值点抛 TypeError，
+            // STORE_UPVALUE 不再落未初始化承载 cell 的 TDZ（switch-case 支臂
+            // 不匹配时声明写回整体跳过，承载 cell 未初始化）。
+            if ctx.is_eval_env_resident_name(name) {
+                self.emit_eval_env_decl_write(name, val_reg, ctx);
+            }
             ctx.inst(Inst::new(
                 OpCode::STORE_UPVALUE,
                 Operand::Imm(const_flag),
                 Operand::Reg(val_reg),
                 Operand::Imm(uv_idx as u16),
             ));
-            // 带环境 sloppy eval 的 varEnv 驻留名裸赋值写回调用方变量环境：
-            // upvalue 写落调用方绑定，环境对象与 overlay 同值同步，与 cell、槽
-            // 写点同形。外层词法绑定（let/const）经驻留判定排除。
-            if ctx.is_eval_env_resident_name(name) {
-                self.emit_eval_env_decl_write(name, val_reg, ctx);
-            }
             self.emit_global_lex_mirror_write(name, val_reg, ctx);
             self.emit_module_write_through(name, val_reg, ctx)?;
             return Ok(());

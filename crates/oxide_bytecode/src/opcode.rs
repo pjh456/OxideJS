@@ -78,6 +78,12 @@ pub const IC_EXT_WORDS: usize = IC_SLOTS * 2;
 /// 互不重叠；声明点与赋值的普通镜像写不带此位。
 pub const STORE_GLOBAL_LEX_UNINIT_BIT: u32 = 1 << 16;
 
+/// STORE_GLOBAL_LEX ext 字第 17 位：const/class 顶层词法绑定的 const 登记标记。
+/// 运行期把名字登记进镜像隐藏 const 集（@@global_lex_const），直接 eval 泄漏名
+/// 撞顶层 const 的裸写经 DEFINE_GLOBAL_PROP_C 落镜像前查集抛 TypeError。与
+/// 未初始化标记（第 16 位）、键常量池下标（低 16 位）互不重叠。
+pub const STORE_GLOBAL_LEX_CONST_BIT: u32 = 1 << 17;
+
 /// 从单张表生成 [`OpCode`] 枚举、`TryFrom<u8>`、`Display` 与语义访问器。
 ///
 /// 每行同时提供枚举判别值、`TryFrom` 分支、`Display` 名称与语义字段
@@ -832,6 +838,13 @@ pub const EVAL_CHAIN_INNER_KEY: &str = "@@eval_chain_inner";
 /// 抛 TypeError（node 的 Assignment to constant variable）；链对象不携该属性，
 /// 写侧检查经 nullish 跳过。
 pub const EVAL_CONST_KEY: &str = "@@eval_const";
+
+/// 全局词法镜像的 const 名集隐藏属性键：名 → true 的映射对象，const/class 顶层
+/// 词法绑定经 [`OpCode::STORE_GLOBAL_LEX`] const 登记标记随声明初始化挂出。直接
+/// eval 泄漏名撞顶层 const 的裸写经 DEFINE_GLOBAL_PROP_C 落镜像前查集，命中抛
+/// TypeError（node 的 Assignment to constant variable）；镜像无该属性（无 const
+/// 登记）时写侧检查经 nullish 跳过。
+pub const GLOBAL_LEX_CONST_KEY: &str = "@@global_lex_const";
 
 /// 直接 eval 环境对象的删除保护名集隐藏属性键：随环境对象物化侧挂出的名字数组
 /// （帧级与块级对象各挂各的），承载调用方帧绑定。eval 帧内 delete 命中名集时
