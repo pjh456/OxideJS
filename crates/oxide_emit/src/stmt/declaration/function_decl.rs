@@ -76,7 +76,10 @@ impl Emitter {
         if !ctx.is_strict
             && !fd.generator
             && !fd.r#async
-            && ctx.scopes.symbols.scopes.len() > 1
+            // 块级函数声明走写回：显式块/switch 支臂（作用域深度 > 1）与 eval 帧裸
+            // 支臂块函数（作用域深度 1 但 Annex B 泄漏名仍建外层 var 绑定，需探测恢复
+            // 调用方共享值）。顶层函数声明（非块级）不落本臂，走下方全局绑定写。
+            && (ctx.scopes.symbols.scopes.len() > 1 || (ctx.is_eval_script && is_block_function))
             && !ctx.param_names.contains(&name)
             && !writeback_lex_suppressed
             && !(ctx.is_global_scope && CompileCtx::is_non_writable_global_builtin(&name))
@@ -108,17 +111,68 @@ impl Emitter {
                     .bindings
                     .get(&name)
                     .map(|b| (b.reg, b.cell_idx));
-                if let Some((outer_reg, outer_cell)) = outer_slot {
+                // 调用方词法快照成员探测：命中时泄漏名与调用方词法绑定共享（Annex B.3.3.3
+                // 的 bindingExists 共享循环），承载取环境对象现值（调用方词法值），函数
+                // 对象不可达（node 对照：读取命中调用方词法值）；未命中时承载取声明镜像值，
+                // 泄漏名落调用方变量环境。探测前移到写入之前，命中分支以环境对象现值恢复
+                // 声明物化已覆写的 eval var 槽与承载 cell。
+                if let Some(env_reg) = ctx.eval_env_reg() {
+                    let member_reg = ctx.alloc_reg();
+                    let key_reg = ctx.alloc_reg();
+                    let key_idx = ctx.add_constant(Constant::String(name.clone()));
+                    ctx.inst(Inst::load_const(Operand::Reg(key_reg), key_idx));
+                    ctx.inst(Inst::check_var_lex_env_member(member_reg, env_reg, key_reg));
+                    // 承载寄存器二选一：命中取环境对象现值，未命中取声明镜像值。
+                    let carry_reg = ctx.alloc_reg();
+                    let miss_label = ctx.next_label_id();
+                    ctx.inst(Inst::jmp_if_false(member_reg, miss_label));
+                    ctx.inst(Inst::new(
+                        OpCode::GET_PROP_DYNAMIC,
+                        Operand::Reg(env_reg),
+                        Operand::Reg(key_reg),
+                        Operand::Reg(carry_reg),
+                    ));
+                    let carry_end = ctx.next_label_id();
+                    ctx.inst(Inst::jmp(carry_end));
+                    ctx.labels.set_label_pos(miss_label, ctx.insts.len());
+                    ctx.inst(Inst::new(
+                        OpCode::STORE_VAR,
+                        Operand::Reg(carry_reg),
+                        Operand::Reg(mirror_reg),
+                        Operand::None,
+                    ));
+                    ctx.labels.set_label_pos(carry_end, ctx.insts.len());
+                    // 单一写入路径：承载写 eval var 槽，被嵌套闭包捕获时同步写穿承载 cell。
+                    if let Some((outer_reg, outer_cell)) = outer_slot {
+                        ctx.inst(Inst::new(
+                            OpCode::STORE_VAR,
+                            Operand::Reg(outer_reg),
+                            Operand::Reg(carry_reg),
+                            Operand::None,
+                        ));
+                        if let Some(cell_idx) = outer_cell {
+                            ctx.inst(Inst::new(
+                                OpCode::MAKE_CELL,
+                                Operand::Reg(carry_reg),
+                                Operand::Imm(cell_idx as u16),
+                                Operand::None,
+                            ));
+                        }
+                    }
+                    // 环境对象同步仅未命中走（含调用方词法 const 写门）：命中时环境对象
+                    // 已持调用方词法值，声明写回跳过，调用返回后的写回保留调用方值。
+                    let skip_decl = ctx.next_label_id();
+                    ctx.inst(Inst::jmp_if_true(member_reg, skip_decl));
+                    self.emit_eval_env_decl_write(&name, mirror_reg, ctx);
+                    ctx.labels.set_label_pos(skip_decl, ctx.insts.len());
+                } else if let Some((outer_reg, outer_cell)) = outer_slot {
+                    // 无环境对象（带环境帧恒有合成形参，理论不可达）：退化为声明镜像写。
                     ctx.inst(Inst::new(
                         OpCode::STORE_VAR,
                         Operand::Reg(outer_reg),
                         Operand::Reg(mirror_reg),
                         Operand::None,
                     ));
-                    // 承载 cell 写穿：泄漏块函数名被嵌套闭包捕获时承载绑定持有 cell，
-                    // 且块退出后的读取以承载 cell 为唯一落点。入口 cell 只覆盖 var 名，
-                    // 承载 cell 此时为 NULL，MAKE_CELL 以函数对象创建并初始化它，
-                    // 使块后创建的闭包经 CREATE_CLOSURE 命中已初始化 cell。
                     if let Some(cell_idx) = outer_cell {
                         ctx.inst(Inst::new(
                             OpCode::MAKE_CELL,
@@ -127,20 +181,6 @@ impl Emitter {
                             Operand::None,
                         ));
                     }
-                }
-                // 调用方词法快照成员探测：命中时泄漏名与调用方词法绑定共享（Annex B.3.3.3
-                // 的 bindingExists 共享循环），函数对象丢弃（node 对照：读取命中调用方
-                // 词法值，函数对象不可达），跳过环境同步，调用返回后的写回保留调用方值。
-                if let Some(env_reg) = ctx.eval_env_reg() {
-                    let member_reg = ctx.alloc_reg();
-                    let key_reg = ctx.alloc_reg();
-                    let key_idx = ctx.add_constant(Constant::String(name.clone()));
-                    ctx.inst(Inst::load_const(Operand::Reg(key_reg), key_idx));
-                    ctx.inst(Inst::check_var_lex_env_member(member_reg, env_reg, key_reg));
-                    let skip_label = ctx.next_label_id();
-                    ctx.inst(Inst::jmp_if_true(member_reg, skip_label));
-                    self.emit_eval_env_decl_write(&name, mirror_reg, ctx);
-                    ctx.labels.set_label_pos(skip_label, ctx.insts.len());
                 }
             } else {
                 let var_target = ctx.scopes.symbols.find_var_target_scope();
@@ -196,7 +236,13 @@ impl Emitter {
         // 严格 eval 路径经此指令）上误抛 strict `TypeError`。
         // 直接 eval 带调用方词法环境时声明落点改道：写调用方环境对象属性，
         // 不写全局对象。
-        if ctx.is_global_scope && ctx.scopes.symbols.scopes.len() == 1 && !(ctx.is_eval_script && ctx.is_strict) {
+        // eval 帧裸支臂块函数（作用域深度 1 的块级声明）已由上方写回臂处理（探测恢复
+        // 调用方共享值 + 环境对象同步），不落本臂，避免函数对象无条件覆写环境对象。
+        if ctx.is_global_scope
+            && ctx.scopes.symbols.scopes.len() == 1
+            && !(ctx.is_eval_script && ctx.is_strict)
+            && !(ctx.is_eval_script && is_block_function)
+        {
             if self.emit_eval_env_decl_write(&name, var_reg, ctx) {
                 return Ok(None);
             }
