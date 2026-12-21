@@ -81,6 +81,23 @@ impl Emitter {
             && !writeback_lex_suppressed
             && !(ctx.is_global_scope && CompileCtx::is_non_writable_global_builtin(&name))
         {
+            // 声明物化镜像：承载与调用方可见的写入取块绑定现值（声明前末次写值），
+            // 非恒函数对象。块绑定是洞（未捕获名无 cell）时回退函数对象。块绑定在块
+            // 入口初始化为函数对象，声明前的嵌套写覆盖为写值，声明点镜像取写值；声明
+            // 后的写不再镜像，承载保持声明时刻值。
+            let mirror_reg = match ctx.visible_cell(&name) {
+                Some((block_cell, block_reg)) => {
+                    let tmp = ctx.alloc_reg();
+                    ctx.inst(Inst::new(
+                        OpCode::CELL_GET,
+                        Operand::Reg(tmp),
+                        Operand::Reg(block_reg),
+                        Operand::Imm(block_cell as u16),
+                    ));
+                    tmp
+                }
+                None => var_reg,
+            };
             // 带环境的 eval：函数对象写调用方环境对象与 overlay（sloppy 语义声明落
             // 调用方变量环境）。撞名（顶层 var/function 已有 eval 绑定）时读走静态
             // eval 槽，须同时 STORE_VAR 写回该槽；环境对象写保留供调用返回后的
@@ -95,7 +112,7 @@ impl Emitter {
                     ctx.inst(Inst::new(
                         OpCode::STORE_VAR,
                         Operand::Reg(outer_reg),
-                        Operand::Reg(var_reg),
+                        Operand::Reg(mirror_reg),
                         Operand::None,
                     ));
                     // 承载 cell 写穿：泄漏块函数名被嵌套闭包捕获时承载绑定持有 cell，
@@ -105,7 +122,7 @@ impl Emitter {
                     if let Some(cell_idx) = outer_cell {
                         ctx.inst(Inst::new(
                             OpCode::MAKE_CELL,
-                            Operand::Reg(var_reg),
+                            Operand::Reg(mirror_reg),
                             Operand::Imm(cell_idx as u16),
                             Operand::None,
                         ));
@@ -122,7 +139,7 @@ impl Emitter {
                     ctx.inst(Inst::check_var_lex_env_member(member_reg, env_reg, key_reg));
                     let skip_label = ctx.next_label_id();
                     ctx.inst(Inst::jmp_if_true(member_reg, skip_label));
-                    self.emit_eval_env_decl_write(&name, var_reg, ctx);
+                    self.emit_eval_env_decl_write(&name, mirror_reg, ctx);
                     ctx.labels.set_label_pos(skip_label, ctx.insts.len());
                 }
             } else {
@@ -135,7 +152,7 @@ impl Emitter {
                     ctx.inst(Inst::new(
                         OpCode::STORE_VAR,
                         Operand::Reg(outer_reg),
-                        Operand::Reg(var_reg),
+                        Operand::Reg(mirror_reg),
                         Operand::None,
                     ));
                     // 外层 var 承载 cell 写穿（函数帧）：泄漏块函数名被嵌套闭包捕获时
@@ -147,7 +164,7 @@ impl Emitter {
                         ctx.inst(Inst::new(
                             OpCode::CELL_SET,
                             Operand::None,
-                            Operand::Reg(var_reg),
+                            Operand::Reg(mirror_reg),
                             Operand::Imm(cell_idx as u16),
                         ));
                     }
@@ -166,7 +183,7 @@ impl Emitter {
                         ctx.inst(Inst::check_var_lex_mirror_member(member_reg, key_idx));
                         let skip_label = ctx.next_label_id();
                         ctx.inst(Inst::jmp_if_true(member_reg, skip_label));
-                        self.emit_tier_global_write(&name, var_reg, ctx);
+                        self.emit_tier_global_write(&name, mirror_reg, ctx);
                         ctx.labels.set_label_pos(skip_label, ctx.insts.len());
                     }
                 }
