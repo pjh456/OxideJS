@@ -206,6 +206,16 @@ fn acceptance_row5_switch_case_let_then_if_arm_fn() {
 }
 
 #[test]
+fn multi_case_switch_if_arm_fn_case1_let_suppresses_case2_carrier() {
+    // CaseBlock 是单一词法环境：case 1 的 let 压掉 case 2 if 支臂函数的
+    // 外层 var 承载，函数体与脚本顶层块外 typeof 均为 undefined。
+    let inner = "(function F(){ switch(1){ case 1: let f; case 2: if(true) function f(){} } return typeof f })()";
+    assert_eq!(eval_str(inner).unwrap(), "undefined");
+    let outer = "switch(1){ case 1: let f; case 2: if(true) function f(){} } typeof f";
+    assert_eq!(eval_str(outer).unwrap(), "undefined");
+}
+
+#[test]
 fn acceptance_row6_ancestor_let_suppresses_carrier() {
     // 行 6：祖先函数体 let 压掉支臂函数——不建外层 var 承载，块内 typeof 与
     // 块外 typeof 均 undefined（对照表拆成两断言，避开既有 concat 形符号混淆）。
