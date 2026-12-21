@@ -622,6 +622,30 @@ impl Emitter {
                     Operand::Reg(key_reg),
                     Operand::Reg(undef_reg),
                 ));
+                // overlay 同步写 undefined：调用返回后的自由读经 overlay 命中（overlay
+                // 以调用方变量环境身份压 with 栈）。只写环境对象不写 overlay，调用方读
+                // 漏掉该名（环境对象不是调用返回后的读取落点）。overlay 缺失（本帧首次
+                // 物化前）时跳过，环境对象维持单落点。
+                let ov_key_idx =
+                    ctx.add_constant(Constant::String(oxide_bytecode::opcode::EVAL_OVERLAY_KEY.to_string()));
+                let ov_key_reg = ctx.alloc_reg();
+                ctx.inst(Inst::load_const(Operand::Reg(ov_key_reg), ov_key_idx));
+                let ov_reg = ctx.alloc_reg();
+                ctx.inst(Inst::new(
+                    OpCode::GET_PROP,
+                    Operand::Reg(env_reg),
+                    Operand::Reg(ov_reg),
+                    Operand::Reg(ov_key_reg),
+                ));
+                let ov_skip = ctx.next_label_id();
+                ctx.inst(Inst::jmp_if_nullish(ov_reg, ov_skip));
+                ctx.inst(Inst::new(
+                    OpCode::SET_PROP_DYNAMIC,
+                    Operand::Reg(ov_reg),
+                    Operand::Reg(key_reg),
+                    Operand::Reg(undef_reg),
+                ));
+                ctx.labels.set_label_pos(ov_skip, ctx.insts.len());
                 ctx.labels.set_label_pos(end_label, ctx.insts.len());
                 // eval var 槽用环境对象值初始化：调用方有绑定见其值，无则 undefined。
                 if let Some(slot_reg) = ctx.scopes.symbols.lookup_any(name) {
@@ -717,7 +741,15 @@ impl Emitter {
         // 语义），而非占位 cell 的 TDZ 误报。声明语句的 MAKE_CELL 覆盖此初值。
         // 名集保持 var-only：函数声明名从不入捕获集（tier 剔除），无需入口 cell。
         // tier 名（全局对象属性为唯一存储）不建入口 cell。
-        let mut var_names: Vec<String> = var_names
+        // 泄漏块函数名并入：其承载 cell（eval var 绑定 cell）入口初始化 undefined。
+        // switch 形 case 未执行时声明写回整体跳过，承载 cell 若不由入口初始化则停在
+        // TDZ 占位，声明前的嵌套写与调用方读均撞 TDZ。非 eval 上下文泄漏名属 tier
+        // 名集，经下方过滤排除，不受影响。
+        let mut entry_cell_names: Vec<String> = var_names.into_iter().collect();
+        entry_cell_names.extend(block_fn_names.iter().filter(|n| !ctx.block_fn_suppressed.contains(*n)).cloned());
+        entry_cell_names.sort();
+        entry_cell_names.dedup();
+        let mut var_names: Vec<String> = entry_cell_names
             .into_iter()
             .filter(|n| ctx.captured_bindings.contains_key(n) && !ctx.global_tier_names.contains(n))
             .collect();

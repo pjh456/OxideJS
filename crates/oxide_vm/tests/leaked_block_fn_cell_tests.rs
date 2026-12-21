@@ -134,3 +134,53 @@ fn eval_env_frame_direct_write_no_collision_matches_node() {
     let s = eval_str("function mf(){ return eval('{ function nf(){} nf=7; }'); } typeof mf()");
     assert_eq!(s, "number", "带环境 eval 帧无撞名直接写后 eval 完成值应为 number，实际 {s}");
 }
+
+// ── 形态 14：裸块声明前嵌套写镜像（node 对照，函数帧直接 eval，调用方读） ──
+// 声明物化把块绑定现值镜像到承载与调用方可见写入：声明前单次写见写值，两次写取末次，
+// 声明后写与无写对照见函数对象。
+#[test]
+fn decl_pre_write_mirror_bare_block_matches_node() {
+    let single = eval_str("(function(){ eval('{ (function(){ m1=9; })(); function m1(){} }'); return m1; })()");
+    assert_eq!(single, "9", "裸块声明前单次写调用方读应为 9，实际 {single}");
+    let double = eval_str(
+        "(function(){ eval('{ (function(){ m2=9; })(); (function(){ m2=8; })(); function m2(){} }'); return m2; })()",
+    );
+    assert_eq!(double, "8", "裸块声明前两次写调用方读应取末次 8，实际 {double}");
+    let after = eval_str("(function(){ eval('{ function m3(){} (function(){ m3=9; })() }'); return typeof m3; })()");
+    assert_eq!(after, "function", "裸块声明后写调用方 typeof 应为 function，实际 {after}");
+    let none = eval_str("(function(){ eval('{ function m4(){} }'); return typeof m4; })()");
+    assert_eq!(none, "function", "裸块无写对照调用方 typeof 应为 function，实际 {none}");
+}
+
+// ── 形态 15：switch-case 泄漏名调用方可见绑定（node 对照，函数帧直接 eval） ──
+// eval 实例化把泄漏名 hoist 进调用方变量环境作 undefined 槽：case 未执行时调用方读见
+// undefined 或声明前写值，case 执行时函数对象泄漏进槽（覆盖声明前写值），承载 cell 入口
+// 初始化 undefined 使声明前嵌套写不撞 TDZ。
+#[test]
+fn switch_leak_caller_binding_matches_node() {
+    // case 未执行 + 声明后 IIFE 写：调用方读见写值。
+    let noexec_write = eval_str(
+        "(function(){ eval('switch(2){case 1: function s1(){} } (function(){ s1=456; })();'); return s1; })()",
+    );
+    assert_eq!(noexec_write, "456", "switch case 未执行声明后写调用方读应为 456，实际 {noexec_write}");
+    // case 未执行 + 无写：调用方读见 undefined。
+    let noexec_none = eval_str("(function(){ eval('switch(2){case 1: function s2(){} }'); return typeof s2; })()");
+    assert_eq!(
+        noexec_none, "undefined",
+        "switch case 未执行无写调用方 typeof 应为 undefined，实际 {noexec_none}"
+    );
+    // case 执行 + 声明前写：函数对象泄漏进槽，覆盖写值。
+    let exec_prewritten = eval_str(
+        "(function(){ eval('(function(){ s3=9; })(); switch(1){case 1: function s3(){} }'); return typeof s3; })()",
+    );
+    assert_eq!(
+        exec_prewritten, "function",
+        "switch case 执行声明前写调用方 typeof 应为 function，实际 {exec_prewritten}"
+    );
+    // case 执行 + 无写：调用方读见函数对象。
+    let exec_none = eval_str("(function(){ eval('switch(1){case 1: function s4(){} }'); return typeof s4; })()");
+    assert_eq!(exec_none, "function", "switch case 执行无写调用方 typeof 应为 function，实际 {exec_none}");
+    // 未捕获名（无嵌套闭包引用）：镜像回退函数对象。
+    let uncaptured = eval_str("(function(){ eval('{ function s5(){} }'); return typeof s5; })()");
+    assert_eq!(uncaptured, "function", "未捕获泄漏名调用方 typeof 应为 function，实际 {uncaptured}");
+}
