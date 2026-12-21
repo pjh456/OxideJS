@@ -1501,3 +1501,56 @@ fn eval_const_collision_read_form_sees_caller_const() {
     let source = "var result; (function(){ const f = 1; eval('switch(2){case 1: function f(){} } result = \"read:\" + f;'); })(); result";
     assert_str(&run_str(source), "read:1", source);
 }
+
+// ── 直接 eval 调用方词法共享：泄漏块函数名实例化后读取命中调用方词法值 ──
+// D1-D4 四形态（node v20.19.2 对照）：调用方带同名词法绑定时，eval 内裸支臂/
+// switch/块级泄漏块函数声明实例化，泄漏名与调用方词法绑定共享，读取见调用方值，
+// 函数对象不可达。覆盖裸 if 支臂（无显式块、eval 帧作用域深度 1）、switch 支臂、
+// 显式块、顶层块调用方四种形态。
+#[test]
+fn direct_eval_leaked_block_fn_shares_caller_let_plain_if_arm() {
+    // D1：函数帧 let f，eval 内裸 if 支臂块函数。typeof 见 string（调用方值），
+    // 裸读见 caller。裸支臂无显式块，写回臂经 eval 块函数门放行。
+    let source = "(function(){ let f=\"caller\"; return eval(\"if(true) function f(){} typeof f\"); })()";
+    assert_str(&run_str(source), "string", source);
+    let source_val = "(function(){ let f=\"caller\"; return eval(\"if(true) function f(){} f\"); })()";
+    assert_str(&run_str(source_val), "caller", source_val);
+}
+
+#[test]
+fn direct_eval_leaked_block_fn_shares_caller_let_top_block() {
+    // D2：箭头函数帧 let g，eval 内裸 if 支臂块函数。typeof 见 string，裸读见 gl。
+    let source = "(() => { let g=\"gl\"; return eval(\"if(true) function g(){} typeof g\"); })()";
+    assert_str(&run_str(source), "string", source);
+    let source_val = "(() => { let g=\"gl\"; return eval(\"if(true) function g(){} g\"); })()";
+    assert_str(&run_str(source_val), "gl", source_val);
+}
+
+#[test]
+fn direct_eval_leaked_block_fn_shares_caller_let_switch_arm() {
+    // D3：函数帧 let f，eval 内 switch 支臂块函数（case 1 落入 case 2 实例化）。
+    // typeof 见 string，裸读见 caller。
+    let source = "(function(){ let f=\"caller\"; return eval(\"switch(1){case 1: let z; case 2: if(true) function f(){} } typeof f\"); })()";
+    assert_str(&run_str(source), "string", source);
+    let source_val = "(function(){ let f=\"caller\"; return eval(\"switch(1){case 1: let z; case 2: if(true) function f(){} } f\"); })()";
+    assert_str(&run_str(source_val), "caller", source_val);
+}
+
+#[test]
+fn direct_eval_leaked_block_fn_shares_caller_let_block_arm() {
+    // D4：函数帧 let f，eval 内显式块包裸 if 支臂块函数。typeof 见 string，裸读见 caller。
+    let source = "(function(){ let f=\"caller\"; return eval(\"{ if(true) function f(){} } typeof f\"); })()";
+    assert_str(&run_str(source), "string", source);
+    let source_val = "(function(){ let f=\"caller\"; return eval(\"{ if(true) function f(){} } f\"); })()";
+    assert_str(&run_str(source_val), "caller", source_val);
+}
+
+#[test]
+fn direct_eval_leaked_block_fn_shared_value_reaches_nested_closure() {
+    // 共享值写穿承载 cell：调用方 let f，eval 内裸 if 支臂块函数 + 嵌套闭包读 f。
+    // 闭包经捕获 cell 见调用方值 caller（探测命中以环境对象现值初始化承载 cell），
+    // 函数对象不可达。
+    let source =
+        "(function(){ let f=\"caller\"; return eval(\"if(true) function f(){} (function(){ return f; })()\"); })()";
+    assert_str(&run_str(source), "caller", source);
+}
