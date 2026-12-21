@@ -407,14 +407,66 @@ fn body_has_super_reference(code: &str) -> bool {
     scan_eval_body(code).1
 }
 
+/// 跨换行的表达式延续前瞻：`at` 起（换行处）跳过空白（含换行与连续空行）与注释
+/// （行注释至行尾，块注释可跨行）后看首个非空白记号，是串表达式之后能延续的记号
+/// 返回 true。node 的 ASI 判定：换行只在下一记号无法延续前一表达式时才补分号。
+///
+/// # 边界与前提
+/// - 延续集合：`(`、`[`、反引号、`.`、`,`、算术/位运算/比较/赋值运算符、`?`，
+///   以及字级 `instanceof` 与 `in`。`=>`、`**`、`>>>` 等多字符记号由首字符覆盖。
+/// - `!`、`~`、`:`、`}` 与普通标识符不能延续，返回 false。
+/// - 跳到源末尾仍是空白或注释时返回 false。
+fn continues_expression_after_newline(b: &[u8], mut at: usize) -> bool {
+    // 空白跳过含换行，连续空行一并跳过；注释跳过与指令扫描器串后内层循环一致。
+    loop {
+        while at < b.len() && (b[at] == b' ' || b[at] == b'\t' || b[at] == b'\r' || b[at] == b'\n') {
+            at += 1;
+        }
+        if at + 1 < b.len() && b[at] == b'/' && b[at + 1] == b'/' {
+            while at < b.len() && b[at] != b'\n' {
+                at += 1;
+            }
+            continue;
+        }
+        if at + 1 < b.len() && b[at] == b'/' && b[at + 1] == b'*' {
+            at += 2;
+            while at + 1 < b.len() && !(b[at] == b'*' && b[at + 1] == b'/') {
+                at += 1;
+            }
+            at = (at + 2).min(b.len());
+            continue;
+        }
+        break;
+    }
+    if at >= b.len() {
+        return false;
+    }
+    match b[at] {
+        b'(' | b'[' | b'`' | b'.' | b',' | b'+' | b'-' | b'*' | b'/' | b'%' | b'&' | b'|' | b'^' | b'<' | b'>'
+        | b'=' | b'?' => true,
+        b'i' => is_word_at(b, at, b"instanceof") || is_word_at(b, at, b"in"),
+        _ => false,
+    }
+}
+
+/// 整词匹配：`at` 处是完整单词 `word`（字节比对），且单词后不是标识符字符
+/// （字母、数字、`_`、`$`），更长的标识符不计。
+fn is_word_at(b: &[u8], at: usize, word: &[u8]) -> bool {
+    if !b[at..].starts_with(word) {
+        return false;
+    }
+    let next = at + word.len();
+    !(next < b.len() && (b[next].is_ascii_alphanumeric() || b[next] == b'_' || b[next] == b'$'))
+}
+
 /// 扫描源头部指令序言，返回三个值：首个非指令记号的偏移（全是指令时等于源长度）、
 /// 最后一个指令终结符之后的偏移、最后一个指令是否为无分号的 ASI 形态（是则标记前
 /// 需补分号）。指令连续消费：换行结束的串（ASI 指令）之后若还有引号串继续消费，
 /// 序言只在非引号记号或源末尾终结。直接 eval 的形态标记插在最后一个指令终结符之后：
 /// 标记标签不是指令，插在用户指令之前会终结 oxc 的指令序言，解析期严格检查
 /// （catch 受限名等）随之失效；紧随终结符插入不添新行，源码行号与字节偏移不错位。
-/// 头部非指令返回 0；串后接表达式延续字符（运算符/括号等）时该串不是指令，
-/// 返回串前偏移；字符串未闭合返回扫描位置（标记落该处，解析器照常报错）。
+/// 头部非指令返回 0；串后接表达式延续记号（运算符/括号等，含跨换行）时该串不是指令，
+/// 返回串前偏移；字符串未闭合返回源长度（走全指令臂，不插标记，解析器照常报错）。
 fn directive_prologue_end(source: &str) -> (usize, usize, bool) {
     let b = source.as_bytes();
     let mut i = 0usize;
@@ -498,6 +550,13 @@ fn directive_prologue_end(source: &str) -> (usize, usize, bool) {
         if j >= b.len() || b[j] == b'\n' || b[j] == b'\r' {
             // ASI 指令：串本身是终结符。源末尾则序言止于此；换行则跨换行继续，
             // 下一条指令（若存在）由外层循环消费。
+            // 换行后首个记号是表达式延续记号时，该串是指令序言之外的表达式语句
+            // 起点：返回串前偏移并保留旧终结符值，标记落在整段表达式之前，
+            // oxc 把串与后继记号解析成同一表达式（node 对照：换行只在下一记号
+            // 无法延续前一表达式时才补分号）。
+            if j < b.len() && continues_expression_after_newline(b, j) {
+                return (string_start, term_end, needs_semi);
+            }
             term_end = i;
             needs_semi = true;
             if j >= b.len() {
@@ -895,6 +954,43 @@ mod tests {
         assert_eq!(
             insert_direct_marker("\"a\" + \"b\"", offset, term_end, needs_semi),
             "oxide_eval_direct:;\"a\" + \"b\""
+        );
+    }
+
+    // ASI 跨换行延续：换行后首个记号是表达式延续记号时，串不是指令，序言止于
+    // 串前，旧终结符值保留。标识符、串、显式分号不延续，维持 ASI 指令路径。
+    #[test]
+    fn directive_prologue_asi_continuation_across_newline() {
+        // 无前置指令：返回串前偏移 0 与终结符值 0（走头部保留分支）。
+        assert_eq!(directive_prologue_end("\"a\"\n(\"b\")"), (0, 0, false));
+        // 前置分号形指令：返回第二串的串前偏移与分号后的终结符。
+        assert_eq!(directive_prologue_end("\"x\";\n\"a\"\n(\"b\")"), (5, 4, false));
+        // 注释跨行与连续空行：前瞻跳过注释后命中延续记号。
+        assert_eq!(directive_prologue_end("\"a\"\n// c\n(\"b\")"), (0, 0, false));
+        assert_eq!(directive_prologue_end("\"a\"\n/* c */\n(\"b\")"), (0, 0, false));
+        assert_eq!(directive_prologue_end("\"a\"\n\n(\"b\")"), (0, 0, false));
+        // 字级延续：instanceof 与 in 命中；更长标识符不计。
+        assert_eq!(directive_prologue_end("\"a\"\ninstanceof String"), (0, 0, false));
+        assert_eq!(directive_prologue_end("\"a\"\nin obj"), (0, 0, false));
+        assert_eq!(directive_prologue_end("\"a\"\ninternals"), (4, 3, true));
+        // 不延续形态维持现状：标识符与串走 ASI 指令路径。
+        assert_eq!(directive_prologue_end("\"a\"\nb"), (4, 3, true));
+        assert_eq!(directive_prologue_end("\"a\"\n\"b\""), (7, 7, true));
+    }
+
+    // ASI 跨换行延续的插入形态：无前置指令时标记插串前（头部保留分支），有前置
+    // 指令时插旧终结符后（终结符分支），串与延续记号留给 oxc 解析成同一表达式。
+    #[test]
+    fn insert_direct_marker_asi_continuation_shapes() {
+        let (offset, term_end, needs_semi) = directive_prologue_end("\"a\"\n(\"b\")");
+        assert_eq!(
+            insert_direct_marker("\"a\"\n(\"b\")", offset, term_end, needs_semi),
+            "oxide_eval_direct:;\"a\"\n(\"b\")"
+        );
+        let (offset, term_end, needs_semi) = directive_prologue_end("\"x\";\n\"a\"\n(\"b\")");
+        assert_eq!(
+            insert_direct_marker("\"x\";\n\"a\"\n(\"b\")", offset, term_end, needs_semi),
+            "\"x\";oxide_eval_direct:;\n\"a\"\n(\"b\")"
         );
     }
 }
