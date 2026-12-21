@@ -1369,6 +1369,46 @@ fn direct_eval_pure_directive_source_keeps_completion() {
     assert_str(&run_str("eval('\"a\"\\n\"use strict\"')"), "use strict", "eval('\"a\"\\n\"use strict\"')");
 }
 
+// ── ASI 跨换行延续（203.1.1.10）：串后换行接延续记号不再被标记切断 ──
+// node v20.19.2 对照：换行只在下一记号无法延续前一表达式时才补分号，串与延续
+// 记号连成同一表达式；修复前标记把串切成指令，延续记号成为独立语句。
+
+#[test]
+fn direct_eval_asi_continuation_across_newline_matches_node() {
+    // 左括号延续：`"a"` 换行 `("b")` 解析成调用 `"a"("b")` 抛 TypeError。
+    let source = "(function(){ var r; try { eval('\"a\"\\n(\"b\")'); r = 'no-throw'; } catch (e) { r = e instanceof TypeError ? 'type' : 'other'; } return r; })()";
+    assert_str(&run_str(source), "type", source);
+    // 点号延续：`"a".x` 属性读取，完成值 undefined。
+    assert_str(&run_str("eval('\"a\"\\n.x')"), "undefined", "eval('\"a\"\\n.x')");
+    // 加法延续：`"a" + "b"` 字符串拼接，完成值 "ab"。
+    assert_str(&run_str("eval('\"a\"\\n+\"b\"')"), "ab", "eval('\"a\"\\n+\"b\"')");
+    // 左方括号延续：`"a"[1]` 字符串索引，完成值 undefined。
+    assert_str(&run_str("eval('\"a\"\\n[1]')"), "undefined", "eval('\"a\"\\n[1]')");
+    // instanceof 延续：`"a" instanceof String` 完成值 false。
+    assert_str(
+        &run_str("eval('\"a\"\\ninstanceof String')"),
+        "false",
+        "eval('\"a\"\\ninstanceof String')",
+    );
+    // 逗号延续：`"a", "b"` 逗号表达式，完成值 "b"。
+    assert_str(&run_str("eval('\"a\"\\n,\"b\"')"), "b", "eval('\"a\"\\n,\"b\"')");
+    // 反引号延续：标记模板调用字符串抛 TypeError。
+    let source2 = "(function(){ var r; try { eval('\"a\"\\n`b`'); r = 'no-throw'; } catch (e) { r = e instanceof TypeError ? 'type' : 'other'; } return r; })()";
+    assert_str(&run_str(source2), "type", source2);
+    // 严格指令后同样延续：`"use strict"` 换行 `("b")` 调用字符串抛 TypeError。
+    let source3 = "(function(){ var r; try { eval('\"use strict\"\\n(\"b\")'); r = 'no-throw'; } catch (e) { r = e instanceof TypeError ? 'type' : 'other'; } return r; })()";
+    assert_str(&run_str(source3), "type", source3);
+}
+
+#[test]
+fn direct_eval_asi_non_continuation_forms_unchanged() {
+    // 标识符不延续：补分号后 `b` 未声明，抛 ReferenceError（node 对照同抛）。
+    let source = "(function(){ var r; try { eval('\"a\"\\nb'); r = 'no-throw'; } catch (e) { r = e instanceof ReferenceError ? 'ref' : 'other'; } return r; })()";
+    assert_str(&run_str(source), "ref", source);
+    // 显式分号形态：标记切断指令与表达式，完成值 "b" 不变。
+    assert_str(&run_str("eval('\"a\"\\n;(\"b\")')"), "b", "eval('\"a\"\\n;(\"b\")')");
+}
+
 #[test]
 fn direct_eval_head_comment_prefix_preserved() {
     // 头部无指令且带多行行注释：注释随换行原样保留，其后代码正常执行并写调用方
