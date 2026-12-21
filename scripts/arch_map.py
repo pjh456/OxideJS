@@ -9,7 +9,7 @@
     .w1mer/codebase/deps.json     依赖边、反向边、层号、共改对（给脚本查）
 
 设计目标：subagent 先读 ARCH_MAP（约 100 行），再按需读命中的模块文档小节与
-源码函数，避免一次读入 4500 行 codebase 文档。
+源码函数，避免一次读入全部 codebase 模块文档。
 """
 
 import argparse
@@ -193,7 +193,8 @@ def render(d: dict) -> str:
                f"生成于 {d['generated']}。")
     out.append("> 读取顺序：本文件 → `where.py doc <crate>` 看章节 → 只读命中的小节 → "
                "`where.py sym <名字>` 定位函数。")
-    out.append("> 全部模块文档合计约 4500 行，**不要一次读完**。")
+    total_doc_lines = sum(c["doc_lines"] for c in cs.values())
+    out.append(f"> 全部模块文档合计约 {total_doc_lines} 行，**不要一次读完**。")
     out.append("")
 
     out.append("## 30 秒管线")

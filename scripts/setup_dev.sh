@@ -70,8 +70,8 @@ fi
 
 if command -v w1mer >/dev/null 2>&1; then
   printf 'ok   %-16s %s\n' "w1mer" "$(command -v w1mer)"
-elif [ -f "$HOME/.agents/skills/w1mer/scripts/w1mer.py" ]; then
-  echo "WARN w1mer            未在 PATH（可执行：python3 ~/.agents/skills/w1mer/scripts/w1mer.py install --link）"
+else
+  echo "WARN w1mer            未在 PATH（安装二进制后运行 w1mer install --link；说明见 ~/.agents/skills/w1mer/SKILL.md）"
 fi
 
 if [ "$missing" -gt 0 ]; then
