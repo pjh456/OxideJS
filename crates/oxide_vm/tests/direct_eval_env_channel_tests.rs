@@ -1382,3 +1382,82 @@ fn direct_eval_head_comment_prefix_preserved() {
     let source3 = "(function(){ var r; try { eval('// c\\n// d\\nx='); r = 'no-throw'; } catch (e) { r = e instanceof SyntaxError ? 'syntax' : 'other'; } return r; })()";
     assert_str(&run_str(source3), "syntax", source3);
 }
+
+// ── const 撞名形态写解析（203.1.1.7）：eval 内裸赋值撞调用方 const 门 ──
+// 九形态矩阵对照 node v20.19.2：pF/pG/pT 三分歧形转绿（赋值点抛 TypeError），
+// pI/pN/pP/pT2/pT3/pR 六一致形不回归。探针源与 /tmp/opencode/r203x 逐字对应，
+// 仅把 console.log 换成 result 捕获以接 run_str 完成值。
+
+#[test]
+fn eval_const_collision_function_frame_bare_assign_throws() {
+    // pF：函数帧 const f，eval 内 switch-case 泄漏块函数 f 后裸赋值 f=123。
+    // 裸写命中调用方 const（@@eval_const 门），赋值点抛 TypeError，调用方 f 保留 1。
+    let source = "var result; try { (function(){ const f = 1; eval('switch(2){case 1: function f(){} } f = 123;'); result = 'no-throw:' + f; })(); } catch (e) { result = 'threw:' + e.constructor.name; } result";
+    assert_str(&run_str(source), "threw:TypeError", source);
+}
+
+#[test]
+fn eval_const_collision_nested_closure_write_throws() {
+    // pG：函数帧 const f，eval 内嵌套闭包写 f=456。upvalue 写经驻留名 const 门
+    // （门先于 STORE_UPVALUE，避开 switch-case 支臂不匹配时承载 cell 的 TDZ），
+    // 赋值点抛 TypeError。
+    let source = "var result; try { (function(){ const f = 1; eval('switch(2){case 1: function f(){} } (function(){ f = 456; })();'); result = 'no-throw:' + f; })(); } catch (e) { result = 'threw:' + e.constructor.name; } result";
+    assert_str(&run_str(source), "threw:TypeError", source);
+}
+
+#[test]
+fn eval_const_collision_top_level_assign_throws() {
+    // pT：顶层 const f，直接 eval（无调用方环境对象）内裸赋值 f=123。泄漏名落
+    // 顶层 var 名集，裸写经 DEFINE_GLOBAL_PROP_C 落全局词法镜像；镜像 const 集
+    // （@@global_lex_const）命中顶层 const，赋值点抛 TypeError。
+    let source = "const f = 1; var result; try { eval('switch(2){case 1: function f(){} } f = 123;'); result = 'no-throw:' + f; } catch (e) { result = 'threw:' + e.constructor.name; } result";
+    assert_str(&run_str(source), "threw:TypeError", source);
+}
+
+#[test]
+fn eval_const_collision_let_form_stays_assignable() {
+    // pI：函数帧 let f，eval 内裸赋值 f=123。let 可写（@@eval_const 不含 f），
+    // 门跳过，赋值成功，调用方 f 见 123。
+    let source = "var result; try { (function(){ let f = 1; eval('switch(2){case 1: function f(){} } f = 123;'); result = 'no-throw:' + f; })(); } catch (e) { result = 'threw:' + e.constructor.name; } result";
+    assert_str(&run_str(source), "no-throw:123", source);
+}
+
+#[test]
+fn eval_const_collision_no_binding_form_stays_assignable() {
+    // pN：调用方无 f 绑定，eval 内泄漏块函数 f 后裸赋值 f=123。@@eval_const 空集，
+    // 门跳过，赋值落泄漏 var，调用返回后读见 123。
+    let source = "var after; var result; try { (function(){ eval('switch(2){case 1: function f(){} } f = 123;'); after = f; result = 'no-throw:' + after; })(); } catch (e) { result = 'threw:' + e.constructor.name; } result";
+    assert_str(&run_str(source), "no-throw:123", source);
+}
+
+#[test]
+fn eval_const_collision_param_form_stays_assignable() {
+    // pP：形参 f='param'，eval 内裸赋值 f=123。形参非词法（@@eval_const 不含），
+    // 门跳过，赋值落泄漏 var，调用返回后读见 123。
+    let source = "var after; var result; try { (function(f){ eval('switch(2){case 1: function f(){} } f = 123;'); after = f; result = 'no-throw:' + after; })('param'); } catch (e) { result = 'threw:' + e.constructor.name; } result";
+    assert_str(&run_str(source), "no-throw:123", source);
+}
+
+#[test]
+fn eval_const_collision_top_level_let_stays_assignable() {
+    // pT2：顶层 let f，直接 eval 内裸赋值 f=123。let 不入镜像 const 集，
+    // DEFINE_GLOBAL_PROP_C 镜像落点放行，赋值成功，顶层 f 见 123。
+    let source = "let f = 1; var result; try { eval('switch(2){case 1: function f(){} } f = 123;'); result = 'no-throw:' + f; } catch (e) { result = 'threw:' + e.constructor.name; } result";
+    assert_str(&run_str(source), "no-throw:123", source);
+}
+
+#[test]
+fn eval_const_collision_top_level_var_stays_assignable() {
+    // pT3：顶层 var f，直接 eval 内裸赋值 f=123。var 非词法（不入镜像 const 集），
+    // 赋值成功，顶层 f 见 123。
+    let source = "var f = 1; var result; try { eval('switch(2){case 1: function f(){} } f = 123;'); result = 'no-throw:' + f; } catch (e) { result = 'threw:' + e.constructor.name; } result";
+    assert_str(&run_str(source), "no-throw:123", source);
+}
+
+#[test]
+fn eval_const_collision_read_form_sees_caller_const() {
+    // pR：函数帧 const f=1，eval 内读 f。读经环境层 @@eval_lexical 共享命中调用方
+    // const（Annex B.3.3.3 bindingExists），见 1，函数对象不可达。
+    let source = "var result; (function(){ const f = 1; eval('switch(2){case 1: function f(){} } result = \"read:\" + f;'); })(); result";
+    assert_str(&run_str(source), "read:1", source);
+}

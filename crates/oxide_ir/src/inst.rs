@@ -4,7 +4,7 @@
 //! 全部由 `inst_*` 构造 API 保证——emit 代码不直接触碰 `ext` 字段。
 //! 寄存器 def/use 契约与副作用判定在 `contract` 模块（`impl Inst`，DCE/liveness 共用）。
 
-use oxide_bytecode::opcode::{OpCode, IC_EXT_WORDS, STORE_GLOBAL_LEX_UNINIT_BIT};
+use oxide_bytecode::opcode::{OpCode, IC_EXT_WORDS, STORE_GLOBAL_LEX_CONST_BIT, STORE_GLOBAL_LEX_UNINIT_BIT};
 use smallvec::SmallVec;
 
 use crate::operand::{LabelId, Operand};
@@ -232,6 +232,19 @@ impl Inst {
             value,
             Operand::None,
             &[key_idx as u32 | STORE_GLOBAL_LEX_UNINIT_BIT],
+        )
+    }
+
+    /// const/class 顶层词法绑定的镜像写：与 [`Inst::store_global_lex`] 同形，ext 字
+    /// 第 17 位为 const 登记标记。运行期把名字登记进镜像隐藏 const 集，直接 eval
+    /// 泄漏名撞顶层 const 的裸写落镜像前查集抛 TypeError。const 声明初始化用此构造。
+    pub fn store_global_lex_const(value: Operand, key_idx: u16) -> Self {
+        Self::with_ext(
+            OpCode::STORE_GLOBAL_LEX,
+            Operand::None,
+            value,
+            Operand::None,
+            &[key_idx as u32 | STORE_GLOBAL_LEX_CONST_BIT],
         )
     }
 

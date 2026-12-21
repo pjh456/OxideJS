@@ -268,15 +268,20 @@ impl Vm {
     /// 名字为未初始化；声明点与赋值的普通写（uninit 假）移除登记，绑定就此初始化。
     ///
     /// # 步骤
-    /// 1. ext[0] 取键常量池下标（低 16 位），解析为属性键 si；第 16 位为未初始化标记。
+    /// 1. ext[0] 取键常量池下标（低 16 位），解析为属性键 si；第 16 位为未初始化标记，
+    ///    第 17 位为 const 登记标记。
     /// 2. 镜像对象由 session 解析，`set_or_create_prop_value` 写值（缺失建属性）。
     /// 3. 按标记更新未初始化集合：占位登记，普通写移除。
+    /// 4. const 登记：名字写进镜像隐藏 const 集（@@global_lex_const，名 → true 映射），
+    ///    映射懒建、后续登记原位追加。
     ///
     /// # 副作用
-    /// - 修改镜像对象 shape/属性表/generation 与未初始化集合。
-    pub(crate) fn dispatch_store_global_lex(&mut self, a: usize, key_idx: u16, uninit: bool) -> Result<(), String> {
+    /// - 修改镜像对象 shape/属性表/generation、未初始化集合与 const 集。
+    pub(crate) fn dispatch_store_global_lex(
+        &mut self, a: usize, key_idx: u16, uninit: bool, const_flag: bool,
+    ) -> Result<(), String> {
         let idx = key_idx as usize;
-        vm_trace!("STORE_GLOBAL_LEX value={} idx={} uninit={}", a, idx, uninit);
+        vm_trace!("STORE_GLOBAL_LEX value={} idx={} uninit={} const={}", a, idx, uninit, const_flag);
         let key_val = self.immutables().get(idx).copied().unwrap_or(JsValue::undefined());
         if !key_val.is_string() {
             return Err(format!("STORE_GLOBAL_LEX constant index {idx} is not a string key"));
@@ -291,6 +296,25 @@ impl Vm {
             self.global_lexical_uninit.insert(si);
         } else {
             self.global_lexical_uninit.remove(&si);
+        }
+        // const 登记：名字写进镜像隐藏 const 集。映射懒建（首个 const 登记新建空对象
+        // 挂镜像），后续登记原位追加。直接 eval 泄漏名撞顶层 const 的裸写经
+        // DEFINE_GLOBAL_PROP_C 落镜像前查此集抛 TypeError。
+        if const_flag {
+            let const_map_si = self.string_key_text(opcode::GLOBAL_LEX_CONST_KEY);
+            let map_obj: *mut JsObject = match self.resolve_own_property(obj, const_map_si) {
+                Some(v) if v.is_object() => v.as_js_object_ptr(),
+                _ => {
+                    let proto_ptr = self.realm.object_prototype.borrow().as_ptr() as *mut JsObject;
+                    let new_obj =
+                        self.alloc_object(JsObject::new_empty(EMPTY_SHAPE_ID, JsValue::from_js_object(proto_ptr)));
+                    self.set_or_create_prop_value(obj, const_map_si, JsValue::object(new_obj as *mut u8));
+                    new_obj
+                }
+            };
+            // SAFETY: map_obj 指向 session 分派的存活对象（新建或镜像既有属性）。
+            let map_ref = unsafe { &mut *map_obj };
+            self.set_or_create_prop_value(map_ref, si, JsValue::bool(true));
         }
         Ok(())
     }

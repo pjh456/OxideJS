@@ -685,6 +685,21 @@ impl Vm {
         // SAFETY: 镜像对象钉在 session 永久区，指针在 VM 生命周期内有效。
         let lexical_obj = unsafe { &mut *lexical_ptr };
         if self.resolve_own_property(lexical_obj, si).is_some() {
+            // 顶层词法绑定 const 检查：名字在镜像隐藏 const 集（@@global_lex_const，
+            // const/class 声明初始化经 STORE_GLOBAL_LEX const 登记标记挂出）内时，
+            // 裸写撞顶层 const 在赋值点抛 TypeError（node 的 Assignment to constant
+            // variable）。直接 eval 泄漏名撞顶层 const 经此拦截；let 不入集放行。
+            let const_map_si = self.string_key_text(opcode::GLOBAL_LEX_CONST_KEY);
+            if let Some(map_val) = self.resolve_own_property(lexical_obj, const_map_si) {
+                if map_val.is_object() {
+                    // SAFETY: map_val 经 is_object 判定，指针指向存活的 const 集对象。
+                    let map_ref = unsafe { &*map_val.as_js_object_ptr() };
+                    if self.resolve_own_property(map_ref, si).is_some() {
+                        self.raise_error_kind("TypeError", "Assignment to constant variable.")?;
+                        return Ok(());
+                    }
+                }
+            }
             self.set_or_create_prop_value(lexical_obj, si, value);
             return Ok(());
         }
