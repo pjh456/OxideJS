@@ -7,7 +7,7 @@
     <img alt="Rust" src="https://img.shields.io/badge/Rust-1.80%2B-orange?style=for-the-badge&logo=rust" />
     <img alt="Platform" src="https://img.shields.io/badge/Platform-Linux%20%7C%20macOS%20%7C%20Windows%20And%20More-blue?style=for-the-badge" />
     <img alt="Engine" src="https://img.shields.io/badge/JS%20Engine-Non--Wrapper-success?style=for-the-badge" />
-    <img alt="test262" src="https://img.shields.io/badge/test262-83.66%25-purple?style=for-the-badge" />
+    <img alt="test262" src="https://img.shields.io/badge/test262-84.24%25-purple?style=for-the-badge" />
   </p>
 </div>
 
@@ -233,7 +233,7 @@ runner 会输出：
 - 失败类别统计与 FAIL 清单（按测试文件路径）；
 - 按目录拆分的结果（取决于 runner 版本）。
 
-最近一次全量快照：53599 个用例通过率 83.66%（2026-12-15 全量重跑，debug 构建，被测提交 d96224cd；监督进程 16 个、窗口 3300、单测试超时 10 秒；pass 44843 / fail 2111 / skip 6645）。这是 2026-12-15 的快照，之后提交未重新做全量回测，当前 HEAD 的通过率以重新全量结果为准。完整记录与历次全量数据见 `.w1mer/test262_report.md`。
+最近一次全量快照：53599 个用例通过率 84.24%（2026-12-21 全量重跑，release 构建，被测提交 8f10d052；监督进程 16 个、窗口 3300、单测试超时 10 秒；pass 45150 / fail 2062 / skip 6387）。总计 53599 中有 1 条来自已知崩溃用例 `TypedArray/prototype/set/target-grow-mid-iteration.js` 的监督恢复重复计数，唯一用例数为 53598。完整记录与历次全量数据见 `.w1mer/test262_report.md`。
 
 兼容性数字属于开发过程指标。发布正式 benchmark 或兼容性结论前，应基于当前 checkout 的 test262 版本重新生成结果。
 
