@@ -7,7 +7,7 @@
     <img alt="Rust" src="https://img.shields.io/badge/Rust-1.80%2B-orange?style=for-the-badge&logo=rust" />
     <img alt="Platform" src="https://img.shields.io/badge/Platform-Linux%20%7C%20macOS%20%7C%20Windows%20And%20More-blue?style=for-the-badge" />
     <img alt="Engine" src="https://img.shields.io/badge/JS%20Engine-Non--Wrapper-success?style=for-the-badge" />
-    <img alt="test262" src="https://img.shields.io/badge/test262-78.10%25-purple?style=for-the-badge" />
+    <img alt="test262" src="https://img.shields.io/badge/test262-83.66%25-purple?style=for-the-badge" />
   </p>
 </div>
 
@@ -107,6 +107,7 @@ project-root/
 │   ├── oxide_parser/      # JavaScript parser 接入层
 │   ├── oxide_emit/        # AST -> IR 代码生成层
 │   ├── oxide_ir/          # IR 中间表示与 bytecode 降级
+│   ├── oxide_fold/        # IR 常量传播与折叠 pass
 │   ├── oxide_cfg/         # CFG 分析 pass
 │   ├── oxide_liveness/    # liveness 分析 pass
 │   ├── oxide_dce/         # 死代码消除 pass
@@ -119,7 +120,9 @@ project-root/
 │   ├── oxide_runtime_api/ # builtins 与 VM 的抽象接口 (VmHost)
 │   ├── oxide_builtins/    # 内置对象实现
 │   ├── oxide_vm/          # 字节码 VM 和运行时执行逻辑
+│   ├── oxide_engine/      # compile + run 便捷层 (Engine)
 │   ├── oxide_log/         # 基于 tracing 的统一日志
+│   ├── oxide_net/         # 引擎无关传输层 (Unix / TCP)
 │   ├── oxide_cli/         # 命令行工具
 │   └── oxide_test262/     # test262 兼容性测试运行器
 └── tests/
@@ -138,14 +141,14 @@ cargo build --workspace
 ### 按 crate 运行单元测试
 
 ```bash
-cargo test -p <crate>
+cargo nextest run -p <crate>
 ```
 
 ### 格式与 lint 自查
 
 ```bash
 cargo fmt --all -- --check
-cargo clippy --all-targets
+cargo clippy --all-targets -- -D warnings
 ```
 
 验收口径：构建通过、单测通过、零新增 clippy 告警。test262 子集回测与全量回测命令见第 7 节。
@@ -222,7 +225,7 @@ runner 会输出：
 - 失败类别统计与 FAIL 清单（按测试文件路径）；
 - 按目录拆分的结果（取决于 runner 版本）。
 
-当前口径锚：全量 53598 文件通过率 78.10%（2026-10-03 全量跑，pass 41860 / fail 4313 / skip 7425）。
+当前口径锚：全量 53599 个用例通过率 83.66%（2026-12-15 全量重跑，debug 构建，被测提交 d96224cd；监督进程 16 个、窗口 3300、单测试超时 10 秒；pass 44843 / fail 2111 / skip 6645）。完整记录与历次全量数据见 `.w1mer/test262_report.md`。
 
 兼容性数字属于开发过程指标。发布正式 benchmark 或兼容性结论前，应基于当前 checkout 的 test262 版本重新生成结果。
 
