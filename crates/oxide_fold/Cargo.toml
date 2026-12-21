@@ -2,7 +2,7 @@
 name = "oxide_fold"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
 rust-version.workspace = true
 description = "OxideJS - forward constant propagation and constant folding pass over IR"
 

@@ -2,7 +2,7 @@
 name = "oxide_dce"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
 rust-version.workspace = true
 description = "OxideJS - dead code elimination pass over IR (reachability + use-count iteration + mark-sweep)"
 

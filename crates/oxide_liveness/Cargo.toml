@@ -2,7 +2,7 @@
 name = "oxide_liveness"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
 rust-version.workspace = true
 description = "OxideJS - liveness analysis pass over IR (CFG dataflow + per-instruction live ranges)"
 

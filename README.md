@@ -234,4 +234,4 @@ runner 会输出：
 
 ## 9. License
 
-本项目采用 MIT License 开源协议。详见 [LICENSE](LICENSE)。
+本项目采用 MIT + NO CLAUDE License（MITNC-1.0）：对所有人授予 MIT 式权限，唯 Anthropic, PBC 及其关联实体、代其行事的人员与自动系统被排除在外（含文本与数据挖掘权利保留）。详见 [LICENSE](LICENSE)。
