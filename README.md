@@ -185,6 +185,14 @@ cargo run --release -p oxide_cli -- bench js
 
 `bench` 是性能主入口，语料为 `tests/stress/`：`mode` 缺省 `js`，`--filter` 按用例名筛选，`--warmup` 缺省 2，`--iterations` 缺省 10，`--update-baseline` 将本次结果写回基线。
 
+### 持久 server
+
+```bash
+cargo run --release -p oxide_cli -- server --help
+```
+
+`server` 提供常驻服务进程，包含 `start`、`stop`、`status`、`health`、`info`、`version`、`restart`、`cleanup`、`log`、`forge` 与 `watchdog` 等子命令。`start` 缺省以守护形态在 loopback 监听，`--rm` 为独立形态；各子命令参数见 `server --help`。
+
 ### 启动 REPL
 
 ```bash
@@ -225,7 +233,7 @@ runner 会输出：
 - 失败类别统计与 FAIL 清单（按测试文件路径）；
 - 按目录拆分的结果（取决于 runner 版本）。
 
-当前口径锚：全量 53599 个用例通过率 83.66%（2026-12-15 全量重跑，debug 构建，被测提交 d96224cd；监督进程 16 个、窗口 3300、单测试超时 10 秒；pass 44843 / fail 2111 / skip 6645）。完整记录与历次全量数据见 `.w1mer/test262_report.md`。
+最近一次全量快照：53599 个用例通过率 83.66%（2026-12-15 全量重跑，debug 构建，被测提交 d96224cd；监督进程 16 个、窗口 3300、单测试超时 10 秒；pass 44843 / fail 2111 / skip 6645）。这是 2026-12-15 的快照，之后提交未重新做全量回测，当前 HEAD 的通过率以重新全量结果为准。完整记录与历次全量数据见 `.w1mer/test262_report.md`。
 
 兼容性数字属于开发过程指标。发布正式 benchmark 或兼容性结论前，应基于当前 checkout 的 test262 版本重新生成结果。
 
