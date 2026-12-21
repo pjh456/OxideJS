@@ -1368,3 +1368,17 @@ fn direct_eval_pure_directive_source_keeps_completion() {
     assert_str(&run_str("eval('\"a\";')"), "a", "eval('\"a\";')");
     assert_str(&run_str("eval('\"a\"\\n\"use strict\"')"), "use strict", "eval('\"a\"\\n\"use strict\"')");
 }
+
+#[test]
+fn direct_eval_head_comment_prefix_preserved() {
+    // 头部无指令且带多行行注释：注释随换行原样保留，其后代码正常执行并写调用方
+    // var（node 对照：代码在注释次行，行号不偏移；行号对齐由 dynamic.rs 单测钉住）。
+    let source = "(function(){ var g = 1; eval('// c\\n// d\\ng = 9'); return g; })()";
+    assert_str(&run_str(source), "9", source);
+    // 前导空白形态：标记插在空白之后，代码正常执行。
+    let source2 = "(function(){ var h = 1; eval('  h = 8'); return h; })()";
+    assert_str(&run_str(source2), "8", source2);
+    // 多行前导注释 + 语法错误形态：抛 SyntaxError。
+    let source3 = "(function(){ var r; try { eval('// c\\n// d\\nx='); r = 'no-throw'; } catch (e) { r = e instanceof SyntaxError ? 'syntax' : 'other'; } return r; })()";
+    assert_str(&run_str(source3), "syntax", source3);
+}

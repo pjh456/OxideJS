@@ -210,32 +210,13 @@ impl Vm {
             code.to_string()
         };
         let source = match form {
-            // 直接调用形态在指令序言终结符之后插入标记标签语句：emit 侧据头部语句判定
-            // 直接/间接形态（Annex B 泄漏名仅直接形态免撞词法检查）。标记是带标签
-            // 空语句：完成值为空，不改变 eval 完成值。标记标签不是指令：插在用户
-            // 指令之前会终结 oxc 的指令序言，解析期严格检查（catch 受限名等）随之
-            // 失效。紧随终结符插入不添新行，源码行号与字节偏移不错位；ASI 指令
-            // （无分号串）补分号；全源皆指令时不插（无声明可免撞检查，完成值保持）。
+            // 直接调用形态插入标记标签语句：emit 侧据头部语句判定直接/间接形态
+            // （Annex B 泄漏名仅直接形态免撞词法检查）。插入位置与形态见
+            // [`insert_direct_marker`]。
             EvalCallForm::Direct => {
                 let combined = if self.current_strict() { format!("\"use strict\";\n{body}") } else { body };
                 let (offset, term_end, needs_semi) = directive_prologue_end(&combined);
-                if offset == combined.len() {
-                    // 全源皆指令：无声明，无需免撞检查。
-                    combined
-                } else if term_end == 0 {
-                    // 头部无指令：标记落源最前，不添新行。
-                    format!("{}:;{}", oxide_bytecode::opcode::EVAL_DIRECT_MARKER, &combined[offset..])
-                } else {
-                    // 最后一个指令终结符之后插入：ASI 指令补分号，其余内容原位保留。
-                    let semi = if needs_semi { ";" } else { "" };
-                    format!(
-                        "{}{}{}:;{}",
-                        &combined[..term_end],
-                        semi,
-                        oxide_bytecode::opcode::EVAL_DIRECT_MARKER,
-                        &combined[term_end..]
-                    )
-                }
+                insert_direct_marker(&combined, offset, term_end, needs_semi)
             }
             _ => body,
         };
@@ -527,6 +508,43 @@ fn directive_prologue_end(source: &str) -> (usize, usize, bool) {
         }
         return (string_start, term_end, needs_semi);
     }
+}
+
+/// 把直接调用形态的标记标签语句插入 eval 源，返回插入后的源。
+///
+/// # 步骤
+/// 1. 全源皆指令（offset 等于源长）：不插。无声明可免撞检查，完成值保持。
+/// 2. 头部无指令（term_end 为 0）：前导空白与注释原样保留，标记插在首个
+///    非指令记号之前。前缀含换行时标记落在首记号所在行，源码行号与字节
+///    偏移不错位（node 对照：`eval('// c\nx=1')` 的代码与语法错误行号一致）。
+/// 3. 头部有指令：标记紧跟最后一个指令终结符插入；最后一个指令是无分号
+///    ASI 形态时先补分号。
+///
+/// # 边界与前提
+/// - offset 为首个非指令记号偏移，term_end 为最后指令终结符后偏移，均取自
+///   [`directive_prologue_end`] 且落在源内；源可为空（两偏移均 0，走全指令臂）。
+/// - 标记是带标签空语句：完成值为空，不改变 eval 完成值；标记标签不是指令，
+///   插在用户指令之前会终结 oxc 的指令序言，故有指令时只能插在终结符之后。
+fn insert_direct_marker(combined: &str, offset: usize, term_end: usize, needs_semi: bool) -> String {
+    if offset == combined.len() {
+        return combined.to_string();
+    }
+    if term_end == 0 {
+        return format!(
+            "{}{}:;{}",
+            &combined[..offset],
+            oxide_bytecode::opcode::EVAL_DIRECT_MARKER,
+            &combined[offset..]
+        );
+    }
+    let semi = if needs_semi { ";" } else { "" };
+    format!(
+        "{}{}{}:;{}",
+        &combined[..term_end],
+        semi,
+        oxide_bytecode::opcode::EVAL_DIRECT_MARKER,
+        &combined[term_end..]
+    )
 }
 
 /// eval 体顶层切分与 super 引用检测，单次词法扫描完成。
@@ -836,5 +854,47 @@ mod tests {
         assert!(wrapped.contains("let y = 2"), "声明丢失: {wrapped}");
         let empty = wrap_derived_super_body("");
         assert!(empty.contains("() => {"), "空体包装错误: {empty}");
+    }
+
+    // 标记插入：头部无指令形态保留前导空白与注释，标记插在首记号之前，
+    // 代码行号与 node 对齐（node 对照：eval('// c\nx=1') 的代码在第 2 行）。
+    #[test]
+    fn insert_direct_marker_preserves_head_prefix() {
+        // 前导行注释含换行：前缀原样保留，代码仍在第 2 行。
+        let (offset, term_end, needs_semi) = directive_prologue_end("// c\nx=1");
+        let src = insert_direct_marker("// c\nx=1", offset, term_end, needs_semi);
+        assert_eq!(src, "// c\noxide_eval_direct:;x=1");
+        assert_eq!(src.lines().nth(1), Some("oxide_eval_direct:;x=1"), "代码行号偏移: {src}");
+        // 前导多行注释：行数不变。
+        let (offset, term_end, needs_semi) = directive_prologue_end("// c\n// d\nx=1");
+        let src = insert_direct_marker("// c\n// d\nx=1", offset, term_end, needs_semi);
+        assert_eq!(src, "// c\n// d\noxide_eval_direct:;x=1");
+        // 前导空白与块注释：不添新行，标记同行。
+        let (offset, term_end, needs_semi) = directive_prologue_end("  x=1");
+        assert_eq!(insert_direct_marker("  x=1", offset, term_end, needs_semi), "  oxide_eval_direct:;x=1");
+        let (offset, term_end, needs_semi) = directive_prologue_end("/* c */x=1");
+        assert_eq!(
+            insert_direct_marker("/* c */x=1", offset, term_end, needs_semi),
+            "/* c */oxide_eval_direct:;x=1"
+        );
+        // 指令形态不回归：ASI 指令补分号后插标记（换行随余部保留），分号形指令链标记在末尾终结符后。
+        let (offset, term_end, needs_semi) = directive_prologue_end("\"a\"\ng = 9");
+        assert_eq!(
+            insert_direct_marker("\"a\"\ng = 9", offset, term_end, needs_semi),
+            "\"a\";oxide_eval_direct:;\ng = 9"
+        );
+        let (offset, term_end, needs_semi) = directive_prologue_end("\"use strict\";x=1");
+        assert_eq!(
+            insert_direct_marker("\"use strict\";x=1", offset, term_end, needs_semi),
+            "\"use strict\";oxide_eval_direct:;x=1"
+        );
+        // 全指令源不插标记；串后表达式延续形态标记落串前。
+        let (offset, term_end, needs_semi) = directive_prologue_end("\"a\"");
+        assert_eq!(insert_direct_marker("\"a\"", offset, term_end, needs_semi), "\"a\"");
+        let (offset, term_end, needs_semi) = directive_prologue_end("\"a\" + \"b\"");
+        assert_eq!(
+            insert_direct_marker("\"a\" + \"b\"", offset, term_end, needs_semi),
+            "oxide_eval_direct:;\"a\" + \"b\""
+        );
     }
 }
