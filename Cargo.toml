@@ -27,7 +27,7 @@ members = [
 [workspace.package]
 version = "0.21.85"
 edition = "2021"
-license = "MIT"
+license-file = "LICENSE"
 rust-version = "1.80"
 
 [workspace.dependencies]

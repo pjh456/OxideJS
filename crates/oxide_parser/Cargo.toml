@@ -2,7 +2,7 @@
 name = "oxide_parser"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
 rust-version.workspace = true
 description = "OxideJS - JavaScript parser (oxc_parser re-export)"
 
