@@ -1353,19 +1353,19 @@ pub(crate) fn collect_unsuppressed_block_fn_positions(stmts: &[Statement]) -> Ha
     out
 }
 
-/// 递归实现：`inherited` 为树根到当前列表外侧各层列表词法名的并集，`top` 标记
-/// 当前列表是否为树根直接子列表。
-fn collect_unsuppressed_positions_impl(
-    stmts: &[Statement], out: &mut HashSet<String>, inherited: &HashSet<String>, top: bool,
-) {
-    // 当前列表直接词法名入携带集：词法声明在列表内提升，列表内全部位置同见。
-    let mut carried = inherited.clone();
+/// 把一份语句列表直接子语句里的词法声明名并入携带集：非 var 变量声明的绑定叶名，
+/// 以及类声明名（含 export 词法变量与导出类）。
+///
+/// # 边界与前提
+/// - 只扫描列表直接子语句，不递归块/控制流体。
+/// - 副作用：向 `carried` 写入命中名。
+fn collect_direct_lexical_names(stmts: &[Statement], carried: &mut HashSet<String>) {
     for stmt in stmts {
         match stmt {
             Statement::VariableDeclaration(vd) => {
                 if !matches!(vd.kind, VariableDeclarationKind::Var) {
                     for d in &vd.declarations {
-                        collect_binding_pattern_names(&d.id, &mut carried);
+                        collect_binding_pattern_names(&d.id, carried);
                     }
                 }
             }
@@ -1378,7 +1378,7 @@ fn collect_unsuppressed_positions_impl(
                 Some(oxide_parser::Declaration::VariableDeclaration(vd)) => {
                     if !matches!(vd.kind, VariableDeclarationKind::Var) {
                         for d in &vd.declarations {
-                            collect_binding_pattern_names(&d.id, &mut carried);
+                            collect_binding_pattern_names(&d.id, carried);
                         }
                     }
                 }
@@ -1399,6 +1399,16 @@ fn collect_unsuppressed_positions_impl(
             _ => {}
         }
     }
+}
+
+/// 递归实现：`inherited` 为树根到当前列表外侧各层列表词法名的并集，`top` 标记
+/// 当前列表是否为树根直接子列表。
+fn collect_unsuppressed_positions_impl(
+    stmts: &[Statement], out: &mut HashSet<String>, inherited: &HashSet<String>, top: bool,
+) {
+    // 当前列表直接词法名入携带集：词法声明在列表内提升，列表内全部位置同见。
+    let mut carried = inherited.clone();
+    collect_direct_lexical_names(stmts, &mut carried);
     for stmt in stmts {
         match stmt {
             Statement::FunctionDeclaration(fd) => {
@@ -1449,8 +1459,14 @@ fn collect_unsuppressed_positions_impl(
                 collect_unsuppressed_positions_impl(std::slice::from_ref(&fo.body), out, &carried, false);
             }
             Statement::SwitchStatement(sw) => {
+                // CaseBlock 是单一词法环境：全部 case 的直接词法名互相可见，
+                // 先把它们并入携带集副本，再逐 case 下钻；嵌套块词法名不并入。
+                let mut carried_case_block = carried.clone();
                 for case in &sw.cases {
-                    collect_unsuppressed_positions_impl(&case.consequent, out, &carried, false);
+                    collect_direct_lexical_names(&case.consequent, &mut carried_case_block);
+                }
+                for case in &sw.cases {
+                    collect_unsuppressed_positions_impl(&case.consequent, out, &carried_case_block, false);
                 }
             }
             Statement::TryStatement(ts) => {
