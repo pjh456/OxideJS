@@ -184,6 +184,12 @@ impl Vm {
             RootGroup::Global,
             JsValue::from_js_object(self.realm.session.borrow().global_object().as_ptr() as *mut JsObject),
         );
+        // 全局词法环境镜子是 GC 根：顶层 let/const/class 绑定值与隐藏 const 集
+        // 只挂在镜面上，漏根会让 sweep 释放后留下悬垂引用。
+        f(
+            RootGroup::Global,
+            JsValue::from_js_object(self.realm.session.borrow().global_lexical().as_ptr() as *mut JsObject),
+        );
         // Worker 对象注册表：Worker 对象是 GC 根（注册表保活至 terminate /
         // full_reset 清表），漏根 → sweep 释放 → 事件循环反查悬垂。
         for &worker_obj in self.worker_objects.values() {

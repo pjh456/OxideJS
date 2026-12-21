@@ -137,6 +137,15 @@ fn gc_roots_contains_registers_frames_and_root_roots() {
 }
 
 #[test]
+fn global_lexical_is_gc_root() {
+    let vm = Vm::new();
+    let lexical = vm.realm.session.borrow().global_lexical().as_ptr() as *mut JsObject;
+    let mut roots = Vec::new();
+    vm.for_each_root(|_g, v| roots.push(v));
+    assert!(has_ptr(&roots, lexical));
+}
+
+#[test]
 fn mark_phase_reaches_cycles_and_unreachable_are_unmarked() {
     let mut vm = Vm::new();
     let root = plain_object(&mut vm);
@@ -2039,7 +2048,7 @@ fn mark_counts_roots_by_group() {
 
     let counts = &vm.realm.gc.borrow().session_gc.root_counts;
     assert_eq!(counts[RootGroup::Regs as usize], 256, "寄存器组应计满 256 槽");
-    assert_eq!(counts[RootGroup::Global as usize], 1, "global 组应计 global 对象");
+    assert_eq!(counts[RootGroup::Global as usize], 2, "global 组应计 global 对象与 global_lexical 对象");
     // 9 个单槽侧通道：空 VM 时各经 unwrap_or(undefined) 产出一个未定义根值。
     for group in [
         RootGroup::ExceptionValue,
@@ -2054,7 +2063,7 @@ fn mark_counts_roots_by_group() {
     ] {
         assert_eq!(counts[group as usize], 1, "侧通道组 {group:?} 应各计 1");
     }
-    // 计数非负：11 个非零组之和恰为 266，总和断言同时钉死其余 13 组为 0。
+    // 计数非负：各非零组之和恰为 267，总和断言同时钉死其余组为 0。
     let total: u64 = counts.iter().sum();
-    assert_eq!(total, 266, "`RootGroup::COUNT` 组之和应为根值总数");
+    assert_eq!(total, 267, "`RootGroup::COUNT` 组之和应为根值总数");
 }
