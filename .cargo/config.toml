@@ -2,6 +2,10 @@
 # sccache 编译缓存：重复构建（切分支、profile 变动、clean 后重编）命中缓存直接
 # 复用产物，跳过 rustc。缓存目录默认 ~/.cache/sccache（上限 10G）。
 rustc-wrapper = "sccache"
+# 编译并行度钳在 8：宿主 32GB 内存且容器无 cgroup 上限，逻辑核有 96 个，而单个
+# rustc 编译 oxide_vm、oxide_kernel 这类大 crate 峰值可达 1GB 以上，96 路并行会把
+# 宿主内存推穿。CI 跑在 4 核的 ubuntu-latest 上，这个上限对它是空操作。
+jobs = 8
 
 [target.x86_64-unknown-linux-gnu]
 # mold 链接器：并行链接，比 GNU ld 快 5 至 10 倍。走 cc 驱动的 -fuse-ld=mold
