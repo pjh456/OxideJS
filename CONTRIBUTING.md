@@ -2,24 +2,27 @@
 
 ## 提交信息风格
 
-所有 commit 消息遵循统一格式：
+所有 commit 消息遵循 pjh-commit-style，规范全文在 `~/.agents/skills/pjh-commit-style/`。
 
-```
-type: 中文描述
-```
+主题一行，格式 `<type>: <描述>`，破坏性变更写 `<type>!: <描述>`：
 
-- type 限定：`fix` / `feat` / `perf` / `refactor` / `test` / `docs` / `chore` / `style` / `bench` / `build` / `ci`
-- 不带 scope
-- 描述写"改了什么、为什么"，不写实现步骤
-- 不引用内部编号、任务号或平台特定信息
-- 合并提交与回退提交使用 git 默认格式（`Merge ...` / `Revert ...`）
+- type 限定 11 类：`feat` / `fix` / `docs` / `style` / `refactor` / `perf` / `test` / `build` / `ci` / `chore` / `revert`
+- 不带 scope，第一行含 type 与 `!` 共不超过 50 字符
+- 描述用英文祈使句，冒号后小写（专有名词与代码标识符除外），结尾不加句号
+- 禁用模糊词：update、improve、misc、wip、various changes、fix bug、address feedback、handle、clean up、tweak 及其变形
+- 正文必须存在，每行不超过 72 列，段间一个空行，纯英文
+- `fix` 用 Problem、Root cause、Fix 三节，`feat` 用 Motivation、Design 两节，`refactor` 与 `perf` 用 Motivation、Change 两节且 `perf` 必须有 Numbers 节；其余类型一段白话
+- 缩写首次出现给释义，署名尾行一律禁止
+- 破坏性变更主题加 `!`，末尾加 `BREAKING CHANGE:` 尾行说明迁移方式
+
+版本推进独立成提交：`build: bump version to X.Y.Z`，正文列出所载内容，不与其他改动混写。
 
 示例：
 
 ```
-feat: Temporal.PlainTime round 舍入（真因子校验 + 跨午夜取模）
-fix: 闭包链式捕获越界改编译错误早暴露防静默错值
-perf: 字符串拼接消除冗余拷贝
+fix: root the global lexical environment in GC
+feat: add mark-sweep GC for the session arena
+build: bump version to 0.21.85
 ```
 
 ## 构建产物清理
