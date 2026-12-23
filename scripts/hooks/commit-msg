@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# OxideJS commit 主题与正文守门：
-#   - 强制 <type>: <一句中文，≤60 字>
-#   - 禁止 scope 前缀、｜、内部编号、数字哈希、测试计数、黑名单词汇
-#   - 正文禁止内部编号与 AI 过程噪声
+# OxideJS commit-msg 守门（pjh-commit-style）：
+#   - 主题 <type>[!]: <描述>，type 取 11 类，整行不超过 50 字符，无 scope，无句号
+#   - 禁模糊词：update/improve/misc/wip/various changes/fix bug/address feedback/handle/clean up/tweak 及变形
+#   - 正文必须存在，每行不超过 72 列，段间恰一个空行
+#   - 禁署名尾行（Co-Authored-By、Generated-with 等）
 set -euo pipefail
 
 msg_file="${1:-}"
@@ -16,11 +17,12 @@ case "$subject" in
   Merge*|Revert*|fixup!*|squash!*|amend!*|Initial\ commit*) exit 0 ;;
 esac
 
-GUIDE='主题规范：<type>: <一句中文，≤60 字>
-  type ∈ fix|feat|perf|refactor|test|docs|chore|style|bench|build|ci
-  禁止 scope 前缀（emit/vm:）、禁止 ｜ 分隔、禁止内部编号/哈希/测试计数/黑话。
-  好：fix: 孤立代理对字符串不再被替换为 U+FFFD
-  坏：emit/kernel/vm/builtins: 常量池键编码 + 16 回归钉——…'
+GUIDE='主题规范：<type>[!]: <英文祈使描述>，整行 ≤50 字符
+  type ∈ feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert
+  禁 scope、禁句号、禁模糊词（update/improve/misc/wip/handle/clean up/tweak 及变形）
+  正文必须存在，每行 ≤72 列，段间一个空行，禁署名尾行
+  好：fix: root the global lexical environment in GC
+  坏：emit/kernel/vm: handle 更新 misc 杂项'
 
 fail() {
   printf 'commit-msg 拒绝：%s\n\n%s\n' "$1" "$GUIDE" >&2
@@ -31,44 +33,61 @@ if printf '%s' "$subject" | grep -qE '^[a-z_]+(/[a-z_]+)+: '; then
   fail "禁止 scope 前缀"
 fi
 
-if ! printf '%s' "$subject" | grep -qE '^(fix|feat|perf|refactor|test|docs|chore|style|bench|build|ci): '; then
-  fail "缺失或非法的 type 前缀"
+if ! printf '%s' "$subject" | grep -qE '^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(!)?: .+$'; then
+  fail "缺失或非法的 type 前缀（11 类之一，可带 !）"
 fi
 
 len="$(printf '%s' "$subject" | python3 -c 'import sys; print(len(sys.stdin.read().rstrip("\n")))')"
-if [ "$len" -gt 60 ]; then
-  fail "主题过长（${len} 字 > 60）"
+if [ "$len" -gt 50 ]; then
+  fail "主题过长（${len} 字符 > 50）"
 fi
 
-if ! err_msg="$(printf '%s' "$clean_msg" | python3 -c '
+if printf '%s' "$subject" | grep -qE '\.$'; then
+  fail "主题结尾不加句号"
+fi
+
+if ! err_msg="$(printf '%s\n' "$clean_msg" | python3 -c '
 import re, sys
 
-lines = sys.stdin.read().splitlines()
-subject = next((l for l in lines if l.strip()), "")
-body = "\n".join(lines[lines.index(subject) + 1:]) if subject in lines else ""
+raw = sys.stdin.read()
+lines = raw.splitlines()
+nonempty = [l for l in lines if l.strip()]
+if not nonempty:
+    sys.exit(0)
+subject = nonempty[0]
+i = lines.index(subject)
+body_lines = lines[i + 1:]
+body = "\n".join(body_lines)
 
-ID_RE = re.compile(r"\b(?:B0[0-9]+|B[1-9][0-9]{2,}|D-[0-9]+)\b")
-HASH_RE = re.compile(r"\b(?=[0-9a-f]*[0-9])[0-9a-f]{7,40}\b")
-COUNT_RE = re.compile(r"[0-9]+/[0-9]+/[0-9]+")
-JARGON_RE = re.compile(
-    r"转绿|转红|收口|残面|锚点|锚核|恒等锚|关卡|解锁点|逐位|放行|同形|止血|落盘|门禁|"
-    r"红单|误红|口径|对表|拍板|拆单|史诗|可开工卡|勘探卡|施工定稿|全谱|接线|透传|"
-    r"拍平|锁死|钉住|钉死|四门禁|"
-    r"(?<![方页表平全正反侧界版封前内外])面(?=[，。；、\s/|）)]|$)|"
-    r"(?<!家)(?<!民)(?<!种)(?<!贵)(?<!王)(?<!氏)族"
-)
-BODY_NOISE_RE = re.compile(r"(?im)^Co-Authored-By:|工作树干净|工作区干净|版本从\s*\d+\.\d+")
-
-if "｜" in subject or ID_RE.search(subject) or HASH_RE.search(subject) or COUNT_RE.search(subject):
-    print("含内部记号（编号/哈希/测试计数/｜分隔）")
-    sys.exit(1)
-m = JARGON_RE.search(subject)
+BANNED = re.compile(
+    r"\b(updat(?:es|ed|e)|improv(?:es|ed|ement)|misc|wip|various changes|"
+    r"fix bug|address(?:es|ed)? feedback|handl(?:es|ed|ing)|clean (?:up|ups)|"
+    r"tweak(?:s|ed)?)\b", re.I)
+m = BANNED.search(subject)
 if m:
-    print(f"含私有词汇（{m.group(0)}）")
+    print(f"主题含模糊词（{m.group(0)}）")
     sys.exit(1)
-if ID_RE.search(body) or JARGON_RE.search(body) or BODY_NOISE_RE.search(body):
-    print("提交正文含内部编号、私有词汇或 AI 过程噪声")
+
+if not body.strip():
+    print("正文缺失")
     sys.exit(1)
+for l in body.splitlines():
+    if len(l) > 72:
+        print(f"正文超 72 列：{l[:40]}...")
+        sys.exit(1)
+# 段间恰一个空行
+prev_blank = False
+for l in body.splitlines():
+    blank = not l.strip()
+    if blank and prev_blank:
+        print("正文连续空行")
+        sys.exit(1)
+    prev_blank = blank
+for l in body.splitlines():
+    low = l.lower()
+    if low.startswith("co-authored-by:") or low.startswith("generated-with:"):
+        print(f"禁署名尾行：{l[:40]}")
+        sys.exit(1)
 ')"; then
   fail "$err_msg"
 fi
