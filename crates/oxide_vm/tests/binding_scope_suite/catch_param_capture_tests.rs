@@ -175,7 +175,7 @@ fn catch_param_nested_catch_outer_closure_keeps_old_cell() {
     );
 }
 
-// ── 守卫：既有直读/遮蔽/B022 模式面语义保真 ──
+// ── 守卫：既有直读/遮蔽/解构模式名面语义保真 ──
 
 #[test]
 fn catch_param_direct_read_in_body() {

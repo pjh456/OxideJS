@@ -10,14 +10,14 @@
 //! 全局层名（宿主顶层 var）不进环境对象而回退全局对象属性读写、间接 eval
 //! 函数声明对既有可配置全局属性的全重配，以及嵌套 eval 的环境继承：内层
 //! 直接 eval 复用外层 eval 帧的环境对象，调用点刷新本帧绑定并构建写回名单。
-//! 撞词法检查（125.3.6.3）：函数内直接 eval 的 var/函数声明名撞调用方词法
+//! 撞词法检查：函数内直接 eval 的 var/函数声明名撞调用方词法
 //! 绑定（let/const/class/块级 let/TDZ 期）抛 SyntaxError，括号形态同判，
 //! 嵌套 eval 查调用方名集与外层 eval 帧词法名的并集，形参/var/隔帧不撞。
-//! eval 脚本帧作用域 0（125.4.3）：eval 帧（间接 eval 与顶层直接 eval）自身
+//! eval 脚本帧作用域 0：eval 帧（间接 eval 与顶层直接 eval）自身
 //! 顶层 let 入内层 eval 环境对象与撞词法名集，写回本帧寄存器；TDZ 名以哨兵
 //! 串物化，内层读取按 TDZ 语义抛 ReferenceError；var 名仍经 tier 名集排除
 //! 回退全局解析；with 交叉形态同判。
-//! delete 与写回（125.5）：调用方物化条目（var/let/TDZ/块级/继承）的 delete
+//! delete 与写回：调用方物化条目（var/let/TDZ/块级/继承）的 delete
 //! 是空操作（false）且值保留（@@eval_no_del 保护名集，嵌套路径并入 eval 帧
 //! 上下文槽等价名）；eval 自有 var/函数 delete 真删（varEnv 移除口径，带环境
 //! 帧清局部寄存器）；eval 自有 let 与块级 let 不可删；嵌套 eval 写回覆盖
@@ -564,7 +564,7 @@ fn nested_eval_function_frame_wrapped() {
     assert_str(&run_str(source), "B", source);
 }
 
-// ── 撞词法检查（125.3.6.3）：运行结果提取，错误消息形态 "SyntaxError:…" ──
+// ── 撞词法检查：运行结果提取，错误消息形态 "SyntaxError:…" ──
 fn run_outcome(source: &str) -> Result<String, String> {
     let mut vm = support::new_vm_with_default_service();
     let val = match support::run(&mut vm, source) {
@@ -725,7 +725,7 @@ fn top_level_direct_eval_global_let_collision_throws() {
     assert_collision("let gk3 = 0; eval(\"var gk3 = 1\")", "gk3");
 }
 
-// ── 调用方 with 链接入 eval 解析链（125.4.2）──
+// ── 调用方 with 链接入 eval 解析链 ──
 
 // ── Q5：with 独有名在 eval 内读命中域对象（函数帧调用方） ──
 #[test]
@@ -799,7 +799,7 @@ fn direct_eval_with_miss_falls_back_to_static() {
     assert_str(&run_str(source), "undefined", source);
 }
 
-// ── eval 脚本帧作用域 0 词法名入内层环境对象（125.4.3）──
+// ── eval 脚本帧作用域 0 词法名入内层环境对象 ──
 
 // ── 间接 eval 帧自身顶层 let 对内层直接 eval 可见 ──
 #[test]
@@ -877,7 +877,7 @@ fn eval_script_frame_collision_under_with() {
     );
 }
 
-// ── with 链 eval 两症状修复（125.4.5）──
+// ── with 链 eval 两症状修复 ──
 //
 // 症状一：带链无环境直接 eval 帧的顶层词法声明被判外部绑定，声明初始化走
 // with 动态写路径，回退臂 TDZ 守卫在声明点无条件抛错。修复后链层深度记 0，
@@ -1089,8 +1089,8 @@ fn delete_eval_own_let_is_false() {
 
 #[test]
 fn delete_eval_own_func_in_function_is_true() {
-    // node：函数调用方内 eval 自声明函数的 delete 真删（GDI/声明点物化 c:true
-    // 全局属性），删后 typeof 见 undefined。
+    // node：函数调用方内 eval 自声明函数的 delete 真删（全局声明实例化/声明点
+    // 物化 c:true 全局属性），删后 typeof 见 undefined。
     let source = "(function(){ return eval('function g(){}; delete g; typeof g'); })()";
     assert_str(&run_str(source), "undefined", source);
 }
@@ -1147,7 +1147,7 @@ fn nested_block_let_cell_writeback() {
     assert_str(&run_str(source), "5", source);
 }
 
-// ── 缺口一锁定：捕获 var 写回（125.4.7 已吸收，探针钉死）──
+// ── 缺口一锁定：捕获 var 写回（探针钉死）──
 
 #[test]
 fn captured_var_writeback_via_cell() {
@@ -1322,7 +1322,7 @@ fn direct_eval_leaked_block_fn_name_collides_caller_const() {
 #[test]
 fn direct_eval_leaked_block_fn_name_top_level() {
     // 顶层直接 eval（无调用方帧，不带环境）：泄漏名免撞全局词法 let。读取命中
-    // 全局词法镜像的 let（GDI 序言建的全局对象属性 g 被词法镜像遮蔽）。
+    // 全局词法镜像的 let（全局声明实例化序言建的全局对象属性 g 被词法镜像遮蔽）。
     let source = "let g=1; eval(\"{function g(){}}\"); g";
     assert_str(&run_str(source), "1", source);
 }
@@ -1372,7 +1372,7 @@ fn direct_eval_pure_directive_source_keeps_completion() {
     assert_str(&run_str("eval('\"a\"\\n\"use strict\"')"), "use strict", "eval('\"a\"\\n\"use strict\"')");
 }
 
-// ── ASI 跨换行延续（203.1.1.10）：串后换行接延续记号不再被标记切断 ──
+// ── ASI 跨换行延续：串后换行接延续记号不再被标记切断 ──
 // node v20.19.2 对照：换行只在下一记号无法延续前一表达式时才补分号，串与延续
 // 记号连成同一表达式；修复前标记把串切成指令，延续记号成为独立语句。
 
@@ -1426,9 +1426,9 @@ fn direct_eval_head_comment_prefix_preserved() {
     assert_str(&run_str(source3), "syntax", source3);
 }
 
-// ── const 撞名形态写解析（203.1.1.7）：eval 内裸赋值撞调用方 const 门 ──
-// 九形态矩阵对照 node v20.19.2：pF/pG/pT 三分歧形转绿（赋值点抛 TypeError），
-// pI/pN/pP/pT2/pT3/pR 六一致形不回归。探针源与 /tmp/opencode/r203x 逐字对应，
+// ── const 撞名形态写解析：eval 内裸赋值撞调用方 const 门 ──
+// 九形态矩阵对照 node v20.19.2：pF/pG/pT 三分歧形赋值点抛 TypeError，
+// pI/pN/pP/pT2/pT3/pR 六一致形不回归。探针源逐字对应判别脚本，
 // 仅把 console.log 换成 result 捕获以接 run_str 完成值。
 
 #[test]

@@ -187,7 +187,7 @@ fn fn_decl_nonconfigurable_sloppy_no_partial_var_binding() {
 
 #[test]
 fn fn_decl_nonconfigurable_strict_same_throw() {
-    // strict 同形：GDI 无严格性区分，抛点与无部分创建同 sloppy。
+    // strict 同形：全局声明实例化无严格性区分，抛点与无部分创建同 sloppy。
     let phase1 =
         "Object.defineProperty(globalThis, 'f', {value: 1, writable: false, enumerable: false, configurable: false})";
     let err = phase2_err_text(phase1, "'use strict'; var shouldNotBeDefined; function f(){ return 1; }");

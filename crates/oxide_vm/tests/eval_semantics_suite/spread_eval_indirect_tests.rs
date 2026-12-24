@@ -1,15 +1,15 @@
 //! spread 形态直接 eval（eval(...args)）的 node 一致形态锁定。node 20.19.2
 //! （V8）把 eval(...args) 当完全间接调用：调用方词法环境、严格性继承、调用方
 //! this 与 with 链全部不生效。oxide 的 spread 路径经 CALL_SPREAD 进内置 eval
-//! 入口，执行形态为间接，与 node 在全部判别探针上逐项一致（卡 1429 方案 A，
-//! 零代码改动收行，本文件防后续改动误把 spread 改成直接形态）。
+//! 入口，执行形态为间接，与 node 在全部判别探针上逐项一致，无需代码改动，
+//! 本文件防后续改动误把 spread 改成直接形态。
 //!
 //! 锁定判别面：严格调用方 spread eval 的 var 泄全局无隔离、静态 eval 的 var
 //! 隔离（对照）、eval 帧 this 取 globalThis、调用方帧绑定对 eval 不可见、
 //! with 链不生效、var 与函数声明落全局对象、完成值与多余实参忽略、嵌套帧
 //! spread eval 读外层绑定抛错、顶层 var 全局层回退。
 //!
-//! 跨帧直接 eval（125.4.6 已修）：嵌套函数帧直接 eval 经父帧自有作用域继承与
+//! 跨帧直接 eval：嵌套函数帧直接 eval 经父帧自有作用域继承与
 //! upvalue 注入看到外层函数帧的 var 与 let 绑定，node 取值逐项翻转锁定。C 系列
 //! 与 B4 静态、P2b、A6 翻转为 node 取值；B4 spread 形态维持间接语义抛错。
 //! CJS 模块可见性差异是架构性的：oxide 没有 CJS 包装层，module 不存在，
@@ -266,7 +266,7 @@ fn spread_eval_b6_strict_fn_this_pair() {
     assert_str(&run_str(spread_source), "obj", spread_source);
 }
 
-// ── C 系列：跨帧直接 eval（125.4.6 已修），翻转为 node 取值 ──
+// ── C 系列：跨帧直接 eval，翻转为 node 取值 ──
 //
 // node 经真实闭包作用域链看到外层函数帧绑定；oxide 经父帧自有作用域继承
 // （父帧 own_scope_floor 指向的作用域复制进子帧作用域 0）与 upvalue 注入

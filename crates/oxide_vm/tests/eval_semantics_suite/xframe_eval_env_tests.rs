@@ -1,6 +1,6 @@
 //! 跨帧直接 eval 探针迁移锁定：嵌套函数帧直接 eval 读外层函数帧的 var/let 绑定
-//! 须经 upvalue 注入通道取值，与 node 真实作用域链一致。探针源重建自卡 1430
-//! 判别探针（/tmp/opencode/xframe_eval_probes.js），随 125.4.6 修复迁入。
+//! 须经 upvalue 注入通道取值，与 node 真实作用域链一致。探针源为一组判别
+//! 脚本，对拍 node 20.19.2 全量一致后迁入。
 //!
 //! 锁定判别面：C1-C6（var/let、有无静态捕获、两至三层嵌套）、A6（箭头帧读方法帧
 //! var）、P2b（接收者链方法帧 var）、I1（间接 eval 对照，两引擎均抛）、D3（顶层
@@ -12,7 +12,7 @@
 //!
 //! node 20.19.2 对照值：C1-C6 均 5，A6 7，P2b 9，D3 3，生成器与逃逸形态分别
 //! 7 与 42；I1 两引擎均 ReferenceError；W1 两引擎均 44（eval 写外层 var 经
-//! upvalue/cell 写回跨帧传播，125.4.7 落地）。
+//! upvalue/cell 写回跨帧传播）。
 
 use crate::support;
 

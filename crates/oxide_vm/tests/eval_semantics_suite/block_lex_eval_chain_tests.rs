@@ -1,7 +1,6 @@
-//! 宿主块级 let 跨帧缺口与 with 链层序探针迁移锁定（125.4.7）。
-//! 探针源重建自 /tmp/opencode/r12547/（a_block_let.js、b_series.js、wb_probe.js、
-//! const_probe.js、const_probe2.js、late_probe.js 与链层序补充 ord1-ord3），
-//! 对拍 node 20.19.2 全量一致后迁入。
+//! 宿主块级 let 跨帧缺口与 with 链层序探针迁移锁定。
+//! 探针源为一组 JS 判别脚本（块级 let 跨帧读、with 链层序、写回、const 写抛、
+//! 延迟调用），对拍 node 20.19.2 全量一致后迁入。
 //!
 //! 锁定判别面：
 //! - A1-A5：宿主帧块级 let 经嵌套函数帧直接 eval 跨帧读（继承块复制 + upvalue
@@ -118,7 +117,7 @@ fn ord3_block_let_shadows_with_in_caller_frame() {
     assert_str(&run_str(source), "2", source);
 }
 
-// ── B1-B6/Y1：with 链 + 函数帧（125.4.5/125.4.6 基线不回退）──
+// ── B1-B6/Y1：with 链 + 函数帧基线不回退 ──
 
 #[test]
 fn b1_with_function_frame_nested_closure() {
