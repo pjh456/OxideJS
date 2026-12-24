@@ -1,15 +1,18 @@
-use std::sync::Arc;
-
-use oxide_compiler::compiler::Compiler;
 use oxide_types::value::JsValue;
-use oxide_vm::vm::Vm;
 
+use crate::support;
+
+/// parse → compile → run，报错前缀沿用本文件原有写法。
 fn eval(source: &str) -> Result<JsValue, String> {
-    let allocator = oxide_parser::Allocator::default();
-    let program = oxide_parser::parse(&allocator, source).map_err(|e| format!("Parse error: {:?}", e))?;
-    let module = Compiler::new().compile(&program).map_err(|e| format!("Compile error: {}", e))?;
-    let mut vm = Vm::new();
-    vm.run(&Arc::new(module))
+    let mut vm = support::new_vm();
+    support::run(&mut vm, source).map_err(|e| {
+        let (kind, rest) = e.message.split_once(": ").unwrap_or(("", e.message.as_str()));
+        match kind {
+            "parse error" => format!("Parse error: {}", e.debug),
+            "compile error" => format!("Compile error: {rest}"),
+            _ => rest.to_string(),
+        }
+    })
 }
 
 fn eval_many(lines: &[&str]) -> Result<JsValue, String> {

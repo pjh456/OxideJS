@@ -1,19 +1,23 @@
-//! 03.2 数组元素访问 dispatch 内联 fast path 语义测试：验证 fast path 命中
+//! 数组元素访问 dispatch 内联 fast path 语义测试：验证 fast path 命中
 //! （密集数组 int 键界内直读写）与各回退场景（越界、hole、accessor、非数组、
 //! 非对象 receiver）与 ordinary 属性路径行为一致。
 
-use std::sync::Arc;
-
-use oxide_compiler::compiler::Compiler;
 use oxide_types::value::JsValue;
 use oxide_vm::vm::Vm;
 
+use crate::support;
+
+/// parse → compile → run，报错前缀沿用本文件原有写法。
 fn eval(source: &str) -> Result<(Vm, JsValue), String> {
-    let allocator = oxide_parser::Allocator::default();
-    let program = oxide_parser::parse(&allocator, source).map_err(|e| format!("Parse error: {:?}", e))?;
-    let module = Compiler::new().compile(&program).map_err(|e| format!("Compile error: {}", e))?;
-    let mut vm = Vm::new();
-    let result = vm.run(&Arc::new(module))?;
+    let mut vm = support::new_vm();
+    let result = support::run(&mut vm, source).map_err(|e| {
+        let (kind, rest) = e.message.split_once(": ").unwrap_or(("", e.message.as_str()));
+        match kind {
+            "parse error" => format!("Parse error: {}", e.debug),
+            "compile error" => format!("Compile error: {rest}"),
+            _ => rest.to_string(),
+        }
+    })?;
     Ok((vm, result))
 }
 
