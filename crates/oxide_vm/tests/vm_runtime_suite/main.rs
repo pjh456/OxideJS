@@ -14,6 +14,7 @@ mod call_frame_window_tests;
 mod compiler_alignment_binding_tests;
 mod compiler_alignment_class_tests;
 mod compiler_alignment_expr_tests;
+mod compiler_switch_diff_tests;
 mod ic_polymorphic_tests;
 mod inline_dispatch_scoping_tests;
 mod json_tests;

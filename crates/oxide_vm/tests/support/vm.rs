@@ -39,16 +39,26 @@ pub fn new_vm_with_default_service() -> Vm {
 }
 
 /// parse → compile → run，复用传入的 VM，返回顶层执行结果。
+/// 两个管线开关都按 `Compiler::new()` 的默认值打开。
 pub fn run(vm: &mut Vm, source: &str) -> EvalResult<JsValue> {
+    run_with_switches(vm, source, true, true)
+}
+
+/// 同 run()，但显式指定 DCE 与 RegAlloc 开关，供开关差分测试比较编译产物。
+pub fn run_with_switches(vm: &mut Vm, source: &str, dce: bool, regalloc: bool) -> EvalResult<JsValue> {
     let allocator = Allocator::default();
     let program = oxide_parser::parse(&allocator, source).map_err(|e| EvalError {
         message: format!("parse error: {}", e[0].message),
         debug: format!("{e:?}"),
     })?;
-    let module = Compiler::new().compile(&program).map_err(|e| EvalError {
-        message: format!("compile error: {e}"),
-        debug: format!("compile error: {e:?}"),
-    })?;
+    let module = Compiler::new()
+        .with_dce(dce)
+        .with_regalloc(regalloc)
+        .compile(&program)
+        .map_err(|e| EvalError {
+            message: format!("compile error: {e}"),
+            debug: format!("compile error: {e:?}"),
+        })?;
     vm.run(&Arc::new(module)).map_err(|e| EvalError {
         message: format!("vm error: {e}"),
         debug: format!("vm error: {e:?}"),
