@@ -5,12 +5,13 @@ use oxide_compiler::DefaultCompilerService;
 use oxide_types::value::JsValue;
 use oxide_vm::vm::Vm;
 
+use crate::support;
+
 fn eval(source: &str) -> Result<(Vm, JsValue), String> {
     let allocator = oxide_parser::Allocator::default();
     let program = oxide_parser::parse(&allocator, source).map_err(|e| format!("Parse error: {:?}", e))?;
     let module = Compiler::new().compile(&program).map_err(|e| format!("Compile error: {}", e))?;
-    let mut vm = Vm::new();
-    vm.set_compiler_service(Arc::new(DefaultCompilerService));
+    let mut vm = support::new_vm_with_default_service();
     let result = vm.run(&Arc::new(module))?;
     Ok((vm, result))
 }
