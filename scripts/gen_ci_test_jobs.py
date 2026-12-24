@@ -322,12 +322,13 @@ def find_mod_decls(text: str) -> list[str]:
     return names
 
 
-def count_target_tests(path: Path) -> tuple[int, list[Path]]:
+def count_target_tests(path: Path, target_roots: set[Path]) -> tuple[int, list[Path]]:
     """统计目标文件及其递归跟随的 mod 子模块的用例数。
 
     返回 (用例数, 缺失文件列表)。子模块按 Rust 规则解析为同目录同名 .rs 或
-    同名目录下的 mod.rs；两者都不存在时把候选路径记入缺失列表。模块环用
-    visited 集合挡住，不会重复计数。
+    同名目录下的 mod.rs；两者都不存在时把候选路径记入缺失列表。子模块路径
+    命中 target_roots（本 crate 某个测试目标的根文件）时跳过，由该目标单独
+    计数，避免同一文件被计两次。模块环用 visited 集合挡住，不会重复计数。
     """
     count = 0
     missing: list[Path] = []
@@ -351,6 +352,8 @@ def count_target_tests(path: Path) -> tuple[int, list[Path]]:
             sub = next((p for p in candidates if p.is_file()), None)
             if sub is None:
                 missing.append(candidates[0])
+            elif sub.resolve() in target_roots:
+                continue
             else:
                 stack.append(sub)
     return count, missing
@@ -416,11 +419,13 @@ def collect_crates() -> list[tuple[str, int, dict[str, int], list[str]]]:
         src_tests = count_dir(cdir / "src")
         targets: dict[str, int] = {}
         problems: list[str] = []
-        for target, path in discover_test_targets(cdir):
+        crate_targets = discover_test_targets(cdir)
+        target_roots = {path.resolve() for _, path in crate_targets}
+        for target, path in crate_targets:
             if not path.is_file():
                 problems.append(f"{name}: 测试目标 {target} 的源文件不存在：{path}")
                 continue
-            count, missing = count_target_tests(path)
+            count, missing = count_target_tests(path, target_roots)
             for m in missing:
                 problems.append(f"{name}: 测试目标 {target} 的 mod 子模块不存在：{m}")
             targets[target] = count
