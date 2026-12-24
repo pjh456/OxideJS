@@ -279,7 +279,8 @@ def render(d: dict) -> str:
     out.append("")
     out.append("- `tests/test262/`（语料）、`target/`、`third_party/tzdb/`。")
     out.append("- `benchmark_baseline.json`（用 `jq` 或 `--filter` 取单项）。")
-    out.append("- `crates/*/tests/*.rs`（用 `--test` 名过滤，按需读命中用例）。")
+    out.append("- `crates/*/tests/**/*.rs`（含 suite 子目录，suite 成员见各 `main.rs` 的 `mod` 声明；"
+               "用 `--test` 名过滤，按需读命中用例）。")
     out.append("")
 
     if d["violations"]:

@@ -42,6 +42,15 @@ CI builds the test matrix at run time: the `matrix` job in `ci-test.yml` runs
 - Integration tests live under `crates/<crate>/tests/`.
 - `oxide_emit`, `oxide_compiler`, optimization passes, and `oxide_vm` have broad integration
   suites that build IR or execute compiled programs.
+- In `oxide_vm`, an integration target is either a suite, a `tests/<suite>/` directory whose
+  `main.rs` declares `mod` entries for the suite's test files, or a standalone flat `tests/*.rs`
+  file. `crates/oxide_vm/tests/support/` holds shared helper modules; suites include them with
+  `#[path = "../support/mod.rs"]`.
+- The tests that moved out of `oxide_builtins` either joined a suite or stayed standalone:
+  `array_hole_semantics`, `date_ctor_vs_utc`, `date_local_dst_gap`, and `builtins_json` are
+  standalone targets. The two date tests mutate the process timezone and must stay standalone.
+  `crates/oxide_builtins/tests/` is now empty; its direct API tests live in `oxide_types` and
+  `oxide_runtime_api`.
 - The test262 corpus is a submodule under `tests/test262/`. The `oxide_test262` crate is a
   binary-only runner; its internals are tested through module tests and the runner modes.
 - When adding a regression test, assert the observable contract or invariant, not an internal
