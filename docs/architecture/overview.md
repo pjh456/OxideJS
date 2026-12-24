@@ -189,7 +189,10 @@ OxideJS/
 │   └── oxide_test262/          # test262-runner binary
 ├── docs/
 │   ├── GLOSSARY.md             # shared terminology
-│   └── architecture/           # this overview, crate index, and generated/deps.md
+│   ├── architecture/           # this overview, crate index, and generated/deps.md
+│   ├── spec/                   # protocol contracts such as server-protocol.md
+│   ├── adr/                    # architecture decision records
+│   └── generated/              # generated benchmark and test262 reports
 ├── tests/
 │   ├── stress/                 # JavaScript benchmark workloads
 │   └── test262/                # test262 corpus and harness

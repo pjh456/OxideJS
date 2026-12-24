@@ -122,7 +122,7 @@
 - Changing logging format affects server log filtering and tests; keep the second whitespace
   field contract aligned with `oxide_log`.
 - Changing bench options or baseline formats affects `benchmark_baseline.json`,
-  `BENCHMARK_BASELINE.md`, and `docs/BENCHMARKING.md`.
+  `docs/generated/benchmark-baseline.md`, and `docs/BENCHMARKING.md`.
 - Verify with `cargo nextest run -p oxide_cli`; server integration tests cover client,
   spawn, signal, cleanup, and log paths; run stress/bench tests only for benchmark changes.
 
