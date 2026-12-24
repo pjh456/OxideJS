@@ -9,14 +9,15 @@ use std::sync::Arc;
 
 use oxide_compiler::compiler::Compiler;
 use oxide_parser::Allocator;
-use oxide_vm::vm::Vm;
+
+use crate::support;
 
 /// 编译并单次运行，返回 (结果, hits, misses)。
 fn run_once(source: &str) -> (String, u64, u64) {
     let allocator = Allocator::default();
     let program = oxide_parser::parse(&allocator, source).expect("parse");
     let module = Compiler::new().compile(&program).expect("compile");
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let r = vm.run(&Arc::new(module)).expect("run").to_string();
     (r, vm.ic_hit_count(), vm.ic_miss_count())
 }
@@ -144,7 +145,7 @@ fn rerun_clears_polymorphic_slots() {
     )
     .expect("parse");
     let module = Compiler::new().compile(&program).expect("compile");
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     vm.run(&Arc::new(module)).expect("run1");
     let learned = vm.ic_miss_count();
     // run() 每次冷启动，此处直接验证 rerun 的可重入性：清除后仍能正常执行。
