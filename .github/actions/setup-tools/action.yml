@@ -1,6 +1,7 @@
 name: Setup tools (sccache / nextest)
 
-# 工具缓存：nextest 缓存到用户可写的 ~/oxide-tools-cache，恢复后 cp 到 ~/.cargo/bin。
+# 工具缓存：nextest 固定版本 0.9.152，缓存到用户可写的 ~/oxide-tools-cache，
+# 恢复后 cp 到 ~/.cargo/bin。缓存键带版本号，升级时改版本号与键即可淘汰旧缓存。
 # sccache 改用官方 sccache-action 安装，它带 GitHub Actions 缓存后端；apt 版 sccache
 # 无该后端，本地磁盘缓存每个 job 用完即弃、跨 run 零命中，等于只付包装开销。
 # mold 目前在 CI 统一禁用（见下方配置步骤），故不安装。
@@ -14,14 +15,16 @@ runs:
       uses: actions/cache/restore@v6
       with:
         path: ~/oxide-tools-cache
-        key: oxide-tools-ubuntu-v2
+        key: oxide-tools-ubuntu-v2-nextest-0.9.152
 
     - name: Install nextest (cache miss)
       if: steps.tool-cache.outputs.cache-hit != 'true'
       shell: bash
+      env:
+        NEXTEST_VERSION: "0.9.152"
       run: |
         mkdir -p "$HOME/oxide-tools-cache"
-        curl -LsSf https://get.nexte.st/latest/linux | tar zxf - -C "$HOME/oxide-tools-cache"
+        curl -LsSf "https://get.nexte.st/${NEXTEST_VERSION}/linux" | tar zxf - -C "$HOME/oxide-tools-cache"
 
     - name: Install nextest to cargo bin
       shell: bash
@@ -39,13 +42,22 @@ runs:
 
     - name: Verify tools in PATH
       shell: bash
+      env:
+        NEXTEST_VERSION: "0.9.152"
       run: |
+        set -euo pipefail
         which cargo-nextest sccache
+        cargo-nextest --version
         sccache --version
+        installed="$(cargo-nextest --version | awk 'NR == 1 { print $2 }')"
+        if [ "$installed" != "$NEXTEST_VERSION" ]; then
+          echo "expected cargo-nextest ${NEXTEST_VERSION}, got ${installed}" >&2
+          exit 1
+        fi
 
     - name: Save tool cache
       if: steps.tool-cache.outputs.cache-hit != 'true'
       uses: actions/cache/save@v6
       with:
         path: ~/oxide-tools-cache
-        key: oxide-tools-ubuntu-v2
+        key: oxide-tools-ubuntu-v2-nextest-0.9.152
