@@ -25,7 +25,7 @@ env:
 
 # job 拓扑：changes 先按改动文件分类，并为 PR 计算受影响 crate。docs / deny / fmt /
 # meta 各自用 if 决定是否运行；docs 只跑文档检查，meta 只核对生成的测试矩阵，deny
-# 只在依赖相关文件变更时检查许可证与通告，均不依赖项目 Rust 工具链。
+# 只在依赖相关文件变更时检查 licenses、bans 与 sources，均不依赖项目 Rust 工具链。
 # clippy / build / test 分全量与受影响两路：PR 且无需回退时只查受影响 crate，其余情况
 # （尤其是 push main 与 workflow_dispatch）走全量 workspace 与 8 组测试矩阵。受影响
 # test 是一个直接 job，复用 build-affected 的编译产物；全量 test 仍调用 ci-test.yml。
@@ -341,7 +341,7 @@ jobs:
             "${args[@]}"
       - name: Upload test results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: junit-ubuntu-latest-affected
           path: target/nextest/ci/junit.xml

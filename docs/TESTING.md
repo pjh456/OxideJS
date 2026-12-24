@@ -145,7 +145,9 @@ keeps the rest of the group running so one run reports every failure.
 Eight heavy `oxide_vm` test binaries (`gc_stress_tests`, `gc_runtime_tests`,
 `write_barrier_identity_tests`, `mem_tests`, `string_rope_tests`, `generator_gc_tests`,
 `object_graph_retention_tests`, and `match_all_native_leak_tests`) belong to the
-`heavy-vm` test group with `max-threads = 1`. The override exists only under
+`heavy-vm` test group with `max-threads = 2`. The cap keeps heavy tests at two-way
+parallelism on the 4-vCPU CI runner, so they no longer serialize the slowest shard while
+still limiting how many heavy processes compete for memory. The override exists only under
 `profile.ci.overrides`, so the default profile and local runs are unaffected.
 
 The Test step passes `--profile ci --failure-output immediate-final --status-level fail`.
