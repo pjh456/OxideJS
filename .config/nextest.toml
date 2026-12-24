@@ -1,8 +1,29 @@
-# nextest 运行配置：把测试并行度钳在 8，不吃满机器的全部逻辑核。
-#
-# 宿主是 32GB 内存且容器没有 cgroup 内存上限，逻辑核却有 96 个。oxide_vm 的重负载
-# 测试（GC 压力、写屏障恒等、长字符串循环触发回收）单个测试进程就要吃掉数百 MB 到
-# 1GB，96 路并行会把宿主内存推穿。8 路是吞吐与内存包络的折中：全工作区 6236 项在
-# 96 路下约 102 秒跑完，8 路下仍在几分钟量级。
+# nextest 运行配置：
+# - 本地默认 profile 保持 8 路并行。宿主逻辑核多且容器没有 cgroup 内存上限，
+#   oxide_vm 的重负载测试（GC 压力、写屏障恒等、长字符串循环触发回收）单个测试
+#   进程就要吃掉数百 MB 到 1GB，8 路是吞吐与内存包络的折中。
+# - CI profile 按 runner 的实际 CPU 数并行，并给重负载测试单独限流，避免 4 核
+#   runner 上重测试互相挤压；默认 profile 的本地并行度不受影响。
 [profile.default]
 test-threads = 8
+
+[profile.ci]
+# GitHub ubuntu-latest 通常只有 4 vCPU，按实际 CPU 数并行，避免 8 路超额订阅。
+test-threads = "num-cpus"
+# 测试超过 60 秒标记为 slow，连续两个周期（120 秒）仍未结束则终止并判失败。
+slow-timeout = { period = "60s", terminate-after = 2 }
+# 首个失败后继续跑完当前分组，一次 CI 暴露全部失败。
+fail-fast = false
+
+[profile.ci.junit]
+# 相对 target/nextest/<profile>/，CI 上传 target/nextest/ci/junit.xml。
+path = "junit.xml"
+
+[test-groups]
+# 重负载测试限制低并发，避免 4 核 runner 上多个重进程互相挤压造成抖动或 OOM。
+# 组只在 profile.ci.overrides 中分配，默认 profile 的本地运行不受影响。
+heavy-vm = { max-threads = 1 }
+
+[[profile.ci.overrides]]
+filter = 'package(oxide_vm) and binary(/^(gc_stress_tests|gc_runtime_tests|write_barrier_identity_tests|mem_tests|string_rope_tests|generator_gc_tests|object_graph_retention_tests|match_all_native_leak_tests)$/)'
+test-group = 'heavy-vm'

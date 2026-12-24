@@ -55,4 +55,14 @@ jobs:
           key: oxide-target-ubuntu-v1
       - uses: ./.github/actions/setup-tools
       - name: Test
-        run: cargo nextest run --locked ${{ matrix.group.args }}
+        run: >-
+          cargo nextest run --locked --profile ci
+          --failure-output immediate-final --status-level fail
+          ${{ matrix.group.args }}
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: junit-${{ matrix.os }}-${{ matrix.group.name }}
+          path: target/nextest/ci/junit.xml
+          if-no-files-found: ignore
