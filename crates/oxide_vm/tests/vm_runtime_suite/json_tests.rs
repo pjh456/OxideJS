@@ -1,25 +1,21 @@
-use std::sync::Arc;
-
-use oxide_compiler::compiler::Compiler;
 use oxide_types::value::JsValue;
 use oxide_vm::vm::Vm;
 
-fn eval(vm: &mut Vm, source: &str) -> Result<JsValue, String> {
-    let allocator = oxide_parser::Allocator::default();
-    let program = oxide_parser::parse(&allocator, source).map_err(|e| format!("Parse error: {:?}", e))?;
-    let module = Compiler::new().compile(&program).map_err(|e| format!("Compile error: {}", e))?;
-    vm.run(&Arc::new(module))
+use crate::support;
+
+fn eval(vm: &mut Vm, source: &str) -> support::EvalResult<JsValue> {
+    support::run(vm, source)
 }
 
 fn string_value(vm: &Vm, val: JsValue) -> String {
-    vm.lookup_str(val).unwrap_or_default()
+    support::to_str(vm, val)
 }
 
 // -- JSON.parse --
 
 #[test]
 fn json_parse_object() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "JSON.parse('{\"a\":1,\"b\":2}')").unwrap();
     assert!(result.is_object());
     let obj = unsafe { &*result.as_js_object_ptr() };
@@ -28,7 +24,7 @@ fn json_parse_object() {
 
 #[test]
 fn json_parse_array() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "JSON.parse('[1,2,3]')").unwrap();
     assert!(result.is_object());
     let obj = unsafe { &*result.as_js_object_ptr() };
@@ -39,7 +35,7 @@ fn json_parse_array() {
 
 #[test]
 fn json_parse_string() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "JSON.parse('\"hello\"')").unwrap();
     assert!(result.is_string());
     let s = string_value(&vm, result);
@@ -48,21 +44,21 @@ fn json_parse_string() {
 
 #[test]
 fn json_parse_number() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "JSON.parse('42')").unwrap();
     assert!(result.is_double());
 }
 
 #[test]
 fn json_parse_float() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "JSON.parse('3.14')").unwrap();
     assert!(result.is_double());
 }
 
 #[test]
 fn json_parse_true() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "JSON.parse('true')").unwrap();
     assert!(result.is_bool());
     assert!(result.as_bool());
@@ -70,7 +66,7 @@ fn json_parse_true() {
 
 #[test]
 fn json_parse_false() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "JSON.parse('false')").unwrap();
     assert!(result.is_bool());
     assert!(!result.as_bool());
@@ -78,21 +74,21 @@ fn json_parse_false() {
 
 #[test]
 fn json_parse_null() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "JSON.parse('null')").unwrap();
     assert!(result.is_null());
 }
 
 #[test]
 fn json_parse_nested() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "JSON.parse('{\"a\":1,\"b\":[1,2],\"c\":{\"d\":\"hello\"}}')").unwrap();
     assert!(result.is_object());
 }
 
 #[test]
 fn json_parse_invalid_throws() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let err = eval(&mut vm, "JSON.parse('not json')");
     assert!(err.is_err());
 }
@@ -101,7 +97,7 @@ fn json_parse_invalid_throws() {
 
 #[test]
 fn json_stringify_object() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "JSON.stringify({a:1})").unwrap();
     assert!(result.is_string());
     let s = string_value(&vm, result);
@@ -110,7 +106,7 @@ fn json_stringify_object() {
 
 #[test]
 fn json_stringify_array() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "JSON.stringify([1,2,3])").unwrap();
     assert!(result.is_string());
     let s = string_value(&vm, result);
@@ -120,7 +116,7 @@ fn json_stringify_array() {
 #[test]
 fn json_stringify_array_with_negative_double() {
     // 数组内负 double：out 已含 "[1,"，负号必须追加在当前数前（ryu 路径）。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "JSON.stringify([1,-1.5])").unwrap();
     assert!(result.is_string());
     let s = string_value(&vm, result);
@@ -129,7 +125,7 @@ fn json_stringify_array_with_negative_double() {
 
 #[test]
 fn json_stringify_string() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "JSON.stringify('hello')").unwrap();
     assert!(result.is_string());
     let s = string_value(&vm, result);
@@ -138,7 +134,7 @@ fn json_stringify_string() {
 
 #[test]
 fn json_stringify_number() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "JSON.stringify(42)").unwrap();
     assert!(result.is_string());
     let s = string_value(&vm, result);
@@ -147,7 +143,7 @@ fn json_stringify_number() {
 
 #[test]
 fn json_stringify_float() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "JSON.stringify(3.14)").unwrap();
     assert!(result.is_string());
     let s = string_value(&vm, result);
@@ -156,7 +152,7 @@ fn json_stringify_float() {
 
 #[test]
 fn json_stringify_true() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "JSON.stringify(true)").unwrap();
     assert!(result.is_string());
     let s = string_value(&vm, result);
@@ -165,7 +161,7 @@ fn json_stringify_true() {
 
 #[test]
 fn json_stringify_false() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "JSON.stringify(false)").unwrap();
     assert!(result.is_string());
     let s = string_value(&vm, result);
@@ -174,7 +170,7 @@ fn json_stringify_false() {
 
 #[test]
 fn json_stringify_null() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "JSON.stringify(null)").unwrap();
     assert!(result.is_string());
     let s = string_value(&vm, result);
@@ -183,7 +179,7 @@ fn json_stringify_null() {
 
 #[test]
 fn json_stringify_undefined() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "JSON.stringify(undefined)").unwrap();
     assert!(result.is_undefined());
 }
@@ -192,7 +188,7 @@ fn json_stringify_undefined() {
 
 #[test]
 fn json_parse_stringify_roundtrip() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "JSON.parse(JSON.stringify({a:1,b:2}))").unwrap();
     assert!(result.is_object());
     let obj = unsafe { &*result.as_js_object_ptr() };
@@ -201,7 +197,7 @@ fn json_parse_stringify_roundtrip() {
 
 #[test]
 fn json_roundtrip_array() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let _ = eval(&mut vm, "var arr = JSON.parse(JSON.stringify([1,2,3])); arr").unwrap();
 }
 
@@ -209,7 +205,7 @@ fn json_roundtrip_array() {
 
 #[test]
 fn json_stringify_empty_object() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "JSON.stringify({})").unwrap();
     assert!(result.is_string());
     let s = string_value(&vm, result);
@@ -218,7 +214,7 @@ fn json_stringify_empty_object() {
 
 #[test]
 fn json_stringify_empty_array() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "JSON.stringify([])").unwrap();
     assert!(result.is_string());
     let s = string_value(&vm, result);
@@ -227,7 +223,7 @@ fn json_stringify_empty_array() {
 
 #[test]
 fn json_stringify_escape_quotes() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "JSON.stringify('he\"llo')").unwrap();
     assert!(result.is_string());
     let s = string_value(&vm, result);
@@ -236,7 +232,7 @@ fn json_stringify_escape_quotes() {
 
 #[test]
 fn json_stringify_escape_backslash() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "JSON.stringify('a\\\\b')").unwrap();
     assert!(result.is_string());
     let s = string_value(&vm, result);
@@ -245,7 +241,7 @@ fn json_stringify_escape_backslash() {
 
 #[test]
 fn json_stringify_nested_objects() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "JSON.stringify({a: {b: 1}})").unwrap();
     assert!(result.is_string());
     let s = string_value(&vm, result);
@@ -254,7 +250,7 @@ fn json_stringify_nested_objects() {
 
 #[test]
 fn json_parse_empty_object() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "JSON.parse('{}')").unwrap();
     assert!(result.is_object());
     let obj = unsafe { &*result.as_js_object_ptr() };
@@ -263,7 +259,7 @@ fn json_parse_empty_object() {
 
 #[test]
 fn json_parse_empty_array() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "JSON.parse('[]')").unwrap();
     assert!(result.is_object());
     let obj = unsafe { &*result.as_js_object_ptr() };
@@ -273,7 +269,7 @@ fn json_parse_empty_array() {
 
 #[test]
 fn json_parse_int_is_double() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "JSON.parse('123')").unwrap();
     assert!((result.as_double() - 123.0).abs() < 0.0001);
 }
@@ -282,7 +278,7 @@ fn json_parse_int_is_double() {
 
 #[test]
 fn json_stringify_cycle_throws_type_error() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let err = eval(&mut vm, "var a = {}; a.self = a; JSON.stringify(a)");
     assert!(err.is_err());
 }
@@ -292,7 +288,7 @@ fn json_stringify_cycle_throws_type_error() {
 #[test]
 fn json_parse_numeric_object_key_reads_via_index() {
     // JSON 键 "5" 经字符串规范化映射整数键：o[5] 与 o["5"] 命中同一键。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "JSON.parse('{\"5\":1}')[5]").unwrap();
     assert!((result.as_double() - 1.0).abs() < 0.0001);
 }
@@ -300,7 +296,7 @@ fn json_parse_numeric_object_key_reads_via_index() {
 #[test]
 fn json_parse_numeric_keys_do_not_clash_between_keys() {
     // 多个数字键各自独立：{"0":7,"2024":8} 的 0 与 2024 不互相覆盖。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "var o = JSON.parse('{\"0\":7,\"2024\":8}'); o[0] + o[2024]").unwrap();
     assert!((result.as_double() - 15.0).abs() < 0.0001);
 }
@@ -308,7 +304,7 @@ fn json_parse_numeric_keys_do_not_clash_between_keys() {
 #[test]
 fn json_parse_numeric_keys_stringify_roundtrip() {
     // 数字键对象经 stringify 后键名保持 "5"（键字符串化语义）。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "JSON.stringify(JSON.parse('{\"5\":1}'))").unwrap();
     let s = string_value(&vm, result);
     assert_eq!(s, "{\"5\":1}");
@@ -319,7 +315,7 @@ fn json_parse_numeric_keys_stringify_roundtrip() {
 #[test]
 fn json_stringify_unpaired_surrogate_escaped() {
     // 非配对孤立 surrogate 输出 \uXXXX（well-formed JSON 要求）。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let r1 = eval(&mut vm, "JSON.stringify(String.fromCharCode(0xD800)) === '\"\\\\ud800\"'").unwrap();
     assert!(r1.as_bool(), "unpaired high surrogate must be \\ud800-escaped");
     let r2 = eval(&mut vm, "JSON.stringify(String.fromCharCode(0xDF06)) === '\"\\\\udf06\"'").unwrap();
@@ -329,7 +325,7 @@ fn json_stringify_unpaired_surrogate_escaped() {
 #[test]
 fn json_stringify_surrogate_pair_raw() {
     // 配对 surrogate 原样输出 astral 字符；混串按 spec 逐单元处置。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let r1 = eval(&mut vm, "JSON.stringify(String.fromCharCode(0xD834, 0xDF06)) === '\"\\u{1D306}\"'").unwrap();
     assert!(r1.as_bool(), "paired surrogates must serialize as the raw astral char");
     let r2 = eval(
@@ -345,7 +341,7 @@ fn json_stringify_surrogate_pair_raw() {
 #[test]
 fn json_stringify_boxed_string_top_level() {
     // 顶层装箱 String 序列化为载荷文本（[[StringData]] 臂 ToString，非索引枚举）。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "JSON.stringify(new String('x'))").unwrap();
     assert_eq!(string_value(&vm, result), "\"x\"");
 }
@@ -353,7 +349,7 @@ fn json_stringify_boxed_string_top_level() {
 #[test]
 fn json_stringify_boxed_string_object_property() {
     // 对象属性位同臂：{"a":"x"}。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "JSON.stringify({a: new String('x')})").unwrap();
     assert_eq!(string_value(&vm, result), "{\"a\":\"x\"}");
 }
@@ -361,7 +357,7 @@ fn json_stringify_boxed_string_object_property() {
 #[test]
 fn json_stringify_boxed_string_array_elements() {
     // 数组元素位：["x","yz"]。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "JSON.stringify([new String('x'), new String('yz')])").unwrap();
     assert_eq!(string_value(&vm, result), "[\"x\",\"yz\"]");
 }
@@ -369,7 +365,7 @@ fn json_stringify_boxed_string_array_elements() {
 #[test]
 fn json_stringify_boxed_string_respects_tostring_override() {
     // 完整 ToString 语义：toString 覆盖生效，valueOf 不在 string hint 路径被调用。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var s = new String('x'); s.toString = function() { return 'y'; }; \
@@ -382,7 +378,7 @@ fn json_stringify_boxed_string_respects_tostring_override() {
 #[test]
 fn json_stringify_boxed_string_abrupt_tostring_propagates() {
     // 值位 abrupt toString 抛原始值（原样传播，不折叠为环检 TypeError）。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let err = eval(
         &mut vm,
         "var s = new String('x'); s.toString = function() { throw new RangeError('SE'); }; \
@@ -394,7 +390,7 @@ fn json_stringify_boxed_string_abrupt_tostring_propagates() {
 #[test]
 fn json_stringify_string_prototype_is_empty_string() {
     // String.prototype 是规范 String exotic 对象（[[StringData]] 空串）→ ""。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "JSON.stringify(String.prototype)").unwrap();
     assert_eq!(string_value(&vm, result), "\"\"");
 }
@@ -402,7 +398,7 @@ fn json_stringify_string_prototype_is_empty_string() {
 #[test]
 fn json_stringify_boxed_string_space_argument() {
     // space 位装箱 String 与同文本原语串缩进同形。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let r1 = eval(&mut vm, "JSON.stringify({a: 1}, undefined, new String('xxx'))").unwrap();
     let r2 = eval(&mut vm, "JSON.stringify({a: 1}, undefined, 'xxx')").unwrap();
     assert_eq!(string_value(&vm, r1), string_value(&vm, r2));
@@ -411,7 +407,7 @@ fn json_stringify_boxed_string_space_argument() {
 #[test]
 fn json_stringify_boxed_string_space_tostring_override() {
     // space 位 toString 覆盖生效（完整 ToString，非直读载荷）。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var s = new String('zzz'); s.toString = function() { return '---'; }; \
@@ -425,7 +421,7 @@ fn json_stringify_boxed_string_space_tostring_override() {
 #[test]
 fn json_stringify_boxed_string_space_abrupt_throws() {
     // space 位 abrupt toString 抛原始值。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let err = eval(
         &mut vm,
         "var s = new String('x'); s.toString = function() { throw new RangeError('SE'); }; \
@@ -437,7 +433,7 @@ fn json_stringify_boxed_string_space_abrupt_throws() {
 #[test]
 fn json_stringify_boxed_string_tostring_result_units_escaped() {
     // 完整 ToString 产物经单元流序列化：孤立 surrogate → \uXXXX 转义（well-formed JSON）。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var s = new String('x'); \
@@ -451,7 +447,7 @@ fn json_stringify_boxed_string_tostring_result_units_escaped() {
 #[test]
 fn json_stringify_key_units_real() {
     // 键序列化用真实键串（孤立 surrogate 转义），toJSON/replacer 键参数同口径。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let r1 = eval(
         &mut vm,
         "var o = {}; o[String.fromCharCode(0xD800)] = 1; JSON.stringify(o) === '{\"\\\\ud800\":1}'",
