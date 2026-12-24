@@ -15,45 +15,19 @@
 //! CJS 模块可见性差异是架构性的：oxide 没有 CJS 包装层，module 不存在，
 //! 顶层 var 的全局属性语义与 node 的模块作用域不同（D5、B1 静态对照）。
 
-use std::sync::Arc;
-
-use oxide_compiler::compiler::Compiler;
-use oxide_compiler::DefaultCompilerService;
-use oxide_parser::Allocator;
-use oxide_vm::vm::Vm;
+use crate::support;
 
 fn run_str(source: &str) -> String {
-    let allocator = Allocator::default();
-    let program = oxide_parser::parse(&allocator, source).expect("parse");
-    let module = Compiler::new().compile(&program).expect("compile");
-    let mut vm = Vm::new();
-    vm.set_compiler_service(Arc::new(DefaultCompilerService));
-    let val = vm
-        .run(&Arc::new(module))
-        .unwrap_or_else(|e| panic!("run failed: {e}\nsource: {source}"));
-    if val.is_string() {
-        // SAFETY: val 是字符串值，其 JsString 指针在 VM 存活期内有效。
-        return unsafe { (*val.as_string_ptr()).to_owned_string() };
-    }
-    format!("{val}")
+    let mut vm = support::new_vm_with_default_service();
+    let val = support::run(&mut vm, source).unwrap_or_else(|e| panic!("run failed: {e}\nsource: {source}"));
+    support::to_str(&vm, val)
 }
 
 fn run_outcome(source: &str) -> Result<String, String> {
-    let allocator = Allocator::default();
-    let program = oxide_parser::parse(&allocator, source).expect("parse");
-    let module = Compiler::new().compile(&program).expect("compile");
-    let mut vm = Vm::new();
-    vm.set_compiler_service(Arc::new(DefaultCompilerService));
-    match vm.run(&Arc::new(module)) {
-        Ok(val) => {
-            if val.is_string() {
-                // SAFETY: val 是字符串值，其 JsString 指针在 VM 存活期内有效。
-                Ok(unsafe { (*val.as_string_ptr()).to_owned_string() })
-            } else {
-                Ok(format!("{val}"))
-            }
-        }
-        Err(e) => Err(e),
+    let mut vm = support::new_vm_with_default_service();
+    match support::run(&mut vm, source) {
+        Ok(val) => Ok(support::to_str(&vm, val)),
+        Err(e) => Err(e.message),
     }
 }
 
