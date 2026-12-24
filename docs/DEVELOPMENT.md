@@ -27,6 +27,10 @@ cargo fmt --all -- --check
 cargo clippy --all-targets -- -D warnings
 ```
 
+Pull requests run the fast checks only. The weekly slow-gate workflow described in
+[TESTING.md](TESTING.md#slow-gates) runs the ASan gate and supervised test262 outside the
+pull request path.
+
 Use `cargo fmt --all` to apply formatting. Workspace lints deny rustc warnings and
 `clippy::all`, and all workspace crates inherit `[lints] workspace = true`. Do not introduce
 `thiserror` or `anyhow`; the pre-commit hook rejects them.

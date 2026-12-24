@@ -147,6 +147,23 @@ Failed test output prints when a test finishes and again in the final summary. n
 writes a JUnit report to `target/nextest/ci/junit.xml`, and the workflow uploads it as
 an artifact named with the runner OS and test group, even when the run fails.
 
+## Slow gates
+
+Long-running checks run in [slow.yml](../.github/workflows/slow.yml) instead of the pull
+request and push CI path. The workflow runs weekly on Sunday at 03:00 UTC and can be
+started manually with `workflow_dispatch`:
+
+- ASan: installs nightly, strips the mold linker flag from the working copy, and runs
+  `bash scripts/asan_gate.sh`.
+- test262: uses `setup-tools` to install sccache and strip the mold linker flag, builds
+  the release runner, and runs it with `--supervise`. The `test262_mode` input selects
+  `smoke` by default (`tests/test262/test/language/expressions/addition` with 4
+  supervisors) or `full` (`tests/test262/test` with 16 supervisors). Both set
+  `OXIDE_TEST262_WINDOW=3300`.
+
+These jobs never run on pull requests or pushes. Run the local commands in the sections
+above when a change needs the full check before the scheduled run.
+
 ## Troubleshooting
 
 | Symptom | First check |
