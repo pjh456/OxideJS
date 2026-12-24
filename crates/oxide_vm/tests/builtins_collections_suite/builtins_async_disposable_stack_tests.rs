@@ -9,6 +9,8 @@ use oxide_parser::Allocator;
 use oxide_vm::promise::promise_settled_value;
 use oxide_vm::vm::Vm;
 
+use crate::support;
+
 /// 执行源码并格式化顶层结果；Promise 结果取其 drain 后的 settled 值。
 fn eval(source: &str) -> String {
     let allocator = Allocator::default();
@@ -20,7 +22,7 @@ fn eval(source: &str) -> String {
         Ok(m) => m,
         Err(e) => return format!("compile error: {e}"),
     };
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     match vm.run(&Arc::new(module)) {
         Ok(result) => format_value(&vm, result),
         Err(e) => format!("vm error: {e}"),
@@ -504,7 +506,7 @@ fn gc_runtime_collection_keeps_entries() {
 /// reset 释放 epoch 后状态盒存活：disposed 可读、move 可转移 entries。
 #[test]
 fn promote_then_reset_keeps_entries_alive() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let allocator = Allocator::default();
     let program = oxide_parser::parse(
         &allocator,
@@ -551,7 +553,7 @@ fn drop_accounts_capability_bytes() {
 /// disposeAsync 可再次执行。
 #[test]
 fn full_reset_rebuilds_async_disposable_stack() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let allocator = Allocator::default();
     let program = oxide_parser::parse(&allocator, "new AsyncDisposableStack().disposeAsync(); 0").expect("parse");
     let module = Compiler::new().compile(&program).expect("compile");

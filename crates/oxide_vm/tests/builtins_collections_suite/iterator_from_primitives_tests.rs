@@ -7,18 +7,21 @@
 //! 观察者一律用 `'use strict'`：引擎对 sloppy 函数的原始 this 不做 ToObject
 //! （既有债），sloppy 观察者不反映本组 GetV receiver 语义。
 
-use std::sync::Arc;
-
-use oxide_compiler::compiler::Compiler;
 use oxide_types::value::JsValue;
-use oxide_vm::vm::Vm;
 
+use crate::support;
+
+/// parse → compile → run，每次新建普通 VM，报错前缀沿用本文件原有写法。
 fn run(source: &str) -> Result<JsValue, String> {
-    let allocator = oxide_parser::Allocator::default();
-    let program = oxide_parser::parse(&allocator, source).map_err(|e| format!("Parse error: {:?}", e))?;
-    let module = Compiler::new().compile(&program).map_err(|e| format!("Compile error: {}", e))?;
-    let mut vm = Vm::new();
-    vm.run(&Arc::new(module))
+    let mut vm = support::new_vm();
+    support::run(&mut vm, source).map_err(|e| {
+        let (kind, rest) = e.message.split_once(": ").unwrap_or(("", e.message.as_str()));
+        match kind {
+            "parse error" => format!("Parse error: {}", e.debug),
+            "compile error" => format!("Compile error: {rest}"),
+            _ => rest.to_string(),
+        }
+    })
 }
 
 /// 断言 IIFE 求值为 `true`（把多断言收敛为布尔，规避 JsValue Display 只暴露

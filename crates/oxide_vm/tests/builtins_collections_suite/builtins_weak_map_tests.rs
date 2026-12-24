@@ -2,24 +2,28 @@
 //! （set/delete 对非 WeakMap this 抛 TypeError，get/has 静默返 undefined/false）、
 //! 键面（对象/symbol 可弱持，原始值 set 抛、get/has/delete 静默）。
 
-use std::sync::Arc;
-
-use oxide_compiler::compiler::Compiler;
 use oxide_types::value::JsValue;
 use oxide_vm::vm::Vm;
 
+use crate::support;
+
+/// parse → compile → run，报错前缀沿用本文件原有写法。
 fn eval(vm: &mut Vm, source: &str) -> Result<JsValue, String> {
-    let allocator = oxide_parser::Allocator::default();
-    let program = oxide_parser::parse(&allocator, source).map_err(|e| format!("Parse error: {:?}", e))?;
-    let module = Compiler::new().compile(&program).map_err(|e| format!("Compile error: {}", e))?;
-    vm.run(&Arc::new(module))
+    support::run(vm, source).map_err(|e| {
+        let (kind, rest) = e.message.split_once(": ").unwrap_or(("", e.message.as_str()));
+        match kind {
+            "parse error" => format!("Parse error: {}", e.debug),
+            "compile error" => format!("Compile error: {rest}"),
+            _ => rest.to_string(),
+        }
+    })
 }
 
 /// 构造体身份钉：new 形态实例原型链落 WeakMap.prototype、instanceof 成立；
 /// 普通调用（无 NewTarget）抛 TypeError。
 #[test]
 fn weakmap_ctor_instance_and_newtarget_throw() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { \
@@ -41,7 +45,7 @@ fn weakmap_ctor_instance_and_newtarget_throw() {
 /// （覆写计数器探针）；对象形态 entry（{0,1} 属性）同命中。
 #[test]
 fn weakmap_ctor_iterable_protocol() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { \
@@ -68,7 +72,7 @@ fn weakmap_ctor_iterable_protocol() {
 /// 元素非对象抛 TypeError；set 抛错时迭代器经 IteratorClose 恰好关闭一次。
 #[test]
 fn weakmap_ctor_iterable_failure_branches() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { \
@@ -113,7 +117,7 @@ fn weakmap_ctor_iterable_failure_branches() {
 /// undefined/false 且 set 返回 this。
 #[test]
 fn weakmap_method_brand_guard() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { \
@@ -143,7 +147,7 @@ fn weakmap_method_brand_guard() {
 /// 成立（弱键 symbol 臂）；原始值键 get/has/delete 静默。
 #[test]
 fn weakmap_key_surface_object_and_symbol() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { \
