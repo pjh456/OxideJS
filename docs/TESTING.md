@@ -99,14 +99,33 @@ handling, or runtime reset paths.
 - Docs: `README.md`, `CONTRIBUTING.md`, `docs/**`, other `**/*.md` files, `LICENSE`, and
   `scripts/check_public_docs.py` run `python3 scripts/check_public_docs.py`.
 - Format: Rust source changes (`**/*.rs`, `rustfmt.toml`) run `cargo fmt --all -- --check`.
-- Rust: changes under `crates/**`, Cargo files, `.cargo/**`, `rust-toolchain.toml`, and
-  `third_party/**` run clippy, workspace build, and the generated test matrix.
+- Rust: changes under `crates/**`, Cargo files, `.cargo/**`, `.config/**`,
+  `rust-toolchain.toml`, `third_party/**`, and Rust source files run clippy, build, and
+  tests. On pull requests the `changes` job runs
+  [`scripts/ci_changed_crates.py`](../scripts/ci_changed_crates.py) to narrow clippy,
+  build, and tests to affected workspace crates; main pushes and `workflow_dispatch` run
+  the full workspace.
 - Meta: changes under `scripts/` or `.github/`, and Rust source changes under `crates/`,
   run `python3 scripts/gen_ci_test_jobs.py --check`.
 
-Clippy uses `cargo clippy --locked --workspace --all-targets -- -D warnings`, build uses
-`cargo build --locked --workspace`, and tests use `cargo nextest run --locked --profile ci`.
-A manual `workflow_dispatch` run executes all of these jobs.
+Affected scope follows reverse dependencies across `[dependencies]`, `[dev-dependencies]`,
+and `[build-dependencies]`, including workspace-inherited path dependencies and
+dependencies named after a workspace package. A pull request falls back to the full
+workspace matrix when any of these conditions holds:
+
+- A workspace-level file changes: `Cargo.toml`, `Cargo.lock`, `.cargo/**`,
+  `rust-toolchain.toml`, `.config/**`, `third_party/**`, or `tests/test262`.
+- A Rust file or Cargo manifest cannot be mapped to a workspace crate.
+- No changed file maps to an affected crate.
+- `oxide_vm` is affected, or more than 8 crates are affected.
+
+The full path keeps the workspace commands: clippy uses
+`cargo clippy --locked --workspace --all-targets -- -D warnings`, build uses
+`cargo build --locked --workspace`, and tests run the generated `ci-test.yml` matrix with
+`cargo nextest run --locked --profile ci`. The affected path runs the same clippy and
+nextest flags with `-p` arguments for the selected crates and uploads a JUnit artifact
+named `junit-ubuntu-latest-affected`. A manual `workflow_dispatch` run executes all of
+these jobs.
 
 ### CI test profile
 
