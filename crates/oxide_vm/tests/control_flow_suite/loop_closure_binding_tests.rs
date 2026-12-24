@@ -3,8 +3,8 @@
 
 use std::sync::Arc;
 
+use crate::support;
 use oxide_compiler::compiler::Compiler;
-use oxide_compiler::DefaultCompilerService;
 use oxide_types::value::JsValue;
 use oxide_vm::vm::Vm;
 
@@ -12,14 +12,9 @@ fn eval(source: &str) -> Result<(Vm, JsValue), String> {
     let allocator = oxide_parser::Allocator::default();
     let program = oxide_parser::parse(&allocator, source).map_err(|e| format!("Parse error: {:?}", e))?;
     let module = Compiler::new().compile(&program).map_err(|e| format!("Compile error: {}", e))?;
-    let mut vm = Vm::new();
-    vm.set_compiler_service(Arc::new(DefaultCompilerService));
+    let mut vm = support::new_vm_with_default_service();
     let result = vm.run(&Arc::new(module))?;
     Ok((vm, result))
-}
-
-fn to_str(vm: &Vm, val: JsValue) -> String {
-    vm.lookup_str(val).unwrap_or_default()
 }
 
 #[test]
@@ -27,7 +22,7 @@ fn c_style_for_let_captures_per_iteration() {
     let (vm, result) =
         eval("let fns = []; for (let i = 0; i < 3; i++) fns.push(() => i); [fns[0](), fns[1](), fns[2]()].join(',')")
             .unwrap();
-    assert_eq!(to_str(&vm, result), "0,1,2");
+    assert_eq!(support::to_str(&vm, result), "0,1,2");
 }
 
 #[test]
@@ -35,7 +30,7 @@ fn c_style_for_const_update_writes_per_iteration() {
     // for-const 的 update 段写 per-iteration 可变绑定（CreateMutableBinding），
     // 不得抛 "Assignment to constant variable"（V8 输出 0 1 2）。
     let (vm, result) = eval("let out=[]; for (const i = 0; i < 3; i++) out.push(i); out.join(',')").unwrap();
-    assert_eq!(to_str(&vm, result), "0,1,2");
+    assert_eq!(support::to_str(&vm, result), "0,1,2");
 }
 
 #[test]
@@ -44,14 +39,14 @@ fn c_style_for_const_captures_per_iteration() {
     let (vm, result) =
         eval("let fns = []; for (const i = 0; i < 3; i++) fns.push(() => i); [fns[0](), fns[1](), fns[2]()].join(',')")
             .unwrap();
-    assert_eq!(to_str(&vm, result), "0,1,2");
+    assert_eq!(support::to_str(&vm, result), "0,1,2");
 }
 
 #[test]
 fn c_style_for_const_compound_update_writes_per_iteration() {
     // 复合赋值形态的 update 同样合法（i += 2 是 update 段的 per-iteration 可变写）。
     let (vm, result) = eval("let out=[]; for (const i = 0; i < 6; i += 2) out.push(i); out.join(',')").unwrap();
-    assert_eq!(to_str(&vm, result), "0,2,4");
+    assert_eq!(support::to_str(&vm, result), "0,2,4");
 }
 
 #[test]
@@ -60,7 +55,7 @@ fn c_style_for_let_captures_after_multiple_updates() {
         "let fns = []; for (let i = 0; i < 5; i += 2) fns.push(() => i); [fns[0](), fns[1](), fns[2]()].join(',')",
     )
     .unwrap();
-    assert_eq!(to_str(&vm, result), "0,2,4");
+    assert_eq!(support::to_str(&vm, result), "0,2,4");
 }
 
 #[test]
@@ -69,14 +64,14 @@ fn c_style_for_var_remains_single_binding() {
     let (vm, result) =
         eval("let fns = []; for (var i = 0; i < 3; i++) fns.push(() => i); [fns[0](), fns[1](), fns[2]()].join(',')")
             .unwrap();
-    assert_eq!(to_str(&vm, result), "3,3,3");
+    assert_eq!(support::to_str(&vm, result), "3,3,3");
 }
 
 #[test]
 fn for_of_const_captures_per_iteration() {
     let (vm, result) =
         eval("let fns = []; for (const a of [1, 2]) fns.push(() => a); [fns[0](), fns[1]()].join(',')").unwrap();
-    assert_eq!(to_str(&vm, result), "1,2");
+    assert_eq!(support::to_str(&vm, result), "1,2");
 }
 
 #[test]
@@ -84,7 +79,7 @@ fn for_of_let_captures_per_iteration() {
     let (vm, result) =
         eval("let fns = []; for (let a of [10, 20, 30]) fns.push(() => a); [fns[0](), fns[1](), fns[2]()].join(',')")
             .unwrap();
-    assert_eq!(to_str(&vm, result), "10,20,30");
+    assert_eq!(support::to_str(&vm, result), "10,20,30");
 }
 
 #[test]
@@ -94,7 +89,7 @@ fn for_of_destructuring_captures_per_iteration() {
         "let fns = []; for (const [a, b] of [[1, 2], [3, 4]]) fns.push(() => a + b); [fns[0](), fns[1]()].join(',')",
     )
     .unwrap();
-    assert_eq!(to_str(&vm, result), "3,7");
+    assert_eq!(support::to_str(&vm, result), "3,7");
 }
 
 #[test]
@@ -102,14 +97,14 @@ fn for_of_object_destructuring_captures_per_iteration() {
     let (vm, result) =
         eval("let fns = []; for (const {x, y} of [{x:1,y:2},{x:3,y:4}]) fns.push(() => x * y); [fns[0](), fns[1]()].join(',')")
             .unwrap();
-    assert_eq!(to_str(&vm, result), "2,12");
+    assert_eq!(support::to_str(&vm, result), "2,12");
 }
 
 #[test]
 fn for_in_const_captures_per_iteration() {
     let (vm, result) =
         eval("let fns = []; for (const k in {a:1,b:2}) fns.push(() => k); [fns[0](), fns[1]()].join(',')").unwrap();
-    assert_eq!(to_str(&vm, result), "a,b");
+    assert_eq!(support::to_str(&vm, result), "a,b");
 }
 
 #[test]
@@ -118,7 +113,7 @@ fn nested_loop_closure_captures_distinct_bindings() {
         "let fns = []; for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) fns.push(() => i + j); [fns[0](), fns[1](), fns[2](), fns[3]()].join(',')",
     )
     .unwrap();
-    assert_eq!(to_str(&vm, result), "0,1,1,2");
+    assert_eq!(support::to_str(&vm, result), "0,1,1,2");
 }
 
 #[test]
@@ -128,5 +123,5 @@ fn loop_variable_mutation_visible_to_same_iteration() {
         "let fns = []; for (let i = 0; i < 3; i++) { fns.push(() => i); i += 0; } [fns[0](), fns[1](), fns[2]()].join(',')",
     )
     .unwrap();
-    assert_eq!(to_str(&vm, result), "0,1,2");
+    assert_eq!(support::to_str(&vm, result), "0,1,2");
 }

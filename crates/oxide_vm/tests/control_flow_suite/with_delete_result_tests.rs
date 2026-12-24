@@ -6,18 +6,11 @@
 //! false、let 回退 false、属性删除分支保真、未声明名探针、可删全局内置
 //! 真删加清槽、with 内声明分支。
 
-use std::sync::Arc;
-
-use oxide_compiler::compiler::Compiler;
-use oxide_parser::Allocator;
-use oxide_vm::vm::Vm;
+use crate::support;
 
 fn eval_truthy(source: &str) {
-    let allocator = Allocator::default();
-    let program = oxide_parser::parse(&allocator, source).expect("parse");
-    let module = Compiler::new().compile(&program).expect("compile");
-    let mut vm = Vm::new();
-    let result = vm.run(&Arc::new(module)).expect("run");
+    let mut vm = support::new_vm();
+    let result = support::run(&mut vm, source).expect("run");
     assert!(result.is_bool() && result.as_bool(), "expected true, got: {result:?}\nsource: {source}");
 }
 

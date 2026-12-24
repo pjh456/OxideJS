@@ -3,7 +3,9 @@
 //! 解构 var 头，for-in 空右值与键序、for-of 迭代器协议与突然完成、Map/Set
 //! 内置迭代器、循环体每迭代捕获，switch case 块的词法与函数声明、default
 //! 兜底跳转与严格相等选择式，函数声明提升、this 与默认参数 TDZ，函数
-//! length/name 属性，以及标签函数声明的入口可见性与早期错误。
+//! length/name 属性，标签函数声明的入口可见性与早期错误，循环每迭代
+//! 闭包绑定，with 的 delete 结果、隐式全局回退与 Symbol.unscopables
+//! 复查回归。
 
 // 本套件不点名 EvalResult，共享模块的未用导出按目标豁免。
 #[allow(dead_code, unused_imports)]
@@ -25,6 +27,10 @@ mod function_body_label_fn_tests;
 mod function_length_tests;
 mod function_tests;
 mod loop_body_lex_capture_tests;
+mod loop_closure_binding_tests;
 mod switch_case_fn_tests;
 mod switch_default_tests;
 mod try_finally_control_flow_tests;
+mod with_delete_result_tests;
+mod with_fallback_implicit_global_tests;
+mod with_unscopables_regression_tests;
