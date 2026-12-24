@@ -100,11 +100,10 @@ handling, or runtime reset paths.
   `scripts/check_public_docs.py` run `python3 scripts/check_public_docs.py`.
 - Format: Rust source changes (`**/*.rs`, `rustfmt.toml`) run `cargo fmt --all -- --check`.
 - Deny: dependency changes (`Cargo.toml`, `Cargo.lock`, `crates/*/Cargo.toml`, and
-  `deny.toml`) run `cargo deny check licenses bans sources` through
-  [`EmbarkStudios/cargo-deny-action`](https://github.com/EmbarkStudios/cargo-deny-action).
-  The blocking job checks licenses, bans, and sources only; `cargo deny check advisories`
-  still reports known dependency advisory debt outside that gate. Run the full
-  `cargo deny check` locally to inspect all checks.
+  `deny.toml`) run `cargo deny --locked check licenses bans sources` on the runner with
+  a pinned cargo-deny 0.22.3. The blocking job checks licenses, bans, and sources only;
+  `cargo deny check advisories` still reports known dependency advisory debt outside that
+  gate. Run the full `cargo deny check` locally to inspect all checks.
 - Rust: changes under `crates/**`, Cargo files, `.cargo/**`, `.config/**`,
   `rust-toolchain.toml`, `third_party/**`, and Rust source files run clippy, build, and
   tests. On pull requests the `changes` job runs
