@@ -1,0 +1,84 @@
+name: Slow gates
+
+# 长耗时、低频门禁独立于 PR 关键路径：每周定时执行一次，也可按需手动触发。
+# ASan 首跑约 25-45 分钟，test262 全量以小时计，都不适合每次提交都运行。
+on:
+  schedule:
+    - cron: "0 3 * * 0"
+  workflow_dispatch:
+    inputs:
+      test262_mode:
+        description: "test262 scope: smoke or full"
+        type: choice
+        options:
+          - smoke
+          - full
+        default: smoke
+
+# 最小权限：只读仓库内容与子模块。
+permissions:
+  contents: read
+
+# 同一分支上的慢门禁不并行：定时与手动触发的重复 run 只保留最新一个。
+concurrency:
+  group: slow-gates-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # sccache 走 GitHub Actions 缓存后端：与 ci.yml 一致，须在 setup-tools 启动
+  # sccache 服务前设置，供 test262 的 release 构建跨 run 复用编译产物。
+  SCCACHE_GHA_ENABLED: "true"
+
+jobs:
+  asan:
+    name: ASan
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - uses: dtolnay/rust-toolchain@nightly
+      - name: Configure linker
+        shell: bash
+        run: |
+          # CI runner 未安装 mold：只从工作副本剥掉 fuse-ld 行，保留本地提交的配置。
+          # asan_gate.sh 自设 CARGO_BUILD_RUSTC_WRAPPER="" 禁用 sccache，无需安装它。
+          sed -i '/^rustflags = .*fuse-ld=mold/d' .cargo/config.toml
+      - name: Run ASan gate
+        run: bash scripts/asan_gate.sh
+
+  test262:
+    name: Test262
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      TEST262_MODE: ${{ github.event.inputs.test262_mode || 'smoke' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: ./.github/actions/setup-tools
+      - name: Run test262
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$TEST262_MODE" in
+            smoke)
+              supervisors=4
+              test_root=tests/test262/test/language/expressions/addition
+              ;;
+            full)
+              supervisors=16
+              test_root=tests/test262/test
+              ;;
+            *)
+              echo "unsupported test262_mode: $TEST262_MODE" >&2
+              exit 1
+              ;;
+          esac
+          export OXIDE_TEST262_SUPERVISORS="$supervisors"
+          export OXIDE_TEST262_WINDOW=3300
+          cargo run --release --locked -p oxide_test262 -- --supervise "$test_root"
