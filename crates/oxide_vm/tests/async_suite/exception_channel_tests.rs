@@ -2,28 +2,17 @@
 //! 忽略路径（IteratorClose 的 return() 抛错被丢弃）不得把值残留进槽，unwind 进入
 //! finally/catch 接住异常后槽作废，否则后续 take 会误取残留值污染拒绝原因。
 
-use std::sync::Arc;
-
-use oxide_compiler::compiler::Compiler;
-use oxide_parser::Allocator;
 use oxide_vm::promise::promise_settled_value;
 use oxide_vm::vm::Vm;
 
+use crate::support;
+
 /// 执行源码并格式化顶层结果；Promise 结果取其 drain 后的 settled 值。
 fn eval(source: &str) -> String {
-    let allocator = Allocator::default();
-    let program = match oxide_parser::parse(&allocator, source) {
-        Ok(p) => p,
-        Err(e) => return format!("parse error: {}", e[0].message),
-    };
-    let module = match Compiler::new().compile(&program) {
-        Ok(m) => m,
-        Err(e) => return format!("compile error: {e}"),
-    };
-    let mut vm = Vm::new();
-    match vm.run(&Arc::new(module)) {
+    let mut vm = support::new_vm();
+    match support::run(&mut vm, source) {
         Ok(result) => format_value(&vm, result),
-        Err(e) => format!("vm error: {e}"),
+        Err(e) => e.message,
     }
 }
 

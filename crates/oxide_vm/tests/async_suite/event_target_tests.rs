@@ -6,53 +6,32 @@
 //! 目标对象一律用 MessagePort（EventTarget 实例）——普通对象原型链上没有
 //! EventTarget.prototype，DOM 语义下 addEventListener 也只存在于 EventTarget 实例。
 
-use std::sync::Arc;
-
-use oxide_compiler::compiler::Compiler;
-use oxide_compiler::DefaultCompilerService;
-use oxide_parser::Allocator;
 use oxide_vm::vm::Vm;
+
+use crate::support;
 
 /// 编译并运行脚本，返回完成值字符串（解析 / 编译 / 运行失败时返回错误描述）。
 fn eval(source: &str) -> String {
-    let allocator = Allocator::default();
-    let program = match oxide_parser::parse(&allocator, source) {
-        Ok(p) => p,
-        Err(e) => return format!("parse error: {}", e[0].message),
-    };
-    let module = match Compiler::new().compile(&program) {
-        Ok(m) => m,
-        Err(e) => return format!("compile error: {e}"),
-    };
-    let mut vm = Vm::new();
-    vm.set_compiler_service(Arc::new(DefaultCompilerService));
-    match vm.run(&Arc::new(module)) {
+    let mut vm = support::new_vm_with_default_service();
+    match support::run(&mut vm, source) {
         // 字符串结果经 lookup_str 提取内容（JsValue Display 只打印 {string}）。
-        Ok(result) => vm.lookup_str(result).unwrap_or_else(|| format!("{result}")),
-        Err(e) => format!("vm error: {e}"),
+        Ok(result) => support::to_str(&vm, result),
+        Err(e) => e.message,
     }
 }
 
 /// 建一个注入编译服务的 VM 并运行首段脚本（供 GC 测试中途收集）。
 fn vm_with_script(source: &str) -> Vm {
-    let allocator = Allocator::default();
-    let program = oxide_parser::parse(&allocator, source).expect("parse 应成功");
-    let module = Compiler::new().compile(&program).expect("compile 应成功");
-    let mut vm = Vm::new();
-    vm.set_compiler_service(Arc::new(DefaultCompilerService));
-    vm.run(&Arc::new(module)).expect("run 应成功");
+    let mut vm = support::new_vm_with_default_service();
+    support::run(&mut vm, source).expect("run 应成功");
     vm
 }
 
 /// 在既有 VM 上运行一段脚本，返回完成值字符串。
 fn vm_eval(vm: &mut Vm, source: &str) -> String {
-    let allocator = Allocator::default();
-    let program = oxide_parser::parse(&allocator, source).expect("parse 应成功");
-    let module = Compiler::new().compile(&program).expect("compile 应成功");
-    match vm.run(&Arc::new(module)) {
-        // 字符串结果经 lookup_str 提取内容（JsValue Display 只打印 {string}）。
-        Ok(result) => vm.lookup_str(result).unwrap_or_else(|| format!("{result}")),
-        Err(e) => format!("vm error: {e}"),
+    match support::run(vm, source) {
+        Ok(result) => support::to_str(vm, result),
+        Err(e) => e.message,
     }
 }
 

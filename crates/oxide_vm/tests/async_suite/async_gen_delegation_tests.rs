@@ -2,28 +2,17 @@
 //! 内层 next/return/throw 的 promise 结算、交付值二次 Await 展开、
 //! return/throw 转发与失败路径（拒绝替换、TypeError 抛入 body 可 catch）。
 
-use std::sync::Arc;
-
-use oxide_compiler::compiler::Compiler;
-use oxide_parser::Allocator;
 use oxide_vm::promise::promise_settled_value;
 use oxide_vm::vm::Vm;
 
+use crate::support;
+
 /// 执行源码并格式化顶层结果；Promise 结果取其 drain 后的结算值。
 fn eval(source: &str) -> String {
-    let allocator = Allocator::default();
-    let program = match oxide_parser::parse(&allocator, source) {
-        Ok(p) => p,
-        Err(e) => return format!("parse error: {}", e[0].message),
-    };
-    let module = match Compiler::new().compile(&program) {
-        Ok(m) => m,
-        Err(e) => return format!("compile error: {e}"),
-    };
-    let mut vm = Vm::new();
-    match vm.run(&Arc::new(module)) {
+    let mut vm = support::new_vm();
+    match support::run(&mut vm, source) {
         Ok(result) => format_value(&vm, result),
-        Err(e) => format!("vm error: {e}"),
+        Err(e) => e.message,
     }
 }
 

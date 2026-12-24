@@ -3,30 +3,17 @@
 //! 的错误展平为文本时，原始值经 uncaught 侧通道传递；兜底路径若先造新错误对象，
 //! 拒绝原因的身份就丢了。
 
-use std::sync::Arc;
-
-use oxide_compiler::compiler::Compiler;
-use oxide_compiler::DefaultCompilerService;
-use oxide_parser::Allocator;
 use oxide_vm::promise::promise_settled_value;
 use oxide_vm::vm::Vm;
 
+use crate::support;
+
 /// 执行源码并格式化顶层结果；Promise 结果取其 drain 后的 settled 值。
 fn eval(source: &str) -> String {
-    let allocator = Allocator::default();
-    let program = match oxide_parser::parse(&allocator, source) {
-        Ok(p) => p,
-        Err(e) => return format!("parse error: {}", e[0].message),
-    };
-    let module = match Compiler::new().compile(&program) {
-        Ok(m) => m,
-        Err(e) => return format!("compile error: {e}"),
-    };
-    let mut vm = Vm::new();
-    vm.set_compiler_service(Arc::new(DefaultCompilerService));
-    match vm.run(&Arc::new(module)) {
+    let mut vm = support::new_vm_with_default_service();
+    match support::run(&mut vm, source) {
         Ok(result) => format_value(&vm, result),
-        Err(e) => format!("vm error: {e}"),
+        Err(e) => e.message,
     }
 }
 
