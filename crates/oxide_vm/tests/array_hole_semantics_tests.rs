@@ -3,18 +3,24 @@
 //! push/pop/shift/unshift arraylike 接收者族：ToObject 通用入口、
 //! ToLength 长度源、2^53-1 上限、DeletePropertyOrThrow 删位、末位显式删。
 
-use std::sync::Arc;
-
-use oxide_compiler::compiler::Compiler;
 use oxide_types::value::JsValue;
 use oxide_vm::vm::Vm;
 
+// 本独立目标不用 to_str 与 EvalResult，共享模块的未用导出按目标豁免。
+#[allow(dead_code, unused_imports)]
+#[path = "support/mod.rs"]
+mod support;
+
 fn eval_value(source: &str) -> Result<(Vm, JsValue), String> {
-    let allocator = oxide_parser::Allocator::default();
-    let program = oxide_parser::parse(&allocator, source).map_err(|e| format!("Parse error: {:?}", e))?;
-    let module = Compiler::new().compile(&program).map_err(|e| format!("Compile error: {}", e))?;
-    let mut vm = Vm::new();
-    let result = vm.run(&Arc::new(module))?;
+    let mut vm = support::new_vm();
+    let result = support::run(&mut vm, source).map_err(|e| {
+        let (kind, rest) = e.message.split_once(": ").unwrap_or(("", e.message.as_str()));
+        match kind {
+            "parse error" => format!("Parse error: {}", e.debug),
+            "compile error" => format!("Compile error: {rest}"),
+            _ => rest.to_string(),
+        }
+    })?;
     Ok((vm, result))
 }
 

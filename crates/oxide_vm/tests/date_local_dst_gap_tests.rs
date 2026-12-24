@@ -9,11 +9,12 @@
 //!
 //! 测试并行会竞争进程级 TZ 变量，用互斥量串行化「设 TZ + 求值」整段。
 
-use std::sync::Arc;
 use std::sync::Mutex;
 
-use oxide_compiler::compiler::Compiler;
-use oxide_vm::vm::Vm;
+// 本独立目标不用 to_str 与 EvalResult，共享模块的未用导出按目标豁免。
+#[allow(dead_code, unused_imports)]
+#[path = "support/mod.rs"]
+mod support;
 
 /// 串行化「设 TZ + 求值」，避免并行测试互改进程级 TZ 变量。
 static TZ_LOCK: Mutex<()> = Mutex::new(());
@@ -46,11 +47,18 @@ impl std::fmt::Display for Parts {
 }
 
 fn eval_num(source: &str) -> f64 {
-    let allocator = oxide_parser::Allocator::default();
-    let program = oxide_parser::parse(&allocator, source).expect("parse");
-    let module = Compiler::new().compile(&program).expect("compile");
-    let mut vm = Vm::new();
-    let result = vm.run(&Arc::new(module)).expect("run");
+    let mut vm = support::new_vm();
+    let result = match support::run(&mut vm, source) {
+        Ok(value) => value,
+        Err(e) => {
+            let (kind, rest) = e.message.split_once(": ").unwrap_or(("", e.message.as_str()));
+            match kind {
+                "parse error" => panic!("parse: {}", e.debug),
+                "compile error" => panic!("compile: {rest}"),
+                _ => panic!("run: {rest}"),
+            }
+        }
+    };
     result.as_double()
 }
 

@@ -1,14 +1,22 @@
-use std::sync::Arc;
-
-use oxide_compiler::compiler::Compiler;
 use oxide_types::value::JsValue;
 use oxide_vm::vm::Vm;
 
+// 本独立目标不用 to_str 与 EvalResult，共享模块的未用导出按目标豁免。
+// 本地 to_str 恒走 lookup_str，与 support::to_str 的 Display 回退不同，保持原样。
+#[allow(dead_code, unused_imports)]
+#[path = "support/mod.rs"]
+mod support;
+
+/// parse → compile → run，报错前缀沿用本文件原有写法。
 fn eval(vm: &mut Vm, source: &str) -> Result<JsValue, String> {
-    let allocator = oxide_parser::Allocator::default();
-    let program = oxide_parser::parse(&allocator, source).map_err(|e| format!("Parse error: {:?}", e))?;
-    let module = Compiler::new().compile(&program).map_err(|e| format!("Compile error: {}", e))?;
-    vm.run(&Arc::new(module))
+    support::run(vm, source).map_err(|e| {
+        let (kind, rest) = e.message.split_once(": ").unwrap_or(("", e.message.as_str()));
+        match kind {
+            "parse error" => format!("Parse error: {}", e.debug),
+            "compile error" => format!("Compile error: {rest}"),
+            _ => rest.to_string(),
+        }
+    })
 }
 
 fn to_str(vm: &Vm, val: JsValue) -> String {
@@ -20,7 +28,7 @@ fn regexp_survives_gc_and_still_matches() {
     // 回归：正则存入全局对象触发晋升/GC 搬移后，native_fn 槽的已编译 Box
     // 必须深拷贝到新对象（而非共享指针），否则 epoch 释放与 teardown 双重释放。
     // 非 global 正则：test/exec 不追踪 lastIndex，跨 reset 探针不受写回干扰。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "var r = /ab+c/; globalThis.r = r; r.test('xxabbcx')").unwrap();
     assert!(result.as_bool());
 
@@ -37,63 +45,63 @@ fn regexp_survives_gc_and_still_matches() {
 
 #[test]
 fn regexp_constructor_creates_object() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "typeof new RegExp('abc')").unwrap();
     assert_eq!(to_str(&vm, result), "object");
 }
 
 #[test]
 fn regexp_constructor_with_flags() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "new RegExp('abc', 'gi').ignoreCase").unwrap();
     assert!(result.as_bool());
 }
 
 #[test]
 fn regexp_constructor_invalid_pattern_syntax_error() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "new RegExp('[')");
     assert!(result.is_err() || (result.is_ok() && result.unwrap().is_string()));
 }
 
 #[test]
 fn regexp_source_property() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "new RegExp('hello', 'g').source").unwrap();
     assert_eq!(to_str(&vm, result), "hello");
 }
 
 #[test]
 fn regexp_flags_property() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "new RegExp('abc', 'gi').flags").unwrap();
     assert_eq!(to_str(&vm, result), "gi");
 }
 
 #[test]
 fn regexp_global_property() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "new RegExp('abc', 'g').global").unwrap();
     assert!(result.as_bool());
 }
 
 #[test]
 fn regexp_multiline_property() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "new RegExp('abc', 'm').multiline").unwrap();
     assert!(result.as_bool());
 }
 
 #[test]
 fn regexp_last_index_property() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "new RegExp('abc', 'g').lastIndex").unwrap();
     assert_eq!(result.as_int(), 0);
 }
 
 #[test]
 fn regexp_dotall_sticky_unicode_default_false() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "new RegExp('abc').dotAll").unwrap();
     assert!(!result.as_bool());
 }
@@ -102,28 +110,28 @@ fn regexp_dotall_sticky_unicode_default_false() {
 
 #[test]
 fn regexp_test_basic() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "new RegExp('abc').test('abc')").unwrap();
     assert!(result.as_bool());
 }
 
 #[test]
 fn regexp_test_no_match() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "new RegExp('abc').test('xyz')").unwrap();
     assert!(!result.as_bool());
 }
 
 #[test]
 fn regexp_test_case_insensitive() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "new RegExp('abc', 'i').test('ABC')").unwrap();
     assert!(result.as_bool());
 }
 
 #[test]
 fn regexp_test_global_flag_iteration() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "var re = /a/g; re.test('a')").unwrap();
     assert!(result.as_bool());
 }
@@ -132,42 +140,42 @@ fn regexp_test_global_flag_iteration() {
 
 #[test]
 fn regexp_exec_basic() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "/hello/.exec('hello world') !== null").unwrap();
     assert!(result.as_bool());
 }
 
 #[test]
 fn regexp_exec_no_match_returns_null() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "/xyz/.exec('hello')").unwrap();
     assert!(result.is_null());
 }
 
 #[test]
 fn regexp_exec_returns_index() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "/ell/.exec('hello')").unwrap();
     assert!(result.is_object());
 }
 
 #[test]
 fn regexp_exec_returns_input() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let m = eval(&mut vm, "/ell/.exec('hello')").unwrap();
     assert!(m.is_object());
 }
 
 #[test]
 fn regexp_exec_global_last_index_advances() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let re = eval(&mut vm, "var re = /a/g; re.exec('aba'); re.lastIndex").unwrap();
     assert_eq!(re.as_int(), 1);
 }
 
 #[test]
 fn regexp_exec_global_resets_on_exhaustion() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "var re = /a/g; re.exec('a'); re.exec('a') === null").unwrap();
     assert!(result.as_bool());
 }
@@ -176,7 +184,7 @@ fn regexp_exec_global_resets_on_exhaustion() {
 
 #[test]
 fn regexp_exec_sticky_anchored_hit_advances() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var re = /b/y; re.lastIndex = 1; var m = re.exec('ab'); m[0] + ':' + m.index + ':' + re.lastIndex",
@@ -188,7 +196,7 @@ fn regexp_exec_sticky_anchored_hit_advances() {
 #[test]
 fn regexp_exec_sticky_miss_not_anchored_resets() {
     // sticky 匹配起点不在 lastIndex 时判无匹配：置 0 回 null（引擎对 y 不原生锚定，靠后置过滤）。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result =
         eval(&mut vm, "var re = /b/y; re.lastIndex = 0; re.exec('ab') === null && re.lastIndex === 0").unwrap();
     assert!(result.as_bool());
@@ -200,7 +208,7 @@ fn regexp_exec_sticky_miss_not_anchored_resets() {
 #[test]
 fn regexp_exec_out_of_range_resets_last_index() {
     // lastIndex 超出串长：先 Set 0 再回 null（global 与 sticky 同口径）。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var re = /./g; re.lastIndex = 999; re.exec('abc') === null && re.lastIndex === 0",
@@ -219,7 +227,7 @@ fn regexp_exec_out_of_range_resets_last_index() {
 fn regexp_exec_nonwritable_last_index_throws() {
     // 失败 Set 0 命中不可写 lastIndex：TypeError（Set 语义 strict）。
     let source = "(() => { var re = /c/y; Object.defineProperty(re, 'lastIndex', { writable: false }); try { re.exec('ab'); return 'no-throw'; } catch (e) { return e instanceof TypeError ? 'TypeError' : 'other'; } })()";
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, source).unwrap();
     assert_eq!(to_str(&vm, result), "TypeError");
 }
@@ -230,7 +238,7 @@ fn regexp_exec_this_relaxed_to_object_gate() {
     for this_expr in ["{}", "null", "undefined", "42"] {
         let source = "(() => { try { RegExp.prototype.exec.call(__THIS__, 'abc'); return 'no-throw'; } catch (e) { return e instanceof TypeError ? 'TypeError' : 'other'; } })()"
             .replace("__THIS__", this_expr);
-        let mut vm = Vm::new();
+        let mut vm = support::new_vm();
         let result = eval(&mut vm, &source).unwrap();
         assert_eq!(to_str(&vm, result), "TypeError", "this = {this_expr}");
     }
@@ -239,7 +247,7 @@ fn regexp_exec_this_relaxed_to_object_gate() {
 #[test]
 fn regexp_exec_last_index_read_via_get_only() {
     // lastIndex 读走 Get + ToLength（对象经 valueOf）；非 global/sticky 成功与失败均不写回。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var re = /a/; re.lastIndex = { valueOf: function () { return 1; } }; var m = re.exec('xa'); m[0] + ':' + m.index + ':' + (re.lastIndex instanceof Object)",
@@ -256,7 +264,7 @@ fn regexp_exec_last_index_read_via_get_only() {
 
 #[test]
 fn regexp_exec_negative_last_index_clamped_to_zero() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var re = /./g; re.lastIndex = -1; var m = re.exec('a'); m.index + ':' + re.lastIndex",
@@ -269,7 +277,7 @@ fn regexp_exec_negative_last_index_clamped_to_zero() {
 fn regexp_exec_last_index_set_once_on_success() {
     // 成功路径 lastIndex 写回匹配末尾（核内单点写回的可观测口径）；
     // 失败路径置 0（lastIndex 规范不可配置，无法以访问器计数观察）。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(() => { var re = /a/g; var m = re.exec('a'); return m[0] + ':' + re.lastIndex; })()",
@@ -289,7 +297,7 @@ fn regexp_exec_last_index_set_once_on_success() {
 #[test]
 fn regexp_test_sticky_anchor_failure_resets() {
     // sticky 命中起点不在 lastIndex：判无匹配，lastIndex 置 0（后置锚定过滤）。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "var re = /b/y; re.test('ab') === false && re.lastIndex === 0").unwrap();
     assert!(result.as_bool());
     let result =
@@ -300,7 +308,7 @@ fn regexp_test_sticky_anchor_failure_resets() {
 #[test]
 fn regexp_test_sticky_hit_advances_last_index() {
     // 命中时 lastIndex 推进到匹配末尾；初始 lastIndex 受尊重（匹配须恰从其起点）。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "var re = /abc/y; re.test('abc') === true && re.lastIndex === 3").unwrap();
     assert!(result.as_bool());
     let result =
@@ -311,7 +319,7 @@ fn regexp_test_sticky_hit_advances_last_index() {
 #[test]
 fn regexp_test_sticky_out_of_range_resets_last_index() {
     // lastIndex 超出串长：先 Set 0 再回 false（sticky 与 global 同口径）。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var re = /./y; re.lastIndex = 999; re.test('abc') === false && re.lastIndex === 0",
@@ -324,7 +332,7 @@ fn regexp_test_sticky_out_of_range_resets_last_index() {
 fn regexp_test_sticky_nonwritable_last_index_throws() {
     // 失败 Set 0 命中不可写 lastIndex：TypeError（Set 语义 strict）。
     let source = "(() => { var re = /c/y; Object.defineProperty(re, 'lastIndex', { writable: false }); try { re.test('abc'); return 'no-throw'; } catch (e) { return e instanceof TypeError ? 'TypeError' : 'other'; } })()";
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, source).unwrap();
     assert_eq!(to_str(&vm, result), "TypeError");
 }
@@ -333,7 +341,7 @@ fn regexp_test_sticky_nonwritable_last_index_throws() {
 fn regexp_test_non_global_no_write_back() {
     // 非 global/sticky：无 lastIndex 写回，不可写属性静默通过（不触发 Set）。
     let source = "(() => { var re = /a/; Object.defineProperty(re, 'lastIndex', { writable: false, value: 7 }); return re.test('xa') === true && re.lastIndex === 7 && re.test('z') === false && re.lastIndex === 7; })()";
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, source).unwrap();
     assert!(result.as_bool());
 }
@@ -342,21 +350,21 @@ fn regexp_test_non_global_no_write_back() {
 
 #[test]
 fn regexp_literal_basic() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "/hello/").unwrap();
     assert!(result.is_object());
 }
 
 #[test]
 fn regexp_literal_with_flags() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "/abc/i.test('ABC')").unwrap();
     assert!(result.as_bool());
 }
 
 #[test]
 fn regexp_literal_global_exec() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "var re = /a/g; re.exec('aba'); re.lastIndex").unwrap();
     assert_eq!(result.as_int(), 1);
 }
@@ -365,42 +373,42 @@ fn regexp_literal_global_exec() {
 
 #[test]
 fn string_match_with_regexp() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "'hello world'.match(/ell/)").unwrap();
     assert!(result.is_object());
 }
 
 #[test]
 fn string_replace_with_regexp() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "'hello'.replace(/ell/, 'ipp')").unwrap();
     assert_eq!(to_str(&vm, result), "hippo");
 }
 
 #[test]
 fn string_replace_with_regexp_global() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "'aba'.replace(/a/g, 'c')").unwrap();
     assert_eq!(to_str(&vm, result), "cbc");
 }
 
 #[test]
 fn string_search_with_regexp() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "'hello'.search(/ell/)").unwrap();
     assert_eq!(result.as_int(), 1);
 }
 
 #[test]
 fn string_search_not_found() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "'hello'.search(/xyz/)").unwrap();
     assert_eq!(result.as_int(), -1);
 }
 
 #[test]
 fn string_split_with_regexp() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "'a,b,c'.split(/,/)").unwrap();
     assert!(result.is_object());
     let obj = unsafe { &*result.as_js_object_ptr() };
@@ -412,7 +420,7 @@ fn string_split_with_regexp() {
 
 #[test]
 fn regexp_to_string() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "/abc/gi.toString()").unwrap();
     assert_eq!(to_str(&vm, result), "/abc/gi");
 }
@@ -421,7 +429,7 @@ fn regexp_to_string() {
 
 #[test]
 fn regexp_escape_table_representatives() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     // 首字符 ASCII 字母先走 \xNN 规则，其余语法字符反斜杠加字符本身。
     let result = eval(&mut vm, "RegExp.escape('a.b')").unwrap();
     assert_eq!(to_str(&vm, result), "\\x61\\.b");
@@ -452,7 +460,7 @@ fn regexp_escape_table_representatives() {
 
 #[test]
 fn regexp_escape_whitespace_set_boundary() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     // Ogham 字母 0x1681 不在 WhiteSpace 集合，原样返回。
     let result = eval(&mut vm, "RegExp.escape('\\u1681')").unwrap();
     assert_eq!(to_str(&vm, result), "\u{1681}");
@@ -472,7 +480,7 @@ fn regexp_escape_whitespace_set_boundary() {
 
 #[test]
 fn regexp_escape_surrogates_and_non_bmp() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     // 孤立 surrogate：\uXXXX（4 位小写十六进制）。
     let result = eval(&mut vm, "RegExp.escape('\\uD800')").unwrap();
     assert_eq!(to_str(&vm, result), "\\ud800");
@@ -483,7 +491,7 @@ fn regexp_escape_surrogates_and_non_bmp() {
 
 #[test]
 fn regexp_escape_non_string_throws_type_error() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let source = "(() => { try { RegExp.escape(123); return 'no-throw'; } catch (e) { return e instanceof TypeError ? 'TypeError' : 'other'; } })()";
     let result = eval(&mut vm, source).unwrap();
     assert_eq!(to_str(&vm, result), "TypeError");
@@ -491,7 +499,7 @@ fn regexp_escape_non_string_throws_type_error() {
 
 #[test]
 fn regexp_escape_length_and_name() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "RegExp.escape.length + ':' + RegExp.escape.name").unwrap();
     assert_eq!(to_str(&vm, result), "1:escape");
 }
@@ -501,7 +509,7 @@ fn regexp_escape_length_and_name() {
 
 #[test]
 fn regexp_unicode_property_script_unknown_matches_unassigned() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     // U+038B 未分配：Script 与 Script_Extensions 均为 Unknown
     let result = eval(&mut vm, "/\\p{Script=Unknown}/u.test(String.fromCodePoint(0x038B))").unwrap();
     assert!(result.as_bool(), "未分配码点应匹配 Script=Unknown");
@@ -511,7 +519,7 @@ fn regexp_unicode_property_script_unknown_matches_unassigned() {
 
 #[test]
 fn regexp_unicode_property_script_unknown_rejects_assigned() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     // 已分配拉丁字母不属于 Unknown
     let result = eval(&mut vm, "/\\p{Script=Unknown}/u.test('d')").unwrap();
     assert!(!result.as_bool(), "已分配码点不应匹配 Script=Unknown");
@@ -521,7 +529,7 @@ fn regexp_unicode_property_script_unknown_rejects_assigned() {
 
 #[test]
 fn regexp_unicode_property_script_unknown_aliases() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     // 单字母缩写与符号名须同义解析
     for pattern in [r"\p{sc=Unknown}", r"\p{scx=Unknown}", r"\p{Script=Zzzz}", r"\p{scx=Zzzz}"] {
         let source = format!("/{pattern}/u.test(String.fromCodePoint(0x038B))");
@@ -533,7 +541,7 @@ fn regexp_unicode_property_script_unknown_aliases() {
 #[test]
 fn regexp_unicode_property_script_existing_values_unchanged() {
     // 补齐 Unknown 不得扰动既有取值：Adlam 等已分配 Script 行为保持
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "/\\p{Script=Adlam}/u.test(String.fromCodePoint(0x1E900))").unwrap();
     assert!(result.as_bool(), "既有 Script 取值行为应保持不变");
     let result = eval(&mut vm, "/\\p{Script=Adlam}/u.test('d')").unwrap();
@@ -600,7 +608,7 @@ fn regexp_utf16_entry_well_formed_equals_str_path() {
 
 #[test]
 fn regexp_flag_accessors_read_values() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var r = new RegExp('a', 'gimsyud'); [r.global, r.ignoreCase, r.multiline, r.dotAll, r.sticky, r.unicode, r.hasIndices, r.unicodeSets].join(',')",
@@ -616,7 +624,7 @@ fn regexp_flag_accessors_read_values() {
 
 #[test]
 fn regexp_flag_accessor_descriptor_and_identity() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var d = Object.getOwnPropertyDescriptor(RegExp.prototype, 'global'); d.set === undefined && typeof d.get === 'function' && d.enumerable === false && d.configurable === true && d.get.length === 0 && d.get.name === 'get global'",
@@ -627,7 +635,7 @@ fn regexp_flag_accessor_descriptor_and_identity() {
 
 #[test]
 fn regexp_instance_has_no_own_flag_props() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     // source/flags 是原型访问器，非实例自身属性；仅 lastIndex 为自身数据属性。
     let result = eval(&mut vm, "Object.getOwnPropertyNames(new RegExp('a', 'g')).sort().join(',')").unwrap();
     assert_eq!(to_str(&vm, result), "lastIndex");
@@ -635,7 +643,7 @@ fn regexp_instance_has_no_own_flag_props() {
 
 #[test]
 fn regexp_flag_write_is_noop_sloppy() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var r = new RegExp('a'); r.global = true; r.ignoreCase = false; r.global === false",
@@ -646,7 +654,7 @@ fn regexp_flag_write_is_noop_sloppy() {
 
 #[test]
 fn regexp_uv_flags_mutual_exclusive() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(() => { try { new RegExp('.', 'uv'); return 'no-throw'; } catch (e) { return e instanceof SyntaxError ? 'SyntaxError' : 'other'; } })()",
@@ -660,7 +668,7 @@ fn regexp_uv_flags_mutual_exclusive() {
 
 #[test]
 fn regexp_flag_getter_proto_this_returns_undefined() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "Object.getOwnPropertyDescriptor(RegExp.prototype, 'dotAll').get.call(RegExp.prototype) === undefined",
@@ -671,7 +679,7 @@ fn regexp_flag_getter_proto_this_returns_undefined() {
 
 #[test]
 fn regexp_flag_getter_non_regexp_this_throws_type_error() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let source = "(() => { var get = Object.getOwnPropertyDescriptor(RegExp.prototype, 'global').get; try { get.call({}); return 'no-throw'; } catch (e) { return e instanceof TypeError ? 'TypeError' : 'other'; } })()";
     let result = eval(&mut vm, source).unwrap();
     assert_eq!(to_str(&vm, result), "TypeError");
@@ -682,7 +690,7 @@ fn regexp_flag_getter_non_regexp_this_throws_type_error() {
 
 #[test]
 fn symbol_match_live_global_shadow_and_exec_result() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     // 影子 global 数据属性压过原型访问器（非 g 正则走 global 循环）。
     let result = eval(
         &mut vm,
@@ -701,7 +709,7 @@ fn symbol_match_live_global_shadow_and_exec_result() {
 
 #[test]
 fn symbol_match_live_flag_reads_propagate() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     // flags getter 抛错原样传播（unicode 读先于非 global 返回，读序不短路）。
     let result = eval(
         &mut vm,
@@ -719,7 +727,7 @@ fn symbol_match_live_flag_reads_propagate() {
 
 #[test]
 fn symbol_entries_accept_plain_object_this() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     // this 放宽：普通对象（带 exec）可作 match/replace/search 的 this。
     let result = eval(
         &mut vm,
@@ -738,7 +746,7 @@ fn symbol_entries_accept_plain_object_this() {
 
 #[test]
 fn symbol_replace_functional_groups_tail_arg() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     // groups 非 undefined 时作末参（5 参）；undefined 时原串为末参（4 参）。
     let result = eval(
         &mut vm,
@@ -756,7 +764,7 @@ fn symbol_replace_functional_groups_tail_arg() {
 
 #[test]
 fn symbol_replace_out_of_order_position_ignored() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     // position 回退的替换被忽略（乱序结果）。
     let result = eval(
         &mut vm,
@@ -768,7 +776,7 @@ fn symbol_replace_out_of_order_position_ignored() {
 
 #[test]
 fn symbol_search_lastindex_init_and_restore() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     // previous 与 +0 非 SameValue 时先 Set 0；exec 后按原值恢复。
     let result = eval(
         &mut vm,
@@ -788,7 +796,7 @@ fn symbol_search_lastindex_init_and_restore() {
 
 #[test]
 fn symbol_split_species_and_y_flags() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     // species 构造收到补 y 的 flags；捕获组按原值推入（undefined 保留）。
     let result = eval(
         &mut vm,
@@ -807,7 +815,7 @@ fn symbol_split_species_and_y_flags() {
 
 #[test]
 fn symbol_split_limit_zero_and_to_uint32() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     // lim == 0 直接空数组；limit 经完整 ToNumber（对象转换异常传播）。
     let result = eval(&mut vm, "RegExp.prototype[Symbol.split].call(/b/, 'ab', 0).length").unwrap();
     assert!(result.as_int() == 0);
@@ -822,7 +830,7 @@ fn symbol_split_limit_zero_and_to_uint32() {
 #[test]
 fn symbol_split_undefined_limit_full() {
     // limit 缺省与显式 undefined 均为 2^32-1 全量（非 ToUint32(NaN)=0）。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "RegExp.prototype[Symbol.split].call(/,/, 'a,b', undefined).length").unwrap();
     assert!(result.as_int() == 2);
     let result = eval(&mut vm, "'a,b'.split(/,/, undefined).length").unwrap();
@@ -831,7 +839,7 @@ fn symbol_split_undefined_limit_full() {
 
 #[test]
 fn symbol_match_all_species_matcher_and_cached_lastindex() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     // matcher 经物种构造；lastIndex 只从 R 读一次并写入 matcher。静态 species 是
     // getter-only 访问器，简单赋值静默失效（set 为 undefined），须 defineProperty
     // 重定义为数据属性才能覆写。
@@ -852,7 +860,7 @@ fn symbol_match_all_species_matcher_and_cached_lastindex() {
 
 #[test]
 fn symbol_method_name_labels() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "[Symbol.match, Symbol.replace, Symbol.search, Symbol.split, Symbol.matchAll].map(function (s) { return RegExp.prototype[s].name; }).join('|')",
@@ -866,7 +874,7 @@ fn symbol_method_name_labels() {
 
 #[test]
 fn regexp_constructor_regexp_instance_form() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     // (RegExp, flags)：source 取实例 source，flags 参数优先；缺省取实例 flags。
     let result = eval(&mut vm, "new RegExp(/ab/g, 'i').source + '/' + new RegExp(/ab/g, 'i').flags").unwrap();
     assert_eq!(to_str(&vm, result), "ab/i");
@@ -879,7 +887,7 @@ fn regexp_constructor_regexp_instance_form() {
 #[test]
 fn regexp_exec_duplicate_named_groups_first_source_order() {
     // groups 键序按首现源序（y 先于 x）；各分支命中各自命名组取值。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(() => { var m = /(?<y>a)(?<x>a)|(?<x>b)(?<y>b)/.exec('aa'); return Object.keys(m.groups).join(',') + '|' + m.groups.y + m.groups.x; })()",
@@ -897,7 +905,7 @@ fn regexp_exec_duplicate_named_groups_first_source_order() {
 #[test]
 fn regexp_exec_groups_undefined_own_property() {
     // 无命名组时 groups 是自身属性 undefined（非删除），对象不构建。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(() => { var m = /a/.exec('a'); return (m.groups === undefined) + ':' + m.hasOwnProperty('groups') + ':' + (/(a)/.exec('a').groups === undefined); })()",
@@ -909,7 +917,7 @@ fn regexp_exec_groups_undefined_own_property() {
 #[test]
 fn regexp_exec_groups_null_prototype() {
     // groups 对象原型为 null（ObjectCreate(null)），不挂 Object.prototype。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "Object.getPrototypeOf(/a(?<g>b)/.exec('ab').groups) === null").unwrap();
     assert!(result.as_bool());
 }
@@ -917,7 +925,7 @@ fn regexp_exec_groups_null_prototype() {
 #[test]
 fn regexp_constructor_undefined_pattern_is_empty() {
     // undefined 模式按空串编译（非 "undefined"）：串头空命中，index 0。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(() => { var m = new RegExp(undefined).exec('xyz'); return new RegExp(undefined).source + ':' + m[0] + ':' + m.index; })()",
@@ -930,7 +938,7 @@ fn regexp_constructor_undefined_pattern_is_empty() {
 fn regexp_exec_indices_basic_pairs() {
     // d 标志：indices[0] 为完整匹配 [start, end] 码元对，逐捕获组同形；
     // 无 d 标志时无 indices 属性。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(() => { var m = /(?<g>a)b/d.exec('cab'); return m.indices[0][0] + ',' + m.indices[0][1] + '|' + m.indices[1][0] + ',' + m.indices[1][1]; })()",
@@ -944,7 +952,7 @@ fn regexp_exec_indices_basic_pairs() {
 #[test]
 fn regexp_exec_indices_unmatched_and_groups() {
     // 未匹配捕获组在 indices 中为 undefined；indices.groups 原型 null、值为码元对。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(() => { var m = /a(?<x>b)?/d.exec('a'); return m.indices[1] === undefined ? 'u' : 'n'; })()",
@@ -963,7 +971,7 @@ fn regexp_exec_indices_unmatched_and_groups() {
 fn string_match_delegates_exec_result() {
     // 非 global match 交付 exec 结果本体（index/input/未匹配捕获 undefined/
     // groups null 原型）；缺参按空模式串头命中。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(() => { var m = 'x0'.match(/(0)(1)?/); return m.index + ':' + m.input + ':' + (m[2] === undefined ? 'u' : 'n') + ':' + (m.groups === undefined ? 'u' : 'n'); })()",
@@ -981,7 +989,7 @@ fn string_match_delegates_exec_result() {
 #[test]
 fn string_split_unmatched_capture_undefined() {
     // split 捕获组未匹配时元素为 undefined（非空串）。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(() => { var p = 'xa(xb)'.split(/x(a)(b)?/); return p.length + ':' + (p[2] === undefined ? 'u' : 'n') + ':' + p[3]; })()",
@@ -993,7 +1001,7 @@ fn string_split_unmatched_capture_undefined() {
 #[test]
 fn string_match_all_result_indices_and_unmatched() {
     // d 标志下 matchAll 结果挂 indices（与 exec 同面）；未匹配捕获组 undefined。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(() => { var it = 'aab'.matchAll(/a(?<g>a)?/dg); var r = it.next().value; return JSON.stringify(r.indices) + ':' + JSON.stringify(r.groups) + ':' + r.index; })()",
@@ -1012,7 +1020,7 @@ fn string_match_all_result_indices_and_unmatched() {
 fn string_match_all_null_and_undefined_patterns() {
     // null/undefined pattern 走构造路径：null 按 "null" 文本模式（g 拷贝），
     // undefined 按空模式串头/串尾两个空匹配。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(() => { var out = []; var it = '-null-'.matchAll(null); for (;;) { var r = it.next(); if (r.done) break; out.push(r.value[0] + '@' + r.value.index); } return out.join('|'); })()",
@@ -1031,7 +1039,7 @@ fn string_match_all_null_and_undefined_patterns() {
 fn string_match_all_object_matcher_receives_raw_this() {
     // Call(matcher, pattern, « thisValue »)：this 与实参均为原始 this 值，
     // 非 ToString 结果（带 toString 的接收者可区分两形态）。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(() => { var o = { toString: function () { return 'T'; }, [Symbol.matchAll]: function (s) { return this.toString() + '/' + s; } }; return 'abc'.matchAll(o); })()",
@@ -1043,7 +1051,7 @@ fn string_match_all_object_matcher_receives_raw_this() {
 #[test]
 fn string_match_all_flags_single_read_and_g_before_tostring() {
     // flags getter 抛错原样传播且恰好观察一次（单读，无二次 Get）。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(() => { var r = /a/g; var n = 0; Object.defineProperty(r, 'flags', { get() { n += 1; throw new RangeError('flags-boom'); } }); try { 'x'.matchAll(r); return 'no-throw'; } catch (e) { return n + ':' + e.message; } })()",
@@ -1063,7 +1071,7 @@ fn string_match_all_flags_single_read_and_g_before_tostring() {
 fn string_match_all_own_matchall_undefined_goes_construct() {
     // own @@matchAll=undefined 使 GetMethod 链即停（不回落原型直调）：落构造
     // 路径，构造产物为新 g 正则，由原型 @@matchAll 以串为实参调用。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(() => { var r = /a/g; var seen = null; var orig = RegExp.prototype[Symbol.matchAll]; RegExp.prototype[Symbol.matchAll] = function (s) { seen = s + '/' + this.flags; return 'ok'; }; r[Symbol.matchAll] = undefined; try { return 'xa'.matchAll(r) + '/' + seen; } finally { RegExp.prototype[Symbol.matchAll] = orig; } })()",
@@ -1075,7 +1083,7 @@ fn string_match_all_own_matchall_undefined_goes_construct() {
 #[test]
 fn string_match_all_result_index_input_groups() {
     // 结果数组三连：index 为匹配起点码元、input 为原串、groups 为命名组值。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(() => { var it = 'xab'.matchAll(/a(?<g>b)/g); var r = it.next().value; return r[0] + '|' + r.index + '|' + r.input + '|' + r.groups.g; })()",
@@ -1089,7 +1097,7 @@ fn string_match_all_result_index_input_groups() {
 #[test]
 fn string_arm_dollar_expansion_forms() {
     // 字符串臂（捕获表空）：$$/$&/$`/$' 四形态 + $N/$NN 字面回退。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "'xay'.replace('a', '$$')").unwrap();
     assert_eq!(to_str(&vm, result), "x$y");
     let result = eval(&mut vm, "'abc'.replace('b', '[$&]')").unwrap();
@@ -1106,7 +1114,7 @@ fn string_arm_dollar_expansion_forms() {
 fn string_arm_dollar_lt_forms() {
     // 字符串臂 namedCaptures 恒 undefined：`$<` 只字面输出两码元，其后文本
     // 继续逐码元处理——无 `>` 形、含 `>` 形、名段含 $ 序列形均字面。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "'cd'.replace('c', '$<sndcd')").unwrap();
     assert_eq!(to_str(&vm, result), "$<sndcdd");
     let result = eval(&mut vm, "'x'.replace('x', '$<a>')").unwrap();
@@ -1118,7 +1126,7 @@ fn string_arm_dollar_lt_forms() {
 #[test]
 fn string_replaceall_dollar_positions() {
     // replaceAll 全量替换 + 空模式逐码元边界（含串尾）。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "'aaa'.replaceAll('a', '$&!')").unwrap();
     assert_eq!(to_str(&vm, result), "a!a!a!");
     let result = eval(&mut vm, "'ab'.replaceAll('', '+')").unwrap();
@@ -1129,7 +1137,7 @@ fn string_replaceall_dollar_positions() {
 fn string_replace_regexp_arm_substitution_forms() {
     // RegExp 臂经 String 入口共享 get_substitution_units：$NN 两位回退次位
     // 回落字面、越界整段字面、$< 无 `>` 形续扫、duplicate-names 末次命中。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "'abcd'.replace(/a(b)(c)(d)/, '$13')").unwrap();
     assert_eq!(to_str(&vm, result), "b3");
     // 两位越界回退一位仍越界（0 组）：整段字面。
@@ -1153,7 +1161,7 @@ fn string_replace_object_searchvalue_delegation() {
     // 对象 searchValue：GetMethod(@@replace) 定义则 Call(matcher, searchValue,
     // «this, replaceValue») 原值返回；真 RegExp 自置 @@replace=undefined 回退
     // 字符串臂（searchString 取 ToString 文本）。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(() => { var o = { [Symbol.replace]: function (s, r) { return 'R' + s + r; } }; return 'xy'.replace(o, 'z'); })()",
@@ -1172,7 +1180,7 @@ fn string_replace_object_searchvalue_delegation() {
 fn regexp_replace_results_groups_to_object_and_receiver() {
     // 替换收尾 groups 面：ToObject 装箱（对象直通）、null 抛 TypeError、
     // 原型链数据属性可读、accessor 抛错恢复原异常值。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         r##"(() => { var re = { [Symbol.match]: true, [Symbol.replace]: RegExp.prototype[Symbol.replace], flags: '', exec: function () { return { 0: 'A', index: 1, length: 2, groups: { length: 3 } }; } }; return 'xAy'.replace(re, '[$<length>]'); })()"##,
@@ -1203,7 +1211,7 @@ fn regexp_replace_results_groups_to_object_and_receiver() {
 fn regexp_v_flag_zero_width_surrogate_pair_match_returns() {
     // 回归钉：v 标志零宽正则对含代理对串必须返回匹配（零宽推进按码点口径，
     // 与 exec 起点钳制自洽），不无限循环；replace/split 同族同口径。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "var m = '𠮷a'.match(/(?:)/gv); m.length + ':' + m.join('|')").unwrap();
     assert_eq!(to_str(&vm, result), "3:||");
     let result = eval(&mut vm, "'𠮷a'.replace(/(?:)/gv, 'x')").unwrap();
@@ -1226,7 +1234,7 @@ fn flags_getter_plain_object_reads_accessor_props() {
     // 无 [[RegExp]] 槽的对象 this：按规范序读 8 个旗访问器（hasIndices/
     // global/ignoreCase/multiline/dotAll/unicode/unicodeSets/sticky）并以
     // ToBoolean 判位组串；prototype 本身读得全 falsy 返空串。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "var get = Object.getOwnPropertyDescriptor(RegExp.prototype, 'flags').get; get.call({ global: 'string', ignoreCase: 1 })").unwrap();
     assert_eq!(to_str(&vm, result), "gi");
     let result = eval(

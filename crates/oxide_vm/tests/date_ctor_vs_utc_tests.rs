@@ -8,17 +8,24 @@
 //! 矩阵覆盖：常规年份、跨夏令时切换（空档与歧义）、负毫秒、超范围年份
 //! （±100000 与 ±1e10）、非整数入参、月/日溢出、TimeClip 包络边界。
 
-use std::sync::Arc;
-
-use oxide_compiler::compiler::Compiler;
-use oxide_vm::vm::Vm;
+// 本独立目标不用 to_str 与 EvalResult，共享模块的未用导出按目标豁免。
+#[allow(dead_code, unused_imports)]
+#[path = "support/mod.rs"]
+mod support;
 
 fn eval_num(source: &str) -> f64 {
-    let allocator = oxide_parser::Allocator::default();
-    let program = oxide_parser::parse(&allocator, source).expect("parse");
-    let module = Compiler::new().compile(&program).expect("compile");
-    let mut vm = Vm::new();
-    let result = vm.run(&Arc::new(module)).expect("run");
+    let mut vm = support::new_vm();
+    let result = match support::run(&mut vm, source) {
+        Ok(value) => value,
+        Err(e) => {
+            let (kind, rest) = e.message.split_once(": ").unwrap_or(("", e.message.as_str()));
+            match kind {
+                "parse error" => panic!("parse: {}", e.debug),
+                "compile error" => panic!("compile: {rest}"),
+                _ => panic!("run: {rest}"),
+            }
+        }
+    };
     result.as_double()
 }
 
