@@ -2,18 +2,11 @@
 //! enumerable=false（不泄漏进 Object.keys(globalThis) / for-in）且可写可配置，
 //! 全局 NaN/undefined/Infinity 三常量不可写不可枚举不可配置。
 
-use std::sync::Arc;
-
-use oxide_compiler::compiler::Compiler;
-use oxide_parser::Allocator;
-use oxide_vm::vm::Vm;
+use crate::support;
 
 fn eval_truthy(source: &str) {
-    let allocator = Allocator::default();
-    let program = oxide_parser::parse(&allocator, source).expect("parse");
-    let module = Compiler::new().compile(&program).expect("compile");
-    let mut vm = Vm::new();
-    let result = vm.run(&Arc::new(module)).expect("run");
+    let mut vm = support::new_vm();
+    let result = support::run(&mut vm, source).expect("run");
     assert!(result.is_bool() && result.as_bool(), "expected true, got: {result:?}\nsource: {source}");
 }
 

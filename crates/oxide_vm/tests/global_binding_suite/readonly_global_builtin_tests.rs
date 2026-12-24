@@ -5,20 +5,13 @@
 //! 绑定（var/let/参数）与其他可写内置（Math）不受影响。逻辑赋值额外钉住
 //! 短路时序：短路未通过不发生 put（strict 不抛），通过才在写点拦截。
 
-use std::sync::Arc;
-
-use oxide_compiler::compiler::Compiler;
-use oxide_compiler::DefaultCompilerService;
 use oxide_types::value::JsValue;
-use oxide_vm::vm::Vm;
+
+use crate::support;
 
 fn eval(source: &str) -> Result<JsValue, String> {
-    let allocator = oxide_parser::Allocator::default();
-    let program = oxide_parser::parse(&allocator, source).map_err(|e| format!("Parse error: {:?}", e))?;
-    let module = Compiler::new().compile(&program).map_err(|e| format!("Compile error: {}", e))?;
-    let mut vm = Vm::new();
-    vm.set_compiler_service(Arc::new(DefaultCompilerService));
-    vm.run(&Arc::new(module))
+    let mut vm = support::new_vm_with_default_service();
+    support::run(&mut vm, source).map_err(|e| e.message)
 }
 
 fn eval_many(lines: &[&str]) -> Result<JsValue, String> {
@@ -34,12 +27,8 @@ fn assert_err_contains(result: Result<JsValue, String>, expected: &str) {
 
 /// 求值并把结果按字符串提取（`JsValue` Display 不携带字符串内容）。
 fn eval_str(source: &str) -> String {
-    let allocator = oxide_parser::Allocator::default();
-    let program = oxide_parser::parse(&allocator, source).expect("parse");
-    let module = Compiler::new().compile(&program).expect("compile");
-    let mut vm = Vm::new();
-    vm.set_compiler_service(Arc::new(DefaultCompilerService));
-    let result = vm.run(&Arc::new(module)).expect("run");
+    let mut vm = support::new_vm_with_default_service();
+    let result = support::run(&mut vm, source).expect("run");
     vm.lookup_str(result).unwrap_or_else(|| format!("{result}"))
 }
 
