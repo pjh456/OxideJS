@@ -3,17 +3,8 @@ name: CI
 on:
   push:
     branches: [main]
-    # Documentation-only commits do not need the Rust build and test matrix.
-    paths-ignore:
-      - 'docs/**'
-      - '**/*.md'
-      - 'LICENSE'
   pull_request:
     branches: [main]
-    paths-ignore:
-      - 'docs/**'
-      - '**/*.md'
-      - 'LICENSE'
   workflow_dispatch:
 
 # 同一 PR 的新推送取消上一轮未完成的 run：一轮 CI 数十分钟，过期 run 继续跑纯浪费
@@ -32,19 +23,134 @@ env:
   # 每个 job 用完即弃，跨 run 零命中，等于白装。须在 sccache 服务启动前设置。
   SCCACHE_GHA_ENABLED: "true"
 
-# job 拓扑：fmt / clippy / build 三者并行独立；test 依赖 build（needs），在 build
-# 编译完成后启动。build 先编译 workspace 依赖，并把每个编译单元写进 sccache
-# （GitHub Actions 缓存后端）；test 各分区随后经 sccache 命中这些已编产物，只需
-# 补编自己的 test harness，不重编整个 workspace。各 job 单独状态，一个挂了不阻塞
-# 无关者，GitHub 界面一眼看出哪个红。
+# job 拓扑：changes 先按改动文件分类，docs / fmt / meta / clippy / build / test 各自用
+# if 决定是否运行。docs 只跑文档检查，meta 只核对生成的测试矩阵，均不装工具链；
+# fmt / clippy / build 三者并行独立；test 依赖 build（needs），在 build 编译完成后启动。
+# build 先编译 workspace 依赖，并把每个编译单元写进 sccache（GitHub Actions 缓存后端）；
+# test 各分区随后经 sccache 命中这些已编产物，只需补编自己的 test harness，不重编整个
+# workspace。各 job 单独状态，一个挂了不阻塞无关者，GitHub 界面一眼看出哪个红。
+# workflow_dispatch 强制运行全部 job。
 #
 # sccache 与 mold：.cargo/config.toml 全局引用 rustc-wrapper=sccache，凡跑 rustc
 # 的 job（clippy/build/test）都要经 setup-tools 装好 sccache，否则构建直接失败；
 # mold 由 setup-tools 从工作副本剥掉，CI 链接统一走默认 ld。fmt 只跑 rustfmt、
 # 不跑 rustc，无需 setup-tools。
 jobs:
+  # 按改动文件给后续 job 输出布尔标志。push 的 before 可能是全零或已不可达（首次推送、
+  # 强推），PR 基准提交缺失或 diff 失败时回退到全量检查，避免漏跑。
+  changes:
+    name: Changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      docs: ${{ steps.classify.outputs.docs }}
+      rust: ${{ steps.classify.outputs.rust }}
+      fmt: ${{ steps.classify.outputs.fmt }}
+      meta: ${{ steps.classify.outputs.meta }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Classify changed files
+        id: classify
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_AFTER: ${{ github.event.after }}
+        run: |
+          set -euo pipefail
+
+          docs=false
+          rust=false
+          fmt=false
+          meta=false
+
+          all_true() {
+            docs=true
+            rust=true
+            fmt=true
+            meta=true
+          }
+
+          case "$EVENT_NAME" in
+            workflow_dispatch)
+              all_true
+              ;;
+            pull_request)
+              before="$PR_BASE_SHA"
+              after="$PR_HEAD_SHA"
+              range="${before}...${after}"
+              ;;
+            push)
+              before="$PUSH_BEFORE"
+              after="$PUSH_AFTER"
+              range="${before}..${after}"
+              ;;
+            *)
+              all_true
+              ;;
+          esac
+
+          if [ -n "${range:-}" ]; then
+            zero="0000000000000000000000000000000000000000"
+            if [ -z "$before" ] || [ -z "$after" ] || [ "$before" = "$zero" ] \
+              || ! git cat-file -e "${before}^{commit}" 2>/dev/null \
+              || ! git cat-file -e "${after}^{commit}" 2>/dev/null; then
+              all_true
+            elif changed="$(git diff --name-only "$range" 2>/dev/null)"; then
+              while IFS= read -r path; do
+                [ -n "$path" ] || continue
+                case "$path" in
+                  README.md|CONTRIBUTING.md|docs/*|LICENSE|*.md|scripts/check_public_docs.py)
+                    docs=true
+                    ;;
+                esac
+                case "$path" in
+                  crates/*|Cargo.toml|Cargo.lock|.cargo/*|rust-toolchain.toml|third_party/*|*.rs)
+                    rust=true
+                    ;;
+                esac
+                case "$path" in
+                  *.rs|rustfmt.toml)
+                    fmt=true
+                    ;;
+                esac
+                case "$path" in
+                  crates/*.rs|scripts/*|.github/*)
+                    meta=true
+                    ;;
+                esac
+              done <<< "$changed"
+            else
+              all_true
+            fi
+          fi
+
+          {
+            echo "docs=$docs"
+            echo "rust=$rust"
+            echo "fmt=$fmt"
+            echo "meta=$meta"
+          } >> "$GITHUB_OUTPUT"
+
+  docs:
+    name: Docs
+    needs: changes
+    if: needs.changes.outputs.docs == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check public documentation
+        run: python3 scripts/check_public_docs.py
+
   fmt:
     name: Format
+    needs: changes
+    if: needs.changes.outputs.fmt == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -54,11 +160,22 @@ jobs:
           components: rustfmt
       - name: Check formatting
         run: cargo fmt --all -- --check
+
+  meta:
+    name: Meta
+    needs: changes
+    if: needs.changes.outputs.meta == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
       - name: Check generated test matrix
         run: python3 scripts/gen_ci_test_jobs.py --check
 
   clippy:
     name: Clippy
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -75,6 +192,8 @@ jobs:
 
   build:
     name: Build
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -98,6 +217,7 @@ jobs:
   # 并填充 sccache，test 经 sccache 命中已编产物。
   test:
     name: Test
-    needs: [build]
+    needs: [changes, build]
+    if: needs.changes.outputs.rust == 'true'
     uses: ./.github/workflows/ci-test.yml
     secrets: inherit
