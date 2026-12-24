@@ -1,10 +1,133 @@
+# cargo-deny 0.22 配置。许可证白名单之外的 crate 默认拒绝，无许可证的 crate
+# 也会报错。CI 的 Deny job 只跑 licenses/bans/sources；advisories 不进入阻塞门，
+# 本地可用 `cargo deny check` 查看已知的依赖 advisory 债务。
 [licenses]
-allow = ["MIT", "Apache-2.0", "ISC", "BSD-2-Clause", "BSD-3-Clause"]
-unlicensed = "deny"
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "ISC",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    # 现有依赖实际使用的宽松许可证。
+    "BSL-1.0",
+    "Zlib",
+    "Unicode-3.0",
+    # 项目自身 LICENSE 的 SPDX 标识，仅用于下方 workspace crate 的 clarification。
+    "LicenseRef-MITNC-1.0",
+]
+
+# workspace crate 通过 license-file 引用仓库 LICENSE（MITNC-1.0）。该许可证不在
+# SPDX 列表里，cargo-deny 无法从文本识别，因此按 crate 声明表达式与 LICENSE 哈希。
+[[licenses.clarify]]
+crate = "oxide_parser"
+expression = "LicenseRef-MITNC-1.0"
+license-files = [{ path = "../../LICENSE", hash = 0xc56b7979 }]
+
+[[licenses.clarify]]
+crate = "oxide_bytecode"
+expression = "LicenseRef-MITNC-1.0"
+license-files = [{ path = "../../LICENSE", hash = 0xc56b7979 }]
+
+[[licenses.clarify]]
+crate = "oxide_code_cache"
+expression = "LicenseRef-MITNC-1.0"
+license-files = [{ path = "../../LICENSE", hash = 0xc56b7979 }]
+
+[[licenses.clarify]]
+crate = "oxide_log"
+expression = "LicenseRef-MITNC-1.0"
+license-files = [{ path = "../../LICENSE", hash = 0xc56b7979 }]
+
+[[licenses.clarify]]
+crate = "oxide_net"
+expression = "LicenseRef-MITNC-1.0"
+license-files = [{ path = "../../LICENSE", hash = 0xc56b7979 }]
+
+[[licenses.clarify]]
+crate = "oxide_compiler"
+expression = "LicenseRef-MITNC-1.0"
+license-files = [{ path = "../../LICENSE", hash = 0xc56b7979 }]
+
+[[licenses.clarify]]
+crate = "oxide_emit"
+expression = "LicenseRef-MITNC-1.0"
+license-files = [{ path = "../../LICENSE", hash = 0xc56b7979 }]
+
+[[licenses.clarify]]
+crate = "oxide_ir"
+expression = "LicenseRef-MITNC-1.0"
+license-files = [{ path = "../../LICENSE", hash = 0xc56b7979 }]
+
+[[licenses.clarify]]
+crate = "oxide_cfg"
+expression = "LicenseRef-MITNC-1.0"
+license-files = [{ path = "../../LICENSE", hash = 0xc56b7979 }]
+
+[[licenses.clarify]]
+crate = "oxide_fold"
+expression = "LicenseRef-MITNC-1.0"
+license-files = [{ path = "../../LICENSE", hash = 0xc56b7979 }]
+
+[[licenses.clarify]]
+crate = "oxide_dce"
+expression = "LicenseRef-MITNC-1.0"
+license-files = [{ path = "../../LICENSE", hash = 0xc56b7979 }]
+
+[[licenses.clarify]]
+crate = "oxide_liveness"
+expression = "LicenseRef-MITNC-1.0"
+license-files = [{ path = "../../LICENSE", hash = 0xc56b7979 }]
+
+[[licenses.clarify]]
+crate = "oxide_regalloc"
+expression = "LicenseRef-MITNC-1.0"
+license-files = [{ path = "../../LICENSE", hash = 0xc56b7979 }]
+
+[[licenses.clarify]]
+crate = "oxide_types"
+expression = "LicenseRef-MITNC-1.0"
+license-files = [{ path = "../../LICENSE", hash = 0xc56b7979 }]
+
+[[licenses.clarify]]
+crate = "oxide_vm"
+expression = "LicenseRef-MITNC-1.0"
+license-files = [{ path = "../../LICENSE", hash = 0xc56b7979 }]
+
+[[licenses.clarify]]
+crate = "oxide_kernel"
+expression = "LicenseRef-MITNC-1.0"
+license-files = [{ path = "../../LICENSE", hash = 0xc56b7979 }]
+
+[[licenses.clarify]]
+crate = "oxide_runtime_api"
+expression = "LicenseRef-MITNC-1.0"
+license-files = [{ path = "../../LICENSE", hash = 0xc56b7979 }]
+
+[[licenses.clarify]]
+crate = "oxide_builtins"
+expression = "LicenseRef-MITNC-1.0"
+license-files = [{ path = "../../LICENSE", hash = 0xc56b7979 }]
+
+[[licenses.clarify]]
+crate = "oxide_engine"
+expression = "LicenseRef-MITNC-1.0"
+license-files = [{ path = "../../LICENSE", hash = 0xc56b7979 }]
+
+[[licenses.clarify]]
+crate = "oxide_cli"
+expression = "LicenseRef-MITNC-1.0"
+license-files = [{ path = "../../LICENSE", hash = 0xc56b7979 }]
+
+[[licenses.clarify]]
+crate = "oxide_test262"
+expression = "LicenseRef-MITNC-1.0"
+license-files = [{ path = "../../LICENSE", hash = 0xc56b7979 }]
 
 [bans]
 multiple-versions = "warn"
 
 [advisories]
-vulnerability = "deny"
-unmaintained = "warn"
+# 0.22 移除了 unmaintained 的 warn 级别；这里选择 workspace。advisories 不进入
+# CI 阻塞门，但保留配置供本地 `cargo deny check advisories` 或完整检查查看已知的
+# unmaintained、unsound 与 vulnerability 依赖债务。
+unmaintained = "workspace"
