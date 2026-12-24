@@ -6,6 +6,8 @@ use oxide_compiler::DefaultCompilerService;
 use oxide_types::value::JsValue;
 use oxide_vm::vm::Vm;
 
+use crate::support;
+
 fn eval(source: &str) -> Result<(Vm, JsValue), String> {
     let allocator = oxide_parser::Allocator::default();
     let program = oxide_parser::parse(&allocator, source).map_err(|e| format!("Parse error: {:?}", e))?;
@@ -14,10 +16,6 @@ fn eval(source: &str) -> Result<(Vm, JsValue), String> {
     vm.set_compiler_service(Arc::new(DefaultCompilerService));
     let result = vm.run(&Arc::new(module))?;
     Ok((vm, result))
-}
-
-fn to_str(vm: &Vm, val: JsValue) -> String {
-    vm.lookup_str(val).unwrap_or_default()
 }
 
 fn assert_num_eq(val: JsValue, expected: f64) {
@@ -263,13 +261,13 @@ fn array_sort_default() {
 #[test]
 fn array_map_filter_reduce_accept_bytecode_callbacks() {
     let (vm, result) = eval("[1,2,3].map(function(x){return x+1}).join(',')").unwrap();
-    assert_eq!(to_str(&vm, result), "2,3,4");
+    assert_eq!(support::to_str(&vm, result), "2,3,4");
 
     let (vm, result) = eval("[1,2,3].map(x => x * 2).join(',')").unwrap();
-    assert_eq!(to_str(&vm, result), "2,4,6");
+    assert_eq!(support::to_str(&vm, result), "2,4,6");
 
     let (vm, result) = eval("[1,2,3,4].filter(x => x % 2 === 0).join(',')").unwrap();
-    assert_eq!(to_str(&vm, result), "2,4");
+    assert_eq!(support::to_str(&vm, result), "2,4");
 
     let (_vm, result) = eval("[1,2,3].reduce((a,b)=>a+b,0)").unwrap();
     assert_num_eq(result, 6.0);
@@ -293,13 +291,13 @@ fn array_iteration_predicates_accept_bytecode_callbacks() {
 #[test]
 fn array_callback_exceptions_propagate() {
     let (vm, result) = eval("try{[1].forEach(()=>{throw new TypeError('boom')})}catch(e){e.message}").unwrap();
-    assert_eq!(to_str(&vm, result), "boom");
+    assert_eq!(support::to_str(&vm, result), "boom");
 
     let (vm, result) = eval("try{[1].map(()=>{throw new Error('x')})}catch(e){e.message}").unwrap();
-    assert_eq!(to_str(&vm, result), "x");
+    assert_eq!(support::to_str(&vm, result), "x");
 
     let (vm, result) = eval("try{[1].filter(()=>{throw new Error('f')})}catch(e){e.message}").unwrap();
-    assert_eq!(to_str(&vm, result), "f");
+    assert_eq!(support::to_str(&vm, result), "f");
 }
 
 #[test]
@@ -310,7 +308,7 @@ fn array_callback_throw_primitive_keeps_original_value() {
     assert_num_eq(result, 2.0);
 
     let (vm, result) = eval("try{[1].forEach(()=>{throw 's'})}catch(e){typeof e}").unwrap();
-    assert_eq!(to_str(&vm, result), "string");
+    assert_eq!(support::to_str(&vm, result), "string");
 
     let (_vm, result) = eval("try{[1].filter(()=>{throw null})}catch(e){e === null ? 1 : 0}").unwrap();
     assert_num_eq(result, 1.0);
@@ -339,19 +337,19 @@ fn array_callback_throw_primitive_not_rewrapped_on_nested_call() {
 #[test]
 fn array_sort_uses_user_comparator() {
     let (vm, result) = eval("[3,1,2].sort((a,b)=>a-b).join(',')").unwrap();
-    assert_eq!(to_str(&vm, result), "1,2,3");
+    assert_eq!(support::to_str(&vm, result), "1,2,3");
 
     let (vm, result) = eval("[3,1,2].sort((a,b)=>b-a).join(',')").unwrap();
-    assert_eq!(to_str(&vm, result), "3,2,1");
+    assert_eq!(support::to_str(&vm, result), "3,2,1");
 
     let (vm, result) = eval("[10,9,1].sort().join(',')").unwrap();
-    assert_eq!(to_str(&vm, result), "1,10,9");
+    assert_eq!(support::to_str(&vm, result), "1,10,9");
 }
 
 #[test]
 fn array_sort_propagates_comparator_exception() {
     let (vm, result) = eval("try{[1,2,3].sort(()=>{throw new Error('cmp')})}catch(e){e.message}").unwrap();
-    assert_eq!(to_str(&vm, result), "cmp");
+    assert_eq!(support::to_str(&vm, result), "cmp");
 }
 
 #[test]
@@ -368,35 +366,35 @@ fn array_sort_default_orders_by_utf16_code_units() {
     ];
     for (source, expected) in cases {
         let (vm, result) = eval(source).unwrap();
-        assert_eq!(to_str(&vm, result), expected, "source: {source}");
+        assert_eq!(support::to_str(&vm, result), expected, "source: {source}");
     }
 }
 
 #[test]
 fn array_callback_type_errors_are_not_sentinels() {
     let (vm, result) = eval("try { [1].map(null) } catch (e) { e.name }").unwrap();
-    assert_eq!(to_str(&vm, result), "TypeError");
+    assert_eq!(support::to_str(&vm, result), "TypeError");
 
     let (vm, result) = eval("try { [1].filter(undefined) } catch (e) { e.name }").unwrap();
-    assert_eq!(to_str(&vm, result), "TypeError");
+    assert_eq!(support::to_str(&vm, result), "TypeError");
 
     let (vm, result) = eval("try { [1].findIndex(0) } catch (e) { e.name }").unwrap();
-    assert_eq!(to_str(&vm, result), "TypeError");
+    assert_eq!(support::to_str(&vm, result), "TypeError");
 }
 
 #[test]
 fn array_reduce_and_sort_invalid_usage_throw_type_error() {
     let (vm, result) = eval("try { [].reduce(function(a, b) { return a + b; }) } catch (e) { e.name }").unwrap();
-    assert_eq!(to_str(&vm, result), "TypeError");
+    assert_eq!(support::to_str(&vm, result), "TypeError");
 
     let (vm, result) = eval("try { [].reduceRight(function(a, b) { return a + b; }) } catch (e) { e.name }").unwrap();
-    assert_eq!(to_str(&vm, result), "TypeError");
+    assert_eq!(support::to_str(&vm, result), "TypeError");
 
     let (vm, result) = eval("try { [1].sort(null) } catch (e) { e.name }").unwrap();
-    assert_eq!(to_str(&vm, result), "TypeError");
+    assert_eq!(support::to_str(&vm, result), "TypeError");
 
     let (vm, result) = eval("[2,1].sort(undefined).join(',')").unwrap();
-    assert_eq!(to_str(&vm, result), "1,2");
+    assert_eq!(support::to_str(&vm, result), "1,2");
 }
 
 #[test]
@@ -417,15 +415,15 @@ fn array_iteration_holes_skipped_per_spec() {
     // 稀疏数组（字面量空洞 / delete）：洞位不触发回调，map 结果在洞位留洞，
     // join 把洞位渲染为空串。
     let (vm, result) = eval("[10,,30].map(x=>x*2).join(',')").unwrap();
-    assert_eq!(to_str(&vm, result), "20,,60");
+    assert_eq!(support::to_str(&vm, result), "20,,60");
 
     // delete 产生的洞位经 map 同样跳过，不残留洞前值。
     let (vm, result) = eval("var a=[1,2,3]; delete a[1]; a.map(x=>x+1).join(',')").unwrap();
-    assert_eq!(to_str(&vm, result), "2,,4");
+    assert_eq!(support::to_str(&vm, result), "2,,4");
 
     // reduce 跳过洞位：初值直接接到首个 present 元素。
     let (vm, result) = eval("var a=[1,,3]; a.reduce((s,x)=>s+','+x,'')").unwrap();
-    assert_eq!(to_str(&vm, result), ",1,3");
+    assert_eq!(support::to_str(&vm, result), ",1,3");
 }
 
 #[test]
@@ -434,24 +432,24 @@ fn array_iteration_element_accessor_still_invoked() {
     let (vm, result) =
         eval("var a=[1,2]; Object.defineProperty(a,0,{get:()=>99, configurable:true}); a.map(x=>x*10).join(',')")
             .unwrap();
-    assert_eq!(to_str(&vm, result), "990,20");
+    assert_eq!(support::to_str(&vm, result), "990,20");
 }
 
 #[test]
 fn array_iteration_arraylike_receiver_non_array() {
     // Array.prototype 方法在非真数组（arraylike）上调用的 receiver 差异：走属性键慢路径。
     let (vm, result) = eval("Array.prototype.map.call({0:'a',1:'b',length:2}, x=>x+x).join(',')").unwrap();
-    assert_eq!(to_str(&vm, result), "aa,bb");
+    assert_eq!(support::to_str(&vm, result), "aa,bb");
 
     let (vm, result) = eval("Array.prototype.join.call({0:'a',1:'b',length:2}, '-')").unwrap();
-    assert_eq!(to_str(&vm, result), "a-b");
+    assert_eq!(support::to_str(&vm, result), "a-b");
 }
 
 #[test]
 fn array_iteration_dense_elements_read_correct() {
     // 真数组密集直读 fast path 覆盖各迭代方法的基本取值。
     let (vm, result) = eval("[10,20,30].map(x=>x*2).join(',')").unwrap();
-    assert_eq!(to_str(&vm, result), "20,40,60");
+    assert_eq!(support::to_str(&vm, result), "20,40,60");
 
     let (_vm, result) = eval("[1,2].includes(2)").unwrap();
     assert_eq!(result, JsValue::bool(true));
@@ -460,7 +458,7 @@ fn array_iteration_dense_elements_read_correct() {
     assert_num_eq(result, 0.0);
 
     let (vm, result) = eval("[1,2,3].slice(1).join(',')").unwrap();
-    assert_eq!(to_str(&vm, result), "2,3");
+    assert_eq!(support::to_str(&vm, result), "2,3");
 }
 
 #[test]
