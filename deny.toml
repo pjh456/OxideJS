@@ -131,3 +131,5 @@ multiple-versions = "warn"
 # CI 阻塞门，但保留配置供本地 `cargo deny check advisories` 或完整检查查看已知的
 # unmaintained、unsound 与 vulnerability 依赖债务。
 unmaintained = "workspace"
+
+# Smoke branch for deny CI job routing.
