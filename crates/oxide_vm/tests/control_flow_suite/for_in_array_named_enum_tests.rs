@@ -1,23 +1,10 @@
-use std::sync::Arc;
-
-use oxide_compiler::compiler::Compiler;
-use oxide_parser::Allocator;
-use oxide_vm::vm::Vm;
+use crate::support;
 
 fn eval(source: &str) -> String {
-    let allocator = Allocator::default();
-    let program = match oxide_parser::parse(&allocator, source) {
-        Ok(p) => p,
-        Err(e) => return format!("parse error: {}", e[0].message),
-    };
-    let module = match Compiler::new().compile(&program) {
-        Ok(m) => m,
-        Err(e) => return format!("compile error: {e}"),
-    };
-    let mut vm = Vm::new();
-    match vm.run(&Arc::new(module)) {
+    let mut vm = support::new_vm();
+    match support::run(&mut vm, source) {
         Ok(result) => format!("{result}"),
-        Err(e) => format!("vm error: {e}"),
+        Err(e) => e.message,
     }
 }
 
