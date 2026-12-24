@@ -23,12 +23,12 @@ env:
   # 每个 job 用完即弃，跨 run 零命中，等于白装。须在 sccache 服务启动前设置。
   SCCACHE_GHA_ENABLED: "true"
 
-# job 拓扑：changes 先按改动文件分类，docs / fmt / meta / clippy / build / test 各自用
-# if 决定是否运行。docs 只跑文档检查，meta 只核对生成的测试矩阵，均不装工具链；
-# fmt / clippy / build 三者并行独立；test 依赖 build（needs），在 build 编译完成后启动。
-# build 先编译 workspace 依赖，并把每个编译单元写进 sccache（GitHub Actions 缓存后端）；
-# test 各分区随后经 sccache 命中这些已编产物，只需补编自己的 test harness，不重编整个
-# workspace。各 job 单独状态，一个挂了不阻塞无关者，GitHub 界面一眼看出哪个红。
+# job 拓扑：changes 先按改动文件分类，并为 PR 计算受影响 crate。docs / fmt / meta
+# 各自用 if 决定是否运行；docs 只跑文档检查，meta 只核对生成的测试矩阵，均不装工具链。
+# clippy / build / test 分全量与受影响两路：PR 且无需回退时只查受影响 crate，其余情况
+# （尤其是 push main 与 workflow_dispatch）走全量 workspace 与 8 组测试矩阵。受影响
+# test 是一个直接 job，复用 build-affected 的编译产物；全量 test 仍调用 ci-test.yml。
+# 各 job 单独状态，一个挂了不阻塞无关者，GitHub 界面一眼看出哪个红。
 # workflow_dispatch 强制运行全部 job。
 #
 # sccache 与 mold：.cargo/config.toml 全局引用 rustc-wrapper=sccache，凡跑 rustc
@@ -47,6 +47,8 @@ jobs:
       rust: ${{ steps.classify.outputs.rust }}
       fmt: ${{ steps.classify.outputs.fmt }}
       meta: ${{ steps.classify.outputs.meta }}
+      full: ${{ steps.classify.outputs.full }}
+      crate_args: ${{ steps.classify.outputs.crate_args }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -109,7 +111,7 @@ jobs:
                     ;;
                 esac
                 case "$path" in
-                  crates/*|Cargo.toml|Cargo.lock|.cargo/*|rust-toolchain.toml|third_party/*|*.rs)
+                  crates/*|Cargo.toml|Cargo.lock|.cargo/*|.config/*|rust-toolchain.toml|third_party/*|*.rs)
                     rust=true
                     ;;
                 esac
@@ -135,6 +137,12 @@ jobs:
             echo "fmt=$fmt"
             echo "meta=$meta"
           } >> "$GITHUB_OUTPUT"
+
+          # 纯 Python 解析 workspace manifest 与变更路径，不装 Rust；非 PR、workspace
+          # 级改动、未知 Rust 文件、空集合、oxide_vm 受影响或数量超阈值时输出 full=true。
+          printf '%s\n' "${changed:-}" \
+            | python3 scripts/ci_changed_crates.py --event "$EVENT_NAME" --repo . --files - \
+            >> "$GITHUB_OUTPUT"
 
   docs:
     name: Docs
@@ -175,7 +183,7 @@ jobs:
   clippy:
     name: Clippy
     needs: changes
-    if: needs.changes.outputs.rust == 'true'
+    if: needs.changes.outputs.rust == 'true' && needs.changes.outputs.full == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -190,10 +198,37 @@ jobs:
       - name: Clippy
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
+  clippy-affected:
+    name: Clippy (affected)
+    needs: changes
+    if: needs.changes.outputs.rust == 'true' && needs.changes.outputs.full == 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - uses: ./.github/actions/setup-tools
+      - name: Clippy
+        env:
+          CRATE_ARGS: ${{ needs.changes.outputs.crate_args }}
+        run: |
+          set -euo pipefail
+          if [ -z "$CRATE_ARGS" ]; then
+            echo "crate_args is empty for affected clippy" >&2
+            exit 1
+          fi
+          read -ra args <<< "$CRATE_ARGS"
+          cargo clippy --locked "${args[@]}" --all-targets -- -D warnings
+
   build:
     name: Build
     needs: changes
-    if: needs.changes.outputs.rust == 'true'
+    if: needs.changes.outputs.rust == 'true' && needs.changes.outputs.full == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -212,11 +247,78 @@ jobs:
       - name: Build
         run: cargo build --locked --workspace
 
+  build-affected:
+    name: Build (affected)
+    needs: changes
+    if: needs.changes.outputs.rust == 'true' && needs.changes.outputs.full == 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: oxide-target-ubuntu-v1
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: ./.github/actions/setup-tools
+      - name: Build
+        env:
+          CRATE_ARGS: ${{ needs.changes.outputs.crate_args }}
+        run: |
+          set -euo pipefail
+          if [ -z "$CRATE_ARGS" ]; then
+            echo "crate_args is empty for affected build" >&2
+            exit 1
+          fi
+          read -ra args <<< "$CRATE_ARGS"
+          cargo build --locked "${args[@]}"
+
   # test 是单一 job：经 workflow_call 调用 ci-test.yml，外观上主 CI 只有一个 test
   # （全过才绿），点进去才见内部 matrix（os × group）并行图。build 先编 workspace
   # 并填充 sccache，test 经 sccache 命中已编产物。
   test:
     name: Test
     needs: [changes, build]
-    if: needs.changes.outputs.rust == 'true'
+    if: needs.changes.outputs.rust == 'true' && needs.changes.outputs.full == 'true'
     uses: ./.github/workflows/ci-test.yml
+
+  # PR 精简路径：受影响 crate 数量受限且不含 oxide_vm，单个 nextest job 即可覆盖；
+  # 复用 build-affected 经 sccache 写入的产物，JUnit 报告与全量矩阵各分片一致。
+  test-affected:
+    name: Test (affected)
+    needs: [changes, build-affected]
+    if: needs.changes.outputs.rust == 'true' && needs.changes.outputs.full == 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: oxide-target-ubuntu-v1
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: ./.github/actions/setup-tools
+      - name: Test
+        env:
+          CRATE_ARGS: ${{ needs.changes.outputs.crate_args }}
+        run: |
+          set -euo pipefail
+          if [ -z "$CRATE_ARGS" ]; then
+            echo "crate_args is empty for affected test" >&2
+            exit 1
+          fi
+          read -ra args <<< "$CRATE_ARGS"
+          cargo nextest run --locked --profile ci \
+            --failure-output immediate-final --status-level fail \
+            "${args[@]}"
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: junit-ubuntu-latest-affected
+          path: target/nextest/ci/junit.xml
+          if-no-files-found: ignore
