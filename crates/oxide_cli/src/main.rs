@@ -1,3 +1,4 @@
+// Smoke branch for affected-crate CI routing.
 #![allow(clippy::arc_with_non_send_sync)]
 #![allow(dead_code)]
 
