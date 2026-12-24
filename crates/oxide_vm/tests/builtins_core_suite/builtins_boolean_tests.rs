@@ -9,6 +9,8 @@ use oxide_vm::vm::Vm;
 
 use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
 
+use crate::support;
+
 fn eval(vm: &mut Vm, source: &str) -> Result<JsValue, String> {
     let allocator = oxide_parser::Allocator::default();
     let program = oxide_parser::parse(&allocator, source).map_err(|e| format!("Parse error: {:?}", e))?;
@@ -40,21 +42,21 @@ fn bool_ctor_new(vm: &mut Vm, arg: JsValue) -> JsValue {
 
 #[test]
 fn tboolean_call_true_false() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     assert!(bool_ctor_call(&mut vm, JsValue::float(1.0)).as_bool());
     assert!(!bool_ctor_call(&mut vm, JsValue::float(0.0)).as_bool());
 }
 
 #[test]
 fn tboolean_call_empty_string() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let empty = vm.new_string("");
     assert!(!bool_ctor_call(&mut vm, empty).as_bool());
 }
 
 #[test]
 fn tboolean_new_value_of() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let w = bool_ctor_new(&mut vm, JsValue::float(1.0));
     vm.set_reg(0, w);
     assert!(boolean_prototype_value_of(&mut vm, &[0]).unwrap().as_bool());
@@ -65,7 +67,7 @@ fn tboolean_new_value_of() {
 
 #[test]
 fn tboolean_new_tostring() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let w = bool_ctor_new(&mut vm, JsValue::float(1.0));
     vm.set_reg(0, w);
     let r = boolean_prototype_to_string(&mut vm, &[0]).unwrap();
@@ -80,28 +82,28 @@ fn tboolean_new_tostring() {
 
 #[test]
 fn boolean_call_true() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let r = eval(&mut vm, "Boolean(1)").unwrap();
     assert!(r.as_bool());
 }
 
 #[test]
 fn boolean_call_false() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let r = eval(&mut vm, "Boolean(0)").unwrap();
     assert!(!r.as_bool());
 }
 
 #[test]
 fn boolean_new_value_of() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let r = eval(&mut vm, "new Boolean(1).valueOf()").unwrap();
     assert!(r.as_bool());
 }
 
 #[test]
 fn boolean_new_to_string() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let r = eval(&mut vm, "new Boolean(true).toString()").unwrap();
     assert_eq!(str_val(&vm, r), "true");
     let r = eval(&mut vm, "new Boolean(false).toString()").unwrap();
@@ -110,7 +112,7 @@ fn boolean_new_to_string() {
 
 #[test]
 fn boolean_primitive_to_string_autoboxes() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let r = eval(&mut vm, "true.toString()").unwrap();
     assert_eq!(str_val(&vm, r), "true");
 
@@ -120,7 +122,7 @@ fn boolean_primitive_to_string_autoboxes() {
 
 #[test]
 fn boolean_primitive_value_of_autoboxes() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let r = eval(&mut vm, "false.valueOf()").unwrap();
     assert_eq!(r, JsValue::bool(false));
 
@@ -130,7 +132,7 @@ fn boolean_primitive_value_of_autoboxes() {
 
 #[test]
 fn boolean_boxes_participate_in_numeric_coercion() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let r = eval(&mut vm, "+new Boolean(true)").unwrap();
     assert_eq!(r.as_double(), 1.0);
 
@@ -140,7 +142,7 @@ fn boolean_boxes_participate_in_numeric_coercion() {
 
 #[test]
 fn boxed_boolean_valueof_tostring_and_object_e2e() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     assert!(!eval(&mut vm, "new Boolean(false).valueOf()").unwrap().as_bool());
     assert!(eval(&mut vm, "new Boolean(1).valueOf()").unwrap().as_bool());
 

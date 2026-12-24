@@ -4,6 +4,8 @@ use oxide_compiler::compiler::Compiler;
 use oxide_types::value::JsValue;
 use oxide_vm::vm::Vm;
 
+use crate::support;
+
 fn eval(vm: &mut Vm, source: &str) -> Result<JsValue, String> {
     let allocator = oxide_parser::Allocator::default();
     let program = oxide_parser::parse(&allocator, source).map_err(|e| format!("Parse error: {:?}", e))?;
@@ -13,49 +15,49 @@ fn eval(vm: &mut Vm, source: &str) -> Result<JsValue, String> {
 
 #[test]
 fn number_is_nan_with_nan() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "Number.isNaN(NaN)").unwrap();
     assert!(result.as_bool());
 }
 
 #[test]
 fn number_is_nan_with_number() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "Number.isNaN(42)").unwrap();
     assert!(!result.as_bool());
 }
 
 #[test]
 fn number_is_finite_with_number() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "Number.isFinite(42)").unwrap();
     assert!(result.as_bool());
 }
 
 #[test]
 fn number_is_finite_with_infinity() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "Number.isFinite(1/0)").unwrap();
     assert!(!result.as_bool());
 }
 
 #[test]
 fn parse_int_decimal() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "parseInt('42')").unwrap();
     assert_eq!(result.as_int(), 42);
 }
 
 #[test]
 fn parse_int_hex() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "parseInt('0xFF')").unwrap();
     assert_eq!(result.as_int(), 255);
 }
 
 #[test]
 fn parse_float_decimal() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "parseFloat('3.14')").unwrap();
     #[allow(clippy::approx_constant)]
     let expected = 3.14;
@@ -64,14 +66,14 @@ fn parse_float_decimal() {
 
 #[test]
 fn parse_float_invalid() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "parseFloat('abc')").unwrap();
     assert!(result.as_double().is_nan());
 }
 
 #[test]
 fn parse_int_prefix_and_radix_semantics() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let cases = [
         // 前缀解析：遇非法字符停止，取最长合法数字前缀。
         ("parseInt('123abc') === 123", true),
@@ -113,7 +115,7 @@ fn parse_int_prefix_and_radix_semantics() {
 
 #[test]
 fn parse_float_prefix_semantics() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let cases = [
         // 前缀解析：取最长合法 StrDecimalLiteral。
         ("parseFloat('3.14abc') === 3.14", true),
@@ -149,7 +151,7 @@ fn parse_float_prefix_semantics() {
 
 #[test]
 fn parse_parse_int_object_arg_tostring() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     // 对象参数经 ToString 完整转换：取 toString 结果再解析。
     let result = eval(&mut vm, "parseInt({toString: () => '42'})").unwrap();
     assert_eq!(result.as_int(), 42);
@@ -169,14 +171,14 @@ fn parse_parse_int_object_arg_tostring() {
 
 #[test]
 fn number_constructor() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "Number('42')").unwrap();
     assert_eq!(result.as_int(), 42);
 }
 
 #[test]
 fn to_string_of_number() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "var n = 42; n.toString()").unwrap();
     let s = vm.lookup_str(result).unwrap_or_default();
     assert_eq!(s, "42");
@@ -184,7 +186,7 @@ fn to_string_of_number() {
 
 #[test]
 fn to_fixed_of_number() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "var n = 3.14159; n.toFixed(2)").unwrap();
     let s = vm.lookup_str(result).unwrap_or_default();
     assert_eq!(s, "3.14");
@@ -192,7 +194,7 @@ fn to_fixed_of_number() {
 
 #[test]
 fn to_string_scientific_boundaries() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let cases = [
         ("(1e21).toString()", "1e+21"),
         ("(1e20).toString()", "100000000000000000000"),
@@ -229,7 +231,7 @@ fn to_string_scientific_boundaries() {
 
 #[test]
 fn to_string_radix_and_range_error() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "(255).toString(16)").unwrap();
     assert_eq!(vm.lookup_str(result).unwrap_or_default(), "ff");
 
@@ -245,7 +247,7 @@ fn to_string_radix_and_range_error() {
 
 #[test]
 fn number_constructor_string_rules() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "Number('0xa')").unwrap();
     assert_eq!(result.as_int(), 10);
 
@@ -258,28 +260,28 @@ fn number_constructor_string_rules() {
 
 #[test]
 fn number_is_integer_true() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "Number.isInteger(42)").unwrap();
     assert!(result.as_bool());
 }
 
 #[test]
 fn number_is_integer_false() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "Number.isInteger(42.5)").unwrap();
     assert!(!result.as_bool());
 }
 
 #[test]
 fn number_epsilon_is_positive() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "Number.EPSILON > 0").unwrap();
     assert!(result.as_bool());
 }
 
 #[test]
 fn number_to_exponential() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "var n = 123.456; n.toExponential(2)").unwrap();
     let s = vm.lookup_str(result).unwrap_or_default();
     // 指数恒带符号（规范科学式形态）。
@@ -288,14 +290,14 @@ fn number_to_exponential() {
 
 #[test]
 fn number_static_constants_remain_bound() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     assert_eq!(eval(&mut vm, "Number.MAX_SAFE_INTEGER").unwrap().as_double(), 9007199254740991f64);
     assert!(eval(&mut vm, "Number.POSITIVE_INFINITY > 0").unwrap().as_bool());
 }
 
 #[test]
 fn boxed_number_valueof_preserves_int_and_float() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let i = eval(&mut vm, "new Number(5).valueOf()").unwrap();
     assert!(i.is_int());
     assert_eq!(i.as_int(), 5);
@@ -310,7 +312,7 @@ fn boxed_number_valueof_preserves_int_and_float() {
 
 #[test]
 fn boxed_number_is_object_and_call_stays_primitive() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let ty = eval(&mut vm, "typeof new Number(5)").unwrap();
     assert_eq!(vm.lookup_str(ty).unwrap(), "object");
 
@@ -325,7 +327,7 @@ fn str_of(vm: &mut Vm, source: &str) -> String {
 
 #[test]
 fn number_proto_methods_this_number_value() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     // Number 原始值与 Number 对象均合法 this。
     assert_eq!(str_of(&mut vm, "(new Number(7)).toFixed(1)"), "7.0");
     assert_eq!(str_of(&mut vm, "(new Number(7)).toPrecision(2)"), "7.0");
@@ -348,7 +350,7 @@ fn number_proto_methods_this_number_value() {
 
 #[test]
 fn number_methods_argument_coercion_and_ordering() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     // 参数走完整 ToNumber：Symbol/BigInt 抛 TypeError。
     for method in ["toFixed", "toExponential", "toPrecision"] {
         let err = eval(&mut vm, &format!("(0).{}(0n)", method)).unwrap_err();
@@ -382,7 +384,7 @@ fn number_methods_argument_coercion_and_ordering() {
 
 #[test]
 fn number_methods_default_precision_and_boundaries() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     // toPrecision 缺省 precision = ToString(x)。
     assert_eq!(str_of(&mut vm, "(42).toPrecision()"), "42");
     assert_eq!(str_of(&mut vm, "(123.456).toPrecision(undefined)"), "123.456");
@@ -407,7 +409,7 @@ fn number_methods_default_precision_and_boundaries() {
 
 #[test]
 fn number_isnan_isfinite_strict_type() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     // 非 Number 类型（含字符串/对象）一律 false，不强转。
     assert_eq!(str_of(&mut vm, "String(Number.isFinite('1'))"), "false");
     assert_eq!(str_of(&mut vm, "String(Number.isNaN('NaN'))"), "false");
@@ -419,7 +421,7 @@ fn number_isnan_isfinite_strict_type() {
 
 #[test]
 fn number_proto_tag_and_metadata() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     // Number.prototype 本体 tag 为 Number（品牌表据 type_tag 命中）。
     assert_eq!(str_of(&mut vm, "Object.prototype.toString.call(Number.prototype)"), "[object Number]");
     // parseInt/parseFloat 与全局同名函数是同一函数对象。
@@ -439,7 +441,7 @@ fn number_proto_tag_and_metadata() {
 /// 与 +0 包值（漏此分支则 tag 翻回 "Object"）。
 #[test]
 fn number_proto_tag_survives_dirty_rebuild() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     // 属性写使 number 家族置脏，触发选择性重建路径。
     eval(&mut vm, "Number.prototype.marker = 1").unwrap();
     vm.full_reset();
@@ -452,7 +454,7 @@ fn number_proto_tag_survives_dirty_rebuild() {
 // 进位传播、位数增长、精确展开面、零与 -0 三面）。
 #[test]
 fn number_format_tie_half_up_and_carry() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let cases = [
         // tie 取较大者（away-from-zero），负数同形。
         ("(2.5).toExponential(0)", "3e+0"),
@@ -529,7 +531,7 @@ fn number_format_tie_half_up_and_carry() {
 
 #[test]
 fn number_format_default_shortest_digits() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     // 缺省位数 = 最短精确有效数字数 − 1（round-trip 前缀，非任意最短十进制形）。
     let cases = [
         ("(123.456).toExponential()", "1.23456e+2"),
@@ -556,7 +558,7 @@ fn number_format_default_shortest_digits() {
 // v20.19.2 逐位核定）。
 #[test]
 fn number_format_limb_aligned_fraction_digits() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let cases = [
         // q = 64（[2^-12, 2^-11) 量级）。
         ("(2 ** -12).toExponential(5)", "2.44141e-4"),

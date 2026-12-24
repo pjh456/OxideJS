@@ -4,6 +4,8 @@ use oxide_compiler::compiler::Compiler;
 use oxide_types::value::JsValue;
 use oxide_vm::vm::Vm;
 
+use crate::support;
+
 fn eval(vm: &mut Vm, source: &str) -> Result<JsValue, String> {
     let allocator = oxide_parser::Allocator::default();
     let program = oxide_parser::parse(&allocator, source).map_err(|e| format!("Parse error: {:?}", e))?;
@@ -13,75 +15,75 @@ fn eval(vm: &mut Vm, source: &str) -> Result<JsValue, String> {
 
 #[test]
 fn math_abs_negative() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "Math.abs(-42)").unwrap();
     assert!((result.as_double() - 42.0).abs() < 0.0001);
 }
 
 #[test]
 fn math_sqrt() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "Math.sqrt(16)").unwrap();
     assert!((result.as_double() - 4.0).abs() < 0.0001);
 }
 
 #[test]
 fn math_pow() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "Math.pow(2, 10)").unwrap();
     assert!((result.as_double() - 1024.0).abs() < 0.0001);
 }
 
 #[test]
 fn math_ceil() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "Math.ceil(3.14)").unwrap();
     assert!((result.as_double() - 4.0).abs() < 0.0001);
 }
 
 #[test]
 fn math_floor() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "Math.floor(3.14)").unwrap();
     assert!((result.as_double() - 3.0).abs() < 0.0001);
 }
 
 #[test]
 fn math_round() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "Math.round(3.6)").unwrap();
     assert!((result.as_double() - 4.0).abs() < 0.0001);
 }
 
 #[test]
 fn math_max() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "Math.max(1, 5)").unwrap();
     assert!((result.as_double() - 5.0).abs() < 0.0001);
 }
 
 #[test]
 fn math_min() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "Math.min(10, 5)").unwrap();
     assert!((result.as_double() - 5.0).abs() < 0.0001);
 }
 
 #[test]
 fn math_sin() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     eval(&mut vm, "Math.sin(0)").unwrap();
 }
 
 #[test]
 fn math_cos() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     eval(&mut vm, "Math.cos(0)").unwrap();
 }
 
 #[test]
 fn math_random_in_range() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "Math.random()").unwrap();
     assert!(result.as_double() >= 0.0);
     assert!(result.as_double() < 1.0);
@@ -89,133 +91,133 @@ fn math_random_in_range() {
 
 #[test]
 fn math_pi() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "Math.PI").unwrap();
     assert!((result.as_double() - std::f64::consts::PI).abs() < 0.0001);
 }
 
 #[test]
 fn math_sign_positive() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "Math.sign(42)").unwrap();
     assert_eq!(result.as_int(), 1);
 }
 
 #[test]
 fn math_sign_negative() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "Math.sign(-42)").unwrap();
     assert_eq!(result.as_int(), -1);
 }
 
 #[test]
 fn math_trunc() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "Math.trunc(3.9)").unwrap();
     assert!((result.as_double() - 3.0).abs() < 0.0001);
 }
 
 #[test]
 fn math_acosh() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "Math.acosh(1)").unwrap();
     assert!((result.as_double() - 0.0).abs() < 0.0001);
 }
 
 #[test]
 fn math_asinh() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "Math.asinh(0)").unwrap();
     assert!((result.as_double() - 0.0).abs() < 0.0001);
 }
 
 #[test]
 fn math_atanh() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "Math.atanh(0)").unwrap();
     assert!((result.as_double() - 0.0).abs() < 0.0001);
 }
 
 #[test]
 fn math_clz32() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "Math.clz32(0)").unwrap();
     assert_eq!(result.as_int(), 32);
 }
 
 #[test]
 fn math_expm1() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "Math.expm1(0)").unwrap();
     assert!((result.as_double() - 0.0).abs() < 0.0001);
 }
 
 #[test]
 fn math_fround() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "Math.fround(1.5)").unwrap();
     assert!((result.as_double() - 1.5).abs() < 0.0001);
 }
 
 #[test]
 fn math_log1p() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "Math.log1p(0)").unwrap();
     assert!((result.as_double() - 0.0).abs() < 0.0001);
 }
 
 #[test]
 fn math_constant_e() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "Math.E").unwrap();
     assert!((result.as_double() - std::f64::consts::E).abs() < 0.0001);
 }
 
 #[test]
 fn math_constant_ln10() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "Math.LN10").unwrap();
     assert!((result.as_double() - std::f64::consts::LN_10).abs() < 0.0001);
 }
 
 #[test]
 fn math_constant_ln2() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "Math.LN2").unwrap();
     assert!((result.as_double() - std::f64::consts::LN_2).abs() < 0.0001);
 }
 
 #[test]
 fn math_constant_log10e() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "Math.LOG10E").unwrap();
     assert!((result.as_double() - std::f64::consts::LOG10_E).abs() < 0.0001);
 }
 
 #[test]
 fn math_constant_log2e() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "Math.LOG2E").unwrap();
     assert!((result.as_double() - std::f64::consts::LOG2_E).abs() < 0.0001);
 }
 
 #[test]
 fn math_constant_sqrt1_2() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "Math.SQRT1_2").unwrap();
     assert!((result.as_double() - std::f64::consts::FRAC_1_SQRT_2).abs() < 0.0001);
 }
 
 #[test]
 fn math_constant_sqrt2() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "Math.SQRT2").unwrap();
     assert!((result.as_double() - std::f64::consts::SQRT_2).abs() < 0.0001);
 }
 
 #[test]
 fn math_sum_precise_basic() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "Math.sumPrecise([1, 2, 3])").unwrap();
     assert!((result.as_double() - 6.0).abs() < 1e-9);
 
@@ -230,7 +232,7 @@ fn math_sum_precise_basic() {
 
 #[test]
 fn math_sum_precise_zero_sign() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "Object.is(Math.sumPrecise([]), -0)").unwrap();
     assert_eq!(result, JsValue::bool(true));
 
@@ -244,7 +246,7 @@ fn math_sum_precise_zero_sign() {
 
 #[test]
 fn math_sum_precise_nan_and_infinity() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "Number.isNaN(Math.sumPrecise([NaN]))").unwrap();
     assert_eq!(result, JsValue::bool(true));
 
@@ -258,7 +260,7 @@ fn math_sum_precise_nan_and_infinity() {
 
 #[test]
 fn math_sum_precise_type_errors() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     // RequireObjectCoercible 与不可迭代两种 TypeError 形态。
     let result = eval(&mut vm, "try { Math.sumPrecise() } catch (e) { e.name }").unwrap();
     assert_eq!(vm.lookup_str(result).unwrap(), "TypeError");
@@ -283,7 +285,7 @@ fn math_sum_precise_type_errors() {
 
 #[test]
 fn math_sum_precise_closes_iterator_once() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     // 元素非 Number：next 恰一次、return 恰一次（IteratorClose 序位）。
     let result = eval(
         &mut vm,
@@ -307,7 +309,7 @@ fn math_sum_precise_closes_iterator_once() {
 
 #[test]
 fn math_sum_precise_descriptor() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "Math.sumPrecise.length + '|' + Math.sumPrecise.name").unwrap();
     assert_eq!(vm.lookup_str(result).unwrap(), "1|sumPrecise");
 }
