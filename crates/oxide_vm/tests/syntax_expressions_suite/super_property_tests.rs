@@ -2,17 +2,12 @@
 //! null-proto 抛 TypeError、GetSuperBase 先于 ToPropertyKey、super 调用 IsConstructor
 //! 后移、派生构造器 this 未初始化键求值面。
 
-use std::sync::Arc;
-
-use oxide_compiler::compiler::Compiler;
+use crate::support;
 use oxide_types::value::JsValue;
 use oxide_vm::vm::Vm;
 
 fn eval(vm: &mut Vm, source: &str) -> Result<JsValue, String> {
-    let allocator = oxide_parser::Allocator::default();
-    let program = oxide_parser::parse(&allocator, source).map_err(|e| format!("Parse error: {:?}", e))?;
-    let module = Compiler::new().compile(&program).map_err(|e| format!("Compile error: {}", e))?;
-    vm.run(&Arc::new(module))
+    support::run(vm, source).map_err(|e| e.message)
 }
 
 // 对象方法 super.x 读：proto 链取值，receiver 为方法接收者。

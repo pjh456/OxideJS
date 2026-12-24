@@ -1,56 +1,30 @@
+//! 模板字符串求值语义测试：无插值、多插值、数值/BigInt/布尔段直写、对象段
+//! ToString、Symbol 段抛错、高位寄存器与标签模板。
+
 use std::sync::Arc;
 
+use crate::support;
 use oxide_bytecode::module::Constant;
 use oxide_bytecode::opcode::OpCode;
-use oxide_compiler::compiler::Compiler;
 use oxide_compiler::DefaultCompilerService;
 use oxide_ir::inst::Inst;
 use oxide_ir::operand::Operand;
 use oxide_ir::IRFunction;
-use oxide_parser::Allocator;
 use oxide_types::value::JsValue;
 use oxide_vm::vm::Vm;
 
 fn eval(source: &str) -> String {
-    let allocator = Allocator::default();
-    let program = match oxide_parser::parse(&allocator, source) {
-        Ok(p) => p,
-        Err(e) => return format!("parse error: {}", e[0].message),
-    };
-    let module = match Compiler::new().compile(&program) {
-        Ok(m) => m,
-        Err(e) => return format!("compile error: {}", e),
-    };
-    let mut vm = Vm::new();
-    vm.set_compiler_service(Arc::new(DefaultCompilerService));
-    match vm.run(&Arc::new(module)) {
-        Ok(result) => format!("{}", result),
-        Err(e) => format!("vm error: {}", e),
+    let mut vm = support::new_vm_with_default_service();
+    match support::run(&mut vm, source) {
+        Ok(result) => format!("{result}"),
+        Err(e) => e.message,
     }
 }
 
-fn eval_val(source: &str) -> (Vm, Result<JsValue, String>) {
-    let allocator = Allocator::default();
-    let program = match oxide_parser::parse(&allocator, source) {
-        Ok(p) => p,
-        Err(e) => return (Vm::new(), Err(format!("parse error: {}", e[0].message))),
-    };
-    let module = match Compiler::new().compile(&program) {
-        Ok(m) => m,
-        Err(e) => return (Vm::new(), Err(format!("compile error: {}", e))),
-    };
-    let mut vm = Vm::new();
-    vm.set_compiler_service(Arc::new(DefaultCompilerService));
-    let result = vm.run(&Arc::new(module));
+fn eval_val(source: &str) -> (Vm, support::EvalResult<JsValue>) {
+    let mut vm = support::new_vm_with_default_service();
+    let result = support::run(&mut vm, source);
     (vm, result)
-}
-
-fn to_str(vm: &Vm, val: JsValue) -> String {
-    if val.is_string() {
-        vm.lookup_str(val).unwrap_or_default()
-    } else {
-        format!("{}", val)
-    }
 }
 
 // -- Template literal tests --
@@ -58,64 +32,64 @@ fn to_str(vm: &Vm, val: JsValue) -> String {
 #[test]
 fn template_no_expressions() {
     let (vm, result) = eval_val("`hello`");
-    assert_eq!(to_str(&vm, result.unwrap()), "hello");
+    assert_eq!(support::to_str(&vm, result.unwrap()), "hello");
 }
 
 #[test]
 fn template_single_expression() {
     let (vm, result) = eval_val("const name = 'world'; `hello ${name}`");
-    assert_eq!(to_str(&vm, result.unwrap()), "hello world");
+    assert_eq!(support::to_str(&vm, result.unwrap()), "hello world");
 }
 
 #[test]
 fn template_multiple_expressions() {
     let (vm, result) = eval_val("`a${1}b${2}c`");
-    assert_eq!(to_str(&vm, result.unwrap()), "a1b2c");
+    assert_eq!(support::to_str(&vm, result.unwrap()), "a1b2c");
 }
 
 #[test]
 fn template_expression_only() {
     let (vm, result) = eval_val("const x = 'foo', y = 'bar'; `${x}${y}`");
-    assert_eq!(to_str(&vm, result.unwrap()), "foobar");
+    assert_eq!(support::to_str(&vm, result.unwrap()), "foobar");
 }
 
 #[test]
 fn template_empty() {
     let (vm, result) = eval_val("``");
-    assert_eq!(to_str(&vm, result.unwrap()), "");
+    assert_eq!(support::to_str(&vm, result.unwrap()), "");
 }
 
 #[test]
 fn template_with_numbers() {
     let (vm, result) = eval_val("`value is ${42}`");
-    assert_eq!(to_str(&vm, result.unwrap()), "value is 42");
+    assert_eq!(support::to_str(&vm, result.unwrap()), "value is 42");
 }
 
 #[test]
 fn template_numeric_expression() {
     let (vm, result) = eval_val("`${1 + 1}`");
-    assert_eq!(to_str(&vm, result.unwrap()), "2");
+    assert_eq!(support::to_str(&vm, result.unwrap()), "2");
 }
 
 #[test]
 fn template_with_double_bigint_and_bool() {
     // 原始值段走直写路径，输出与 ToString 一致。
     let (vm, result) = eval_val("`a${1.5}b${123n}c${true}d`");
-    assert_eq!(to_str(&vm, result.unwrap()), "a1.5b123ctrued");
+    assert_eq!(support::to_str(&vm, result.unwrap()), "a1.5b123ctrued");
 }
 
 #[test]
 fn template_with_negative_double_appends() {
     // 原语段负 double：result 已含 "x"，负号必须追加在当前数前（ryu 路径）。
     let (vm, result) = eval_val("`x${-1.5}`");
-    assert_eq!(to_str(&vm, result.unwrap()), "x-1.5");
+    assert_eq!(support::to_str(&vm, result.unwrap()), "x-1.5");
 }
 
 #[test]
 fn template_with_object_uses_tostring() {
     // 对象段保留完整 ToString（ToPrimitive 触发用户 toString）。
     let (vm, result) = eval_val("var o = { toString: function () { return 'T'; } }; `x${o}y`");
-    assert_eq!(to_str(&vm, result.unwrap()), "xTy");
+    assert_eq!(support::to_str(&vm, result.unwrap()), "xTy");
 }
 
 #[test]
@@ -141,7 +115,7 @@ fn template_expression_reads_physical_register_above_127() {
     let mut vm = Vm::new();
     vm.set_compiler_service(Arc::new(DefaultCompilerService));
     let result = vm.run(&Arc::new(module)).expect("run template IR");
-    assert_eq!(to_str(&vm, result), "value");
+    assert_eq!(support::to_str(&vm, result), "value");
 }
 
 #[test]
@@ -153,7 +127,7 @@ fn template_expression_survives_high_vreg_regalloc() {
     source.push_str("let value='unit'; return `${value}s`; } f();");
 
     let (vm, result) = eval_val(&source);
-    assert_eq!(to_str(&vm, result.unwrap()), "units");
+    assert_eq!(support::to_str(&vm, result.unwrap()), "units");
 }
 
 // ── 模板标签调用测试（基础）──
