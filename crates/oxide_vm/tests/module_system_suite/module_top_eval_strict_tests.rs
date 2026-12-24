@@ -8,6 +8,8 @@ use oxide_compiler::compiler::Compiler;
 use oxide_emit::module::{ModuleSourceLoader, ResolvedModule};
 use oxide_vm::vm::Vm;
 
+use crate::support;
+
 /// 无依赖加载器：探针模块不带 import，resolve 不应被调用。
 struct InlineLoader;
 
@@ -25,8 +27,7 @@ fn run_module_result(source: &str) -> Result<Vm, String> {
     let program = oxide_parser::parse_module(&allocator, source)
         .map_err(|errs| errs.into_iter().map(|e| e.message).collect::<Vec<_>>().join("\n"))?;
     let module = Compiler::new().compile_module(&program, "main.mjs", &mut InlineLoader)?;
-    let mut vm = Vm::new();
-    vm.set_compiler_service(Arc::new(oxide_compiler::DefaultCompilerService));
+    let mut vm = support::new_vm_with_default_service();
     vm.run(&Arc::new(module)).map_err(|e| format!("module run failed: {e}"))?;
     Ok(vm)
 }

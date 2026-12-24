@@ -9,6 +9,8 @@ use oxide_compiler::compiler::Compiler;
 use oxide_emit::module::{ModuleSourceLoader, ResolvedModule};
 use oxide_vm::vm::Vm;
 
+use crate::support;
+
 /// 无依赖加载器：探针模块不带 import，resolve 不应被调用。
 struct InlineLoader;
 
@@ -27,8 +29,7 @@ fn run_module(source: &str) -> Vm {
     let module = Compiler::new()
         .compile_module(&program, "main.mjs", &mut InlineLoader)
         .expect("compile module");
-    let mut vm = Vm::new();
-    vm.set_compiler_service(Arc::new(oxide_compiler::DefaultCompilerService));
+    let mut vm = support::new_vm_with_default_service();
     vm.run(&Arc::new(module))
         .unwrap_or_else(|e| panic!("module run failed: {e}\nsource: {source}"));
     vm
@@ -145,8 +146,7 @@ fn module_import_read_via_nested_eval() {
     let module = Compiler::new()
         .compile_module(&program, dir.join("main.mjs").to_string_lossy().as_ref(), &mut FileLoader)
         .expect("compile module");
-    let mut vm = Vm::new();
-    vm.set_compiler_service(Arc::new(oxide_compiler::DefaultCompilerService));
+    let mut vm = support::new_vm_with_default_service();
     vm.run(&Arc::new(module)).expect("module run");
     let r1 = probe_str(&mut vm, "globalThis.__r");
     let r2 = probe_str(&mut vm, "globalThis.__r2");
@@ -228,8 +228,7 @@ fn run_script_result(source: &str) -> Result<String, String> {
     let allocator = oxide_parser::Allocator::default();
     let program = oxide_parser::parse(&allocator, source).map_err(|e| format!("parse: {e:?}"))?;
     let module = Compiler::new().compile(&program).map_err(|e| format!("compile: {e}"))?;
-    let mut vm = Vm::new();
-    vm.set_compiler_service(Arc::new(oxide_compiler::DefaultCompilerService));
+    let mut vm = support::new_vm_with_default_service();
     let value = vm.run(&Arc::new(module)).map_err(|e| format!("run: {e}"))?;
     if value.is_string() {
         // SAFETY: value 是字符串值，其 JsString 指针在 VM 存活期内有效。
