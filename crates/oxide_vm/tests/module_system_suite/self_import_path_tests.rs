@@ -9,6 +9,8 @@ use oxide_emit::module::{ModuleKind, ModuleSourceLoader, ResolvedModule};
 use oxide_types::value::JsValue;
 use oxide_vm::vm::Vm;
 
+use crate::support;
+
 /// 自导入模块源：`import * as self from './selfm.js'` 导入自身，每次求值给
 /// global 计数加一，导出 self 命名空间引用以实化自导入绑定。
 const MODULE_SRC: &str = "import * as self from './selfm.js';\n \
@@ -44,10 +46,7 @@ impl Drop for Cleanup {
 
 /// 同一 VM 续跑脚本并返回完成值（读 global 计数用）。
 fn probe(vm: &mut Vm, source: &str) -> JsValue {
-    let allocator = oxide_parser::Allocator::default();
-    let program = oxide_parser::parse(&allocator, source).expect("parse");
-    let module = Compiler::new().compile(&program).expect("compile");
-    vm.run(&Arc::new(module)).expect("probe run")
+    support::run(vm, source).expect("probe run")
 }
 
 #[test]
@@ -69,7 +68,7 @@ fn self_import_module_evaluated_once() {
         .compile_module(&program, "__selfimport_repro__/selfm.js", &mut AbsLoader)
         .expect("compile module");
 
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     vm.run(&Arc::new(module)).expect("module run");
     // 自导入须绑定自身命名空间，整模块只求值一次；误判为外部依赖会二次求值。
     let r = probe(&mut vm, "globalThis.__evals");
@@ -104,7 +103,7 @@ fn self_import_alias_reads_live_source_value() {
         .compile_module(&program, dir.join("live.mjs").to_string_lossy().as_ref(), &mut AbsLoader)
         .expect("compile module");
 
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     vm.run(&Arc::new(module)).expect("module run");
     // 声明前闭包读别名按规范抛 ReferenceError；声明后重赋读到新值 2。
     let r = probe(&mut vm, "globalThis.__live");
@@ -139,7 +138,7 @@ fn self_import_alias_and_source_share_cell() {
         .compile_module(&program, dir.join("both.mjs").to_string_lossy().as_ref(), &mut AbsLoader)
         .expect("compile module");
 
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     vm.run(&Arc::new(module)).expect("module run");
     let r = probe(&mut vm, "globalThis.__both");
     let text = vm.lookup_str(r).unwrap_or_default();
@@ -173,7 +172,7 @@ fn self_import_multiple_aliases_share_source_cell() {
         .compile_module(&program, dir.join("multi.mjs").to_string_lossy().as_ref(), &mut AbsLoader)
         .expect("compile module");
 
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     vm.run(&Arc::new(module)).expect("module run");
     let r = probe(&mut vm, "globalThis.__multi");
     let text = vm.lookup_str(r).unwrap_or_default();

@@ -3,38 +3,25 @@
 
 use std::sync::Arc;
 
-use oxide_compiler::compiler::Compiler;
 use oxide_compiler::DefaultCompilerService;
 use oxide_kernel::kernel::{KernelConfig, KernelCore};
-use oxide_parser::Allocator;
 use oxide_types::value::JsValue;
 use oxide_vm::vm::Vm;
 
+use crate::support;
+
 /// 单测辅助：源串 → 结果串（字符串值解包实际内容，运行错误以 `vm error: ...` 呈现）。
 fn eval(source: &str) -> String {
-    let allocator = Allocator::default();
-    let program = match oxide_parser::parse(&allocator, source) {
-        Ok(p) => p,
-        Err(e) => return format!("parse error: {}", e[0].message),
-    };
-    let module = match Compiler::new().compile(&program) {
-        Ok(m) => m,
-        Err(e) => return format!("compile error: {e}"),
-    };
-    let mut vm = Vm::new();
-    vm.set_compiler_service(Arc::new(DefaultCompilerService));
-    match vm.run(&Arc::new(module)) {
-        Ok(result) => vm.lookup_str(result).unwrap_or_else(|| format!("{result}")),
-        Err(e) => format!("vm error: {e}"),
+    let mut vm = support::new_vm_with_default_service();
+    match support::run(&mut vm, source) {
+        Ok(result) => support::to_str(&vm, result),
+        Err(e) => e.message,
     }
 }
 
 /// 单测辅助：在调用方提供的 VM 上执行源串，返回原始结果值（低阈值配置钉用）。
 fn eval_on(vm: &mut Vm, source: &str) -> Result<JsValue, String> {
-    let allocator = Allocator::default();
-    let program = oxide_parser::parse(&allocator, source).map_err(|e| format!("parse error: {}", e[0].message))?;
-    let module = Compiler::new().compile(&program).map_err(|e| format!("compile error: {e}"))?;
-    vm.run(&Arc::new(module))
+    support::run(vm, source).map_err(|e| e.message)
 }
 
 /// `$262` 作为编译期已知全局绑定：typeof 为 object，`global` 即 globalThis。
