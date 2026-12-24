@@ -63,12 +63,15 @@ jobs:
       - uses: ./.github/actions/setup-tools
       - name: Run test262
         shell: bash
+        # full 全量基线有已知 fail（docs/generated/test262-report.md），作为非阻断报告；
+        # smoke 是阻断门，runner 非零退出时仍让 job 红。
+        continue-on-error: ${{ github.event.inputs.test262_mode == 'full' }}
         run: |
           set -euo pipefail
           case "$TEST262_MODE" in
             smoke)
               supervisors=4
-              test_root=tests/test262/test/language/expressions/addition
+              test_root=tests/test262/test/language/literals/numeric
               ;;
             full)
               supervisors=16

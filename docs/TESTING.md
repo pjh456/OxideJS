@@ -164,9 +164,12 @@ started manually with `workflow_dispatch`:
   `bash scripts/asan_gate.sh`.
 - test262: uses `setup-tools` to install sccache and strip the mold linker flag, builds
   the release runner, and runs it with `--supervise`. The `test262_mode` input selects
-  `smoke` by default (`tests/test262/test/language/expressions/addition` with 4
-  supervisors) or `full` (`tests/test262/test` with 16 supervisors). Both set
-  `OXIDE_TEST262_WINDOW=3300`.
+  `smoke` by default (the weekly schedule uses it;
+  `tests/test262/test/language/literals/numeric` with 4 supervisors) or `full`
+  (`tests/test262/test` with 16 supervisors). Both set `OXIDE_TEST262_WINDOW=3300`.
+  Smoke is a blocking gate. Full runs as a non-blocking report because the current
+  full-suite baseline has 2,062 known failures (see
+  [generated/test262-report.md](generated/test262-report.md)).
 
 These jobs never run on pull requests or pushes. Run the local commands in the sections
 above when a change needs the full check before the scheduled run.
