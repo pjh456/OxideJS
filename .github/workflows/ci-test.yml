@@ -55,4 +55,4 @@ jobs:
           key: oxide-target-ubuntu-v1
       - uses: ./.github/actions/setup-tools
       - name: Test
-        run: cargo nextest run ${{ matrix.group.args }}
+        run: cargo nextest run --locked ${{ matrix.group.args }}
