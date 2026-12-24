@@ -19,7 +19,7 @@
 - 其余 crate 整 crate 贪心装箱（first-fit-decreasing）。
 - 测试目标计数递归跟随 `mod name;` 声明：suite 目标（如 `tests/<suite>/main.rs`）把
   子模块文件的用例计入自身；内联 `mod name { ... }` 以 `{` 结尾，不跟随，用例由所在
-  文件自身统计。
+  文件自身统计；`#[path = "..."]` 前缀的声明按相对当前文件的路径解析子模块。
 
 统计只依赖 Python 3.11+ 标准库，不调用 `cargo`，可在未安装 Rust 工具链的 matrix job
 中运行。参数按 CI 实测耗时校准，测试分布变化后重跑一次 CI 读各 job 时长再调。用法：
@@ -281,12 +281,14 @@ def count_dir(path: Path) -> int:
     return sum(count_file(f) for f in sorted(path.rglob("*.rs")))
 
 
-MOD_DECL_RE = re.compile(r"\bmod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;")
+MOD_DECL_RE = re.compile(
+    r'(?:#\[\s*path\s*=\s*"([^"]+)"\]\s*)?\bmod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;'
+)
 MOD_SCAN_RE = re.compile(r"\bmod\s+[A-Za-z_][A-Za-z0-9_]*\s*;|[/#\"']")
 
 
-def find_mod_decls(text: str) -> list[str]:
-    """收集 `mod name;` 声明的模块名，跳过注释与字符串字面量。
+def find_mod_decls(text: str) -> list[tuple[str, str | None]]:
+    """收集 `mod name;` 声明（可带 `#[path = "..."]` 前缀），跳过注释与字符串字面量。
 
     内联 `mod name { ... }` 不以分号收尾，不收集；其用例由所在文件自身统计。
     """
@@ -315,7 +317,7 @@ def find_mod_decls(text: str) -> list[str]:
             continue
         dm = MOD_DECL_RE.match(text, i)
         if dm:
-            names.append(dm.group(1))
+            names.append((dm.group(2), dm.group(1)))
             i = dm.end()
             continue
         i += 1
@@ -326,7 +328,8 @@ def count_target_tests(path: Path, target_roots: set[Path]) -> tuple[int, list[P
     """统计目标文件及其递归跟随的 mod 子模块的用例数。
 
     返回 (用例数, 缺失文件列表)。子模块按 Rust 规则解析为同目录同名 .rs 或
-    同名目录下的 mod.rs；两者都不存在时把候选路径记入缺失列表。子模块路径
+    同名目录下的 mod.rs，带 `#[path = "..."]` 时按该相对路径解析；都不存在时把候选
+    路径记入缺失列表。子模块路径
     命中 target_roots（本 crate 某个测试目标的根文件）时跳过，由该目标单独
     计数，避免同一文件被计两次。模块环用 visited 集合挡住，不会重复计数。
     """
@@ -347,8 +350,11 @@ def count_target_tests(path: Path, target_roots: set[Path]) -> tuple[int, list[P
             continue
         count += count_rs_tests(text)
 
-        for name in find_mod_decls(text):
-            candidates = [cur.parent / f"{name}.rs", cur.parent / name / "mod.rs"]
+        for name, mod_path in find_mod_decls(text):
+            if mod_path is not None:
+                candidates = [cur.parent / mod_path]
+            else:
+                candidates = [cur.parent / f"{name}.rs", cur.parent / name / "mod.rs"]
             sub = next((p for p in candidates if p.is_file()), None)
             if sub is None:
                 missing.append(candidates[0])

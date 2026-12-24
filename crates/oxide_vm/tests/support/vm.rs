@@ -1,0 +1,65 @@
+//! oxide_vm 集成测试的共享执行 helper。
+//!
+//! 新建 VM 有两种编译服务入口：new_vm 建普通 VM，
+//! new_vm_with_default_service 挂 DefaultCompilerService。
+//! suite 按原测试文件的语义选择，两者不可互换。
+
+use std::fmt;
+use std::sync::Arc;
+
+use oxide_compiler::compiler::Compiler;
+use oxide_compiler::DefaultCompilerService;
+use oxide_parser::Allocator;
+use oxide_types::value::JsValue;
+use oxide_vm::vm::Vm;
+
+pub type EvalResult<T> = Result<T, EvalError>;
+
+/// 求值失败信息：message 是一行摘要，debug 是完整诊断文本。
+#[derive(Debug)]
+pub struct EvalError {
+    pub message: String,
+    pub debug: String,
+}
+
+impl fmt::Display for EvalError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {}", self.message, self.debug)
+    }
+}
+
+pub fn new_vm() -> Vm {
+    Vm::new()
+}
+
+pub fn new_vm_with_default_service() -> Vm {
+    let mut vm = Vm::new();
+    vm.set_compiler_service(Arc::new(DefaultCompilerService));
+    vm
+}
+
+/// parse → compile → run，复用传入的 VM，返回顶层执行结果。
+pub fn run(vm: &mut Vm, source: &str) -> EvalResult<JsValue> {
+    let allocator = Allocator::default();
+    let program = oxide_parser::parse(&allocator, source).map_err(|e| EvalError {
+        message: format!("parse error: {}", e[0].message),
+        debug: format!("{e:?}"),
+    })?;
+    let module = Compiler::new().compile(&program).map_err(|e| EvalError {
+        message: format!("compile error: {e}"),
+        debug: format!("compile error: {e:?}"),
+    })?;
+    vm.run(&Arc::new(module)).map_err(|e| EvalError {
+        message: format!("vm error: {e}"),
+        debug: format!("vm error: {e:?}"),
+    })
+}
+
+/// 字符串值走 lookup_str，非字符串值走 Display。
+pub fn to_str(vm: &Vm, val: JsValue) -> String {
+    if val.is_string() {
+        vm.lookup_str(val).unwrap_or_default()
+    } else {
+        format!("{val}")
+    }
+}

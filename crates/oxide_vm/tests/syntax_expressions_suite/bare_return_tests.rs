@@ -2,22 +2,16 @@
 //! （如最近一次调用的结果）冒充完成值泄漏；覆盖函数体臂与派生类
 //! 隐式构造器臂两条发射路径。
 
-use std::sync::Arc;
-
-use oxide_compiler::compiler::Compiler;
-use oxide_parser::Allocator;
 use oxide_types::value::JsValue;
 use oxide_vm::promise::promise_settled_value;
 use oxide_vm::vm::Vm;
 
+use crate::support;
+
 /// parse → compile → run，返回 VM 与顶层执行结果。
 fn run(source: &str) -> Result<(Vm, JsValue), String> {
-    let allocator = Allocator::default();
-    let program = oxide_parser::parse(&allocator, source).map_err(|e| format!("parse error: {:?}", e))?;
-    let module = Compiler::new().compile(&program).map_err(|e| format!("compile error: {}", e))?;
-    let mut vm = Vm::new();
-    let result = vm.run(&Arc::new(module)).map_err(|e| format!("vm error: {}", e))?;
-    Ok((vm, result))
+    let mut vm = support::new_vm();
+    support::run(&mut vm, source).map(|result| (vm, result)).map_err(|e| e.message)
 }
 
 /// 断言顶层结果为真值布尔。

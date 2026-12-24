@@ -1,41 +1,18 @@
-use std::sync::Arc;
-
-use oxide_compiler::compiler::Compiler;
-use oxide_compiler::DefaultCompilerService;
-use oxide_parser::Allocator;
-use oxide_vm::vm::Vm;
+use crate::support;
 
 fn eval(source: &str) -> String {
-    let allocator = Allocator::default();
-    let program = match oxide_parser::parse(&allocator, source) {
-        Ok(p) => p,
-        Err(e) => return format!("parse error: {}", e[0].message),
-    };
-    let module = match Compiler::new().compile(&program) {
-        Ok(m) => m,
-        Err(e) => return format!("compile error: {e}"),
-    };
-    let mut vm = Vm::new();
-    vm.set_compiler_service(Arc::new(DefaultCompilerService));
-    match vm.run(&Arc::new(module)) {
+    let mut vm = support::new_vm_with_default_service();
+    match support::run(&mut vm, source) {
         Ok(result) => format!("{result}"),
-        Err(e) => format!("vm error: {e}"),
+        Err(e) => e.message,
     }
 }
 
 /// 求值并取字符串结果内容（字符串值走 lookup_str，非字符串走 Display）。
 fn eval_str(source: &str) -> String {
-    let allocator = Allocator::default();
-    let program = oxide_parser::parse(&allocator, source).expect("parse ok");
-    let module = Compiler::new().compile(&program).expect("compile ok");
-    let mut vm = Vm::new();
-    vm.set_compiler_service(Arc::new(DefaultCompilerService));
-    let val = vm.run(&Arc::new(module)).expect("run ok");
-    if val.is_string() {
-        vm.lookup_str(val).unwrap_or_default()
-    } else {
-        format!("{val}")
-    }
+    let mut vm = support::new_vm_with_default_service();
+    let val = support::run(&mut vm, source).expect("run ok");
+    support::to_str(&vm, val)
 }
 
 #[test]

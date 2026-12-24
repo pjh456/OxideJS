@@ -1,51 +1,20 @@
-use std::sync::Arc;
-
-use oxide_compiler::compiler::Compiler;
-use oxide_compiler::DefaultCompilerService;
-use oxide_parser::Allocator;
 use oxide_types::value::JsValue;
 use oxide_vm::vm::Vm;
 
+use crate::support;
+
 fn eval(source: &str) -> String {
-    let allocator = Allocator::default();
-    let program = match oxide_parser::parse(&allocator, source) {
-        Ok(p) => p,
-        Err(e) => return format!("parse error: {}", e[0].message),
-    };
-    let module = match Compiler::new().compile(&program) {
-        Ok(m) => m,
-        Err(e) => return format!("compile error: {}", e),
-    };
-    let mut vm = Vm::new();
-    vm.set_compiler_service(Arc::new(DefaultCompilerService));
-    match vm.run(&Arc::new(module)) {
-        Ok(result) => format!("{}", result),
-        Err(e) => format!("vm error: {}", e),
+    let mut vm = support::new_vm_with_default_service();
+    match support::run(&mut vm, source) {
+        Ok(result) => format!("{result}"),
+        Err(e) => e.message,
     }
 }
 
-fn eval_val(source: &str) -> (Vm, Result<JsValue, String>) {
-    let allocator = Allocator::default();
-    let program = match oxide_parser::parse(&allocator, source) {
-        Ok(p) => p,
-        Err(e) => return (Vm::new(), Err(format!("parse error: {}", e[0].message))),
-    };
-    let module = match Compiler::new().compile(&program) {
-        Ok(m) => m,
-        Err(e) => return (Vm::new(), Err(format!("compile error: {}", e))),
-    };
-    let mut vm = Vm::new();
-    vm.set_compiler_service(Arc::new(DefaultCompilerService));
-    let result = vm.run(&Arc::new(module));
+fn eval_val(source: &str) -> (Vm, support::EvalResult<JsValue>) {
+    let mut vm = support::new_vm_with_default_service();
+    let result = support::run(&mut vm, source);
     (vm, result)
-}
-
-fn to_str(vm: &Vm, val: JsValue) -> String {
-    if val.is_string() {
-        vm.lookup_str(val).unwrap_or_default()
-    } else {
-        format!("{}", val)
-    }
 }
 
 // -- Arrow function integration tests --
@@ -93,7 +62,7 @@ fn arrow_not_constructable_throws() {
 #[test]
 fn arrow_no_params_string_result() {
     let (vm, result) = eval_val("(() => 'hello')()");
-    let s = to_str(&vm, result.unwrap());
+    let s = support::to_str(&vm, result.unwrap());
     assert_eq!(s, "hello");
 }
 
