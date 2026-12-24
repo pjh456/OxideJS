@@ -1,14 +1,9 @@
-use std::sync::Arc;
-
-use oxide_compiler::compiler::Compiler;
+use crate::support;
 use oxide_types::value::JsValue;
 use oxide_vm::vm::Vm;
 
 fn eval(vm: &mut Vm, source: &str) -> Result<JsValue, String> {
-    let allocator = oxide_parser::Allocator::default();
-    let program = oxide_parser::parse(&allocator, source).map_err(|e| format!("Parse error: {:?}", e))?;
-    let module = Compiler::new().compile(&program).map_err(|e| format!("Compile error: {}", e))?;
-    vm.run(&Arc::new(module))
+    support::run(vm, source).map_err(|e| e.message)
 }
 
 fn assert_num(value: JsValue, expected: f64) {
