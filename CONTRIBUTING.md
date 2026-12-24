@@ -1,32 +1,90 @@
-# 贡献指南
+# Contributing to OxideJS
 
-## 提交信息风格
+## Where to start
 
-所有 commit 消息遵循 pjh-commit-style，规范全文在 `~/.agents/skills/pjh-commit-style/`。
+- [docs/ONBOARDING.md](docs/ONBOARDING.md): repository map and code entry points.
+- [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md): setup, debugging, and change checklists.
+- [docs/TESTING.md](docs/TESTING.md): nextest, test262, and ASan commands.
+- [docs/commit-style.md](docs/commit-style.md): full commit message rules.
 
-主题一行，格式 `<type>: <描述>`，破坏性变更写 `<type>!: <描述>`：
+After cloning, run `bash scripts/setup_dev.sh` once to configure hooks and check tools.
 
-- type 限定 11 类：`feat` / `fix` / `docs` / `style` / `refactor` / `perf` / `test` / `build` / `ci` / `chore` / `revert`
-- 不带 scope，第一行含 type 与 `!` 共不超过 50 字符
-- 描述用英文祈使句，冒号后小写（专有名词与代码标识符除外），结尾不加句号
-- 禁用模糊词：update、improve、misc、wip、various changes、fix bug、address feedback、handle、clean up、tweak 及其变形
-- 正文必须存在，每行不超过 72 列，段间一个空行，纯英文
-- `fix` 用 Problem、Root cause、Fix 三节，`feat` 用 Motivation、Design 两节，`refactor` 与 `perf` 用 Motivation、Change 两节且 `perf` 必须有 Numbers 节；其余类型一段白话
-- 缩写首次出现给释义，署名尾行一律禁止
-- 破坏性变更主题加 `!`，末尾加 `BREAKING CHANGE:` 尾行说明迁移方式
+## Git hooks
 
-版本推进独立成提交：`build: bump version to X.Y.Z`，正文列出所载内容，不与其他改动混写。
+Keep the repository hooks installed by the setup script enabled; do not bypass them:
 
-示例：
+- **pre-commit**: rejects staged assistant/editor state files and profile artifacts. For
+  Rust changes it runs `cargo fmt --all -- --check` and checks comments for banned markers
+  and internal numbering. For manifest changes it checks dependency direction, bans
+  `thiserror` and `anyhow`, and requires workspace lint inheritance. If the test
+  distribution changes, it refreshes `.github/workflows/ci-test.yml`; stage and recommit.
+- **commit-msg**: enforces the subject and body rules in
+  [docs/commit-style.md](docs/commit-style.md).
+- **pre-push**: rejects tracked assistant files, runs `cargo fmt --all -- --check` and
+  `cargo clippy --all-targets -- -D warnings`, and runs optional local documentation and
+  roadmap checks when present.
 
+## Focused changes and local checks
+
+Keep each change focused and split unrelated work into separate commits. Update the owning
+module page under [docs/architecture/](docs/architecture/README.md) when a contract or
+pipeline step changes, and regenerate `docs/architecture/generated/deps.md` when workspace
+dependencies change.
+
+Before sending a change, run:
+
+```bash
+cargo fmt --all -- --check
+cargo clippy --all-targets -- -D warnings
+cargo nextest run -p <affected crate>
 ```
-fix: root the global lexical environment in GC
-feat: add mark-sweep GC for the session arena
-build: bump version to 0.21.85
-```
 
-## 构建产物清理
+Run `scripts/asan_gate.sh` for changes touching session GC, allocation, native payload
+boxes, unsafe pointer handling, or runtime reset paths. For test262 changes, run a narrow
+path-filtered subset first and use supervised mode for full or `built-ins/` runs. When
+adding or renaming tests, run `python3 scripts/gen_ci_test_jobs.py --check` and stage any
+generated workflow update.
 
-`target/` 是生成物，不提交。`cargo clean` 会清空全部构建缓存，下次构建需要全量重编，只在确实需要时使用。
+## Documentation
 
-只需要回收旧产物时，可以手动删除 `target/debug/deps/` 与 `target/debug/build/` 中不再被当前构建引用的旧哈希目录，以及中断链接遗留的临时文件（隐藏名加数字后缀，正常链接结束会改名，留下的不会被 cargo 复用）。删除前确认没有 cargo 进程正在运行，并且不要改动当前构建正在使用的哈希目录。
+English is the primary documentation language; the only maintained Chinese document is
+[docs/README-zh.md](docs/README-zh.md). Keep examples current, cite code by crate, file,
+and symbol, and remove stale claims instead of keeping historical notes. The main CI
+matrix ignores documentation-only changes under `docs/**`, `**/*.md`, and `LICENSE`, and
+does not run documentation checks.
+
+## Commit messages
+
+All commits follow [docs/commit-style.md](docs/commit-style.md). In short:
+
+- Subject: `<type>: <subject>` or `<type>!: <subject>` using one of 11 types (`feat`,
+  `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`, `revert`),
+  no scope, imperative lowercase English, at most 50 characters, no period, and no vague
+  wording such as `update`, `improve`, `misc`, or `tweak`.
+- Body: required, English, wrapped at 72 columns, with one blank line between paragraphs.
+  Use required sections (`feat`: Motivation/Design; `fix`: Problem/Root cause/Fix;
+  `refactor`: Motivation/Change; `perf` requires measured Numbers). Plain types use one
+  plain paragraph. No attribution or tool trailers.
+- Footers: only allowed issue references, `BREAKING CHANGE:`, and required sign-off.
+  Breaking changes need both `!` and a `BREAKING CHANGE:` footer.
+- Version bumps are standalone commits with the exact subject
+  `build: bump version to X.Y.Z`; the body lists release changes, with no mixed code edits.
+
+## Pull requests
+
+Open focused pull requests against `main`. Explain the problem, approach, and verification
+you ran, link related issues, and note any breaking change and migration. Include
+regression tests and documentation updates in the same change. CI runs formatting,
+clippy, workspace build, and the generated test matrix for code changes.
+
+## Security
+
+Do not publish exploit details publicly before maintainers can respond. Report
+vulnerabilities privately as described in
+[docs/SECURITY.md](docs/SECURITY.md#reporting-vulnerabilities), including the affected
+revision, build profile, reproduction steps, and impact.
+
+## License
+
+By contributing, you agree that your contributions are licensed under
+[LICENSE](LICENSE) (MIT + NO CLAUDE License, MITNC-1.0).
