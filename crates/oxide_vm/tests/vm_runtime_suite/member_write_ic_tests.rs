@@ -10,14 +10,15 @@ use std::sync::Arc;
 
 use oxide_compiler::compiler::Compiler;
 use oxide_parser::Allocator;
-use oxide_vm::vm::Vm;
+
+use crate::support;
 
 /// 编译并单次运行，返回 (结果, hits, misses)。
 fn run_once(source: &str) -> (String, u64, u64) {
     let allocator = Allocator::default();
     let program = oxide_parser::parse(&allocator, source).expect("parse");
     let module = Compiler::new().compile(&program).expect("compile");
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = vm.run(&Arc::new(module)).expect("run");
     // 字符串结果经 lookup_str 提取内容（JsValue Display 只打印 {string}）。
     let r = vm.lookup_str(result).unwrap_or_else(|| format!("{result}"));
@@ -197,7 +198,7 @@ fn member_write_counts_in_ic_hit_rate() {
     )
     .expect("parse");
     let module = Compiler::new().compile(&program).expect("compile");
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = vm.run(&Arc::new(module)).expect("run");
     let r = vm.lookup_str(result).unwrap_or_else(|| format!("{result}"));
     assert_eq!(r, "1000");

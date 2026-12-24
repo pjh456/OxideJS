@@ -6,6 +6,8 @@ use oxide_parser::Allocator;
 use oxide_types::value::JsValue;
 use oxide_vm::vm::Vm;
 
+use crate::support;
+
 fn run_source(vm: &mut Vm, source: &str) -> JsValue {
     let allocator = Allocator::default();
     let program = oxide_parser::parse(&allocator, source).expect("parse failed");
@@ -36,7 +38,7 @@ fn low_threshold_vm() -> Vm {
 
 #[test]
 fn test_basic_object_escape() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     run_source(&mut vm, "globalThis.x = {}; globalThis.x.y = 1");
     vm.reset();
 
@@ -47,7 +49,7 @@ fn test_basic_object_escape() {
 
 #[test]
 fn test_array_escape() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     run_source(&mut vm, "globalThis.a = []; globalThis.a.push({ v: 2 })");
     vm.reset();
 
@@ -61,7 +63,7 @@ fn test_array_escape() {
 
 #[test]
 fn test_closure_captured_this_escape() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     run_source(&mut vm, "globalThis.marker = { v: 9 }; globalThis.f = () => this.marker.v");
     vm.reset();
 
@@ -77,7 +79,7 @@ fn test_closure_captured_this_escape() {
 
 #[test]
 fn test_transitive_escape() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     run_source(&mut vm, "globalThis.root = {}");
     vm.reset();
     run_source(&mut vm, "globalThis.root.child = { v: 3 }");
@@ -90,7 +92,7 @@ fn test_transitive_escape() {
 
 #[test]
 fn test_full_reset_clears_session_state() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     run_source(&mut vm, "globalThis.x = {}; globalThis.x.y = 1");
     vm.reset();
     assert_eq!(run_source(&mut vm, "globalThis.x.y"), JsValue::int(1));
@@ -125,7 +127,7 @@ fn new_object_literal_tracked_and_freed_on_reset() {
 /// 数据，不得悬垂。
 #[test]
 fn new_object_literal_freed_by_full_reset() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = run_source(
         &mut vm,
         "var o = {}; for (var i = 0; i < 40; i++) { o['k' + i] = i; } \

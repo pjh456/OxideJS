@@ -8,7 +8,8 @@ use std::sync::Arc;
 
 use oxide_compiler::compiler::Compiler;
 use oxide_parser::Allocator;
-use oxide_vm::vm::Vm;
+
+use crate::support;
 
 fn compile(source: &str) -> oxide_bytecode::module::CompiledModule {
     let allocator = Allocator::default();
@@ -19,7 +20,7 @@ fn compile(source: &str) -> oxide_bytecode::module::CompiledModule {
 /// 运行脚本并取最终值（钉的期望值统一为字符串形态）。
 fn eval_str(source: &str) -> String {
     let module = compile(source);
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = vm.run(&Arc::new(module)).expect("run");
     vm.lookup_str(result).expect("结果应为字符串").to_string()
 }
