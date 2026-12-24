@@ -10,10 +10,11 @@ use std::sync::Arc;
 
 use oxide_bytecode::module::CompiledModule;
 use oxide_compiler::compiler::Compiler;
-use oxide_compiler::DefaultCompilerService;
 use oxide_parser::Allocator;
 use oxide_types::value::JsValue;
 use oxide_vm::vm::Vm;
+
+use crate::support;
 
 fn compile_module(source: &str) -> Arc<CompiledModule> {
     let allocator = Allocator::default();
@@ -22,12 +23,16 @@ fn compile_module(source: &str) -> Arc<CompiledModule> {
 }
 
 fn eval_js(source: &str) -> Result<(Vm, JsValue), String> {
-    let allocator = Allocator::default();
-    let program = oxide_parser::parse(&allocator, source).map_err(|e| format!("parse: {e:?}"))?;
-    let module = Arc::new(Compiler::new().compile(&program).map_err(|e| format!("compile: {e}"))?);
-    let mut vm = Vm::new();
-    vm.set_compiler_service(Arc::new(DefaultCompilerService));
-    let val = vm.run(&module)?;
+    let mut vm = support::new_vm_with_default_service();
+    let val = support::run(&mut vm, source).map_err(|e| {
+        if e.message.starts_with("parse error: ") {
+            format!("parse: {}", e.debug)
+        } else if let Some(rest) = e.message.strip_prefix("compile error: ") {
+            format!("compile: {rest}")
+        } else {
+            e.message
+        }
+    })?;
     Ok((vm, val))
 }
 

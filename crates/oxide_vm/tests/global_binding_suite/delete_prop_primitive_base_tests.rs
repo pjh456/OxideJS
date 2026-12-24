@@ -2,18 +2,21 @@
 //! TypeError，其余原始基装箱后按自身属性面判删除成败（字符串自身属性为
 //! 规范下标 0..len-1 与 "length"，均不可配置；其它原始装箱体无自身属性）。
 
-use std::sync::Arc;
-
-use oxide_compiler::compiler::Compiler;
 use oxide_types::value::JsValue;
-use oxide_vm::vm::Vm;
+
+use crate::support;
 
 fn eval(source: &str) -> Result<JsValue, String> {
-    let allocator = oxide_parser::Allocator::default();
-    let program = oxide_parser::parse(&allocator, source).map_err(|e| format!("Parse: {:?}", e))?;
-    let module = Compiler::new().compile(&program).map_err(|e| format!("Compile: {}", e))?;
-    let mut vm = Vm::new();
-    vm.run(&Arc::new(module))
+    let mut vm = support::new_vm();
+    support::run(&mut vm, source).map_err(|e| {
+        if e.message.starts_with("parse error: ") {
+            format!("Parse: {}", e.debug)
+        } else if let Some(rest) = e.message.strip_prefix("compile error: ") {
+            format!("Compile: {rest}")
+        } else {
+            e.message
+        }
+    })
 }
 
 fn truthy(source: &str) {

@@ -6,19 +6,22 @@
 //! undefined），delete 真删后旧值读走镜像槽会不抛且以计算值复活属性。
 //! 本面只改旧值读路由（三读点前插 LOAD_GLOBAL），写回路径零改动。
 
-use std::sync::Arc;
-
-use oxide_compiler::compiler::Compiler;
-use oxide_parser::Allocator;
 use oxide_types::value::JsValue;
 use oxide_vm::vm::Vm;
 
+use crate::support;
+
 fn eval_js(source: &str) -> Result<(Vm, JsValue), String> {
-    let allocator = Allocator::default();
-    let program = oxide_parser::parse(&allocator, source).map_err(|e| format!("parse: {e:?}"))?;
-    let module = Arc::new(Compiler::new().compile(&program).map_err(|e| format!("compile: {e}"))?);
-    let mut vm = Vm::new();
-    let val = vm.run(&module)?;
+    let mut vm = support::new_vm();
+    let val = support::run(&mut vm, source).map_err(|e| {
+        if e.message.starts_with("parse error: ") {
+            format!("parse: {}", e.debug)
+        } else if let Some(rest) = e.message.strip_prefix("compile error: ") {
+            format!("compile: {rest}")
+        } else {
+            e.message
+        }
+    })?;
     Ok((vm, val))
 }
 
