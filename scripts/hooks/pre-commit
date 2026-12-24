@@ -2,8 +2,7 @@
 # OxideJS pre-commit 守门：
 #   1. 禁止提交 AI 辅助文件（.w1mer/、AGENTS.md、.opencode/ 等）；
 #   2. 若含 .rs 改动：强制 cargo fmt --all -- --check，并拦截禁止的注释写法；
-#   3. 若含 Cargo.toml 改动：强制分层依赖方向与 workspace lints 继承；
-#   4. 若测试分布发生变化：同步 ci-test.yml。
+#   3. 若含 Cargo.toml 改动：强制分层依赖方向与 workspace lints 继承。
 set -euo pipefail
 
 export PATH="$HOME/.cargo/bin:$HOME/.local/bin:$HOME/.opencode/bin:$PATH"
@@ -102,26 +101,6 @@ if errs:
         print("  " + e, file=sys.stderr)
     sys.exit(1)
 '
-fi
-
-# 4. 测试分布变化时同步 CI 并行分组
-tests_changed=0
-if git diff --cached --name-status -- 'crates/*/tests/*.rs' | grep -qE '^[AD]'; then
-  tests_changed=1
-elif git diff --cached -U0 -- 'crates/**/*.rs' | grep -qE '^[+-][[:space:]]*#\[(tokio::)?test\]'; then
-  tests_changed=1
-fi
-
-if [ "$tests_changed" -eq 1 ]; then
-  if ! python3 scripts/gen_ci_test_jobs.py --check >/dev/null 2>&1; then
-    if printf '%s\n' "$staged_all" | grep -qx '\.github/workflows/ci-test\.yml'; then
-      printf 'pre-commit 拒绝：ci-test.yml 与当前测试分布不一致，请运行 python3 scripts/gen_ci_test_jobs.py 后重新暂存。\n' >&2
-      exit 1
-    fi
-    python3 scripts/gen_ci_test_jobs.py . >/dev/null
-    printf 'pre-commit 拒绝：测试分布已变化，已自动刷新 .github/workflows/ci-test.yml。\n请检查后执行：git add .github/workflows/ci-test.yml && git commit ...\n' >&2
-    exit 1
-  fi
 fi
 
 exit 0

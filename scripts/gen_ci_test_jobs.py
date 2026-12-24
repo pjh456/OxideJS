@@ -17,13 +17,19 @@
   （每个分片仍编译整包的全部二进制），改用显式 `--test <目标>` 选择，使每个分片只
   编译自己那部分二进制。
 - 其余 crate 整 crate 贪心装箱（first-fit-decreasing）。
+- 测试目标计数递归跟随 `mod name;` 声明：suite 目标（如 `tests/<suite>/main.rs`）把
+  子模块文件的用例计入自身；内联 `mod name { ... }` 以 `{` 结尾，不跟随，用例由所在
+  文件自身统计。
 
-统计只依赖 Python 3.11+ 标准库，不调用 `cargo`，可在未安装 Rust 工具链的 meta job
+统计只依赖 Python 3.11+ 标准库，不调用 `cargo`，可在未安装 Rust 工具链的 matrix job
 中运行。参数按 CI 实测耗时校准，测试分布变化后重跑一次 CI 读各 job 时长再调。用法：
-`gen_ci_test_jobs.py [--check] [仓库根目录，缺省当前目录]`。
-传入 `--check` 时只校验 ci-test.yml 是否与当前测试分布一致，不写文件；不一致时退出码 1。
+`gen_ci_test_jobs.py [--json | --validate] [仓库根目录，缺省当前目录]`。
+`--json` 输出单行 JSON 数组（每项含 name 与 args），供 ci-test.yml 的 matrix job 写入
+GITHUB_OUTPUT；`--validate` 校验测试目标文件存在、mod 子模块可解析、分组覆盖全部有用例
+的目标，失败退出码 1；缺省模式打印人类可读的分组摘要。
 """
 
+import json
 import math
 import re
 import sys
@@ -31,12 +37,10 @@ import tomllib
 from pathlib import Path
 
 argv = sys.argv[1:]
-CHECK_ONLY = "--check" in argv
-ARGS = [a for a in argv if a != "--check"]
+JSON_MODE = "--json" in argv
+VALIDATE_ONLY = "--validate" in argv
+ARGS = [a for a in argv if a not in ("--json", "--validate")]
 REPO = Path(ARGS[0] if ARGS else ".").resolve()
-CI = REPO / ".github/workflows/ci-test.yml"
-MARK_BEGIN = "# === AUTO-GENERATED: group 条目（gen_ci_test_jobs.py 生成，勿手改）==="
-MARK_END = "# === END AUTO-GENERATED ==="
 
 SPLIT_TARGETS_MIN = 20  # 测试目标（含 lib）不少于此值的 crate 按测试目标切分
 TARGET_TESTS = 1000     # 重 crate 切分的每片用例数目标
@@ -277,6 +281,81 @@ def count_dir(path: Path) -> int:
     return sum(count_file(f) for f in sorted(path.rglob("*.rs")))
 
 
+MOD_DECL_RE = re.compile(r"\bmod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;")
+MOD_SCAN_RE = re.compile(r"\bmod\s+[A-Za-z_][A-Za-z0-9_]*\s*;|[/#\"']")
+
+
+def find_mod_decls(text: str) -> list[str]:
+    """收集 `mod name;` 声明的模块名，跳过注释与字符串字面量。
+
+    内联 `mod name { ... }` 不以分号收尾，不收集；其用例由所在文件自身统计。
+    """
+    n = len(text)
+    i = 0
+    names: list[str] = []
+    while i < n:
+        m = MOD_SCAN_RE.search(text, i)
+        if m is None:
+            break
+        i = m.start()
+        c = text[i]
+        if c == "/" and i + 1 < n and text[i + 1] == "/":
+            nl = text.find("\n", i + 2)
+            i = n if nl < 0 else nl + 1
+            continue
+        if c == "/" and i + 1 < n and text[i + 1] == "*":
+            i = skip_trivia(text, i)
+            continue
+        if c == '"':
+            i = skip_string_at_quote(text, i)
+            continue
+        if c == "'":
+            end = skip_char_literal(text, i)
+            i = end if end is not None else i + 1
+            continue
+        dm = MOD_DECL_RE.match(text, i)
+        if dm:
+            names.append(dm.group(1))
+            i = dm.end()
+            continue
+        i += 1
+    return names
+
+
+def count_target_tests(path: Path) -> tuple[int, list[Path]]:
+    """统计目标文件及其递归跟随的 mod 子模块的用例数。
+
+    返回 (用例数, 缺失文件列表)。子模块按 Rust 规则解析为同目录同名 .rs 或
+    同名目录下的 mod.rs；两者都不存在时把候选路径记入缺失列表。模块环用
+    visited 集合挡住，不会重复计数。
+    """
+    count = 0
+    missing: list[Path] = []
+    visited: set[Path] = set()
+    stack = [path]
+    while stack:
+        cur = stack.pop()
+        key = cur.resolve()
+        if key in visited:
+            continue
+        visited.add(key)
+        try:
+            text = cur.read_text(errors="ignore")
+        except OSError:
+            missing.append(cur)
+            continue
+        count += count_rs_tests(text)
+
+        for name in find_mod_decls(text):
+            candidates = [cur.parent / f"{name}.rs", cur.parent / name / "mod.rs"]
+            sub = next((p for p in candidates if p.is_file()), None)
+            if sub is None:
+                missing.append(candidates[0])
+            else:
+                stack.append(sub)
+    return count, missing
+
+
 def discover_test_targets(cdir: Path) -> list[tuple[str, Path]]:
     """按 Cargo 规则列出 crate 的集成测试目标（目标名, 源文件）。"""
     targets: list[tuple[str, Path]] = []
@@ -324,24 +403,39 @@ def discover_test_targets(cdir: Path) -> list[tuple[str, Path]]:
     return targets
 
 
-def main() -> int:
-    if not CI.is_file():
-        print(f"gen_ci_test_jobs: 找不到 {CI}", file=sys.stderr)
-        return 1
+def collect_crates() -> list[tuple[str, int, dict[str, int], list[str]]]:
+    """扫描 crates/ 下全部 crate，返回 (crate 名, src 用例数, {目标名: 用例数}, 问题)。
 
-    groups = []   # {"name": str, "tests": int, "cost": float, "args": str}
-    units = []    # 未切分的整 crate 单元
-
+    目标用例数递归跟随 mod 声明。显式 [[test]] 的源文件不存在时记问题并跳过该目标。
+    """
+    result: list[tuple[str, int, dict[str, int], list[str]]] = []
     for cdir in sorted((REPO / "crates").iterdir()):
         if not cdir.is_dir():
             continue
         name = cdir.name
         src_tests = count_dir(cdir / "src")
-        test_files = sorted(
-            ((target, count_file(path))
-             for target, path in discover_test_targets(cdir)),
-            key=lambda x: (-x[1], x[0]),
-        )
+        targets: dict[str, int] = {}
+        problems: list[str] = []
+        for target, path in discover_test_targets(cdir):
+            if not path.is_file():
+                problems.append(f"{name}: 测试目标 {target} 的源文件不存在：{path}")
+                continue
+            count, missing = count_target_tests(path)
+            for m in missing:
+                problems.append(f"{name}: 测试目标 {target} 的 mod 子模块不存在：{m}")
+            targets[target] = count
+        result.append((name, src_tests, targets, problems))
+    return result
+
+
+def build_groups(crates: list[tuple[str, int, dict[str, int], list[str]]]) -> list[dict]:
+    """按 crate 的用例数与链接成本生成测试分组。"""
+    groups = []   # {"name": str, "tests": int, "cost": float, "args": str}
+    units = []    # 未切分的整 crate 单元
+
+    for name, src_tests, targets, _ in crates:
+        test_files = sorted(((t, c) for t, c in targets.items()),
+                            key=lambda x: (-x[1], x[0]))
         total = src_tests + sum(c for _, c in test_files)
         if total == 0:
             continue  # 无用例的 crate 不进测试矩阵（其 lib 仍由 build job 编译）
@@ -392,35 +486,74 @@ def main() -> int:
             "cost": g["cost"],
             "args": " ".join(f"-p {c}" for c in g["crates"]),
         })
+    return groups
 
-    # 生成 group: YAML 列表（仅 group 条目，os 列表与 job 骨架在生成段之外）
-    generated = "".join(
-        f'          - name: {g["name"]}\n'
-        f'            args: "{g["args"]}"\n'
-        for g in groups
-    )
 
-    text = CI.read_text()
-    lines = text.splitlines(keepends=True)
-    begin = end = None
-    for i, line in enumerate(lines):
-        if line.rstrip("\n") == MARK_BEGIN:
-            begin = i
-        elif line.rstrip("\n") == MARK_END:
-            end = i
-    if begin is None or end is None:
-        print("gen_ci_test_jobs: ci-test.yml 缺 AUTO-GENERATED 标记", file=sys.stderr)
+def validate(crates: list[tuple[str, int, dict[str, int], list[str]]],
+             groups: list[dict]) -> int:
+    """校验测试目标存在、mod 子模块可解析、分组覆盖全部有用例的目标。"""
+    errs = [p for _, _, _, problems in crates for p in problems]
+
+    target_counts = {(c, t): n for c, _, ts, _ in crates for t, n in ts.items()}
+    explicit: set[tuple[str, str]] = set()  # --test 显式选中的 (crate, 目标)
+    whole: set[str] = set()                 # 只带 -p、无 --test 的整 crate 覆盖
+    for g in groups:
+        toks = g["args"].split()
+        group_crates: list[str] = []
+        cur: str | None = None
+        selected = set()
+        i = 0
+        while i < len(toks):
+            if toks[i] == "-p":
+                cur = toks[i + 1]
+                group_crates.append(cur)
+                i += 2
+            elif toks[i] == "--test":
+                selected.add((cur, toks[i + 1]))
+                i += 2
+            else:
+                i += 1
+        explicit |= selected
+        if not selected:
+            whole.update(group_crates)
+    for crate, tname in sorted(explicit):
+        if (crate, tname) not in target_counts:
+            errs.append(f"分组引用了未知的测试目标：{crate}/{tname}")
+    for (crate, tname), n in sorted(target_counts.items()):
+        if n > 0 and (crate, tname) not in explicit and crate not in whole:
+            errs.append(f"{crate}/{tname} 有 {n} 个用例，但没有任何分组覆盖")
+
+    group_total = sum(g["tests"] for g in groups)
+    expect_total = sum(s + sum(ts.values()) for _, s, ts, _ in crates)
+    if group_total != expect_total:
+        errs.append(f"分组用例合计 {group_total} 与扫描合计 {expect_total} 不一致")
+
+    if errs:
+        for e in errs:
+            print(f"gen_ci_test_jobs: {e}", file=sys.stderr)
+        print(f"gen_ci_test_jobs: 校验失败，{len(errs)} 处问题", file=sys.stderr)
         return 1
+    print(f"gen_ci_test_jobs: 校验通过，{len(groups)} 组，总用例 {group_total}，"
+          "目标文件与 mod 子模块全部存在，分组覆盖全部有用例的目标")
+    return 0
 
-    new = "".join(lines[: begin + 1]) + generated + "".join(lines[end:])
-    if new != text:
-        if CHECK_ONLY:
-            print(
-                "gen_ci_test_jobs: ci-test.yml 已过期，请运行 python3 scripts/gen_ci_test_jobs.py 并提交更新",
-                file=sys.stderr,
-            )
+
+def main() -> int:
+    crates = collect_crates()
+    groups = build_groups(crates)
+    problems = [p for _, _, _, ps in crates for p in ps]
+
+    if JSON_MODE:
+        if problems:
+            for p in problems:
+                print(f"gen_ci_test_jobs: {p}", file=sys.stderr)
             return 1
-        CI.write_text(new)
+        print(json.dumps([{"name": g["name"], "args": g["args"]} for g in groups],
+                         separators=(",", ":")))
+        return 0
+
+    if VALIDATE_ONLY:
+        return validate(crates, groups)
 
     total_tests = sum(g["tests"] for g in groups)
     print(f"gen_ci_test_jobs: 总用例 {total_tests}，分 {len(groups)} 组")

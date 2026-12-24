@@ -16,8 +16,7 @@ Keep the repository hooks installed by the setup script enabled; do not bypass t
 - **pre-commit**: rejects staged assistant/editor state files and profile artifacts. For
   Rust changes it runs `cargo fmt --all -- --check` and checks comments for banned markers
   and internal numbering. For manifest changes it checks dependency direction, bans
-  `thiserror` and `anyhow`, and requires workspace lint inheritance. If the test
-  distribution changes, it refreshes `.github/workflows/ci-test.yml`; stage and recommit.
+  `thiserror` and `anyhow`, and requires workspace lint inheritance.
 - **commit-msg**: enforces the subject and body rules in
   [docs/commit-style.md](docs/commit-style.md).
 - **pre-push**: rejects tracked assistant files, runs `cargo fmt --all -- --check` and
@@ -41,9 +40,10 @@ cargo nextest run -p <affected crate>
 
 Run `scripts/asan_gate.sh` for changes touching session GC, allocation, native payload
 boxes, unsafe pointer handling, or runtime reset paths. For test262 changes, run a narrow
-path-filtered subset first and use supervised mode for full or `built-ins/` runs. When
-adding or renaming tests, run `python3 scripts/gen_ci_test_jobs.py --check` and stage any
-generated workflow update.
+path-filtered subset first and use supervised mode for full or `built-ins/` runs. The CI
+test matrix is generated at run time by `scripts/gen_ci_test_jobs.py`; when adding or
+renaming tests, run `python3 scripts/gen_ci_test_jobs.py --validate` to confirm every
+test target exists and the groups cover all tests.
 
 ## Documentation
 

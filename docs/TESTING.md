@@ -30,9 +30,11 @@ For the full workspace and CI grouping:
 cargo nextest run --workspace
 ```
 
-CI runs a generated matrix of crate and test groups. When adding or renaming test files or
-test functions, run `python3 scripts/gen_ci_test_jobs.py --check`; the pre-commit hook may
-refresh `.github/workflows/ci-test.yml` and ask you to stage it.
+CI builds the test matrix at run time: the `matrix` job in `ci-test.yml` runs
+`python3 scripts/gen_ci_test_jobs.py --json`, and the test jobs consume the groups through
+`fromJSON`. Adding or renaming test files needs no committed workflow update. Run
+`python3 scripts/gen_ci_test_jobs.py --validate` to check that every test target file and
+`mod` submodule exists and that the groups cover all tests.
 
 ## Test organization
 
@@ -111,7 +113,7 @@ handling, or runtime reset paths.
   build, and tests to affected workspace crates; main pushes and `workflow_dispatch` run
   the full workspace.
 - Meta: changes under `scripts/` or `.github/`, and Rust source changes under `crates/`,
-  run `python3 scripts/gen_ci_test_jobs.py --check`.
+  run `python3 scripts/gen_ci_test_jobs.py --validate`.
 
 Affected scope follows reverse dependencies across `[dependencies]`, `[dev-dependencies]`,
 and `[build-dependencies]`, including workspace-inherited path dependencies and
@@ -126,11 +128,11 @@ workspace matrix when any of these conditions holds:
 
 The full path keeps the workspace commands: clippy uses
 `cargo clippy --locked --workspace --all-targets -- -D warnings`, build uses
-`cargo build --locked --workspace`, and tests run the generated `ci-test.yml` matrix with
-`cargo nextest run --locked --profile ci`. The affected path runs the same clippy and
-nextest flags with `-p` arguments for the selected crates and uploads a JUnit artifact
-named `junit-ubuntu-latest-affected`. A manual `workflow_dispatch` run executes all of
-these jobs.
+`cargo build --locked --workspace`, and tests run the run-time generated `ci-test.yml`
+matrix with `cargo nextest run --locked --profile ci`. The affected path runs the same
+clippy and nextest flags with `-p` arguments for the selected crates and uploads a JUnit
+artifact named `junit-ubuntu-latest-affected`. A manual `workflow_dispatch` run executes
+all of these jobs.
 
 ### CI test profile
 
@@ -179,7 +181,8 @@ above when a change needs the full check before the scheduled run.
 | Symptom | First check |
 |---|---|
 | Test passes with `cargo test` but fails with nextest | Hidden shared global state; isolate or reset state in the test |
-| New test file not present in CI matrix | Run `python3 scripts/gen_ci_test_jobs.py --check` and stage generated workflow changes |
+| New test file not present in CI matrix | The matrix is generated at run time; run `python3 scripts/gen_ci_test_jobs.py --validate` to check coverage |
+| Matrix job fails | Run `python3 scripts/gen_ci_test_jobs.py --json` locally; it reports missing target files or unresolvable `mod` submodules |
 | Single test262 case hangs or crashes | Use `--supervise`, narrow the path filter, and inspect heartbeat/fail logs |
 | ASan gate fails with toolchain error | Install nightly and verify `scripts/asan_rustc_wrapper.sh` is executable |
 | GC or memory-safety failure | Run focused VM tests, then `scripts/asan_gate.sh`; check native payload edge/drop hooks |

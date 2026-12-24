@@ -206,8 +206,8 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
-      - name: Check generated test matrix
-        run: python3 scripts/gen_ci_test_jobs.py --check
+      - name: Validate test matrix
+        run: python3 scripts/gen_ci_test_jobs.py --validate
 
   clippy:
     name: Clippy
