@@ -49,10 +49,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          # 与 ci.yml build job 同名后缀的稳定键；rust-cache 自动键附 job 名，
-          # 故与 build 仍是两份独立缓存，跨 job 的 workspace 产物复用由 sccache
-          # 承担（见本文件头注释）。
-          key: oxide-target-ubuntu-v1
+          # 与 ci.yml build job 共用同一 shared-key 依赖 target 缓存；shared-key
+          # 跳过自动键里的 job 名，且只在 main 写入缓存，PR 仅恢复。跨 job 的
+          # workspace 产物复用由 sccache 承担（见本文件头注释）。
+          shared-key: oxide-target-ubuntu-v1
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: ./.github/actions/setup-tools
       - name: Test
         run: >-
