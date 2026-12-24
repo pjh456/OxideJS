@@ -4,6 +4,8 @@ use oxide_compiler::compiler::Compiler;
 use oxide_types::value::JsValue;
 use oxide_vm::vm::Vm;
 
+use crate::support;
+
 fn eval(vm: &mut Vm, source: &str) -> Result<JsValue, String> {
     let allocator = oxide_parser::Allocator::default();
     let program = oxide_parser::parse(&allocator, source).map_err(|e| format!("Parse error: {:?}", e))?;
@@ -15,7 +17,7 @@ fn eval(vm: &mut Vm, source: &str) -> Result<JsValue, String> {
 /// `{ get, set:undefined, enumerable:false, configurable:true }`、`get.length === 0`、
 /// `get.name === "get [Symbol.species]"`，getter 返回 receiver。
 fn assert_species_accessor(ctor_name: &str) {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let source = format!(
         "var d = Object.getOwnPropertyDescriptor({ctor_name}, Symbol.species); \
          d !== undefined && d.set === undefined && d.enumerable === false && d.configurable === true && \
@@ -54,7 +56,7 @@ fn promise_species_accessor_descriptor() {
 #[test]
 fn typed_array_abstract_species_descriptor_and_chain_read() {
     // 抽象构造器 own 访问器；具体构造器无 own（gOPD 为 undefined），链上读回自身。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var d = Object.getOwnPropertyDescriptor(TypedArray, Symbol.species); \
@@ -73,7 +75,7 @@ fn typed_array_abstract_species_descriptor_and_chain_read() {
 #[test]
 fn species_subclasses_resolve_own_constructor() {
     // 派生类无 own @@species，沿静态原型链命中基类同一 getter，receiver 为自身。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "class SubMap extends Map {} \

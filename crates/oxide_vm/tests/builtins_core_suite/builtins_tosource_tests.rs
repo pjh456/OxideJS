@@ -9,6 +9,8 @@ use oxide_compiler::compiler::Compiler;
 use oxide_types::value::JsValue;
 use oxide_vm::vm::Vm;
 
+use crate::support;
+
 fn eval(vm: &mut Vm, source: &str) -> Result<JsValue, String> {
     let allocator = oxide_parser::Allocator::default();
     let program = oxide_parser::parse(&allocator, source).map_err(|e| format!("Parse error: {:?}", e))?;
@@ -25,7 +27,7 @@ const CLASSES: [&str; 9] = ["Object", "Function", "Array", "String", "Boolean", 
 // 九原型 own toSource 存在且为函数。
 #[test]
 fn tosource_own_exists_on_nine_prototypes() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     for cls in CLASSES {
         let source = format!("typeof {}.prototype.toSource", cls);
         let result = eval(&mut vm, &source).unwrap();
@@ -36,7 +38,7 @@ fn tosource_own_exists_on_nine_prototypes() {
 // 九原型 toSource 描述符 { writable:true, enumerable:false, configurable:true }。
 #[test]
 fn tosource_descriptor_non_enumerable() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     for cls in CLASSES {
         let source = format!(
             "(() => {{ var d = Object.getOwnPropertyDescriptor({}.prototype, 'toSource'); return d.writable + ',' + d.enumerable + ',' + d.configurable; }})()",
@@ -50,7 +52,7 @@ fn tosource_descriptor_non_enumerable() {
 // 九原型 toSource.call(null) 抛 TypeError（门禁核）。
 #[test]
 fn tosource_rejects_null_this() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     for cls in CLASSES {
         let source = format!(
             "(() => {{ try {{ {}.prototype.toSource.call(null); return 'no-throw'; }} catch (e) {{ return e instanceof TypeError ? 'TypeError' : 'other'; }} }})()",
@@ -64,7 +66,7 @@ fn tosource_rejects_null_this() {
 // 九原型 toSource.call(undefined) 抛 TypeError（门禁核）。
 #[test]
 fn tosource_rejects_undefined_this() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     for cls in CLASSES {
         let source = format!(
             "(() => {{ try {{ {}.prototype.toSource.call(undefined); return 'no-throw'; }} catch (e) {{ return e instanceof TypeError ? 'TypeError' : 'other'; }} }})()",
@@ -78,7 +80,7 @@ fn tosource_rejects_undefined_this() {
 // 九原型 (0, X.prototype.toSource)() de-Reference 形态抛 TypeError。
 #[test]
 fn tosource_rejects_dereference_call() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     for cls in CLASSES {
         let source = format!(
             "(() => {{ try {{ (0, {}.prototype.toSource)(); return 'no-throw'; }} catch (e) {{ return e instanceof TypeError ? 'TypeError' : 'other'; }} }})()",
@@ -92,7 +94,7 @@ fn tosource_rejects_dereference_call() {
 // 返回值形态抽查：Object/Array/Boolean/Number/String 五个最小合理形。
 #[test]
 fn tosource_return_value_forms() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "Object.prototype.toSource.call({})").unwrap();
     assert_eq!(to_str(&vm, result), "{}");
 
@@ -112,7 +114,7 @@ fn tosource_return_value_forms() {
 // Function 臂：引擎无函数源文本，恒返空串。
 #[test]
 fn tosource_function_returns_empty() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "Function.prototype.toSource.call(function(){})").unwrap();
     assert_eq!(to_str(&vm, result), "");
 }
@@ -120,7 +122,7 @@ fn tosource_function_returns_empty() {
 // RegExp 臂：/source/flags 斜杠形。
 #[test]
 fn tosource_regexp_slash_form() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "RegExp.prototype.toSource.call(/ab+c/i)").unwrap();
     assert_eq!(to_str(&vm, result), "/ab+c/i");
 }
@@ -128,7 +130,7 @@ fn tosource_regexp_slash_form() {
 // Error 臂：new Error("message") 构造形。
 #[test]
 fn tosource_error_construction_form() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "Error.prototype.toSource.call(new Error('boom'))").unwrap();
     assert_eq!(to_str(&vm, result), "new Error(\"boom\")");
 }
@@ -136,7 +138,7 @@ fn tosource_error_construction_form() {
 // Date 臂：new Date(<ms>) 构造形。
 #[test]
 fn tosource_date_construction_form() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "Date.prototype.toSource.call(new Date(1234))").unwrap();
     assert_eq!(to_str(&vm, result), "new Date(1234)");
 }

@@ -4,6 +4,8 @@ use oxide_compiler::compiler::Compiler;
 use oxide_types::value::JsValue;
 use oxide_vm::vm::Vm;
 
+use crate::support;
+
 fn eval(vm: &mut Vm, source: &str) -> Result<JsValue, String> {
     let allocator = oxide_parser::Allocator::default();
     let program = oxide_parser::parse(&allocator, source).map_err(|e| format!("Parse error: {:?}", e))?;
@@ -17,7 +19,7 @@ fn to_str(vm: &Vm, val: JsValue) -> String {
 
 #[test]
 fn reflect_global_and_methods_exist() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "typeof Reflect === 'object' && typeof Reflect.get === 'function' && typeof Reflect.construct === 'function'",
@@ -28,7 +30,7 @@ fn reflect_global_and_methods_exist() {
 
 #[test]
 fn reflect_get_set_has_delete_property() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var obj = {a: 1, b: 2}; \
@@ -44,7 +46,7 @@ fn reflect_get_set_has_delete_property() {
 
 #[test]
 fn reflect_own_keys_returns_own_property_names() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var obj = {a: 1, b: 2}; Reflect.set(obj, 'c', 3); Reflect.ownKeys(obj).join(',')",
@@ -55,7 +57,7 @@ fn reflect_own_keys_returns_own_property_names() {
 
 #[test]
 fn reflect_get_own_property_descriptor_returns_descriptor() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var obj = {}; Reflect.defineProperty(obj, 'x', { value: 9, writable: true, enumerable: true, configurable: true }); \
@@ -67,7 +69,7 @@ fn reflect_get_own_property_descriptor_returns_descriptor() {
 
 #[test]
 fn reflect_prototype_and_extensible_methods() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var proto = {p: 1}; var obj = {}; \
@@ -85,7 +87,7 @@ fn reflect_prototype_and_extensible_methods() {
 // 不可扩展目标：新旧不同返回 false，新旧相同返回 true，且原值不被改写。
 #[test]
 fn reflect_set_prototype_of_non_extensible_returns_false() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var a = {}; Object.preventExtensions(a); \
@@ -100,7 +102,7 @@ fn reflect_set_prototype_of_non_extensible_returns_false() {
 
 #[test]
 fn reflect_apply_calls_function() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "function add(a, b) { return this.base + a + b; } var receiver = {base: 10}; var args = [1, 2]; Reflect.apply(add, receiver, args)",
@@ -111,7 +113,7 @@ fn reflect_apply_calls_function() {
 
 #[test]
 fn reflect_construct_returns_new_instance() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var o = Reflect.construct(function(){ this.x = 5; }, []); typeof o === 'object' && o.x === 5",
@@ -122,14 +124,14 @@ fn reflect_construct_returns_new_instance() {
 
 #[test]
 fn reflect_construct_non_callable_target_throws_type_error() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "try { Reflect.construct(123, []) } catch (e) { e instanceof TypeError }").unwrap();
     assert!(result.as_bool());
 }
 
 #[test]
 fn reflect_non_object_target_throws_type_error() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "try { Reflect.get(1, 'x') } catch (e) { e instanceof TypeError }").unwrap();
     assert!(result.as_bool());
 }
@@ -137,7 +139,7 @@ fn reflect_non_object_target_throws_type_error() {
 // 派生类（extends Array）经 Reflect.construct 产出真实例：isArray 与 length 就位。
 #[test]
 fn reflect_construct_derived_class_instance() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "class B extends Array { constructor(x) { super(x); } } \
@@ -151,7 +153,7 @@ fn reflect_construct_derived_class_instance() {
 // 派生类经 Reflect.construct 正常走 super 链构造，实例值判别。
 #[test]
 fn reflect_construct_derived_extends_base_class() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "class Base { constructor(x) { this.x = x; } } \
@@ -166,7 +168,7 @@ fn reflect_construct_derived_extends_base_class() {
 // 无 newTarget 时构造帧内 new.target = target。
 #[test]
 fn reflect_construct_new_target_defaults_to_target() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var newTarget = null; function f() { newTarget = new.target; } \
@@ -179,7 +181,7 @@ fn reflect_construct_new_target_defaults_to_target() {
 // newTarget 覆写臂：构造帧内 new.target = newTarget，实例 proto 取 newTarget.prototype。
 #[test]
 fn reflect_construct_new_target_override() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var newTarget = null; function f() { newTarget = new.target; } \
@@ -194,7 +196,7 @@ fn reflect_construct_new_target_override() {
 // 派生类 + newTarget 覆写全形：super 实参逐位、new.target = NT、this = 实例。
 #[test]
 fn reflect_construct_derived_with_new_target() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var expectedNewTarget = function() {}; \
@@ -213,7 +215,7 @@ fn reflect_construct_derived_with_new_target() {
 // 基类 + newTarget 覆写：实例 proto 取 NT.prototype，new.target = NT。
 #[test]
 fn reflect_construct_base_class_with_new_target() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "class CBase { constructor(x) { this.x = x; this.nt = new.target; } } \
@@ -228,7 +230,7 @@ fn reflect_construct_base_class_with_new_target() {
 // 入参面：target 非构造器（Date.now / 箭头 / 基元）均 TypeError。
 #[test]
 fn reflect_construct_non_constructor_target_throws() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var t1 = false, t2 = false, t3 = false; \
@@ -244,7 +246,7 @@ fn reflect_construct_non_constructor_target_throws() {
 // 入参面：newTarget 非构造器与 argumentsList 非对象均 TypeError。
 #[test]
 fn reflect_construct_invalid_new_target_or_arguments_list_throws() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var t1 = false, t2 = false; \
@@ -259,7 +261,7 @@ fn reflect_construct_invalid_new_target_or_arguments_list_throws() {
 // length 访问器抛出的异常原值传播（不降级、不吞没）。
 #[test]
 fn reflect_construct_length_getter_exception_propagates() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var o = {}; \
@@ -273,7 +275,7 @@ fn reflect_construct_length_getter_exception_propagates() {
 // array-like 对象按规范 Get 逐位取值（非位序直读），值与实参个数就位。
 #[test]
 fn reflect_construct_array_like_elements_read_by_get() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var captured; \
@@ -289,7 +291,7 @@ fn reflect_construct_array_like_elements_read_by_get() {
 // 优先、绑定元数据（isConstructor(Reflect.construct) === false）。
 #[test]
 fn reflect_construct_guard_face() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var arr = Reflect.construct(Array, [3]); \
@@ -309,7 +311,7 @@ fn reflect_construct_guard_face() {
 // 键转换异常原值传播：Reflect.has 的键 ToPropertyKey 抛 "X" → 捕获值 === "X"。
 #[test]
 fn reflect_has_propagates_key_conversion_original_value() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var key = { toString: function() { throw 'X'; } }; \
@@ -324,7 +326,7 @@ fn reflect_has_propagates_key_conversion_original_value() {
 // 同族探针：Reflect.get 的键转换异常同式原值传播。
 #[test]
 fn reflect_get_propagates_key_conversion_original_value() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var key = { toString: function() { throw 'X'; } }; \
@@ -340,7 +342,7 @@ fn reflect_get_propagates_key_conversion_original_value() {
 // 键抛 "X" 时捕获的必须是键异常原值，不是 descriptor TypeError。
 #[test]
 fn reflect_define_property_key_evaluates_before_descriptor_check() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var key = { toString: function() { throw 'X'; } }; \
@@ -355,7 +357,7 @@ fn reflect_define_property_key_evaluates_before_descriptor_check() {
 // 227.1 回归守卫：隐式 super 面经 `new` 直接构造不回归。
 #[test]
 fn construct_direct_new_derived_array_guard() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "class B extends Array { constructor(x) { super(x); } } \
@@ -371,7 +373,7 @@ fn construct_direct_new_derived_array_guard() {
 // 数组 length 是虚拟自身属性：ownKeys 注入字符串组首（创建序第一枚字符串键）。
 #[test]
 fn reflect_own_keys_array_includes_virtual_length() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var k1 = Reflect.ownKeys([]); \
@@ -387,7 +389,7 @@ fn reflect_own_keys_array_includes_virtual_length() {
 // 4294967295 落字符串组（创建序）。
 #[test]
 fn reflect_own_keys_large_index_boundary() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var o = { b: 1, a: 2, 4294967294: 3, 4294967295: 4 }; \
@@ -400,7 +402,7 @@ fn reflect_own_keys_large_index_boundary() {
 // Reflect.get 的 own 与 inherited 访问器异常两臂均原值传播。
 #[test]
 fn reflect_get_propagates_accessor_exception_original_value() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var boom = { value: 1 }; \
@@ -422,7 +424,7 @@ fn reflect_get_propagates_accessor_exception_original_value() {
 // 逐索引规范 Get；函数对象命名槽（prototype/length/name）不被误读。
 #[test]
 fn reflect_apply_arguments_list_array_like() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "function fn() { return [arguments.length, arguments[0]]; } \
@@ -438,7 +440,7 @@ fn reflect_apply_arguments_list_array_like() {
 // apply 的 length getter 异常原值传播；非对象 argumentsList 抛 TypeError。
 #[test]
 fn reflect_apply_propagates_length_getter_original_value() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var boom = 'X'; \
@@ -456,7 +458,7 @@ fn reflect_apply_propagates_length_getter_original_value() {
 // defineProperty 描述符字段 getter 抛出的异常原值传播（Reflect 与 Object 两侧同通道）。
 #[test]
 fn define_property_propagates_attribute_getter_original_value() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var boom = 'X'; \

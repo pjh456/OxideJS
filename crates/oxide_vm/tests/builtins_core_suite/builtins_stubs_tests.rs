@@ -5,6 +5,8 @@ use oxide_kernel::kernel::{KernelConfig, KernelCore};
 use oxide_types::value::JsValue;
 use oxide_vm::vm::Vm;
 
+use crate::support;
+
 fn eval(vm: &mut Vm, source: &str) -> Result<JsValue, String> {
     let allocator = oxide_parser::Allocator::default();
     let program = oxide_parser::parse(&allocator, source).map_err(|e| format!("Parse error: {:?}", e))?;
@@ -16,7 +18,7 @@ fn eval(vm: &mut Vm, source: &str) -> Result<JsValue, String> {
 /// constructor 回指构造器本体；规范 25.1 的 %Proxy% 无 prototype 属性，不在名表。
 #[test]
 fn stub_ctor_prototype_chain_weak_family() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { \
@@ -37,7 +39,7 @@ fn stub_ctor_prototype_chain_weak_family() {
 /// prototype 四弱族）与原型对象自身属性均不泄漏进 Object.keys。
 #[test]
 fn stub_ctor_length_name_identity_non_enumerable() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { \
@@ -62,7 +64,7 @@ fn stub_ctor_length_name_identity_non_enumerable() {
 /// 四弱族原型对象 @@toStringTag 钉；Proxy 原型无规范 tag，不钉。
 #[test]
 fn weak_family_proto_to_string_tag() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { \
@@ -81,7 +83,7 @@ fn weak_family_proto_to_string_tag() {
 /// 无 prototype 属性，钉其缺失。
 #[test]
 fn stub_proto_member_read_returns_undefined() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { \
@@ -104,7 +106,7 @@ fn stub_proto_member_read_returns_undefined() {
 /// implemented"）；WeakSet/WeakMap 与 Proxy 已落地真构造器，不在此列。
 #[test]
 fn stub_ctor_call_still_throws_not_implemented() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { \
@@ -124,7 +126,7 @@ fn stub_ctor_call_still_throws_not_implemented() {
 /// 走通（构造体抛错由空函数体规避），结果恒 true。
 #[test]
 fn stub_ctor_is_constructor_probe_true() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { \
