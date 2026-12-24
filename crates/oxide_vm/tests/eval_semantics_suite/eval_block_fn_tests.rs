@@ -3,31 +3,20 @@
 //! 口径下即全局对象可配置属性。覆盖块形/嵌套块/标签、`if` 支臂、声明前读、
 //! 描述符、delete、同名 var/let 碰撞、strict 守卫与可写内置名。
 
-use std::sync::Arc;
-
-use oxide_compiler::compiler::Compiler;
-use oxide_compiler::DefaultCompilerService;
 use oxide_types::value::JsValue;
-use oxide_vm::vm::Vm;
+
+use crate::support;
 
 fn eval(source: &str) -> Result<JsValue, String> {
-    let allocator = oxide_parser::Allocator::default();
-    let program = oxide_parser::parse(&allocator, source).map_err(|e| format!("Parse error: {:?}", e))?;
-    let module = Compiler::new().compile(&program).map_err(|e| format!("Compile error: {}", e))?;
-    let mut vm = Vm::new();
-    vm.set_compiler_service(Arc::new(DefaultCompilerService));
-    vm.run(&Arc::new(module))
+    let mut vm = support::new_vm_with_default_service();
+    support::run(&mut vm, source).map_err(|e| e.message)
 }
 
 /// 求值并把结果按字符串提取（`JsValue` Display 不携带字符串内容）。
 fn eval_str(source: &str) -> String {
-    let allocator = oxide_parser::Allocator::default();
-    let program = oxide_parser::parse(&allocator, source).expect("parse");
-    let module = Compiler::new().compile(&program).expect("compile");
-    let mut vm = Vm::new();
-    vm.set_compiler_service(Arc::new(DefaultCompilerService));
-    let result = vm.run(&Arc::new(module)).expect("run");
-    vm.lookup_str(result).unwrap_or_else(|| format!("{result}"))
+    let mut vm = support::new_vm_with_default_service();
+    let result = support::run(&mut vm, source).expect("run");
+    support::to_str(&vm, result)
 }
 
 fn assert_bool(result: Result<JsValue, String>) {

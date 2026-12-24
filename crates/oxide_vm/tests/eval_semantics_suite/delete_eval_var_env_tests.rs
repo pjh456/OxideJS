@@ -12,20 +12,11 @@
 //! 槽优先级/strict 调用方 indirect eval）、eval 自身顶层 let/const false 且无
 //! 全局属性副作用。
 
-use std::sync::Arc;
-
-use oxide_compiler::compiler::Compiler;
-use oxide_compiler::DefaultCompilerService;
-use oxide_parser::Allocator;
-use oxide_vm::vm::Vm;
+use crate::support;
 
 fn eval_truthy(source: &str) {
-    let allocator = Allocator::default();
-    let program = oxide_parser::parse(&allocator, source).expect("parse");
-    let module = Compiler::new().compile(&program).expect("compile");
-    let mut vm = Vm::new();
-    vm.set_compiler_service(Arc::new(DefaultCompilerService));
-    let result = vm.run(&Arc::new(module)).expect("run");
+    let mut vm = support::new_vm_with_default_service();
+    let result = support::run(&mut vm, source).expect("run");
     assert!(result.is_bool() && result.as_bool(), "expected true, got: {result:?}\nsource: {source}");
 }
 

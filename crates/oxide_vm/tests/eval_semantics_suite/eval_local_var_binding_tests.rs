@@ -3,33 +3,20 @@
 //! TypeError、不泄漏全局；sloppy 函数调用方 var 落调用方变量环境——调用返回后
 //! 读取见声明值。探针矩阵对 node 20.19.2 对照一致后迁入。
 
-use std::sync::Arc;
-
-use oxide_compiler::compiler::Compiler;
-use oxide_compiler::DefaultCompilerService;
 use oxide_types::value::JsValue;
-use oxide_vm::vm::Vm;
+
+use crate::support;
 
 fn run_result(source: &str) -> Result<JsValue, String> {
-    let allocator = oxide_parser::Allocator::default();
-    let program = oxide_parser::parse(&allocator, source).map_err(|e| format!("Parse error: {:?}", e))?;
-    let module = Compiler::new().compile(&program).map_err(|e| format!("Compile error: {}", e))?;
-    let mut vm = Vm::new();
-    vm.set_compiler_service(Arc::new(DefaultCompilerService));
-    vm.run(&Arc::new(module))
+    let mut vm = support::new_vm_with_default_service();
+    support::run(&mut vm, source).map_err(|e| e.message)
 }
 
 /// 求值并提取字符串结果（运行报错时 panic 带源码）。
 fn eval_str(source: &str) -> String {
-    let allocator = oxide_parser::Allocator::default();
-    let program = oxide_parser::parse(&allocator, source).expect("parse");
-    let module = Compiler::new().compile(&program).expect("compile");
-    let mut vm = Vm::new();
-    vm.set_compiler_service(Arc::new(DefaultCompilerService));
-    let result = vm
-        .run(&Arc::new(module))
-        .unwrap_or_else(|e| panic!("run failed: {e}\nsource: {source}"));
-    vm.lookup_str(result).unwrap_or_else(|| format!("{result}"))
+    let mut vm = support::new_vm_with_default_service();
+    let result = support::run(&mut vm, source).unwrap_or_else(|e| panic!("run failed: {e}\nsource: {source}"));
+    support::to_str(&vm, result)
 }
 
 /// 求值并返回运行错误消息（成功时 panic）。

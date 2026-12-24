@@ -2,26 +2,12 @@
 //! var/let/const 声明与顶层 return，完成值由末尾表达式语句承载；无 super
 //! 引用的体（superclass 一类子串误报）走原 eval 路径不包装。
 
-use std::sync::Arc;
-
-use oxide_compiler::compiler::Compiler;
-use oxide_compiler::DefaultCompilerService;
-use oxide_vm::vm::Vm;
+use crate::support;
 
 fn run(source: &str) -> String {
-    let allocator = oxide_parser::Allocator::default();
-    let program = oxide_parser::parse(&allocator, source).expect("parse");
-    let module = Compiler::new().compile(&program).expect("compile");
-    let mut vm = Vm::new();
-    vm.set_compiler_service(Arc::new(DefaultCompilerService));
-    let val = vm
-        .run(&Arc::new(module))
-        .unwrap_or_else(|e| panic!("run failed: {e}\nsource: {source}"));
-    if val.is_string() {
-        // SAFETY: val 是字符串值，其 JsString 指针在 VM 存活期内有效。
-        return unsafe { (*val.as_string_ptr()).to_owned_string() };
-    }
-    format!("{val}")
+    let mut vm = support::new_vm_with_default_service();
+    let val = support::run(&mut vm, source).unwrap_or_else(|e| panic!("run failed: {e}\nsource: {source}"));
+    support::to_str(&vm, val)
 }
 
 // var 声明 + 条件语句 + 顶层 return：完成值是 return 值。

@@ -15,27 +15,12 @@
 //!   （带句点，node 逐字一致）。
 //! - LATE/late 系列：块退出后延迟调用，块级名靠环境保活。
 
-use std::sync::Arc;
-
-use oxide_compiler::compiler::Compiler;
-use oxide_compiler::DefaultCompilerService;
-use oxide_parser::Allocator;
-use oxide_vm::vm::Vm;
+use crate::support;
 
 fn run_str(source: &str) -> String {
-    let allocator = Allocator::default();
-    let program = oxide_parser::parse(&allocator, source).expect("parse");
-    let module = Compiler::new().compile(&program).expect("compile");
-    let mut vm = Vm::new();
-    vm.set_compiler_service(Arc::new(DefaultCompilerService));
-    let val = vm
-        .run(&Arc::new(module))
-        .unwrap_or_else(|e| panic!("run failed: {e}\nsource: {source}"));
-    if val.is_string() {
-        // SAFETY: val 是字符串值，其 JsString 指针在 VM 存活期内有效。
-        return unsafe { (*val.as_string_ptr()).to_owned_string() };
-    }
-    format!("{val}")
+    let mut vm = support::new_vm_with_default_service();
+    let val = support::run(&mut vm, source).unwrap_or_else(|e| panic!("run failed: {e}\nsource: {source}"));
+    support::to_str(&vm, val)
 }
 
 fn assert_str(got: &str, expected: &str, source: &str) {
