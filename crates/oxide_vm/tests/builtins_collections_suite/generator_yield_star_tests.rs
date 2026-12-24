@@ -1,34 +1,13 @@
 //! `yield*` 委托语法运行时测试：委托数组/字符串/生成器，next/return/throw 转发，
 //! 委托完成值传递与空委托场景。
 
-use std::sync::Arc;
-
-use oxide_compiler::compiler::Compiler;
-use oxide_compiler::DefaultCompilerService;
-use oxide_parser::Allocator;
-use oxide_vm::vm::Vm;
+use crate::support;
 
 fn eval(source: &str) -> String {
-    let allocator = Allocator::default();
-    let program = match oxide_parser::parse(&allocator, source) {
-        Ok(p) => p,
-        Err(e) => return format!("parse error: {}", e[0].message),
-    };
-    let module = match Compiler::new().compile(&program) {
-        Ok(m) => m,
-        Err(e) => return format!("compile error: {e}"),
-    };
-    let mut vm = Vm::new();
-    vm.set_compiler_service(Arc::new(DefaultCompilerService));
-    match vm.run(&Arc::new(module)) {
-        Ok(result) => {
-            if result.is_string() {
-                vm.lookup_str(result).unwrap_or_default()
-            } else {
-                format!("{result}")
-            }
-        }
-        Err(e) => format!("vm error: {e}"),
+    let mut vm = support::new_vm_with_default_service();
+    match support::run(&mut vm, source) {
+        Ok(result) => support::to_str(&vm, result),
+        Err(e) => e.message,
     }
 }
 

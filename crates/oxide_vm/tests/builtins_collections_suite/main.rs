@@ -13,4 +13,7 @@ mod builtins_disposable_stack_tests;
 mod builtins_map_tests;
 mod builtins_set_tests;
 mod builtins_weak_map_tests;
+mod generator_yield_star_tests;
 mod iterator_from_primitives_tests;
+mod iterator_wrapper_tests;
+mod string_iterator_removed_tests;
