@@ -182,7 +182,7 @@ above when a change needs the full check before the scheduled run.
 |---|---|
 | Test passes with `cargo test` but fails with nextest | Hidden shared global state; isolate or reset state in the test |
 | New test file not present in CI matrix | The matrix is generated at run time; run `python3 scripts/gen_ci_test_jobs.py --validate` to check coverage |
-| Matrix job fails | Run `python3 scripts/gen_ci_test_jobs.py --json` locally; it reports missing target files or unresolvable `mod` submodules |
+| Matrix job fails | The generator exited non-zero. Run `python3 scripts/gen_ci_test_jobs.py --json` locally; it reports missing target files or unresolvable `mod` submodules |
 | Single test262 case hangs or crashes | Use `--supervise`, narrow the path filter, and inspect heartbeat/fail logs |
 | ASan gate fails with toolchain error | Install nightly and verify `scripts/asan_rustc_wrapper.sh` is executable |
 | GC or memory-safety failure | Run focused VM tests, then `scripts/asan_gate.sh`; check native payload edge/drop hooks |

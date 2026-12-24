@@ -28,7 +28,8 @@ jobs:
         id: gen
         run: |
           set -euo pipefail
-          printf 'groups=%s\n' "$(python3 scripts/gen_ci_test_jobs.py --json)" >> "$GITHUB_OUTPUT"
+          groups="$(python3 scripts/gen_ci_test_jobs.py --json)"
+          printf 'groups=%s\n' "$groups" >> "$GITHUB_OUTPUT"
 
   test:
     name: Test (${{ matrix.os }} / ${{ matrix.group.name }})
