@@ -12,7 +12,7 @@ mod support;
 mod delete_builtin_assign_tests;
 mod delete_builtin_read_tests;
 mod delete_prop_primitive_base_tests;
-mod gdi_func_decl_nonconfig_tests;
+mod emit_gdi_func_decl_checks_tests;
 mod global_builtin_constant_descriptor_tests;
 mod global_builtin_delete_tests;
 mod global_builtin_writable_tests;

@@ -1,4 +1,4 @@
-//! 回归测试：si-0 哨兵键（"prototype"）枚举正确性。
+//! 回归测试：哨兵键（intern 编号 0 的 "prototype"）枚举正确性。
 //!
 //! 根因：`builtin_labels` 将 "prototype" intern 为 si 0，但三处
 //! `property_name != 0` 守卫将其排除在枚举之外，导致 delete 重建、
