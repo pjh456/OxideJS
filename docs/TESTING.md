@@ -20,8 +20,9 @@ Filter syntax matters: put the operator inside the filter expression, for exampl
 `cargo test` because of shared global state but fails under nextest has a hidden state
 dependency; fix the test instead of bypassing nextest.
 
-Test parallelism is capped at 8 in `.config/nextest.toml` to keep memory use predictable.
-Keep the configuration in place; avoid raising it globally for a single debugging run.
+The default profile caps test parallelism at 8 in `.config/nextest.toml` to keep memory
+use predictable. Keep the setting in place; avoid raising it globally for a single
+debugging run. CI uses a separate `ci` profile described under [CI checks](#ci-checks).
 
 For the full workspace and CI grouping:
 
@@ -104,8 +105,28 @@ handling, or runtime reset paths.
   run `python3 scripts/gen_ci_test_jobs.py --check`.
 
 Clippy uses `cargo clippy --locked --workspace --all-targets -- -D warnings`, build uses
-`cargo build --locked --workspace`, and tests use `cargo nextest run --locked`. A manual
-`workflow_dispatch` run executes all of these jobs.
+`cargo build --locked --workspace`, and tests use `cargo nextest run --locked --profile ci`.
+A manual `workflow_dispatch` run executes all of these jobs.
+
+### CI test profile
+
+The `ci` profile sets `test-threads = "num-cpus"`, so each 4-vCPU GitHub runner runs
+four tests at a time instead of oversubscribing with the local default of 8.
+`slow-timeout = { period = "60s", terminate-after = 2 }` marks a test slow after
+60 seconds and terminates it after two periods (120 seconds). A hung test therefore
+fails the run instead of waiting for the 40-minute job timeout. `fail-fast = false`
+keeps the rest of the group running so one run reports every failure.
+
+Eight heavy `oxide_vm` test binaries (`gc_stress_tests`, `gc_runtime_tests`,
+`write_barrier_identity_tests`, `mem_tests`, `string_rope_tests`, `generator_gc_tests`,
+`object_graph_retention_tests`, and `match_all_native_leak_tests`) belong to the
+`heavy-vm` test group with `max-threads = 1`. The override exists only under
+`profile.ci.overrides`, so the default profile and local runs are unaffected.
+
+The Test step passes `--profile ci --failure-output immediate-final --status-level fail`.
+Failed test output prints when a test finishes and again in the final summary. nextest
+writes a JUnit report to `target/nextest/ci/junit.xml`, and the workflow uploads it as
+an artifact named with the runner OS and test group, even when the run fails.
 
 ## Troubleshooting
 
