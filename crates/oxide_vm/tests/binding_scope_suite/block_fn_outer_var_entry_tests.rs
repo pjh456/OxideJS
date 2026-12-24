@@ -5,18 +5,13 @@
 //! 嵌套块形、strict 不泄漏守卫、裸读形、形参同名抑制守卫、直接子标签函数
 //! 声明守卫、被嵌套函数捕获形。
 
-use std::sync::Arc;
-
-use oxide_compiler::compiler::Compiler;
 use oxide_types::value::JsValue;
-use oxide_vm::vm::Vm;
+
+use crate::support;
 
 fn eval(source: &str) -> Result<JsValue, String> {
-    let allocator = oxide_parser::Allocator::default();
-    let program = oxide_parser::parse(&allocator, source).map_err(|e| format!("Parse: {:?}", e))?;
-    let module = Compiler::new().compile(&program).map_err(|e| format!("Compile: {}", e))?;
-    let mut vm = Vm::new();
-    vm.run(&Arc::new(module))
+    let mut vm = support::new_vm();
+    support::run(&mut vm, source).map_err(|e| e.message)
 }
 
 fn truthy(source: &str) {

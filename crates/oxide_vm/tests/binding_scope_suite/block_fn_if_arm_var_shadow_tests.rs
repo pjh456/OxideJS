@@ -8,21 +8,13 @@
 //! 常量名支臂、strict 早期错误、非 eval 位置词法压掉（同块/祖先 let 压掉支臂
 //! 函数、catch 参数豁免写回承载）与对照表 8 行验收。
 
-use std::sync::Arc;
-
-use oxide_compiler::compiler::Compiler;
-use oxide_compiler::DefaultCompilerService;
-use oxide_parser::Allocator;
 use oxide_types::value::JsValue;
-use oxide_vm::vm::Vm;
+
+use crate::support;
 
 fn eval(source: &str) -> Result<JsValue, String> {
-    let allocator = Allocator::default();
-    let program = oxide_parser::parse(&allocator, source).map_err(|e| format!("Parse: {:?}", e))?;
-    let module = Compiler::new().compile(&program).map_err(|e| format!("Compile: {}", e))?;
-    let mut vm = Vm::new();
-    vm.set_compiler_service(Arc::new(DefaultCompilerService));
-    vm.run(&Arc::new(module))
+    let mut vm = support::new_vm_with_default_service();
+    support::run(&mut vm, source).map_err(|e| e.message)
 }
 
 fn eval_str(source: &str) -> Result<String, String> {
