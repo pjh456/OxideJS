@@ -1,5 +1,7 @@
 //! binding_scope_suite：块作用域与函数声明绑定语义测试。块级函数声明的外层
-//! var 写回、if 支臂与循环 var 头碰撞、块入口实例化与块退出后的名字解析。
+//! var 写回、if 支臂与循环 var 头碰撞、块入口实例化与块退出后的名字解析，
+//! 以及 catch 参数捕获、const 声明守卫、顶层词法声明遮蔽全局常量、泄漏块
+//! 函数名的 cell 形态与 TDZ 读写。
 
 // 本套件不用 to_str 与 EvalResult，共享模块的未用导出按目标豁免。
 #[allow(dead_code, unused_imports)]
@@ -12,3 +14,9 @@ mod block_fn_outer_var_entry_tests;
 mod block_fn_var_head_tests;
 mod block_function_decl_tests;
 mod block_scope_leave_tests;
+mod catch_param_capture_tests;
+mod catch_param_restricted_tests;
+mod const_guard_tests;
+mod decl_lex_restricted_global_tests;
+mod leaked_block_fn_cell_tests;
+mod scoping_tests;

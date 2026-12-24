@@ -1,17 +1,18 @@
-use std::sync::Arc;
-
-use oxide_compiler::compiler::Compiler;
-use oxide_compiler::DefaultCompilerService;
 use oxide_types::value::JsValue;
-use oxide_vm::vm::Vm;
+
+use crate::support;
 
 fn eval(source: &str) -> Result<JsValue, String> {
-    let allocator = oxide_parser::Allocator::default();
-    let program = oxide_parser::parse(&allocator, source).map_err(|e| format!("Parse: {:?}", e))?;
-    let module = Compiler::new().compile(&program).map_err(|e| format!("Compile: {}", e))?;
-    let mut vm = Vm::new();
-    vm.set_compiler_service(Arc::new(DefaultCompilerService));
-    vm.run(&Arc::new(module))
+    let mut vm = support::new_vm_with_default_service();
+    support::run(&mut vm, source).map_err(|e| {
+        if e.message.starts_with("parse error") {
+            format!("Parse: {}", e.debug)
+        } else if e.message.starts_with("compile error") {
+            format!("Compile: {}", e.debug)
+        } else {
+            e.message
+        }
+    })
 }
 
 #[test]

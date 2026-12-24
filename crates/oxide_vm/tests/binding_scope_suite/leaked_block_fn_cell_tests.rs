@@ -4,20 +4,12 @@
 //! 块退出后的读取见函数对象（node 的双绑定模型）。覆盖无环境 eval、脚本、
 //! 间接 eval、函数帧、带环境 eval 帧、循环、声明点后写与块外嵌套写形态。
 
-use std::sync::Arc;
-
-use oxide_compiler::compiler::Compiler;
-use oxide_compiler::DefaultCompilerService;
-use oxide_vm::vm::Vm;
+use crate::support;
 
 /// 求值源串（脚本或 eval 字符串由调用方自含），把完成值按字符串提取。
 fn eval_str(source: &str) -> String {
-    let allocator = oxide_parser::Allocator::default();
-    let program = oxide_parser::parse(&allocator, source).expect("parse");
-    let module = Compiler::new().compile(&program).expect("compile");
-    let mut vm = Vm::new();
-    vm.set_compiler_service(Arc::new(DefaultCompilerService));
-    let result = vm.run(&Arc::new(module)).expect("run");
+    let mut vm = support::new_vm_with_default_service();
+    let result = support::run(&mut vm, source).expect("run");
     vm.lookup_str(result).unwrap_or_else(|| format!("{result}"))
 }
 
