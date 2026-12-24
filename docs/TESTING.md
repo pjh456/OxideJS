@@ -93,10 +93,19 @@ handling, or runtime reset paths.
 
 ## CI checks
 
-[ci.yml](../.github/workflows/ci.yml) runs formatting, clippy, workspace build, and the
-generated test matrix. Documentation-only commits under `docs/` or `*.md` are ignored by CI.
-CI also runs `cargo fmt --all -- --check`, `cargo clippy --locked --workspace --all-targets --
--D warnings`, and `python3 scripts/gen_ci_test_jobs.py --check`.
+[ci.yml](../.github/workflows/ci.yml) classifies changed files and runs the matching jobs:
+
+- Docs: `README.md`, `CONTRIBUTING.md`, `docs/**`, other `**/*.md` files, `LICENSE`, and
+  `scripts/check_public_docs.py` run `python3 scripts/check_public_docs.py`.
+- Format: Rust source changes (`**/*.rs`, `rustfmt.toml`) run `cargo fmt --all -- --check`.
+- Rust: changes under `crates/**`, Cargo files, `.cargo/**`, `rust-toolchain.toml`, and
+  `third_party/**` run clippy, workspace build, and the generated test matrix.
+- Meta: changes under `scripts/` or `.github/`, and Rust source changes under `crates/`,
+  run `python3 scripts/gen_ci_test_jobs.py --check`.
+
+Clippy uses `cargo clippy --locked --workspace --all-targets -- -D warnings`, build uses
+`cargo build --locked --workspace`, and tests use `cargo nextest run --locked`. A manual
+`workflow_dispatch` run executes all of these jobs.
 
 ## Troubleshooting
 

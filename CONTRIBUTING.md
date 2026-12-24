@@ -49,9 +49,10 @@ generated workflow update.
 
 English is the primary documentation language; the only maintained Chinese document is
 [docs/README-zh.md](docs/README-zh.md). Keep examples current, cite code by crate, file,
-and symbol, and remove stale claims instead of keeping historical notes. The main CI
-matrix ignores documentation-only changes under `docs/**`, `**/*.md`, and `LICENSE`, and
-does not run documentation checks.
+and symbol, and remove stale claims instead of keeping historical notes. CI runs
+`python3 scripts/check_public_docs.py` for changes to `README.md`, `CONTRIBUTING.md`,
+`docs/**`, other `**/*.md` files, and `LICENSE`, and skips the Rust build and test matrix
+for documentation-only changes.
 
 ## Commit messages
 

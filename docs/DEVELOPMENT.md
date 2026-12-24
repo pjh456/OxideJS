@@ -92,6 +92,7 @@ current build.
 - Regenerate [architecture/generated/deps.md](architecture/generated/deps.md) from the Cargo
   manifests when workspace dependencies change.
 - Run `python3 scripts/check_public_docs.py` to check links, architecture coverage, English
-  language rules, and documentation line budgets.
+  language rules, and documentation line budgets. CI runs the same check for documentation
+  changes and skips the Rust jobs for documentation-only changes.
 - Keep examples and commands tested against the current tree, and remove stale statements
   instead of keeping historical notes in living documents.
