@@ -165,7 +165,7 @@ pub fn run_js_stress_bench(config: &BenchConfig, kernel: &Arc<KernelCore>, pool:
             eprintln!("Failed to save baseline: {}", e);
             return ExitCode::FAILURE;
         }
-        eprintln!("Baseline saved to BENCHMARK_BASELINE.md + benchmark_baseline.json");
+        eprintln!("Baseline saved to docs/generated/benchmark-baseline.md + benchmark_baseline.json");
     } else {
         let regressions = compare_baseline(&results);
         // 信息性旗标（墙时型列）只打印供人工参考，不影响退出码。

@@ -6,32 +6,34 @@ pub fn format_json(results: &[MetricCollection]) -> String {
 }
 
 /// 内存基准用例（`mem_*` 前缀）的留存形态说明，随表格尾部输出。
-const MEMORY_BENCH_NOTES: &str = "\n内存基准用例（mem_*）：\n
-  mem_object_graph        大型对象图留存：15 层满二叉树 32767 节点整体驻留 session 堆
-  mem_string_accum        字符串累积留存：40000 个互不相同的字符串驻留数组（interner 压力）
-  mem_closure_chain       闭包/upvalue 长链：10000 层闭包各自捕获前层闭包与 payload 驻留
-  mem_array_grow          数组增缩容量：扩到 200000 元素后截回 1000，观测元素向量容量是否回落（账目按 Vec capacity 计）
-  mem_cross_call_retain   跨调用长存活数据：全局 store 经 30000 次调用累积 30000 条记录
-  mem_map_retain          原生盒边持有：Map 持 20000 组字符串键 + 对象值
-  mem_set_retain          原生盒边持有：Set 持 20000 个对象（各带 payload 字符串）
-  mem_string_rope         拼接 rope 链留存：重复二元拼接形成深 Cons 链（账目按逻辑长度计，数值高于实际足迹）
-口径：Peak B/Ret B 为 session 堆账目（对象头 + 堆数据 + 存活串）；BigInt 不入
-该账目，由单 run 分配公式按表长单列。epoch arena 的临时驻留不计入字节账目
-（数量列恒零）。Peak B 为顶层指令边界采样的 session 堆账目高水位；单指令内瞬态
-与 epoch 高水位不计。Ret B 为 workload 后晋升 + 完整 GC 的真存活集，至多含一份
-引擎内部副本：逃逸屏障留 epoch 原件且顶层寄存器根不回写时，测量时晋升会把原件
-再克隆一份（object_graph 见留存锚测试）。
+const MEMORY_BENCH_NOTES: &str = "\nMemory benchmark cases (mem_*):\n
+  mem_object_graph        Large object retention: 15-level full binary tree, 32767 nodes retained in the session heap
+  mem_string_accum        String accumulation: 40000 distinct strings retained in an array (interner pressure)
+  mem_closure_chain       Closure/upvalue chain: 10000 nested closures each capturing the previous closure and payload
+  mem_array_grow          Array growth/shrink: grow to 200000 elements then truncate to 1000 (accounted by Vec capacity)
+  mem_cross_call_retain   Cross-call retention: global store accumulates 30000 records over 30000 calls
+  mem_map_retain          Native-box edges: Map holds 20000 string keys and object values
+  mem_set_retain          Native-box edges: Set holds 20000 objects, each with a payload string
+  mem_string_rope         Rope chain retention: repeated binary concatenation builds a deep Cons chain (logical length accounting)
+
+Accounting: Peak B and Ret B are session-heap accounts (object headers, heap data, live strings). BigInt is excluded
+from this account and reported separately by the single-run allocation formula. Epoch-arena temporary retention is
+excluded from byte accounting and its quantity column stays zero. Peak B is the high-water session-heap account sampled
+at top-level instruction boundaries; transient intra-instruction and epoch high-water marks are excluded. Ret B is the
+true live set after workload promotion and a full GC, including at most one internal engine copy: when the escape
+barrier keeps the epoch original and top-level registers are not rewritten, promotion may clone one extra copy
+(see the object_graph retention anchor test).
 ";
 
 /// A/B 判据口径说明，随表格尾部输出。
-const BENCH_JUDGMENT_NOTES: &str = "\nA/B 判据口径：\n
-  主判（回归门）：确定性列——指令数、内存账目（session/peak/retained）、
-  垃圾回收计数、内联缓存计数——跨运行逐字节一致，零容差，双向任何变化即信号；
-  基线对比的退出码 1 只认这些列。
-  次判（墙时间）：wall/exec/compile/gc_collection 列在 ±5% 带内（固定核、
-  warmup 2、三轮中位）；基线对比容差 0.50，信息性，不影响退出码。
-  基线文件是陈旧锚（安静树单次快照），不是 A/B 仪器；A/B 是同机同宿主
-  严格交错对比。
+const BENCH_JUDGMENT_NOTES: &str = "\nA/B criteria:\n
+  Primary (regression gate): deterministic columns (instruction count, session/peak/retained memory accounts,
+  GC counts, inline-cache counts) must match byte-for-byte with zero tolerance in both directions; only these
+  columns determine baseline exit code 1.
+  Secondary (wall time): wall/exec/compile/gc_collection columns use a +/-5% band (fixed core, warmup 2, median
+  of three runs); baseline comparison uses an informational 0.50 tolerance and does not affect the exit code.
+  The baseline file is a stale anchor (one quiet-tree snapshot), not an A/B instrument; A/B compares interleaved
+  runs on the same machine and host.
 ";
 
 /// 把结果格式化为对齐的文本表格（供终端打印）。
