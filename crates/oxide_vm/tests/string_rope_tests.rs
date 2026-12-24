@@ -4,22 +4,29 @@
 //! for-of/属性键/模板/JSON/展开）的惰性扁平化正确性、数字/对象叶子混合、CONCAT_N
 //! 产物作 rope 叶子、低 GC 阈值下跨执行期字符串回收的存活与 mark 传播。
 
-use std::sync::Arc;
-
-use oxide_compiler::compiler::Compiler;
 use oxide_kernel::kernel::{KernelConfig, KernelCore};
 use oxide_types::value::JsValue;
 use oxide_vm::vm::Vm;
 
+// 本独立目标不用 to_str 与 EvalResult，共享模块的未用导出按目标豁免。
+#[allow(dead_code, unused_imports)]
+#[path = "support/mod.rs"]
+mod support;
+
+/// parse → compile → run，报错前缀沿用本文件原有写法。
 fn eval(vm: &mut Vm, source: &str) -> Result<JsValue, String> {
-    let allocator = oxide_parser::Allocator::default();
-    let program = oxide_parser::parse(&allocator, source).map_err(|e| format!("Parse error: {:?}", e))?;
-    let module = Compiler::new().compile(&program).map_err(|e| format!("Compile error: {e}"))?;
-    vm.run(&Arc::new(module))
+    support::run(vm, source).map_err(|e| {
+        let (kind, rest) = e.message.split_once(": ").unwrap_or(("", e.message.as_str()));
+        match kind {
+            "parse error" => format!("Parse error: {}", e.debug),
+            "compile error" => format!("Compile error: {rest}"),
+            _ => rest.to_string(),
+        }
+    })
 }
 
 fn eval_str(source: &str) -> String {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let val = eval(&mut vm, source).expect("eval ok");
     fmt(&vm, val)
 }

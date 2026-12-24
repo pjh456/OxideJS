@@ -1,14 +1,21 @@
-use std::sync::Arc;
-
-use oxide_compiler::compiler::Compiler;
 use oxide_types::value::JsValue;
 use oxide_vm::vm::Vm;
 
+// 本独立目标不用 to_str 与 EvalResult，共享模块的未用导出按目标豁免。
+#[allow(dead_code, unused_imports)]
+#[path = "support/mod.rs"]
+mod support;
+
+/// parse → compile → run，报错前缀沿用本文件原有写法。
 fn eval(vm: &mut Vm, source: &str) -> Result<JsValue, String> {
-    let allocator = oxide_parser::Allocator::default();
-    let program = oxide_parser::parse(&allocator, source).map_err(|e| format!("Parse error: {:?}", e))?;
-    let module = Compiler::new().compile(&program).map_err(|e| format!("Compile error: {}", e))?;
-    vm.run(&Arc::new(module))
+    support::run(vm, source).map_err(|e| {
+        let (kind, rest) = e.message.split_once(": ").unwrap_or(("", e.message.as_str()));
+        match kind {
+            "parse error" => format!("Parse error: {}", e.debug),
+            "compile error" => format!("Compile error: {rest}"),
+            _ => rest.to_string(),
+        }
+    })
 }
 
 fn to_str(vm: &Vm, val: JsValue) -> String {
@@ -17,7 +24,7 @@ fn to_str(vm: &Vm, val: JsValue) -> String {
 
 #[test]
 fn typed_array_globals_exist() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "typeof Int8Array === 'function' && typeof Uint8Array === 'function' && \
@@ -33,7 +40,7 @@ fn typed_array_globals_exist() {
 
 #[test]
 fn typed_array_length_constructor_sets_metadata() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var ta = new Int16Array(4); ta.length === 4 && ta.byteLength === 8 && ta.byteOffset === 0",
@@ -44,21 +51,21 @@ fn typed_array_length_constructor_sets_metadata() {
 
 #[test]
 fn typed_array_fill_and_at_read_elements() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "var ta = new Int8Array(4); ta.fill(7); ta.at(0) === 7 && ta.at(3) === 7").unwrap();
     assert!(result.as_bool());
 }
 
 #[test]
 fn typed_array_uint8_clamped_clamps_values() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "var ta = new Uint8ClampedArray(2); ta.fill(300); ta.at(0) === 255").unwrap();
     assert!(result.as_bool());
 }
 
 #[test]
 fn typed_array_slice_copies_values() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var ta = new Int8Array([1, 2, 3, 4]); var out = ta.slice(1, 3); \
@@ -70,7 +77,7 @@ fn typed_array_slice_copies_values() {
 
 #[test]
 fn typed_array_subarray_shares_buffer() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var ta = new Int8Array([1, 2, 3, 4]); var sub = ta.subarray(1, 3); \
@@ -82,7 +89,7 @@ fn typed_array_subarray_shares_buffer() {
 
 #[test]
 fn typed_array_set_copies_from_array() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var ta = new Int32Array(4); var src = [5, 6]; var offset = 1; \
@@ -94,7 +101,7 @@ fn typed_array_set_copies_from_array() {
 
 #[test]
 fn typed_array_constructs_from_array_buffer() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var buf = new ArrayBuffer(8); var view = new Int32Array(buf); \
@@ -108,7 +115,7 @@ fn typed_array_constructs_from_array_buffer() {
 fn typed_array_over_shared_array_buffer_view() {
     // SAB 双认最小面：构造器 SAB 臂（长度/偏移/长度与 AB 同构）、元素
     // 读写、byteLength 读 SAB 载荷长度。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var sab = new SharedArrayBuffer(8); var view = new Int32Array(sab, 4, 1); \
@@ -125,7 +132,7 @@ fn typed_array_over_shared_array_buffer_view() {
 fn typed_array_over_shared_array_buffer_offset_guard() {
     // SAB 臂校验与 AB 同构：byteOffset 非 bpe 倍数抛 RangeError，窗口超缓冲
     // 抛 RangeError，定长/省略长度双形态。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var sab = new SharedArrayBuffer(8); var t1, t2; \
@@ -139,7 +146,7 @@ fn typed_array_over_shared_array_buffer_offset_guard() {
 
 #[test]
 fn typed_array_views_share_data_with_data_view() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var buf = new ArrayBuffer(8); var dv = new DataView(buf); var ta = new Uint8Array(buf); \
@@ -151,14 +158,14 @@ fn typed_array_views_share_data_with_data_view() {
 
 #[test]
 fn typed_array_float64_roundtrips() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "var ta = new Float64Array(1); ta.fill(3.5); ta.at(0)").unwrap();
     assert_eq!(result.as_double(), 3.5);
 }
 
 #[test]
 fn typed_array_bigint_roundtrips_bigint_values() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     // BigInt64Array 元素读写为真 BigInt 值（非 f64 近似）。
     let result = eval(&mut vm, "var ta = new BigInt64Array(1); ta.fill(42n); ta.at(0)").unwrap();
     assert!(result.is_bigint());
@@ -167,7 +174,7 @@ fn typed_array_bigint_roundtrips_bigint_values() {
 
 #[test]
 fn typed_array_bigint_fill_with_number_throws() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     // 数值 TA 写 BigInt 值按规范抛 TypeError；BigInt TA 写 Number 同样抛 TypeError。
     let result = eval(
         &mut vm,
@@ -182,7 +189,7 @@ fn typed_array_bigint_fill_with_number_throws() {
 
 #[test]
 fn typed_array_to_string_is_identifiable() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     // own toString 走 Array join 语义（Uint8Array(1) → "0")；
     // @@toStringTag 经 Object.prototype.toString 仍可辨识。
     let result = eval(
@@ -195,28 +202,28 @@ fn typed_array_to_string_is_identifiable() {
 
 #[test]
 fn typed_array_element_write_roundtrips() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "var ta = new Int32Array(2); ta[0] = 42; ta[1] = ta[0] * 2; ta[1] === 84").unwrap();
     assert!(result.as_bool());
 }
 
 #[test]
 fn typed_array_element_write_clamps_int8() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "var ta = new Int8Array(1); ta[0] = 300; ta[0]").unwrap();
     assert_eq!(result.as_int(), 44);
 }
 
 #[test]
 fn typed_array_out_of_bounds_write_is_ignored() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "var ta = new Int8Array(1); ta[5] = 1; ta.length === 1 && ta[5] === undefined").unwrap();
     assert!(result.as_bool());
 }
 
 #[test]
 fn typed_array_bypes_per_element_on_ctor_and_proto() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "Int8Array.BYTES_PER_ELEMENT === 1 && Float64Array.BYTES_PER_ELEMENT === 8 && \
@@ -228,7 +235,7 @@ fn typed_array_bypes_per_element_on_ctor_and_proto() {
 
 #[test]
 fn typed_array_define_property_writes_element() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var ta = new Uint8Array(3); Object.defineProperty(ta, 1, { value: 9 }); ta[1] === 9",
@@ -239,7 +246,7 @@ fn typed_array_define_property_writes_element() {
 
 #[test]
 fn typed_array_reflect_set_writes_to_receiver() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var ta = new Uint8Array(3); var o = {}; \
@@ -251,7 +258,7 @@ fn typed_array_reflect_set_writes_to_receiver() {
 
 #[test]
 fn typed_array_bigint64_precision_roundtrip() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     // 2^63-1（i64::MAX）超出 f64 精确范围：f64 会舍入为 2^63，真 BigInt 存储读回必须原值。
     let result = eval(
         &mut vm,
@@ -263,7 +270,7 @@ fn typed_array_bigint64_precision_roundtrip() {
 
 #[test]
 fn typed_array_bigint64_write_overflow_wraps() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     // 2^63 写入 i64 槽按二进制补码回读为 -2^63。
     let result = eval(
         &mut vm,
@@ -275,7 +282,7 @@ fn typed_array_bigint64_write_overflow_wraps() {
 
 #[test]
 fn typed_array_biguint64_precision_roundtrip() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var a = new BigUint64Array(1); a[0] = 18446744073709551615n; a[0] === 18446744073709551615n && a[0] > Number.MAX_SAFE_INTEGER",
@@ -286,14 +293,14 @@ fn typed_array_biguint64_precision_roundtrip() {
 
 #[test]
 fn typed_array_bigint_negative_roundtrip() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "var a = new BigInt64Array(1); a[0] = -1n; a[0] === -1n").unwrap();
     assert!(result.as_bool());
 }
 
 #[test]
 fn typed_array_bigint_mod_2_64_truncation() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     // 写入按 mod 2^64 截断：2^70 + 5 的低 64 位为 5。
     let result = eval(&mut vm, "var a = new BigInt64Array(1); a[0] = 1180591620717411303429n; a[0] === 5n").unwrap();
     assert!(result.as_bool());
@@ -301,7 +308,7 @@ fn typed_array_bigint_mod_2_64_truncation() {
 
 #[test]
 fn typed_array_bigint_write_number_throws() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result =
         eval(&mut vm, "try { new BigInt64Array(1)[0] = 1; false } catch (e) { e instanceof TypeError }").unwrap();
     assert!(result.as_bool());
@@ -309,14 +316,14 @@ fn typed_array_bigint_write_number_throws() {
 
 #[test]
 fn typed_array_numeric_write_bigint_throws() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "try { new Int8Array(1)[0] = 1n; false } catch (e) { e instanceof TypeError }").unwrap();
     assert!(result.as_bool());
 }
 
 #[test]
 fn typed_array_constructor_bigint_length() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     // 长度参数走 ToIndex：BigInt 经 ToNumber 取 lossy 数值（spec ToIndex(5n)=5），
     // 布尔/null 等原语按数值转换语义建数组。
     let result = eval(
@@ -331,7 +338,7 @@ fn typed_array_constructor_bigint_length() {
 
 #[test]
 fn typed_array_bigint_from_array_and_set() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var a = new BigInt64Array([1n, 2n]); \
@@ -345,7 +352,7 @@ fn typed_array_bigint_from_array_and_set() {
 
 #[test]
 fn typed_array_bigint_sort_uses_bigint_compare() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     // 超出 f64 精度的 BigInt 排序仍按 BigInt 值升序（f64 中转会静默错序）。
     let result = eval(
         &mut vm,
@@ -360,7 +367,7 @@ fn typed_array_bigint_sort_uses_bigint_compare() {
 fn typed_array_in_operator_uses_has_property_semantics() {
     // `in` 按 HasProperty 判定：TypedArray 整数索引按视图长度判在界，
     // 越界索引判不存在。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var ta = new Int8Array(2); \
@@ -374,7 +381,7 @@ fn typed_array_in_operator_uses_has_property_semantics() {
 #[test]
 fn in_operator_finds_array_elements_on_proto_chain() {
     // 原型链上的数组元素区索引判存在：Object.create([1,2]) 的 0/1 在界、2 越界。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "var o = Object.create([1, 2]); (0 in o) && (1 in o) && !(2 in o)").unwrap();
     assert!(result.as_bool());
 }
@@ -383,7 +390,7 @@ fn in_operator_finds_array_elements_on_proto_chain() {
 fn in_operator_ordinary_object_zero_drift() {
     // 普通对象 `in` 既有行为零漂移：自有属性在、未定义键不在、原型链属性在、
     // 无整型键的对象不判索引存在。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var base = { x: 1 }; var o = Object.create(base); \
@@ -398,7 +405,7 @@ fn in_operator_ordinary_object_zero_drift() {
 fn in_operator_array_explicit_undefined_named_prop_present() {
     // 数组显式 undefined 自有命名属性判在场：HasProperty 按自身槽存在性
     // 判定，值语义（显式 undefined）不参与；HasOwnProperty 同面。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var a = [1]; a.x = undefined; \
@@ -413,7 +420,7 @@ fn in_operator_array_explicit_undefined_named_prop_present() {
 fn in_operator_ordinary_explicit_undefined_named_prop_zero_drift() {
     // 普通对象显式 undefined 命名槽零漂移守卫：`in`/hasOwnProperty 判在，
     // 读值仍为 undefined。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var o = {}; o.x = undefined; \
@@ -425,7 +432,7 @@ fn in_operator_ordinary_explicit_undefined_named_prop_zero_drift() {
 
 #[test]
 fn typed_array_bigint_methods_receive_bigint_values() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     // map/filter/reduce 回调收到的元素是真 BigInt；map 结果按元素类型转换回写。
     let result = eval(
         &mut vm,
@@ -444,7 +451,7 @@ fn typed_array_bigint_methods_receive_bigint_values() {
 fn typed_array_to_string_tag_undefined_for_non_ta_this() {
     // 原型自身（无 [[TypedArrayName]] 内部槽）与基元/非 TA 对象 this 读值均为
     // undefined，规范语义不抛错。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var g = Object.getOwnPropertyDescriptor(TypedArray.prototype, Symbol.toStringTag).get; \
@@ -459,7 +466,7 @@ fn typed_array_to_string_tag_undefined_for_non_ta_this() {
 #[test]
 fn typed_array_to_string_tag_accessor_name_label() {
     // getter 的 name/length/set 描述符面按规范钉。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var d = Object.getOwnPropertyDescriptor(TypedArray.prototype, Symbol.toStringTag); \
@@ -474,7 +481,7 @@ fn typed_array_to_string_tag_accessor_name_label() {
 fn typed_array_instance_tag_and_arraybuffer_proto_tag() {
     // 实例读类型名（经 Object.prototype.toString 与直读两面）；
     // ArrayBuffer.prototype 的 tag 为数据属性。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "new Int16Array(2)[Symbol.toStringTag] === 'Int16Array' && \
@@ -491,7 +498,7 @@ fn typed_array_instance_tag_and_arraybuffer_proto_tag() {
 fn typed_array_species_accessor_descriptor() {
     // 抽象构造器 @@species 访问器描述符四项 + getter name/length +
     // receiver 直读（派生类沿静态原型链解析得自身的前提）。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var d = Object.getOwnPropertyDescriptor(TypedArray, Symbol.species); \
@@ -507,7 +514,7 @@ fn typed_array_species_accessor_descriptor() {
 fn typed_array_species_no_own_on_concrete_ctor() {
     // 具体构造器无 own @@species（链上继承抽象构造器），内置构造器
     // 解析得自身。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "Object.getOwnPropertyDescriptor(Uint8Array, Symbol.species) === undefined && \
@@ -521,7 +528,7 @@ fn typed_array_species_no_own_on_concrete_ctor() {
 #[test]
 fn typed_array_species_subclass_resolves_self() {
     // 派生类静态链解析 @@species 得自身构造器。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { class Sub extends Uint8Array {} return Sub[Symbol.species] === Sub; })()",
@@ -533,7 +540,7 @@ fn typed_array_species_subclass_resolves_self() {
 #[test]
 fn typed_array_species_subclass_methods_instanceof() {
     // slice/map/filter/subarray 四法结果均保持派生类身份。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { class Sub extends Uint8Array {} \
@@ -551,7 +558,7 @@ fn typed_array_species_subclass_methods_instanceof() {
 fn typed_array_species_subclass_of_from() {
     // of/from 走构造（new）形态：派生类 super() 与 new.target 传播成立，
     // 结果为子类实例且元素正确。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { class Sub extends Uint8Array {} \
@@ -566,7 +573,7 @@ fn typed_array_species_subclass_of_from() {
 #[test]
 fn typed_array_species_insufficient_length_throws() {
     // species 返回长度不足的目标（slice/map 请求 3 得 2）抛 TypeError。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var t = true; \
@@ -587,7 +594,7 @@ fn typed_array_species_insufficient_length_throws() {
 fn typed_array_species_non_ctor_and_non_ta_throws() {
     // species 构造结果非 TypedArray（filter 得空函数构造体 / map 得普通对象）
     // 抛 TypeError（toReversed/toSorted/with 走 SameType 忽略 species，不在其列）。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var t = true; \
@@ -608,7 +615,7 @@ fn typed_array_species_non_ctor_and_non_ta_throws() {
 #[test]
 fn typed_array_species_ctor_getter_throws() {
     // constructor 访问器抛错经完整 Get 原样传播（非 TypeError 吞并）。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ta = new Uint8Array(2); \
@@ -623,7 +630,7 @@ fn typed_array_species_ctor_getter_throws() {
 #[test]
 fn typed_array_species_species_getter_throws() {
     // @@species 访问器抛错原样传播。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ta = new Uint8Array(2); \
@@ -639,7 +646,7 @@ fn typed_array_species_species_getter_throws() {
 fn typed_array_species_subarray_three_args() {
     // subarray 的 species 实参为 (buffer, byteOffset, count) 三参形态，
     // 默认臂经同三参内建构造产出共享 buffer 视图。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ta = new Uint8Array(8); var captured; \
@@ -657,7 +664,7 @@ fn typed_array_species_subarray_three_args() {
 fn typed_array_slice_alias_cascade_exact_values() {
     // 别名连锁：species 返回与源共享 buffer 的偏移视图时，slice 逐元素
     // 读→转换→写交错，读须看到前一轮写入后的值（node 精确期望 20,20,20,60）。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ta = new Uint8Array([10, 20, 30, 40, 50, 60]); \
@@ -673,7 +680,7 @@ fn typed_array_slice_alias_cascade_exact_values() {
 #[test]
 fn typed_array_species_use_default_ctor() {
     // constructor 无 @@species（读得 undefined）时回退接收者类型的内建构造器。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var s = new Uint8Array(3); s.constructor = {}; \
@@ -689,7 +696,7 @@ fn typed_array_species_use_default_ctor() {
 fn typed_array_same_type_immutable_methods_ignore_species() {
     // toReversed/toSorted/with 走 TypedArrayCreateSameType（规范语义：忽略
     // species）：species 构造器不被调用，结果为接收者同类型的内建实例。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ta = new Uint8Array([1, 2, 3]); var called; \
@@ -710,7 +717,7 @@ fn typed_array_same_type_immutable_methods_ignore_species() {
 fn typed_array_plain_call_throws_construct_ok() {
     // 普通调用（无 new、NewTarget 缺失）按规范步 1 抛 TypeError；构造调用
     // 正常出内建实例；派生类显式构造器 super() 后可继续扩展属性。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var t = false; \
@@ -731,7 +738,7 @@ fn typed_array_plain_call_throws_construct_ok() {
 fn typed_array_of_from_result_length_live_check() {
     // of/from 结果长校验取 live 口径：构造器窗口内把 auto 视图收缩到请求
     // 长度之下时抛 TypeError（长度不足）；未收缩的正常臂不受影响。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { \
@@ -752,7 +759,7 @@ fn typed_array_of_from_result_length_live_check() {
 fn typed_array_detached_entry_validate_before_callback_check() {
     // 回调族入口校验先于回调检查：detached 源上非函数回调与有效回调均抛
     // TypeError（detached 守卫臂），种类与消息不回归。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { \
@@ -771,7 +778,7 @@ fn typed_array_plain_member_call_in_class_ctor_not_construct() {
     // 类构造器帧内对 TA 构造器的成员式普通调用是普通形态（NewTarget 缺失）：
     // 按规范步 1 抛 TypeError，receiver 不物化（长度与 buffer 不动），
     // receiver 为普通对象时亦不改建。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { class Sub extends Uint8Array { constructor() { \
@@ -794,7 +801,7 @@ fn typed_array_plain_member_call_in_class_ctor_not_construct() {
 fn ta_gate_get_numeric_invalid_undefined() {
     // 数字无效键（分数/负/"-0"/越界整数）读 undefined：exotic 数字臂不走
     // 原型链，原型同键抛 getter 不被触达。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ta = new Int8Array([42, 43]); \
@@ -814,7 +821,7 @@ fn ta_gate_get_numeric_invalid_undefined() {
 fn ta_gate_has_numeric_invalid_false() {
     // 数字无效键 in 判 false：exotic 数字臂不走原型链，原型同键数据属性
     // 不被触达（防假阳）。length-1 样本覆盖越界整数键。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ta = new Int8Array([42]); \
@@ -834,7 +841,7 @@ fn ta_gate_has_numeric_invalid_false() {
 fn ta_gate_ordinary_arm_proto_walk() {
     // 非规范数字串（round-trip 不成）落普通属性路径：缺失读 undefined，
     // 原型预置后继承读值且 in 判 true；"+1" 与 "1" 独立成键互不干扰。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ta = new Int8Array([42]); \
@@ -854,7 +861,7 @@ fn ta_gate_ordinary_arm_proto_walk() {
 #[test]
 fn ta_gate_valid_arm_no_drift() {
     // 界内整数臂回归钉：读元素值、in 判 true、length 不变（Valid 臂零漂移）。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var ta = new Int8Array([42, 7]); \
@@ -867,7 +874,7 @@ fn ta_gate_valid_arm_no_drift() {
 #[test]
 fn ta_gate_detached_numeric_invalid() {
     // detach 后 live 长 0：界内整数键归数字无效，读 undefined、in 判 false。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ab = new ArrayBuffer(8); var ta = new Int8Array(ab); \
@@ -882,7 +889,7 @@ fn ta_gate_detached_numeric_invalid() {
 fn ta_set_numeric_invalid_self_silent() {
     // 数字无效键（分数/负数/"-0"）自写：不建属性、读 undefined，原型预置
     // 同键抛 getter/setter 不被触达。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ta = new Int8Array([42]); \
@@ -906,7 +913,7 @@ fn ta_set_numeric_invalid_self_silent() {
 fn ta_set_numeric_invalid_other_no_side_effect() {
     // 数字无效键 + receiver ≠ 自身：全 receiver 类 Reflect.set 恒 true，
     // target 与 receiver 均无新属性，valueOf 零次，原型 accessor 不触发。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var calls = 0; \
@@ -946,7 +953,7 @@ fn ta_set_numeric_invalid_other_no_side_effect() {
 fn ta_set_ordinary_key_property() {
     // 非规范数值串（round-trip 不成）落普通属性：建属性、readback 值、
     // 二次写覆盖、defineProperty 不可写后 Reflect.set false。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var keys = ['1.0', '+1', '1000000000000000000000', '0.0000001']; \
@@ -970,7 +977,7 @@ fn ta_set_valid_receiver_table() {
     // 界内规范键 + receiver ≠ 自身六臂表：空对象建属性（值原样零强转）/
     // 同长 TA 强转写 / 短 TA false 零强转 / 不可扩展 false / own accessor
     // false 不调 setter / own 不可写 false。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var calls = 0; \
@@ -1008,7 +1015,7 @@ fn ta_set_valid_receiver_table() {
 fn ta_set_receiver_ta_oob_plain_obj() {
     // 普通对象 + 原型链 TA + 越界数值键：写入路由到 receiver 的 [[Set]]
     // （强转后丢弃，valueOf 恰一次），基对象上不建属性。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var receiver = new Int32Array(10); \
@@ -1029,7 +1036,7 @@ fn ta_set_receiver_ta_oob_plain_obj() {
 fn ta_set_coerce_kind_preserved() {
     // 强转抛错 kind 保真：valueOf 抛原错误原样传播（非 TypeError 包裹）；
     // 字符串转 BigInt 非法值保 SyntaxError。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var sample = new Float64Array([42]); \
@@ -1051,7 +1058,7 @@ fn ta_set_coerce_kind_preserved() {
 fn ta_set_detach_coerce_then_silent() {
     // detach 后数值键自写：平凡值静默（不建属性）；抛错 valueOf 抛原错误
     // （kind 保真）。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ab = new ArrayBuffer(8); \
@@ -1076,7 +1083,7 @@ fn ta_set_detach_coerce_then_silent() {
 fn ta_set_resize_convert_first() {
     // 强转先于界判（整数键）：valueOf 期间 buffer resize 到界内，强转后
     // live 复判界内写成功（零长键 0 原越界）。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ab = new ArrayBuffer(0, { maxByteLength: 1 }); \
@@ -1096,7 +1103,7 @@ fn ta_set_resize_convert_first() {
 fn ta_dop_valid_write() {
     // 界内规范键 + 全 true 数据描述符：定义成功、元素写入、length 不变
     // （Reflect 与 Object.defineProperty 同臂）。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ta = new Uint8Array(4); \
@@ -1112,7 +1119,7 @@ fn ta_dop_valid_write() {
 fn ta_dop_partial_and_generic() {
     // 部分描述符（缺省字段非显式 false）与通用描述符（无 [[Value]] 读当前
     // 元素回写）均定义成功；元素值除显式 value 外不变（NaN 样本）。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ta = new Float64Array(2); \
@@ -1129,7 +1136,7 @@ fn ta_dop_partial_and_generic() {
 fn ta_dop_constraint_false() {
     // 字段在场四检查（writable/enumerable/configurable 显式 false、accessor
     // 描述符）：Reflect 投影 false、元素不动、不建自有属性。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ta = new Int16Array(2); ta[0] = 9; \
@@ -1150,7 +1157,7 @@ fn ta_dop_constraint_false() {
 #[test]
 fn ta_dop_constraint_throws() {
     // 同四约束形经 Object.defineProperty：抛 TypeError、元素不动、无属性。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ta = new Int16Array(2); ta[0] = 9; \
@@ -1169,7 +1176,7 @@ fn ta_dop_constraint_throws() {
 #[test]
 fn ta_dop_numeric_invalid_false() {
     // 数字无效键（"-0"/负/越界/分数）：false、不抛、元素不动、不建属性。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ta = new Int8Array(2); ta[0] = 5; \
@@ -1188,7 +1195,7 @@ fn ta_dop_numeric_invalid_false() {
 fn ta_dop_ordinary_key_property() {
     // 非规范数字串键 round-trip 不成：定义真实自有属性（数据与访问器），
     // 键 "1.0" 与 "1" 独立互不干扰。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ta = new Int8Array(1); \
@@ -1209,7 +1216,7 @@ fn ta_dop_ordinary_key_property() {
 fn ta_dop_detach_false_no_throw() {
     // detach 后 live 长 0：全数值键归数字无效，false 不抛（投错值不触发
     // 强转）、不建属性。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ab = new ArrayBuffer(8); var ta = new Int8Array(ab); ta[0] = 7; \
@@ -1230,7 +1237,7 @@ fn ta_dop_detach_false_no_throw() {
 fn ta_dop_detach_in_valueof_true() {
     // valueOf 期 detach：强转成功、写期 live 复判 detach 静默——定义 true、
     // 元素保持 undefined。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ab = new ArrayBuffer(8); var ta = new Int8Array(ab); \
@@ -1246,7 +1253,7 @@ fn ta_dop_detach_in_valueof_true() {
 fn ta_dop_value_throws_original() {
     // 强转期用户回调抛出原值经专用槽重抛：catch 收到原对象身份（构造器
     // 身份不可丢）、不建属性。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ta = new Int8Array(2); \
@@ -1267,7 +1274,7 @@ fn ta_dop_value_throws_original() {
 fn ta_dop_bigint_content_conversion() {
     // BigInt 元素内容强转：Number 值 TypeError、非整数字符串 SyntaxError、
     // BigInt 值成功写入。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ta = new BigInt64Array(2); \
@@ -1288,7 +1295,7 @@ fn ta_dop_bigint_content_conversion() {
 fn ta_dop_non_extensible() {
     // 不可扩展 TA：界内索引定义不受限；数字无效/新命名/新 symbol 键 false；
     // 既有真实命名属性重定义不受限。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ta = new Int8Array(2); ta[0] = 1; ta.newProp = 5; \
@@ -1307,7 +1314,7 @@ fn ta_dop_non_extensible() {
 #[test]
 fn ta_dop_int_key_same_arm() {
     // 整数键（非字符串）与字符串键同臂：界内定义成功、detach 后归数字无效。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ab = new ArrayBuffer(8); var ta = new Int8Array(ab); \
@@ -1325,7 +1332,7 @@ fn ta_dop_int_key_same_arm() {
 fn ta_dop_get_dir_arm4() {
     // 非规范数字串键 + accessor 描述符：定义真实 accessor 属性、getter 经
     // 普通读路径触发（Get 目录 key-is-not-canonical-index 联绿臂）。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ta = new Int8Array(2); \
@@ -1340,7 +1347,7 @@ fn ta_dop_get_dir_arm4() {
 fn ta_delete_valid_in_range_false() {
     // 界内索引删除失败（sloppy false）：元素与 length 不变，原型同键抛 getter
     // 不被触达（界内臂不查自身命名属性也不走原型链）。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ta = new Int8Array([42, 43]); \
@@ -1360,7 +1367,7 @@ fn ta_delete_valid_in_range_false() {
 #[test]
 fn ta_delete_valid_strict_typeerror() {
     // 严格模式界内索引删除抛 TypeError（构造器断言）；元素不动、length 不变。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "'use strict'; (function () { var ta = new Int8Array([42, 43]); \
@@ -1377,7 +1384,7 @@ fn ta_delete_valid_strict_typeerror() {
 fn ta_delete_int_minus_zero() {
     // -0 两相分臂：int 相（ta[-0] → 键 "0" 界内）删除失败；串相（"-0" 数字
     // 无效）删除成功且不建属性；元素不动。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ta = new Int8Array([42]); \
@@ -1394,7 +1401,7 @@ fn ta_delete_int_minus_zero() {
 #[test]
 fn ta_delete_oob_true() {
     // 越界 / 负索引删除成功（true）：元素不动、无自身属性、严格模式不抛。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "'use strict'; (function () { var ta = new Int8Array([42]); \
@@ -1412,7 +1419,7 @@ fn ta_delete_oob_true() {
 fn ta_delete_numeric_invalid_strings() {
     // 数字无效串（非整数 / NaN / ±Infinity / "-0" 特例）删除恒成功：不建自身
     // 属性，原型同键抛 getter 不被触达（数字无效臂不走原型链）。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ta = new Int8Array([42]); \
@@ -1434,7 +1441,7 @@ fn ta_delete_numeric_invalid_strings() {
 fn ta_delete_ordinary_own_property() {
     // 非 round-trip 串（Ordinary 臂）落真实自身属性路径：不可配置 accessor
     // 删除失败且 getter 保留可读；可配置数据属性删除成功、hasOwn 转假。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ta = new Int8Array(2); \
@@ -1456,7 +1463,7 @@ fn ta_delete_ordinary_own_property() {
 fn ta_delete_symbol_and_reflect() {
     // symbol 键缺失删除成功、建自身属性后删除成功；Reflect.deleteProperty
     // 界内索引 false 不抛、越界 true（恒不抛契约）。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ta = new Int8Array([42]); \
@@ -1477,7 +1484,7 @@ fn ta_delete_symbol_and_reflect() {
 fn ta_delete_live_zero_all_true() {
     // detach 后 live 长 0：全数值键归数字无效，成员形与 Reflect 删除恒成功、
     // 无自身属性、不抛。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ab = new ArrayBuffer(8); var ta = new Int8Array(ab); \
@@ -1499,7 +1506,7 @@ fn ta_delete_live_zero_all_true() {
 fn ta_gopd_index_desc() {
     // gOPD 界内整数键：元素值 + 常量四字段（writable/enumerable/configurable
     // 恒真，不读 buffer 状态）；BigInt 族同形。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ta = new Int8Array([42, 7]); \
@@ -1521,7 +1528,7 @@ fn ta_gopd_index_desc() {
 #[test]
 fn ta_gopd_oob_numeric_undefined() {
     // 数字无效键（越界/负/"-0"/分数）gOPD 恒 undefined：不建属性、不查形状。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ta = new Int8Array([42]); \
@@ -1538,7 +1545,7 @@ fn ta_gopd_oob_numeric_undefined() {
 fn ta_gopd_ordinary_real_prop() {
     // 非规范数字串键落真实 own 属性路径：完整描述符原样返回；无定义键
     // undefined（非 fall-through 吞属性）。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ta = new Int8Array([42]); \
@@ -1555,7 +1562,7 @@ fn ta_gopd_ordinary_real_prop() {
 #[test]
 fn ta_gopd_symbol_real_prop() {
     // symbol 键真实 own 属性：定义后 gOPD 返回其描述符，无定义 undefined。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ta = new Int8Array([42]); \
@@ -1573,7 +1580,7 @@ fn ta_gopd_symbol_real_prop() {
 #[test]
 fn ta_gopd_detached_undefined() {
     // detach 后 live 长 0：全数值键 gOPD 恒 undefined（元素臂不触达）。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ab = new ArrayBuffer(8); var ta = new Int8Array(ab); \
@@ -1591,7 +1598,7 @@ fn ta_gopd_detached_undefined() {
 fn ta_gopd_subarray_view_offset() {
     // subarray 视图偏移：视图下标 0 的元素是底层偏移后第 2 个元素（与
     // 元素读同口径）。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var base = new Int8Array([11, 22, 33]); \
@@ -1608,7 +1615,7 @@ fn ta_gopd_subarray_view_offset() {
 fn ta_gopd_length_undefined_unchanged() {
     // TA length 非 own 属性（经原型访问器读）：gOPD('length') 恒 undefined，
     // 防 TA 臂误吞 length 键。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ta = new Int8Array([42]); \
@@ -1621,7 +1628,7 @@ fn ta_gopd_length_undefined_unchanged() {
 #[test]
 fn ta_gopd_int_key_same_arm() {
     // int 键与规范串键同臂：描述符值一致（ToKey 后同路）。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ta = new Int8Array([11, 22]); \
@@ -1638,7 +1645,7 @@ fn ta_gopd_int_key_same_arm() {
 fn ta_hasown_index_true() {
     // hasOwn 面：界内整数键（int 与规范串）恒 true；数字无效键（"-0"/分数）
     // 无属性 false。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ta = new Int8Array([42, 7]); \
@@ -1656,7 +1663,7 @@ fn ta_hasown_index_true() {
 #[test]
 fn ta_pie_index_true() {
     // propertyIsEnumerable 面：界内整数键恒可枚举；越界与数字无效键 false。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ta = new Int8Array([42]); \
@@ -1673,7 +1680,7 @@ fn ta_pie_index_true() {
 fn ta_reflect_gopd() {
     // Reflect.getOwnPropertyDescriptor 经共享核消费 TA 臂：界内键元素值，
     // 越界与数字无效键 undefined。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ta = new Int8Array([42]); \
@@ -1691,7 +1698,7 @@ fn ta_reflect_gopd() {
 fn ta_gopd_real_prop_attrs_passthrough() {
     // Ordinary 键真属性四字段原样返回（非常量四真）：钉 fall-through 槽位路径
     // 不被 TA 臂覆盖——configurable 为 false 即非常量描述符。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ta = new Int8Array([42]); \
@@ -1711,7 +1718,7 @@ fn ta_gopd_real_prop_attrs_passthrough() {
 fn ta_ownkeys_integer_indexes() {
     // ownKeys 元素键 = 0..live 长升序：len-3 三键、len-4 四键、subarray 视图
     // 相对下标、len-0 空、BigInt 族同形。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ta = new Uint8Array([1, 2, 3]); \
@@ -1731,7 +1738,7 @@ fn ta_ownkeys_integer_indexes() {
 fn ta_ownkeys_order_indexes_strings_symbols() {
     // 三段序：整数下标升序 → 真串键创建序 → 符号创建序；原型同键（含整数
     // 索引形态）不入 ownKeys。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ta = new Uint8Array([1, 2]); \
@@ -1751,7 +1758,7 @@ fn ta_ownkeys_order_indexes_strings_symbols() {
 fn ta_keys_values_entries_strings_only() {
     // keys = 下标 + 可枚举真串键（符号不入、e:false 真属性不入）；values/entries
     // 同序含元素值与真属性值。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ta = new Uint8Array([1, 2]); \
@@ -1772,7 +1779,7 @@ fn ta_keys_values_entries_strings_only() {
 fn ta_gopn_gopds_include_indexes() {
     // getOwnPropertyNames = 下标 + 真串键；getOwnPropertyDescriptors 下标描述符
     // 常量四字段（value + w/e/c 全真），真属性原样。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ta = new Uint8Array([1, 2]); \
@@ -1793,7 +1800,7 @@ fn ta_gopn_gopds_include_indexes() {
 #[test]
 fn ta_for_in_indexes_then_strings() {
     // for-in = 下标升序 + 真串键（符号不入）；len-0 与 detach 形仅真属性、无下标。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ta = new Uint8Array([1, 2]); \
@@ -1816,7 +1823,7 @@ fn ta_for_in_indexes_then_strings() {
 fn ta_assign_spread_rest_copy_indexes() {
     // Object.assign / 展开 / 解构 rest 均拷下标值 + 可枚举真属性（rest 排除
     // 已绑定键）。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ta = new Uint8Array([1, 2]); \
@@ -1838,7 +1845,7 @@ fn ta_assign_spread_rest_copy_indexes() {
 fn ta_resize_auto_follows_live_length() {
     // auto 视图 ownKeys 跟随 live 长：grow/shrink/边界（maxByteLength）四步；
     // offset 超 buffer 越界形零枚。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ab = new ArrayBuffer(4, { maxByteLength: 12 }); \
@@ -1861,7 +1868,7 @@ fn ta_resize_auto_follows_live_length() {
 fn ta_resize_fixed_clip_oob_empty() {
     // fixed 视图（offset 2 len 2）：grow 与窗口内 shrink 键集保持 0,1；
     // buffer 收缩裁出窗口即越界零枚。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ab = new ArrayBuffer(8, { maxByteLength: 16 }); \
@@ -1882,7 +1889,7 @@ fn ta_resize_fixed_clip_oob_empty() {
 fn ta_detached_empty_enum() {
     // detach 后 live 长 0：ownKeys/keys/values/for-in 仅真属性（序不变、无下标），
     // 真属性值不动。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ab = new ArrayBuffer(8); \
@@ -1906,7 +1913,7 @@ fn ta_integrity_freeze_seal_no_element_touch() {
     // 完整性家族跳键：seal 后 isSealed 真、元素写仍通、加真属性失败、键集不变、
     // 无损坏（读/长/缓冲不动）；freeze len-0 → isFrozen 真；fresh len>0 非冻结；
     // PE 的 TA 判 sealed（元素键描述符 c:true 口径）。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ta = new Int8Array([1, 2]); \
@@ -1933,7 +1940,7 @@ fn ta_integrity_freeze_seal_no_element_touch() {
 fn ta_reflect_has_in_range_true() {
     // 界内整数键 Reflect.has 判 true：int 与规范串同臂；len-0 形判 false；
     // BigInt 族键集同形。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ta = new Uint8Array([7, 8]); \
@@ -1953,7 +1960,7 @@ fn ta_reflect_has_in_range_true() {
 fn ta_reflect_has_numeric_invalid_false() {
     // 数字无效键（越界整数/负/"-0"/分数）判 false：原型逐键预置抓假阳，
     // 数字臂不走原型链。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ta = new Uint8Array([7]); \
@@ -1971,7 +1978,7 @@ fn ta_reflect_has_inherited_ordinary() {
     // 普通键路径：继承串属性 true；原型预置 "42" 后越界规范串仍 false；
     // 缺失 symbol false、own symbol true；非规范串无 own false、defineProperty
     // 后 true 且读值同键；"1" 规范越界恒 false。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ta = new Uint8Array([7]); \
@@ -1996,7 +2003,7 @@ fn ta_reflect_has_inherited_ordinary() {
 fn ta_reflect_has_chain_ta() {
     // 链上 TA 经门判定：一层链 has(p,0) true / has(p,3) false；两层链
     // has(q,0) true；`0 in p` 与 Reflect.has 同值（has_property 同源锚）。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ta3 = new Uint8Array(3); \
@@ -2015,7 +2022,7 @@ fn ta_reflect_has_chain_ta() {
 fn ta_reflect_has_detached_false() {
     // detach 后 live 长 0：界内/负键归数字无效判 false；缺失 symbol false；
     // own symbol 与真属性值不动。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ab = new ArrayBuffer(8); var ta = new Uint8Array(ab); \
@@ -2036,7 +2043,7 @@ fn ta_reflect_has_detached_false() {
 fn ta_reflect_has_resize_follows() {
     // auto 视图 has 跟随 live 长：初始 3 键 0..2 true 且 3 false；grow 8 后
     // 3..7 true；shrink-0 全 false。fixed 窗口 grow 键集不变、裁出窗口全 false。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ab = new ArrayBuffer(3, { maxByteLength: 12 }); \
@@ -2061,7 +2068,7 @@ fn ta_reflect_has_resize_follows() {
 #[test]
 fn ta_reflect_has_subarray_view() {
     // 视图相对下标：subarray(2) 键集 0..视图长-1，越界 false。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ta = new Uint8Array(4).subarray(2); \
@@ -2075,7 +2082,7 @@ fn ta_reflect_has_subarray_view() {
 fn ta_keys_int_index_2pow32_boundary() {
     // 2^32 边界：2^32-2 为规范数组索引上限（升序前置），2^32-1 起为串键
     // （创建序）。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ks1 = Object.keys({ a: 1, '4294967294': 2, '4294967295': 3 }); \
@@ -2091,7 +2098,7 @@ fn ta_keys_int_index_2pow32_boundary() {
 fn ta_ownkeys_stable_after_delete_str_prop() {
     // 删 own 串键后枚举键集稳定：元素键住 buffer 不占形状链，删除重建命名属性
     // 不得把元素键物化为形状节点——ownKeys/keys/gOPN 均无重复整数键。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ta = new Uint8Array([1, 2]); \
@@ -2109,7 +2116,7 @@ fn ta_ownkeys_stable_after_delete_str_prop() {
 fn ta_gopd_no_phantom_after_delete_str_prop() {
     // 删 own 串键后元素位描述符不变（value + w/e/c 全真）、被删键无残留
     // 幻影 own 属性、元素值不动。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ta = new Uint8Array([1, 2]); \
@@ -2127,7 +2134,7 @@ fn ta_gopd_no_phantom_after_delete_str_prop() {
 #[test]
 fn ta_for_in_stable_after_delete_str_prop() {
     // 删 own 串键后 for-in 出元素键升序 + 无重复、无被删键残留。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ta = new Uint8Array([1, 2]); \
@@ -2142,7 +2149,7 @@ fn ta_for_in_stable_after_delete_str_prop() {
 #[test]
 fn ta_sab_fill() {
     // TA-over-SAB fill 全量回填并读回，构造/写/读同走双认载荷入口。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ta = new Int32Array(new SharedArrayBuffer(16)); \
@@ -2158,7 +2165,7 @@ fn ta_sab_fill() {
 fn ta_sab_set_ta_source() {
     // TA-over-SAB set(TypedArray) 三形：跨 buffer 拷贝、同 buffer 快照
     // 写前取值、BigInt 宽度源。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { \
@@ -2181,7 +2188,7 @@ fn ta_sab_set_ta_source() {
 #[test]
 fn ta_sab_copy_within() {
     // TA-over-SAB copyWithin 前/后向重叠两形全位回卷。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { \
@@ -2201,7 +2208,7 @@ fn ta_sab_copy_within() {
 #[test]
 fn ta_sab_subarray() {
     // TA-over-SAB subarray：视图属性指向 SAB 本体，界内子视图共享 buffer。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var sab = new SharedArrayBuffer(16); \
@@ -2217,7 +2224,7 @@ fn ta_sab_subarray() {
 #[test]
 fn ta_sab_slice() {
     // TA-over-SAB slice 返回独立 AB 缓冲：值拷贝 + 缓冲类型断言。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ta = new Int32Array(new SharedArrayBuffer(16)); \
@@ -2234,7 +2241,7 @@ fn ta_sab_slice() {
 #[test]
 fn ta_sab_element_rw() {
     // TA-over-SAB 元素读写：写命中 SAB 载荷、读回值 + 邻位不受扰。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ta = new Int32Array(new SharedArrayBuffer(16)); \
@@ -2248,7 +2255,7 @@ fn ta_sab_element_rw() {
 #[test]
 fn ta_sab_sort_reverse() {
     // TA-over-SAB sort/reverse：原地重排回卷，reverse 返回 this。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ta = new Int32Array(new SharedArrayBuffer(16)); \
@@ -2266,7 +2273,7 @@ fn ta_sab_sort_reverse() {
 fn ta_sab_base64() {
     // TA-over-SAB base64 对：编码输出与同形 AB 视图逐位一致（双认入口
     // 零漂移）+ setFromBase64 解码计数与未写尾位清零。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ta = new Uint8Array(new SharedArrayBuffer(4)); \
@@ -2286,7 +2293,7 @@ fn ta_sab_base64() {
 fn typed_array_ctor_plain_call_all_forms_throw() {
     // NewTarget 缺失守卫（spec 步 1）：buffer/length/对象/TA 源/无参五形
     // 普通调用全抛 TypeError，先于一切参数求值。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ab = new ArrayBuffer(4); var t = true; \
@@ -2306,7 +2313,7 @@ fn typed_array_ctor_gpf_getter_throws_propagates() {
     // newTarget.prototype 读取抛值原值传播（buffer 形 + length 形）：
     // 构造器体内 GpFC 自重读，不依赖通用构造机制的原型读。普通函数 prototype
     // 规范不可配置，抛错形态经代理 get trap 表达。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var nt = new Proxy(function () {}, { \
@@ -2326,7 +2333,7 @@ fn typed_array_ctor_gpf_getter_throws_propagates() {
 fn typed_array_ctor_gpf_proto_fallback_and_respect() {
     // GpFC 交付：newTarget.prototype 非对象回落该 kind 内建原型（构造形），
     // 自定义对象原型被尊重；回落实例的 constructor/原型断言同源。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var nt = function () {}; nt.prototype = null; \
@@ -2345,7 +2352,7 @@ fn typed_array_ctor_gpf_proto_fallback_and_respect() {
 fn typed_array_ctor_to_index_truncation_and_bounds() {
     // ToIndex 语义：向零截断（-0.1→0、8.9→8）、true→1、BigInt lossy（2n→2）；
     // 负整数与 ≥2^53 → RangeError；Symbol → TypeError。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var t = new Int8Array(-0.1).length === 0 && \
@@ -2364,7 +2371,7 @@ fn typed_array_ctor_to_index_truncation_and_bounds() {
 fn typed_array_ctor_fixed_missing_length_modulo() {
     // 定长缓冲 + 省略 length：剩余字节 % bpe ≠ 0 → RangeError（AB/SAB 同形）；
     // 可增 SAB 无模校验，auto 短视图（1 字节 / bpe=8 → 长度 0）。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var t = true; \
@@ -2385,7 +2392,7 @@ fn typed_array_ctor_object_arg_excessive_length() {
     // 对象臂 AllocateTypedArrayBuffer 上界：ToLength(length)×bpe 超引擎缓冲
     // 上限 → RangeError（BigInt 源不再误抛 TypeError）；上界下正常成对象，
     // 长度按密集上限截断。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var t = true; \

@@ -1,15 +1,22 @@
-use std::sync::Arc;
-
-use oxide_compiler::compiler::Compiler;
 use oxide_types::object::JsObject;
 use oxide_types::value::JsValue;
 use oxide_vm::vm::Vm;
 
+// 本独立目标不用 to_str 与 EvalResult，共享模块的未用导出按目标豁免。
+#[allow(dead_code, unused_imports)]
+#[path = "support/mod.rs"]
+mod support;
+
+/// parse → compile → run，报错前缀沿用本文件原有写法。
 fn eval(vm: &mut Vm, source: &str) -> Result<JsValue, String> {
-    let allocator = oxide_parser::Allocator::default();
-    let program = oxide_parser::parse(&allocator, source).map_err(|e| format!("Parse error: {:?}", e))?;
-    let module = Compiler::new().compile(&program).map_err(|e| format!("Compile error: {}", e))?;
-    vm.run(&Arc::new(module))
+    support::run(vm, source).map_err(|e| {
+        let (kind, rest) = e.message.split_once(": ").unwrap_or(("", e.message.as_str()));
+        match kind {
+            "parse error" => format!("Parse error: {}", e.debug),
+            "compile error" => format!("Compile error: {rest}"),
+            _ => rest.to_string(),
+        }
+    })
 }
 
 fn to_str(vm: &Vm, val: JsValue) -> String {
@@ -18,14 +25,14 @@ fn to_str(vm: &Vm, val: JsValue) -> String {
 
 #[test]
 fn iterator_global_exists() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "typeof Iterator").unwrap();
     assert_eq!(to_str(&vm, result), "function");
 }
 
 #[test]
 fn iterator_from_array_returns_values_until_done() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var iter = Iterator.from([1, 2, 3]); \
@@ -38,14 +45,14 @@ fn iterator_from_array_returns_values_until_done() {
 
 #[test]
 fn iterator_from_string_returns_chars() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "var iter = Iterator.from('abc'); iter.next().value").unwrap();
     assert_eq!(to_str(&vm, result), "a");
 }
 
 #[test]
 fn iterator_from_iterator_forwards_next() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var inner = { next: function() { return { value: 7, done: false }; } }; \
@@ -60,7 +67,7 @@ fn iterator_from_duck_fallback_next_getter_read_only_once() {
     // 鸭子回退的 from() 恰读一次 next getter（规范单读语义）：
     // 包装器缓存 from() 时读到的闭包，消费期直用缓存闭包——getter 不被重触发，
     // 底层新产的值经同一闭包透出。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let bool_cases = [
         (
             "var nextGets = 0; \
@@ -108,7 +115,7 @@ fn iterator_from_duck_fallback_next_getter_read_only_once() {
 #[test]
 fn iterator_from_throwing_next_getter_propagates() {
     // next getter 抛错经 from() 透传原异常，不降级为 "not iterable" TypeError。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var ok = false; \
@@ -122,7 +129,7 @@ fn iterator_from_throwing_next_getter_propagates() {
 
 #[test]
 fn new_iterator_throws_type_error() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "try { new Iterator() } catch (e) { e instanceof TypeError }").unwrap();
     assert!(result.as_bool());
 }
@@ -130,7 +137,7 @@ fn new_iterator_throws_type_error() {
 #[test]
 fn iterator_from_string_full_sequence() {
     // 手动 next 逐字符取完全部 ASCII 字符后 done（游标推进路径）。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var it = Iterator.from('ab'); \
@@ -144,14 +151,14 @@ fn iterator_from_string_full_sequence() {
 #[test]
 fn iterator_from_string_astral_scalar() {
     // 字符串迭代按 Unicode 标量推进：astral 字符整体产出（标量语义未动）。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "var it = Iterator.from('\\u{1F600}'); it.next().value").unwrap();
     assert_eq!(to_str(&vm, result), "\u{1F600}");
 }
 
 #[test]
 fn iterator_from_string_empty_done() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "Iterator.from('').next().done").unwrap();
     assert!(result.as_bool());
 }
@@ -159,14 +166,14 @@ fn iterator_from_string_empty_done() {
 #[test]
 fn for_of_string_chars() {
     // for-of 字符串循环产出逐字符（走字节游标 + 单字符缓存）。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "var out = []; for (const c of 'abc') out.push(c); out.join('')").unwrap();
     assert_eq!(to_str(&vm, result), "abc");
 }
 
 #[test]
 fn iterator_proto_chain_and_self_iteration() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let cases = [
         // 各家族迭代器自迭代恒等（%IteratorPrototype% 的 @@iterator 返回 this）。
         ("var it = [1,2].values(); it[Symbol.iterator]() === it", true),
@@ -214,7 +221,7 @@ fn iterator_proto_chain_and_self_iteration() {
 
 #[test]
 fn array_string_symbol_iterator_bound() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     // G4 别名：Array/String 的 @@iterator 属性存在且可迭代。
     let bool_cases = [
         ("[][Symbol.iterator] === [].values", true),
@@ -245,7 +252,7 @@ fn array_string_symbol_iterator_bound() {
 #[test]
 fn iterator_proto_object_proto_parent() {
     // 链：values() → %ArrayIteratorPrototype% → %IteratorPrototype% → Object.prototype。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "Object.getPrototypeOf(Object.getPrototypeOf(Object.getPrototypeOf([].values()))) === Object.prototype",
@@ -258,7 +265,7 @@ fn iterator_proto_object_proto_parent() {
 fn iterator_function_prototype_property() {
     // Iterator.prototype 属性绑定：=== %IteratorPrototype%（[].values() 原型链中继），
     // 且 %IteratorPrototype% 自身可迭代。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let cases = [
         ("Iterator.prototype !== undefined", true),
         ("Object.getPrototypeOf(Object.getPrototypeOf([].values())) === Iterator.prototype", true),
@@ -278,7 +285,7 @@ fn iterator_function_prototype_property() {
 fn string_iterator_proto_layer() {
     // String 迭代器挂 %StringIteratorPrototype% 中继层：与 Array 迭代器原型不同，
     // 且经链到 %IteratorPrototype%（Iterator.prototype）。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let cases = [
         (
             "Object.getPrototypeOf(Object.getPrototypeOf('a'[Symbol.iterator]())) === Iterator.prototype",
@@ -300,7 +307,7 @@ fn string_iterator_proto_layer() {
 #[test]
 fn iterator_next_on_prototypes() {
     // next 挂集合迭代器原型（%ArrayIteratorPrototype%.next 等），wrapper 无 own next。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let cases = [
         ("typeof Object.getPrototypeOf([].values()).next === 'function'", true),
         ("Object.getPrototypeOf([].values()).hasOwnProperty('next')", true),
@@ -323,7 +330,7 @@ fn iterator_next_on_prototypes() {
 #[test]
 fn iterator_proto_next_consumption_unchanged() {
     // 行为回归：next 移上原型后各家族消费路径不变（迭代协议经原型链解析）。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let str_cases = [
         ("[...[1,2,3]].join(',')", "1,2,3"),
         ("var it = [1,2].values(); it.next().value + ',' + it.next().value", "1,2"),
@@ -360,7 +367,7 @@ fn iterator_proto_next_consumption_unchanged() {
 
 #[test]
 fn iterator_function_name_length() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let bool_cases = [
         ("Iterator.name === 'Iterator'", true),
         ("Iterator.length === 0", true),
@@ -379,7 +386,7 @@ fn iterator_function_name_length() {
 
 #[test]
 fn iterator_prototype_constructor_accessor() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let bool_cases = [
         // getter 动态读 global 上的 Iterator 构造器。
         ("Iterator.prototype.constructor === Iterator", true),
@@ -413,7 +420,7 @@ fn iterator_prototype_constructor_accessor() {
 
 #[test]
 fn iterator_prototype_constructor_setter_semantics() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     // home 对象赋值与原始值 this 抛 TypeError（SetterThatIgnoresPrototypeProperties）。
     let throws = [
         (
@@ -463,7 +470,7 @@ fn iterator_prototype_constructor_setter_semantics() {
 
 #[test]
 fn iterator_prototype_to_string_tag_accessor() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let bool_cases = [
         ("Iterator.prototype[Symbol.toStringTag] === 'Iterator'", true),
         (
@@ -512,7 +519,7 @@ fn iterator_prototype_to_string_tag_accessor() {
 
 #[test]
 fn symbol_dispose_and_async_dispose_registered() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     // well-known symbol 以符号原语表示，typeof 为 symbol；两符号互不相同。
     let bool_cases = [
         ("typeof Symbol.dispose === 'symbol'", true),
@@ -536,7 +543,7 @@ fn symbol_dispose_and_async_dispose_registered() {
 
 #[test]
 fn iterator_prototype_symbol_dispose() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     // @@dispose 调用 this 的 return 方法并返回 undefined。
     let bool_cases = [
         ("typeof Iterator.prototype[Symbol.dispose] === 'function'", true),
@@ -572,7 +579,7 @@ fn iterator_prototype_symbol_dispose() {
 
 #[test]
 fn iterator_helper_prototype_links_to_iterator_proto() {
-    let vm = Vm::new();
+    let vm = support::new_vm();
     // %IteratorHelperPrototype% 已建且链到 %IteratorPrototype%（链：
     // helper → %IteratorPrototype% → Object.prototype）。
     let helper_ptr = vm.session().builtin_world().iterator_helper_proto.as_ptr() as *mut JsObject;
@@ -584,7 +591,7 @@ fn iterator_helper_prototype_links_to_iterator_proto() {
 
 #[test]
 fn iterator_constructor_plain_call_throws() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     // 普通调用 `Iterator()` 抛 TypeError（emit 以 undefined 作 this）。
     let bool_cases = [
         ("try { Iterator(); false } catch (e) { e instanceof TypeError }", true),
@@ -606,7 +613,7 @@ fn iterator_constructor_plain_call_throws() {
 
 #[test]
 fn iterator_constructor_subclassable() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     // `class X extends Iterator {}` 的 super() 经放行路径返回 undefined，
     // 实例原型按 newTarget 设为 X.prototype。
     let bool_cases = [
@@ -650,7 +657,7 @@ fn iterator_constructor_subclassable() {
 
 #[test]
 fn iterator_constructor_subclass_still_rejects_new_after_reset() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     // dirty reset 后构造器经 bind_iterator_global 重绑，本体与 subclass 路径不变。
     unsafe { &mut *(vm.session().builtin_world().iterator_proto.as_ptr() as *mut JsObject) }.bump_generation();
     vm.full_reset();
@@ -670,7 +677,7 @@ fn iterator_constructor_subclass_still_rejects_new_after_reset() {
 
 #[test]
 fn iterator_prototype_rebound_after_full_reset() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     // 用户改写 %IteratorPrototype%：object 家族世代递增（global 未动）。
     let old_iter_proto = vm.session().builtin_world().iterator_proto.as_ptr();
     unsafe { &mut *(old_iter_proto as *mut JsObject) }.bump_generation();
@@ -710,7 +717,7 @@ fn iterator_prototype_rebound_after_full_reset() {
 #[test]
 fn iterator_terminal_for_each_basic() {
     // forEach 耗尽全部元素，回调收 (value, counter)，返回 undefined。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var out = []; \
@@ -740,7 +747,7 @@ fn iterator_terminal_for_each_basic() {
 #[test]
 fn iterator_terminal_every_some_find_basic() {
     // every/some/find 正常路径：全真/短路/命中值与未命中。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let bool_cases = [
         ("Iterator.from([1, 2, 3]).every(function (v) { return v > 0; }) === true", true),
         ("Iterator.from([1, 2, 3]).every(function (v) { return v > 1; }) === false", true),
@@ -769,7 +776,7 @@ fn iterator_terminal_every_some_find_basic() {
 #[test]
 fn iterator_terminal_short_circuit_closes() {
     // 短路路径关底层：only 消费到命中点，return 方法被调用。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let bool_cases = [
         // some 命中后不再消费剩余元素，且底层 return 被调用。
         (
@@ -834,7 +841,7 @@ fn iterator_terminal_short_circuit_closes() {
 #[test]
 fn iterator_terminal_reduce_basic() {
     // reduce：有/无初始值、单元素、空迭代 + 初始值、counter 语义。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let bool_cases = [
         ("Iterator.from([1, 2, 3]).reduce(function (a, b) { return a + b; }) === 6", true),
         ("Iterator.from([1, 2, 3]).reduce(function (a, b) { return a + b; }, 10) === 16", true),
@@ -871,7 +878,7 @@ fn iterator_terminal_reduce_basic() {
 #[test]
 fn iterator_terminal_reduce_empty_no_initial_throws() {
     // 空迭代无初始值 → TypeError，且不关底层（规范字面：首步 done 直接抛）。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var closed = false; \
@@ -891,7 +898,7 @@ fn iterator_terminal_reduce_empty_no_initial_throws() {
 #[test]
 fn iterator_terminal_to_array() {
     // toArray 消费全部元素返回普通数组。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let bool_cases = [
         (
             "var a = Iterator.from([1, 2, 3]).toArray(); \
@@ -919,7 +926,7 @@ fn iterator_terminal_to_array() {
 #[test]
 fn iterator_terminal_callback_error_passthrough() {
     // 回调抛错：原值透传（任意类型不二次包装），且关底层。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let bool_cases = [
         // 非 Error 原值 42 透传。
         (
@@ -957,7 +964,7 @@ fn iterator_terminal_callback_error_passthrough() {
 #[test]
 fn iterator_terminal_callback_validation_closes() {
     // 回调不可调用：抛 TypeError 且关底层，且不读 next（2024 规范更新）。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let bool_cases = [
         // 无参调用（回调为 undefined）也关底层。
         (
@@ -1005,7 +1012,7 @@ fn iterator_terminal_callback_validation_closes() {
 fn iterator_terminal_reentrancy_guard() {
     // 终端方法消费期间底层生成器被重入（body 执行中再取 next）：生成器重入守卫
     // 抛 TypeError，经终端方法干净透传（不吞错、不损坏生成器状态）。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var caught = null; \
@@ -1024,7 +1031,7 @@ fn iterator_terminal_reentrancy_guard() {
 #[test]
 fn iterator_terminal_method_shape() {
     // 6 方法 length/name 与绑定位置（挂 %IteratorPrototype% 原型）。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let bool_cases = [
         (
             "Iterator.prototype.forEach.length === 1 && Iterator.prototype.every.length === 1 \
@@ -1060,7 +1067,7 @@ fn iterator_terminal_method_shape() {
 #[test]
 fn iterator_terminal_rebound_after_full_reset() {
     // dirty reset 后 6 终端方法随 %IteratorPrototype% 重建重绑，功能完好。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     unsafe { &mut *(vm.session().builtin_world().iterator_proto.as_ptr() as *mut JsObject) }.bump_generation();
     vm.full_reset();
     let bool_cases = [
@@ -1087,7 +1094,7 @@ fn iterator_terminal_rebound_after_full_reset() {
 #[test]
 fn iterator_helper_map_filter_basic() {
     // map/filter 正常路径：产出、counter 实参、回调 this 为 undefined。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let str_cases = [
         ("[...Iterator.from([1, 2, 3]).map(function (v) { return v * 2; })].join(',')", "2,4,6"),
         // 数组迭代器（非 from 包装）同样可消费。
@@ -1143,7 +1150,7 @@ fn iterator_helper_map_filter_basic() {
 #[test]
 fn iterator_helper_take_drop_basic() {
     // take/drop 正常路径：计数边界、limit 校验、自然耗尽。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let str_cases = [
         ("[...Iterator.from([1, 2, 3]).take(2)].join(',')", "1,2"),
         ("[...Iterator.from([1, 2, 3]).take(5)].join(',')", "1,2,3"),
@@ -1189,7 +1196,7 @@ fn iterator_helper_take_drop_basic() {
 fn iterator_helper_take_drop_limit_validation() {
     // NaN/负值/缺失 limit → RangeError 且关底层；ToNumber 抛错原值透传且关底层；
     // next getter 在 limit 校验前不被读取。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let bool_cases = [
         // take()/take(undefined)/NaN/-1 → RangeError。
         (
@@ -1258,7 +1265,7 @@ fn iterator_helper_take_drop_limit_validation() {
 #[test]
 fn iterator_helper_take_exhaustion_closes() {
     // take 达标即关底层（return 被调用）；自然耗尽不关；关后再调 next 全短路。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let bool_cases = [
         // take(0)：首个 next 即关底层（return 抛错传播）。
         (
@@ -1334,7 +1341,7 @@ fn iterator_helper_take_exhaustion_closes() {
 #[test]
 fn iterator_helper_drop_exhaustion_no_close() {
     // drop 耗尽/跳过永不主动关底层；return() 转发仍生效。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let bool_cases = [
         // drop(10) 消耗 3 个元素后自然耗尽，return 不被调用。
         (
@@ -1372,7 +1379,7 @@ fn iterator_helper_drop_exhaustion_no_close() {
 #[test]
 fn iterator_helper_flat_map_semantics() {
     // flatMap 正常路径：数组/生成器/纯 next 对象展开、回退路径、原始值拒绝。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let str_cases = [
         // mapper 返回数组：经 @@iterator 展开。
         ("[...Iterator.from([1, 2]).flatMap(function (v) { return [v, v * 10]; })].join(',')", "1,10,2,20"),
@@ -1464,7 +1471,7 @@ fn iterator_helper_flat_map_semantics() {
 fn iterator_helper_wrapper_proto_and_shape() {
     // wrapper 挂 %IteratorHelperPrototype%：instanceof Iterator、原型链、
     // 三方法 + @@toStringTag、无 own next。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let bool_cases = [
         ("Iterator.from([1]).map(function (x) { return x; }) instanceof Iterator", true),
         (
@@ -1531,7 +1538,7 @@ fn iterator_helper_wrapper_proto_and_shape() {
 #[test]
 fn iterator_helper_return_throw_state_machine() {
     // return/throw 三方法状态机：转发、完成态短路、错误胜出。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let bool_cases = [
         // return 转发底层且只关一次。
         (
@@ -1620,7 +1627,7 @@ fn iterator_helper_return_throw_state_machine() {
 #[test]
 fn iterator_helper_flat_map_return_closes_inner_then_outer() {
     // flatMap 内层活跃时 return：先关内层再关外层；内层 return 错误优先胜出。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let bool_cases = [
         (
             "var innerClosed = 0; var outerClosed = 0; \
@@ -1689,7 +1696,7 @@ fn iterator_helper_flat_map_return_closes_inner_then_outer() {
 #[test]
 fn iterator_helper_reentrancy_guard() {
     // 5 方法重入守卫：推进期间再调 next → TypeError，且底层不被二次推进。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let bool_cases = [
         // map：mapper 内重入。
         (
@@ -1755,7 +1762,7 @@ fn iterator_helper_reentrancy_guard() {
 #[test]
 fn iterator_helper_callback_error_passthrough() {
     // 回调抛错：原值透传（任意类型不二次包装），且关底层。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let bool_cases = [
         // 非 Error 原值 42 透传。
         (
@@ -1817,7 +1824,7 @@ fn iterator_helper_callback_error_passthrough() {
 #[test]
 fn iterator_helper_validation_failure_closes() {
     // 回调不可调用：抛 TypeError 且关底层，且不读 next（2024 规范更新）。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let bool_cases = [
         (
             "var closed = 0; \
@@ -1857,7 +1864,7 @@ fn iterator_helper_validation_failure_closes() {
 #[test]
 fn iterator_helper_get_next_only_once_and_parallel() {
     // next getter 只在建 wrapper 时读一次；底层可被并行推进（共享同一底层）。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let bool_cases = [
         // 5 方法各自只读一次 next。
         (
@@ -1928,7 +1935,7 @@ fn iterator_helper_get_next_only_once_and_parallel() {
 #[test]
 fn iterator_helper_generator_proto_chain() {
     // %GeneratorPrototype% 链到 %IteratorPrototype%：生成器可调用全部 helper。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let bool_cases = [
         (
             "Object.getPrototypeOf(Object.getPrototypeOf(function* () {}.prototype)) === Iterator.prototype",
@@ -1978,7 +1985,7 @@ fn iterator_helper_generator_proto_chain() {
 fn iterator_helper_plain_call_and_edge_cases() {
     // 非 Iterator 子类但实现迭代协议的 this（.call 路径）、已耗尽底层、
     // next getter 抛错、非可调用底层 next。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let bool_cases = [
         // .call 在纯 next 对象上可用（this-plain-iterator）。
         (
@@ -2058,7 +2065,7 @@ fn iterator_helper_plain_call_and_edge_cases() {
 #[test]
 fn iterator_helper_rebound_after_full_reset() {
     // dirty reset 后 5 返回迭代器方法 + helper 原型三方法重绑正确。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     unsafe { &mut *(vm.session().builtin_world().iterator_proto.as_ptr() as *mut JsObject) }.bump_generation();
     vm.full_reset();
     let bool_cases = [
@@ -2115,7 +2122,7 @@ fn iterator_helper_rebound_after_full_reset() {
 
 #[test]
 fn for_of_respects_overridden_array_prototype_iterator() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     // 红形钉：内置原型上改写的 @@iterator 必须被迭代入口调用（展开与 for-of
     // 同面），红形为短路直取内建迭代器、无视覆盖。
     let r = eval(
@@ -2137,7 +2144,7 @@ fn for_of_respects_overridden_array_prototype_iterator() {
 
 #[test]
 fn for_of_respects_own_iterator_override_internal_paths_unaffected() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     // 红形钉：实例自身属性的 @@iterator 覆盖须生效；slice 走内部元素直读面，
     // 不受覆盖影响（内部路径不观测用户迭代器）。
     let r = eval(
@@ -2154,7 +2161,7 @@ fn for_of_respects_own_iterator_override_internal_paths_unaffected() {
 
 #[test]
 fn for_of_throws_when_array_prototype_iterator_deleted() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     // 红形钉：原型 @@iterator 被删除后 GetMethod 取不到方法，迭代入口须抛
     // TypeError（红形为短路直取元素区、静默迭代成功）。
     let r = eval(
@@ -2174,7 +2181,7 @@ fn for_of_throws_when_array_prototype_iterator_deleted() {
 
 #[test]
 fn array_from_falls_back_to_array_like_when_iterator_unresolvable() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     // 红形钉：真集合的 @@iterator 解析为 null/undefined（原型删除、自身置 null）
     // 时，Array.from 须经 GetMethod-可选语义落 array-like 索引读臂，红形为误抛
     // TypeError。
@@ -2201,7 +2208,7 @@ fn array_from_falls_back_to_array_like_when_iterator_unresolvable() {
 
 #[test]
 fn typed_array_ctor_and_set_fall_back_when_iterator_unresolvable() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     // 红形钉：真集合的 @@iterator 被删除时，TA 构造器（GetMethod-可选语义）
     // 须落 array-like 臂（无 length 得 0 元素），set 恒索引读；红形为误抛
     // TypeError。真数组经构造器恒走元素区直读（不受 @@iterator 解析影响），
@@ -2232,7 +2239,7 @@ fn typed_array_ctor_and_set_fall_back_when_iterator_unresolvable() {
 
 #[test]
 fn typed_array_set_reads_array_like_source_by_index() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     // 红形钉：TA.set 对非 TypedArray 源恒按 array-like 索引读，不咨询源的
     // @@iterator（即便其可调用）；红形为走用户迭代器得 99 填充。
     let r = eval(
@@ -2251,7 +2258,7 @@ fn typed_array_set_reads_array_like_source_by_index() {
 
 #[test]
 fn array_from_throws_when_iterator_not_callable() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     // 红形钉：GetMethod-可选入口（Array.from）对"非空不可调用" @@iterator 须抛
     // TypeError（GetMethod 步 4），红形为静默回退 array-like 得元素。自身置
     // 对象/原始值两形皆红；null 仍走 array-like（对照不抛）。
@@ -2280,7 +2287,7 @@ fn array_from_throws_when_iterator_not_callable() {
 
 #[test]
 fn typed_array_ctor_throws_when_iterator_not_callable() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     // 红形钉：TA 构造器（GetMethod-可选入口）对"非空不可调用" @@iterator 须抛
     // TypeError，红形为静默回退 array-like（无 length 得 0 元素）。
     let r = eval(
@@ -2304,7 +2311,7 @@ fn typed_array_ctor_throws_when_iterator_not_callable() {
 
 #[test]
 fn typed_array_from_throws_when_iterator_not_callable() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     // 红形钉：TypedArray.from（GetMethod-可选入口）对"非空不可调用" @@iterator
     // 须抛 TypeError，红形为静默回退 array-like。
     let r = eval(
@@ -2329,7 +2336,7 @@ fn typed_array_from_throws_when_iterator_not_callable() {
 #[test]
 fn iterator_zip_binding_surface() {
     // 绑定面：name/length/原型/描述符/非构造/instanceof/结果原型。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let bool_cases = [
         (
             "typeof Iterator.zip === 'function' && Iterator.zip.name === 'zip' \
@@ -2364,7 +2371,7 @@ fn iterator_zip_binding_surface() {
 fn iterator_zip_options_and_mode_validation() {
     // options 原始值 TypeError；iterables 原始值 TypeError 且 options 不读；
     // mode 严格字符串校验（String 包装拒绝、toPrimitive 不触发、无效 mode 不读 padding）。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let bool_cases = [
         (
             "Iterator.zip([], undefined) instanceof Iterator && Iterator.zip([], {}) instanceof Iterator",
@@ -2423,7 +2430,7 @@ fn iterator_zip_options_and_mode_validation() {
 #[test]
 fn iterator_zip_iterables_validation() {
     // iterables 全 GetIterator 无鸭子回退；字符串对象经 @@iterator 接受，字符串原始值拒绝。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let bool_cases = [
         (
             "var ok = false; try { Iterator.zip(Object.create(null)); } \
@@ -2455,7 +2462,7 @@ fn iterator_zip_iterables_validation() {
 #[test]
 fn iterator_zip_collection_abrupt_close_order() {
     // 收集期骤发：步进骤发只关已收集（inputIter 不关）；元素骤发逆序关含 inputIter。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let r = eval(
         &mut vm,
         "(() => {
@@ -2508,7 +2515,7 @@ fn iterator_zip_collection_abrupt_close_order() {
 #[test]
 fn iterator_zip_shortest_basic_values() {
     // shortest 基本值、done、空迭代器、单迭代器、短输入收口、结果数组逐次新对象。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let bool_cases = [
         (
             "var it = Iterator.zip([[1,2,3],[4,5,6]]); \
@@ -2543,7 +2550,7 @@ fn iterator_zip_shortest_basic_values() {
 #[test]
 fn iterator_zip_shortest_done_close_order() {
     // shortest done：done 迭代器不关不读值，逆序关其余开放迭代器，关闭错误传播。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let r = eval(
         &mut vm,
         "(() => {
@@ -2573,7 +2580,7 @@ fn iterator_zip_shortest_done_close_order() {
 #[test]
 fn iterator_zip_abrupt_close_all_original_wins() {
     // 步进骤发与 return 关闭：逆序关全部开放迭代器，原值恒胜出。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let r = eval(
         &mut vm,
         "(() => {
@@ -2617,7 +2624,7 @@ fn iterator_zip_abrupt_close_all_original_wins() {
 #[test]
 fn iterator_zip_suspended_start_return() {
     // suspended-start return：逆序关全部底层，next 不转发，嵌套调用短路。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let r = eval(
         &mut vm,
         "(() => {
@@ -2659,7 +2666,7 @@ fn iterator_zip_suspended_start_return() {
 #[test]
 fn iterator_zip_reentrancy_guard() {
     // executing 重入守卫：底层 return 回调内再调 next/return → TypeError。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let r = eval(
         &mut vm,
         "(() => {
@@ -2708,7 +2715,7 @@ fn iterator_zip_reentrancy_guard() {
 fn iterator_zip_longest_basic_values_and_padding() {
     // longest 基本值与 padding 落点：无 padding 填 undefined、padding 数组、
     // padding 迭代器（耗尽余位 undefined、无限迭代器步进至多 iterCount 次）。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let bool_cases = [
         (
             "var it = Iterator.zip([[1,2,3],[4,5]], {mode: 'longest'}); \
@@ -2756,7 +2763,7 @@ fn iterator_zip_longest_basic_values_and_padding() {
 #[test]
 fn iterator_zip_strict_basic_values() {
     // strict 基本值：等长正常收口，不等长 done 位抛 TypeError。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let bool_cases = [
         (
             "var it = Iterator.zip([[1,2,3],[4,5,6]], {mode: 'strict'}); \
@@ -2789,7 +2796,7 @@ fn iterator_zip_strict_basic_values() {
 fn iterator_zip_strict_done_close_order() {
     // strict done 位 i 非 0：逆序关全部开放迭代器（throw 完成，return 错误被吞），
     // 抛新 TypeError；done 位迭代器不关。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let r = eval(
         &mut vm,
         "(() => {
@@ -2818,7 +2825,7 @@ fn iterator_zip_strict_done_close_order() {
 fn iterator_zip_strict_i_is_zero_scan() {
     // strict done 位 i 为 0：升序余者扫描（只读 done），三臂——全耗尽正常收口、
     // 首个未耗尽逆序关全部开放抛新 TypeError、骤发逆序关全部透传原值。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     // 全耗尽：正常收口，无 return 调用。
     let r = eval(
         &mut vm,
@@ -2894,7 +2901,7 @@ fn iterator_zip_strict_i_is_zero_scan() {
 #[test]
 fn iterator_zip_longest_abrupt_close_order() {
     // longest 步进骤发：清位后逆序关其余开放迭代器（原值胜出），done 位不关。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let r = eval(
         &mut vm,
         "(() => {
@@ -2925,7 +2932,7 @@ fn iterator_zip_longest_abrupt_close_order() {
 fn iterator_zip_padding_precompute_abrupt() {
     // padding 预计算骤发（GetIterator 与 next/done/value getter）：逆序关元素
     // 迭代器，padding 迭代器不关，透传原值。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     // GetIterator 骤发（Symbol.iterator 抛错）。
     let r = eval(
         &mut vm,
@@ -2997,7 +3004,7 @@ fn iterator_zip_padding_precompute_abrupt() {
 #[test]
 fn iterator_zip_padding_not_exhausted_close() {
     // padding 未耗尽收口：正常关 padding 迭代器，关闭骤发逆序关元素迭代器透传。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let r = eval(
         &mut vm,
         "(() => {
@@ -3044,7 +3051,7 @@ fn iterator_zip_padding_not_exhausted_close() {
 #[test]
 fn iterator_concat_binding_surface() {
     // 绑定面：name/length 0/原型/描述符/非构造/instanceof/结果原型。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let bool_cases = [
         (
             "typeof Iterator.concat === 'function' && Iterator.concat.name === 'concat' \
@@ -3078,7 +3085,7 @@ fn iterator_concat_binding_surface() {
 #[test]
 fn iterator_concat_zero_and_basic_sequences() {
     // 零实参首次 next 即 done；单/多段元素序列、空段穿插、段切换不关前段。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let bool_cases = [
         (
             "var it = Iterator.concat(); var r = it.next(); \
@@ -3117,7 +3124,7 @@ fn iterator_concat_zero_and_basic_sequences() {
 fn iterator_concat_lazy_open_timing() {
     // 构造期只读方法（getter 一次、方法不调用）；方法每段首 next 恰好一次、
     // 段序即实参序；每次 next 新建结果对象。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let bool_cases = [
         (
             "(() => { \
@@ -3163,7 +3170,7 @@ fn iterator_concat_lazy_open_timing() {
 fn iterator_concat_construction_validation() {
     // 构造期逐实参按序：非对象 TypeError（getter 不被调用）；方法 undefined/null/
     // 非可调用 TypeError；getter 抛错透传原值且后续实参不读。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let bool_cases = [
         (
             "var ok = false; try { Iterator.concat(1); } catch (e) { ok = e instanceof TypeError; } ok",
@@ -3217,7 +3224,7 @@ fn iterator_concat_step_family() {
     // 内层 next 零参调用；结果非对象 TypeError；done 先读、done 为真不读 value
     // getter；value/done getter 抛错或 next 抛错均为骤发（原值直接传播、不关
     // 内层）；方法结果非对象 TypeError。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let bool_cases = [
         (
             "(() => { \
@@ -3278,7 +3285,7 @@ fn iterator_concat_step_family() {
 fn iterator_concat_return_forwarding() {
     // return 转发：完成态短路 done；未开段（首次 next 前）不转发；转发只一次；
     // 耗尽后不转发；内层 return 零参调用。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let bool_cases = [
         (
             "(() => { \
@@ -3346,7 +3353,7 @@ fn iterator_concat_return_forwarding() {
 fn iterator_concat_throw_original_wins() {
     // throw：完成态重抛 value；未开段直接抛 value；已开段关当前内层（throw
     // 完成，原值恒胜出、return 自身抛错被吞）后抛 value。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let bool_cases = [
         (
             "(() => { \
@@ -3390,7 +3397,7 @@ fn iterator_concat_throw_original_wins() {
 #[test]
 fn iterator_concat_reentrancy_guard() {
     // 步进期间 state=1：内层 next 回调内再调 next/return/throw 抛 TypeError。
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let bool_cases = [
         (
             "(() => { \

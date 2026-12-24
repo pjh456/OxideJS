@@ -1,20 +1,27 @@
-use std::sync::Arc;
-
-use oxide_compiler::compiler::Compiler;
 use oxide_types::value::JsValue;
 use oxide_vm::vm::Vm;
 
+// 本独立目标不用 to_str 与 EvalResult，共享模块的未用导出按目标豁免。
+#[allow(dead_code, unused_imports)]
+#[path = "support/mod.rs"]
+mod support;
+
+/// parse → compile → run，报错前缀沿用本文件原有写法。
 fn eval(vm: &mut Vm, source: &str) -> Result<JsValue, String> {
-    let allocator = oxide_parser::Allocator::default();
-    let program = oxide_parser::parse(&allocator, source).map_err(|e| format!("Parse error: {:?}", e))?;
-    let module = Compiler::new().compile(&program).map_err(|e| format!("Compile error: {}", e))?;
-    vm.run(&Arc::new(module))
+    support::run(vm, source).map_err(|e| {
+        let (kind, rest) = e.message.split_once(": ").unwrap_or(("", e.message.as_str()));
+        match kind {
+            "parse error" => format!("Parse error: {}", e.debug),
+            "compile error" => format!("Compile error: {rest}"),
+            _ => rest.to_string(),
+        }
+    })
 }
 
 /// 原型 byteLength 描述符钉：get 为函数、set 缺失、不可枚举、可配置。
 #[test]
 fn ab_bytelength_proto_is_accessor() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var d = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength'); \
@@ -28,7 +35,7 @@ fn ab_bytelength_proto_is_accessor() {
 /// 访问器 getter 函数对象元数据钉：name 标签与 length。
 #[test]
 fn ab_bytelength_getter_name_and_length() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var d = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength'); \
@@ -41,7 +48,7 @@ fn ab_bytelength_getter_name_and_length() {
 /// 访问器返回值钉：构造长度经原型访问器读回。
 #[test]
 fn ab_bytelength_returns_constructed_len() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "new ArrayBuffer(0).byteLength === 0 && new ArrayBuffer(42).byteLength === 42").unwrap();
     assert!(result.as_bool());
 }
@@ -49,7 +56,7 @@ fn ab_bytelength_returns_constructed_len() {
 /// receiver 校验钉：非 ArrayBuffer this（原型自身 / undefined）抛 TypeError。
 #[test]
 fn ab_bytelength_this_checks() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var d = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength'); \
@@ -65,7 +72,7 @@ fn ab_bytelength_this_checks() {
 /// 实例无 own byteLength 属性钉（构造器不写数据属性）。
 #[test]
 fn ab_instance_has_no_own_bytelength() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "Object.getOwnPropertyNames(new ArrayBuffer(8)).length === 0").unwrap();
     assert!(result.as_bool());
 }
@@ -74,7 +81,7 @@ fn ab_instance_has_no_own_bytelength() {
 /// 定长实例无该 own 属性。
 #[test]
 fn ab_ctor_options_own_max_property() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var ab = new ArrayBuffer(4, {maxByteLength: 8}); \
@@ -90,7 +97,7 @@ fn ab_ctor_options_own_max_property() {
 /// options 非对象钉：null/boolean/symbol/bigint/string/number/undefined 一律定长。
 #[test]
 fn ab_ctor_options_non_object() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "[null, true, Symbol(3), 1n, 'string', 9, undefined] \
@@ -103,7 +110,7 @@ fn ab_ctor_options_non_object() {
 /// options.maxByteLength 为 undefined 或 options 为空对象 → 定长。
 #[test]
 fn ab_ctor_options_max_undefined() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "new ArrayBuffer(0, {}).resizable === false \
@@ -116,7 +123,7 @@ fn ab_ctor_options_max_undefined() {
 /// length > maxByteLength → RangeError。
 #[test]
 fn ab_ctor_len_gt_max_range_error() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var t1 = false, t2 = false; \
@@ -132,7 +139,7 @@ fn ab_ctor_len_gt_max_range_error() {
 /// resize(0) 为 no-op、resize(1) 越界 RangeError。
 #[test]
 fn ab_ctor_max_zero_is_resizable() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var ab = new ArrayBuffer(0, {maxByteLength: 0}); \
@@ -150,7 +157,7 @@ fn ab_ctor_max_zero_is_resizable() {
 /// options.maxByteLength 经 ToIndex 强转：字符串 '8' → 8，分数 4.5 → 截断 4。
 #[test]
 fn ab_ctor_max_coerced() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var s = new ArrayBuffer(4, {maxByteLength: '8'}); \
@@ -165,7 +172,7 @@ fn ab_ctor_max_coerced() {
 /// options.maxByteLength 访问器抛错 → 原异常值传播。
 #[test]
 fn ab_ctor_max_poisoned_propagates() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var options = { get maxByteLength() { throw new TypeError('poisoned'); } }; \
@@ -180,7 +187,7 @@ fn ab_ctor_max_poisoned_propagates() {
 /// options.maxByteLength 为 Symbol → TypeError；对象形强转序 valueOf → toString。
 #[test]
 fn ab_ctor_max_symbol_type_error() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var threw = false; \
@@ -199,7 +206,7 @@ fn ab_ctor_max_symbol_type_error() {
 /// length 参 ToIndex 语义钉：负分数截 0、字符串/NaN/分数按截断。
 #[test]
 fn ab_ctor_length_toindex() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "new ArrayBuffer(-0.1).byteLength === 0 \
@@ -214,7 +221,7 @@ fn ab_ctor_length_toindex() {
 /// length 参强转期抛错 → 原异常值传播。
 #[test]
 fn ab_ctor_length_abort_propagates() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var len = { valueOf: function() { throw new RangeError('abort'); } }; \
@@ -229,7 +236,7 @@ fn ab_ctor_length_abort_propagates() {
 /// 分配期上界钉：2^32（过 ToIndex 后撞引擎上限）与 2^53（ToLength 夹取失配）均 RangeError。
 #[test]
 fn ab_ctor_length_alloc_limit() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var t1 = false, t2 = false; \
@@ -245,7 +252,7 @@ fn ab_ctor_length_alloc_limit() {
 /// newTarget.prototype 非对象 → 回落 %ArrayBuffer.prototype%。
 #[test]
 fn ab_ctor_newtarget_proto() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "Object.getPrototypeOf(Reflect.construct(ArrayBuffer, [8], Object)) === Object.prototype \
@@ -259,7 +266,7 @@ fn ab_ctor_newtarget_proto() {
 /// 普通调用形态（new.target 缺失）→ TypeError。
 #[test]
 fn ab_ctor_call_throws() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var t1 = false, t2 = false; \
@@ -274,7 +281,7 @@ fn ab_ctor_call_throws() {
 /// 语义序钉：原型读先于分配期上界拒绝（7PiB length + 抛错 prototype getter）。
 #[test]
 fn ab_ctor_proto_before_alloc() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "function DummyError() {} \
@@ -291,7 +298,7 @@ fn ab_ctor_proto_before_alloc() {
 /// resize grow 钉：前缀保留 + 零填充，视图 live 见新长度。
 #[test]
 fn ab_resize_grow_preserves_and_zeros() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var ab = new ArrayBuffer(2, {maxByteLength: 5}); \
@@ -308,7 +315,7 @@ fn ab_resize_grow_preserves_and_zeros() {
 /// resize shrink 钉：截断丢尾字节，再 grow 前缀保留 + 零填充。
 #[test]
 fn ab_resize_shrink_truncate() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var ab = new ArrayBuffer(4, {maxByteLength: 8}); \
@@ -326,7 +333,7 @@ fn ab_resize_shrink_truncate() {
 /// resize(0) 不 detach 钉：byteLength 0、resizable 保持、slice 不抛、可再 grow。
 #[test]
 fn ab_resize_zero_stays_attached() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var ab = new ArrayBuffer(2, {maxByteLength: 4}); \
@@ -342,7 +349,7 @@ fn ab_resize_zero_stays_attached() {
 /// resize 界判钉：负值/超 max → RangeError；分数截断、NaN → 0。
 #[test]
 fn ab_resize_range_checks() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var ab = new ArrayBuffer(4, {maxByteLength: 8}); \
@@ -363,7 +370,7 @@ fn ab_resize_range_checks() {
 /// 定长缓冲 resize 钉：0/3/4/5 四形均 TypeError，长度不变。
 #[test]
 fn ab_resize_non_resizable_type_error() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var ab = new ArrayBuffer(4); \
@@ -381,7 +388,7 @@ fn ab_resize_non_resizable_type_error() {
 /// resize this 品牌校验钉：原型/undefined/{}/[] 四形均 TypeError。
 #[test]
 fn ab_resize_this_checks() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var t1 = false, t2 = false, t3 = false, t4 = false; \
@@ -399,7 +406,7 @@ fn ab_resize_this_checks() {
 /// 定长 false / 可 resize true、this 校验两形。
 #[test]
 fn ab_resizable_accessor_pins() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var d = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'resizable'); \
@@ -421,7 +428,7 @@ fn ab_resizable_accessor_pins() {
 /// BigInt 参钉：ctor 与 slice 单参/双参/中间参四形均抛 TypeError。
 #[test]
 fn ab_bigint_argument_type_error() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let err = eval(&mut vm, "new ArrayBuffer(8n)").unwrap_err();
     assert!(err.contains("TypeError"), "ctor: {}", err);
     for src in [
@@ -437,7 +444,7 @@ fn ab_bigint_argument_type_error() {
 /// valueOf 异常透传钉：ctor 与 slice 的转换异常保留原异常值。
 #[test]
 fn ab_value_of_abort_passes_through() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let v = eval(&mut vm, "try { new ArrayBuffer({valueOf(){ throw 42 }}) } catch (e) { e }").unwrap();
     assert_eq!(v.as_int(), 42);
     let v = eval(&mut vm, "try { new ArrayBuffer(8).slice({valueOf(){ throw 7 }}) } catch (e) { e }").unwrap();
@@ -447,7 +454,7 @@ fn ab_value_of_abort_passes_through() {
 /// fold 保留钉：slice ±Infinity 饱和 0/len，Number 分支语义不回退。
 #[test]
 fn ab_slice_infinity_fold_preserved() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "new ArrayBuffer(8).slice(Infinity).byteLength === 0 \
@@ -462,7 +469,7 @@ fn ab_slice_infinity_fold_preserved() {
 /// RangeError 不回退钉：负值/超引擎上限抛 RangeError，分数截断、字符串强转。
 #[test]
 fn ab_length_range_error_not_regressed() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var t1 = false, t2 = false; \
@@ -481,7 +488,7 @@ fn ab_length_range_error_not_regressed() {
 /// this 四形 TypeError。
 #[test]
 fn ab_maxbytelength_accessor_pins() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var d = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'maxByteLength'); \
@@ -508,7 +515,7 @@ fn ab_maxbytelength_accessor_pins() {
 /// immutable 访问器钉：描述符形、markImmutable 前后 false→true、this 两形。
 #[test]
 fn ab_immutable_accessor_pins() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var d = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'immutable'); \
@@ -530,7 +537,7 @@ fn ab_immutable_accessor_pins() {
 /// detached 访问器钉：描述符形、附着 false → $262 detach → true、this 两形。
 #[test]
 fn ab_detached_accessor_pins() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var d = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'detached'); \
@@ -552,7 +559,7 @@ fn ab_detached_accessor_pins() {
 /// byteLength detached 臂改点钉：detach 后读 0（原 TypeError 臂）。
 #[test]
 fn ab_bytelength_detached_zero() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(&mut vm, "var ab = new ArrayBuffer(1); $262.detachArrayBuffer(ab); ab.byteLength === 0").unwrap();
     assert!(result.as_bool());
 }
@@ -560,7 +567,7 @@ fn ab_bytelength_detached_zero() {
 /// resizable detached 不受影响钉：resizable(1,{max 1}) detach 后仍 true。
 #[test]
 fn ab_resizable_detached_unchanged() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var ab = new ArrayBuffer(1, {maxByteLength: 1}); $262.detachArrayBuffer(ab); ab.resizable === true",
@@ -572,7 +579,7 @@ fn ab_resizable_detached_unchanged() {
 /// own maxByteLength 数据属性与原型访问器并存读同值钉（resizable 专属）。
 #[test]
 fn ab_maxbytelength_own_still_resizable_only() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var ab = new ArrayBuffer(4, {maxByteLength: 8}); \
@@ -586,7 +593,7 @@ fn ab_maxbytelength_own_still_resizable_only() {
 /// byteLength 不变。
 #[test]
 fn ab_markimmutable_returns_this_and_sets_flag() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var ab = new ArrayBuffer(4); \
@@ -601,7 +608,7 @@ fn ab_markimmutable_returns_this_and_sets_flag() {
 /// markImmutable resizable 源钉：TypeError。
 #[test]
 fn ab_markimmutable_resizable_type_error() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var t = false; \
@@ -615,7 +622,7 @@ fn ab_markimmutable_resizable_type_error() {
 /// markImmutable detached 源钉：$262 detach 后 TypeError。
 #[test]
 fn ab_markimmutable_detached_type_error() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var ab = new ArrayBuffer(4); $262.detachArrayBuffer(ab); \
@@ -630,7 +637,7 @@ fn ab_markimmutable_detached_type_error() {
 /// markImmutable this 品牌校验钉：原型/undefined/{}/[] 四形 TypeError。
 #[test]
 fn ab_markimmutable_this_checks() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var t1 = false, t2 = false, t3 = false, t4 = false; \
@@ -648,7 +655,7 @@ fn ab_markimmutable_this_checks() {
 /// NumericInvalid（232.19.2 Get 臂 detached 界内键用例的前置钉）。
 #[test]
 fn ab_ta_view_length_detached_zero() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     eval(
         &mut vm,
         "var ab = new ArrayBuffer(8); \
@@ -676,7 +683,7 @@ fn ab_ta_view_length_detached_zero() {
 /// 截断；transfer(0) 产物附着 0 长（区别于 detach）。
 #[test]
 fn ab_transfer_copies_grows_shrinks_and_detaches() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "function fill(ab) { var v = new Uint8Array(ab); v[0]=1; v[1]=2; v[2]=3; v[3]=4; return ab; } \
@@ -700,7 +707,7 @@ fn ab_transfer_copies_grows_shrinks_and_detaches() {
 /// transfer 保持性钉：resizable 源 → 产物 resizable 同上限，产物附着。
 #[test]
 fn ab_transfer_preserves_resizability() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var dest = new ArrayBuffer(4, {maxByteLength: 8}).transfer(5); \
@@ -714,7 +721,7 @@ fn ab_transfer_preserves_resizability() {
 /// transferToFixedLength 钉：resizable 源 → 产物恒定长、源 detach。
 #[test]
 fn ab_transfer_to_fixed_length_fixed() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var ab = new ArrayBuffer(4, {maxByteLength: 8}); \
@@ -730,7 +737,7 @@ fn ab_transfer_to_fixed_length_fixed() {
 /// 零填充。
 #[test]
 fn ab_transfer_to_immutable_sets_flag() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var ab = new ArrayBuffer(4); \
@@ -747,7 +754,7 @@ fn ab_transfer_to_immutable_sets_flag() {
 /// valueOf 内 detach 后走 detached 判定（求值先于守卫）。
 #[test]
 fn ab_transfer_new_length_order_and_coercion() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var log = []; \
@@ -771,7 +778,7 @@ fn ab_transfer_new_length_order_and_coercion() {
 /// detached 源钉：三方法同形 TypeError。
 #[test]
 fn ab_transfer_detached_source_type_error() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var a = new ArrayBuffer(4); a.transfer(); \
@@ -788,7 +795,7 @@ fn ab_transfer_detached_source_type_error() {
 /// immutable 源钉：三方法同形 TypeError，newLength 读取先于 mutability 守卫。
 #[test]
 fn ab_transfer_immutable_source_type_error() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var iab = new ArrayBuffer(4).transferToImmutable(); \
@@ -807,7 +814,7 @@ fn ab_transfer_immutable_source_type_error() {
 /// 界校验钉：resizable 源超真实上限 RangeError、超引擎分配上界 RangeError。
 #[test]
 fn ab_transfer_range_and_alloc_limits() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "var t1 = false, t2 = false; \
@@ -823,7 +830,7 @@ fn ab_transfer_range_and_alloc_limits() {
 /// start 超 end/空窗九形长度，源不 detach。
 #[test]
 fn ab_slice_window_pins() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ab = new ArrayBuffer(8); \
@@ -840,7 +847,7 @@ fn ab_slice_window_pins() {
 /// slice 空窗钉：产物附着 0 长（区别于 detach 空缓冲）。
 #[test]
 fn ab_slice_empty_window_not_detached() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var r = new ArrayBuffer(4).slice(3, 3); \
@@ -853,7 +860,7 @@ fn ab_slice_empty_window_not_detached() {
 /// slice 内容钉：[1..8] 源 slice(2,6) → [3,4,5,6]，产物独立于源。
 #[test]
 fn ab_slice_content_copy() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ab = new ArrayBuffer(8); var v = new Uint8Array(ab); \
@@ -870,7 +877,7 @@ fn ab_slice_content_copy() {
 /// 不抛、结果 8 长、前 1 字节为源现存、余零填充（活 currentLen 夹拷贝）。
 #[test]
 fn ab_slice_source_shrink_in_construct() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ab = new ArrayBuffer(8, {maxByteLength: 16}); \
@@ -891,7 +898,7 @@ fn ab_slice_source_shrink_in_construct() {
 /// species null → 默认原型 + 内容正确（防回归钉，语料现巧合绿）。
 #[test]
 fn ab_slice_species_default_fallbacks() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { \
@@ -916,7 +923,7 @@ fn ab_slice_species_default_fallbacks() {
 /// 内容拷贝入产物。
 #[test]
 fn ab_slice_species_custom_returns() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var calls = []; var c = {}; \
@@ -937,7 +944,7 @@ fn ab_slice_species_custom_returns() {
 /// 对象/Function.prototype 均 TypeError。
 #[test]
 fn ab_slice_species_type_error_family() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { function ty(fn) { try { fn(); return false; } catch (e) { return e instanceof TypeError; } } \
@@ -958,7 +965,7 @@ fn ab_slice_species_type_error_family() {
 /// TypeError；返回大缓冲 → 交付（内容只填前缀）。
 #[test]
 fn ab_slice_species_result_checks() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { function ty(fn) { try { fn(); return false; } catch (e) { return e instanceof TypeError; } } \
@@ -984,7 +991,7 @@ fn ab_slice_species_result_checks() {
 /// detach、species 构造内 detach（构造后重检步）均 TypeError。
 #[test]
 fn ab_slice_source_detach_family() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { function ty(fn) { try { fn(); return false; } catch (e) { return e instanceof TypeError; } } \
@@ -1010,7 +1017,7 @@ fn ab_slice_source_detach_family() {
 /// 空窗长度形 + immutable 产物形 + prop-desc 描述符与 name/length。
 #[test]
 fn ab_sti_bounds_and_defaults() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var ab = new ArrayBuffer(8); \
@@ -1038,7 +1045,7 @@ fn ab_sti_bounds_and_defaults() {
 /// block 同形源 8 长；resize 到解析界下 → RangeError。
 #[test]
 fn ab_sti_grow_shrink_bounds() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var source = new ArrayBuffer(10, { maxByteLength: 12 }); \
@@ -1070,7 +1077,7 @@ fn ab_sti_grow_shrink_bounds() {
 /// end.valueOf 内 detach → TypeError，calls 双记。
 #[test]
 fn ab_sti_source_detach_family() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { function ty(fn) { try { fn(); return false; } catch (e) { return e instanceof TypeError; } } \
@@ -1094,7 +1101,7 @@ fn ab_sti_source_detach_family() {
 /// 产物恒 8 长 immutable。
 #[test]
 fn ab_sti_modify_source() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var source = new ArrayBuffer(8, { maxByteLength: 8 }); \
@@ -1119,7 +1126,7 @@ fn ab_sti_modify_source() {
 /// TypeError（nonconstructor，成员链绑定使 new 目标即方法本身）。
 #[test]
 fn ab_sti_brand_family() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var fn = ArrayBuffer.prototype.sliceToImmutable; \
@@ -1144,7 +1151,7 @@ fn ab_sti_brand_family() {
 /// 非 ArrayBuffer 品牌（ArrayBuffer 方法族对其先读参后抛 TypeError）。
 #[test]
 fn sab_constructor_and_brand_rejection() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var sab = new SharedArrayBuffer(4); \
@@ -1163,7 +1170,7 @@ fn sab_constructor_and_brand_rejection() {
 /// prototype.constructor 互指 {1,0,1}，proto 链挂 Object.prototype。
 #[test]
 fn sab_ctor_meta_descriptors() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { \
@@ -1185,7 +1192,7 @@ fn sab_ctor_meta_descriptors() {
 /// toString 经标签链读出 "[object SharedArrayBuffer]"。
 #[test]
 fn sab_proto_to_string_tag() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { \
@@ -1202,7 +1209,7 @@ fn sab_proto_to_string_tag() {
 /// 构造长度经原型访问器读回，访问器描述符 {get,set 缺,e:false,c:true}。
 #[test]
 fn sab_instance_proto_and_readback() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { \
@@ -1223,7 +1230,7 @@ fn sab_instance_proto_and_readback() {
 /// receiver 品牌校验钉：get.call(undefined/{} / ArrayBuffer 实例) 均 TypeError。
 #[test]
 fn sab_bytelength_this_checks() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { \
@@ -1242,7 +1249,7 @@ fn sab_bytelength_this_checks() {
 /// getter name/length 元数据。
 #[test]
 fn sab_max_bytelength_descriptor_and_values() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { \
@@ -1262,7 +1269,7 @@ fn sab_max_bytelength_descriptor_and_values() {
 /// prototype 属性非对象时回落 %SharedArrayBuffer.prototype%；getter 抛错原值传播。
 #[test]
 fn sab_new_target_proto_and_fallback() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { \
@@ -1287,7 +1294,7 @@ fn sab_new_target_proto_and_fallback() {
 /// toStringTag 标签全部存活。
 #[test]
 fn sab_full_reset_rebinds() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     eval(&mut vm, "new SharedArrayBuffer(4).byteLength; 0").expect("run1");
     vm.full_reset();
     let result = eval(
@@ -1308,7 +1315,7 @@ fn sab_full_reset_rebinds() {
 /// maxByteLength 回请求上限；undefined / 非对象 options → 定长。
 #[test]
 fn sab_constructor_options_growable_and_fixed() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { \
@@ -1327,7 +1334,7 @@ fn sab_constructor_options_growable_and_fixed() {
 /// 均 RangeError；options getter 抛错原值传播。
 #[test]
 fn sab_constructor_options_errors() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { \
@@ -1351,7 +1358,7 @@ fn sab_constructor_options_errors() {
 /// 抛错 prototype getter 不得先出。
 #[test]
 fn sab_constructor_length_gt_max_before_gpfc() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { \
@@ -1370,7 +1377,7 @@ fn sab_constructor_length_gt_max_before_gpfc() {
 /// 7 PiB length（超引擎上界）同样 prototype getter 先出（上界后移于原型读）。
 #[test]
 fn sab_constructor_gpfc_before_allocation_limit() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { \
@@ -1391,7 +1398,7 @@ fn sab_constructor_gpfc_before_allocation_limit() {
 /// growable 界判 grow-only（超上限 / 负值 / 缩长均 RangeError）。
 #[test]
 fn sab_grow_guard_order() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { \
@@ -1419,7 +1426,7 @@ fn sab_grow_guard_order() {
 /// 同长 no-op；零长 growable 缓冲 grow(0)/grow(上限) 均合法。
 #[test]
 fn sab_grow_inplace_semantics() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { \
@@ -1439,7 +1446,7 @@ fn sab_grow_inplace_semantics() {
 /// 经 grow-only 界判 RangeError，零长 growable 同长成功（node 20 同形）。
 #[test]
 fn sab_grow_nan_folds_to_zero() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { \
@@ -1459,7 +1466,7 @@ fn sab_grow_nan_folds_to_zero() {
 /// maxByteLength 0/23/42 三形态与语料同值。
 #[test]
 fn sab_growable_and_max_bytelength_truth_arms() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { \
@@ -1479,7 +1486,7 @@ fn sab_growable_and_max_bytelength_truth_arms() {
 /// Atomics 现为纯对象（typeof 'object'），对其调用抛 TypeError（非函数）。
 #[test]
 fn sab_stubs_shrunk_five_remain() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { \
@@ -1500,7 +1507,7 @@ fn sab_stubs_shrunk_five_remain() {
 /// start 超 end/空窗九形长度，产物恒 SAB 品牌且定长。
 #[test]
 fn sab_slice_window_pins() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var sab = new SharedArrayBuffer(8); \
@@ -1517,7 +1524,7 @@ fn sab_slice_window_pins() {
 /// SAB slice 内容钉：[1..8] 源 slice(2,6) → [3,4,5,6]，产物独立于源。
 #[test]
 fn sab_slice_content_copy() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var sab = new SharedArrayBuffer(8); \
@@ -1536,7 +1543,7 @@ fn sab_slice_content_copy() {
 /// 且内容正确。
 #[test]
 fn sab_slice_species_default_fallbacks() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { \
@@ -1562,7 +1569,7 @@ fn sab_slice_species_default_fallbacks() {
 /// 对象）且内容拷贝入产物。
 #[test]
 fn sab_slice_species_custom_returns() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var calls = []; var made = null; var c = {}; \
@@ -1584,7 +1591,7 @@ fn sab_slice_species_custom_returns() {
 /// 对象/Function.prototype 均 TypeError。
 #[test]
 fn sab_slice_species_type_error_family() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { function ty(fn) { try { fn(); return false; } catch (e) { return e instanceof TypeError; } } \
@@ -1605,7 +1612,7 @@ fn sab_slice_species_type_error_family() {
 /// TypeError；返回长 SAB → 交付（内容只填前缀）。
 #[test]
 fn sab_slice_species_result_checks() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { function ty(fn) { try { fn(); return false; } catch (e) { return e instanceof TypeError; } } \
@@ -1632,7 +1639,7 @@ fn sab_slice_species_result_checks() {
 /// （结果长 = newLen）。
 #[test]
 fn sab_slice_growable_source_window() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { \
@@ -1654,7 +1661,7 @@ fn sab_slice_growable_source_window() {
 /// call(ArrayBuffer) 均 TypeError（AB 标签非 SAB）。
 #[test]
 fn sab_slice_brand_family() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { function ty(fn) { try { fn(); return false; } catch (e) { return e instanceof TypeError; } } \
@@ -1671,7 +1678,7 @@ fn sab_slice_brand_family() {
 /// nonconstructor（new 形态 TypeError）。
 #[test]
 fn sab_slice_meta_pins() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(function () { var d = Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'slice'); \

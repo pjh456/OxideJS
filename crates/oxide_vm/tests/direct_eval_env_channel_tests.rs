@@ -30,11 +30,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use oxide_bytecode::module::CompiledModule;
-use oxide_compiler::compiler::Compiler;
 use oxide_compiler::DefaultCompilerService;
-use oxide_parser::Allocator;
 use oxide_runtime_api::{CompilerService, ModuleSourceLoader};
-use oxide_vm::vm::Vm;
+
+// 本独立目标不用 to_str 与 EvalResult，共享模块的未用导出按目标豁免。
+#[allow(dead_code, unused_imports)]
+#[path = "support/mod.rs"]
+mod support;
 
 /// 探针编译服务：eval 脚本编译只记录发生，不做源码加工。
 struct ProbeService {
@@ -59,14 +61,16 @@ impl CompilerService for ProbeService {
 }
 
 fn run_str(source: &str) -> String {
-    let allocator = Allocator::default();
-    let program = oxide_parser::parse(&allocator, source).expect("parse");
-    let module = Compiler::new().compile(&program).expect("compile");
-    let mut vm = Vm::new();
-    vm.set_compiler_service(Arc::new(DefaultCompilerService));
-    let val = vm
-        .run(&Arc::new(module))
-        .unwrap_or_else(|e| panic!("run failed: {e}\nsource: {source}"));
+    let mut vm = support::new_vm_with_default_service();
+    let val = support::run(&mut vm, source).unwrap_or_else(|e| {
+        let (kind, rest) = e.message.split_once(": ").unwrap_or(("", e.message.as_str()));
+        let detail = match kind {
+            "parse error" => format!("parse: {}", e.debug),
+            "compile error" => format!("compile: {}", e.debug),
+            _ => format!("run failed: {rest}"),
+        };
+        panic!("{detail}\nsource: {source}");
+    });
     if val.is_string() {
         // SAFETY: val 是字符串值，其 JsString 指针在 VM 存活期内有效。
         return unsafe { (*val.as_string_ptr()).to_owned_string() };
@@ -220,13 +224,10 @@ fn direct_eval_goes_through_eval_compile_entry() {
     let service = Arc::new(ProbeService {
         eval_seen: AtomicBool::new(false),
     });
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm_with_default_service();
     vm.set_compiler_service(service.clone());
     let source = "(function(){ var v = 1; return eval('42'); })()";
-    let allocator = Allocator::default();
-    let program = oxide_parser::parse(&allocator, source).expect("parse");
-    let module = Compiler::new().compile(&program).expect("compile");
-    vm.run(&Arc::new(module)).expect("run");
+    support::run(&mut vm, source).expect("run");
     assert!(service.eval_seen.load(Ordering::SeqCst), "eval 代码须走 compile_eval_script 入口");
 }
 
@@ -565,21 +566,23 @@ fn nested_eval_function_frame_wrapped() {
 
 // ── 撞词法检查（125.3.6.3）：运行结果提取，错误消息形态 "SyntaxError:…" ──
 fn run_outcome(source: &str) -> Result<String, String> {
-    let allocator = Allocator::default();
-    let program = oxide_parser::parse(&allocator, source).expect("parse");
-    let module = Compiler::new().compile(&program).expect("compile");
-    let mut vm = Vm::new();
-    vm.set_compiler_service(Arc::new(DefaultCompilerService));
-    match vm.run(&Arc::new(module)) {
-        Ok(val) => {
-            if val.is_string() {
-                // SAFETY: val 是字符串值，其 JsString 指针在 VM 存活期内有效。
-                Ok(unsafe { (*val.as_string_ptr()).to_owned_string() })
-            } else {
-                Ok(format!("{val}"))
+    let mut vm = support::new_vm_with_default_service();
+    let val = match support::run(&mut vm, source) {
+        Ok(val) => val,
+        Err(e) => {
+            let (kind, rest) = e.message.split_once(": ").unwrap_or(("", e.message.as_str()));
+            match kind {
+                "parse error" => panic!("parse: {}", e.debug),
+                "compile error" => panic!("compile: {}", e.debug),
+                _ => return Err(rest.to_string()),
             }
         }
-        Err(e) => Err(e),
+    };
+    if val.is_string() {
+        // SAFETY: val 是字符串值，其 JsString 指针在 VM 存活期内有效。
+        Ok(unsafe { (*val.as_string_ptr()).to_owned_string() })
+    } else {
+        Ok(format!("{val}"))
     }
 }
 
