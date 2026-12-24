@@ -6,48 +6,20 @@
 //!
 //! 修复：删除守卫，si 0 成为一等属性键。
 
-use std::sync::Arc;
-
-use oxide_compiler::compiler::Compiler;
-use oxide_compiler::DefaultCompilerService;
-use oxide_parser::Allocator;
 use oxide_types::value::JsValue;
-use oxide_vm::vm::Vm;
+
+use crate::support;
 
 fn eval(source: &str) -> String {
-    let allocator = Allocator::default();
-    let program = match oxide_parser::parse(&allocator, source) {
-        Ok(p) => p,
-        Err(e) => return format!("parse error: {}", e[0].message),
-    };
-    let module = match Compiler::new().compile(&program) {
-        Ok(m) => m,
-        Err(e) => return format!("compile error: {e}"),
-    };
-    let mut vm = Vm::new();
-    vm.set_compiler_service(Arc::new(DefaultCompilerService));
-    match vm.run(&Arc::new(module)) {
+    let mut vm = support::new_vm_with_default_service();
+    match support::run(&mut vm, source) {
         Ok(result) => js_value_to_str(result),
-        Err(e) => format!("vm error: {e}"),
+        Err(e) => e.message,
     }
 }
 
 fn eval_json(source: &str) -> String {
-    let allocator = Allocator::default();
-    let program = match oxide_parser::parse(&allocator, source) {
-        Ok(p) => p,
-        Err(e) => return format!("parse error: {}", e[0].message),
-    };
-    let module = match Compiler::new().compile(&program) {
-        Ok(m) => m,
-        Err(e) => return format!("compile error: {e}"),
-    };
-    let mut vm = Vm::new();
-    vm.set_compiler_service(Arc::new(DefaultCompilerService));
-    match vm.run(&Arc::new(module)) {
-        Ok(result) => js_value_to_str(result),
-        Err(e) => format!("vm error: {e}"),
-    }
+    eval(source)
 }
 
 /// 将 VM 返回值转为 JS 可见字符串：字符串值直接取文本，整型/布尔/undefined

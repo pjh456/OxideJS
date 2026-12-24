@@ -1,14 +1,18 @@
-use std::sync::Arc;
-
-use oxide_compiler::compiler::Compiler;
 use oxide_types::value::JsValue;
 use oxide_vm::vm::Vm;
 
+use crate::support;
+
+/// parse → compile → run，报错前缀沿用本文件原有写法。
 fn eval(vm: &mut Vm, source: &str) -> Result<JsValue, String> {
-    let allocator = oxide_parser::Allocator::default();
-    let program = oxide_parser::parse(&allocator, source).map_err(|e| format!("Parse error: {:?}", e))?;
-    let module = Compiler::new().compile(&program).map_err(|e| format!("Compile error: {}", e))?;
-    vm.run(&Arc::new(module))
+    support::run(vm, source).map_err(|e| {
+        let (kind, rest) = e.message.split_once(": ").unwrap_or(("", e.message.as_str()));
+        match kind {
+            "parse error" => format!("Parse error: {}", e.debug),
+            "compile error" => format!("Compile error: {rest}"),
+            _ => rest.to_string(),
+        }
+    })
 }
 
 // gOPD 不变量检查（writable 位方向与值一致性）：target 不可写且 result 可写时
@@ -17,7 +21,7 @@ fn eval(vm: &mut Vm, source: &str) -> Result<JsValue, String> {
 // [[GetOwnProperty]] 步 16b 形态，无值相等豁免）。
 #[test]
 fn gopd_trap_writable_relaxation_throws() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(() => { \
@@ -39,7 +43,7 @@ fn gopd_trap_writable_relaxation_throws() {
 // result 可写时同样抛 TypeError。
 #[test]
 fn gopd_trap_writable_relaxation_extensible_target_throws() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(() => { \
@@ -59,7 +63,7 @@ fn gopd_trap_writable_relaxation_extensible_target_throws() {
 // targetDesc 可配置时放宽：交叉检查不执行，result 可写且可配置不抛。
 #[test]
 fn gopd_trap_configurable_target_relaxed() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(() => { \
@@ -80,7 +84,7 @@ fn gopd_trap_configurable_target_relaxed() {
 // 无约束，不抛。
 #[test]
 fn gopd_trap_nonextensible_configurable_target_relaxed() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(() => { \
@@ -101,7 +105,7 @@ fn gopd_trap_nonextensible_configurable_target_relaxed() {
 // 步 16b 方向：result 不可配置且不可写、target 可写时抛 TypeError（与值无关）。
 #[test]
 fn gopd_trap_nonwritable_result_writable_target_throws() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(() => { \
@@ -122,7 +126,7 @@ fn gopd_trap_nonwritable_result_writable_target_throws() {
 // 时同样抛 TypeError。
 #[test]
 fn gopd_trap_nonwritable_result_same_value_throws() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(() => { \
@@ -143,7 +147,7 @@ fn gopd_trap_nonwritable_result_same_value_throws() {
 // 步 16b 方向：target 可写、result 不可写且值不一致时抛 TypeError。
 #[test]
 fn gopd_trap_value_mismatch_throws() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(() => { \
@@ -165,7 +169,7 @@ fn gopd_trap_value_mismatch_throws() {
 // （target 不可写时步 16b 不触发，此情形独立钉 5e.ii）。
 #[test]
 fn gopd_trap_nonwritable_target_value_mismatch_throws() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(() => { \
@@ -185,7 +189,7 @@ fn gopd_trap_nonwritable_target_value_mismatch_throws() {
 // 5e.ii 值检查通过侧：target 不可写且 result 有值字段、值 SameValue 时不抛。
 #[test]
 fn gopd_trap_nonwritable_target_value_same_ok() {
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(() => { \
