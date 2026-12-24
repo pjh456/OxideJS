@@ -1,18 +1,9 @@
-use std::sync::Arc;
-
-use oxide_compiler::compiler::Compiler;
-use oxide_types::value::JsValue;
 use oxide_vm::vm::Vm;
 
-fn eval(vm: &mut Vm, source: &str) -> Result<JsValue, String> {
-    let allocator = oxide_parser::Allocator::default();
-    let program = oxide_parser::parse(&allocator, source).map_err(|e| format!("Parse error: {:?}", e))?;
-    let module = Compiler::new().compile(&program).map_err(|e| format!("Compile error: {}", e))?;
-    vm.run(&Arc::new(module))
-}
+use crate::support;
 
 fn truthy(vm: &mut Vm, source: &str) {
-    let result = eval(vm, source).unwrap();
+    let result = support::run(vm, source).unwrap();
     assert!(result.as_bool(), "expected truthy for: {}", source);
 }
 
@@ -308,7 +299,7 @@ fn eval_waitasync_async_arm() {
 #[test]
 fn eval_waitasync_notify_wakes() {
     let mut vm = Vm::new();
-    eval(
+    support::run(
         &mut vm,
         "var ta = new Int32Array(new SharedArrayBuffer(8)); \
          ta[0] = 0; \
@@ -341,7 +332,7 @@ fn eval_waitasync_non_sab_throws() {
 #[test]
 fn eval_waitasync_per_run_clear() {
     let mut vm = Vm::new();
-    eval(
+    support::run(
         &mut vm,
         "var ta = new Int32Array(new SharedArrayBuffer(8)); \
          ta[0] = 0; \

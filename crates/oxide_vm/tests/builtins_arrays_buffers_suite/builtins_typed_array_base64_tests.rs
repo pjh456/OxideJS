@@ -1,16 +1,10 @@
 use std::sync::Arc;
 
-use oxide_compiler::compiler::Compiler;
 use oxide_compiler::DefaultCompilerService;
 use oxide_types::value::JsValue;
 use oxide_vm::vm::Vm;
 
-fn eval(vm: &mut Vm, source: &str) -> Result<JsValue, String> {
-    let allocator = oxide_parser::Allocator::default();
-    let program = oxide_parser::parse(&allocator, source).map_err(|e| format!("Parse error: {:?}", e))?;
-    let module = Compiler::new().compile(&program).map_err(|e| format!("Compile error: {}", e))?;
-    vm.run(&Arc::new(module))
-}
+use crate::support;
 
 fn to_str(vm: &Vm, val: JsValue) -> String {
     vm.lookup_str(val).unwrap_or_default()
@@ -20,7 +14,7 @@ fn to_str(vm: &Vm, val: JsValue) -> String {
 fn to_base64_rfc4648_vectors() {
     let mut vm = Vm::new();
     vm.set_compiler_service(Arc::new(DefaultCompilerService));
-    let result = eval(
+    let result = support::run(
         &mut vm,
         r#"(function() {
             var vectors = [
@@ -46,7 +40,7 @@ fn to_base64_rfc4648_vectors() {
 fn to_base64_alphabet_and_omit_padding() {
     let mut vm = Vm::new();
     vm.set_compiler_service(Arc::new(DefaultCompilerService));
-    let result = eval(
+    let result = support::run(
         &mut vm,
         r#"(function() {
             var a = new Uint8Array([199, 239, 242]);
@@ -69,7 +63,7 @@ fn to_base64_alphabet_and_omit_padding() {
 fn to_base64_option_coercion_and_receiver() {
     let mut vm = Vm::new();
     vm.set_compiler_service(Arc::new(DefaultCompilerService));
-    let result = eval(
+    let result = support::run(
         &mut vm,
         r#"(function() {
             // 装箱串与抛错 toString 对象均 TypeError（不做 ToPrimitive）。
@@ -95,7 +89,7 @@ fn to_base64_option_coercion_and_receiver() {
 fn to_hex_and_receiver_validation() {
     let mut vm = Vm::new();
     vm.set_compiler_service(Arc::new(DefaultCompilerService));
-    let result = eval(
+    let result = support::run(
         &mut vm,
         r#"(function() {
             if (new Uint8Array([]).toHex() !== "") return "empty";
@@ -116,7 +110,7 @@ fn to_hex_and_receiver_validation() {
 fn set_from_base64_results_and_target_size() {
     let mut vm = Vm::new();
     vm.set_compiler_service(Arc::new(DefaultCompilerService));
-    let result = eval(
+    let result = support::run(
         &mut vm,
         r#"(function() {
             // 标准向量：read/written 与内容。
@@ -158,7 +152,7 @@ fn set_from_base64_results_and_target_size() {
 fn set_from_base64_last_chunk_handling() {
     let mut vm = Vm::new();
     vm.set_compiler_service(Arc::new(DefaultCompilerService));
-    let result = eval(
+    let result = support::run(
         &mut vm,
         r#"(function() {
             function ok(input, handling, read, written) {
@@ -198,7 +192,7 @@ fn set_from_base64_last_chunk_handling() {
 fn set_from_base64_subarray_and_option_order() {
     let mut vm = Vm::new();
     vm.set_compiler_service(Arc::new(DefaultCompilerService));
-    let result = eval(
+    let result = support::run(
         &mut vm,
         r#"(function() {
             // subarray 偏移生效。
@@ -243,7 +237,7 @@ fn set_from_base64_subarray_and_option_order() {
 fn set_from_base64_writes_up_to_error() {
     let mut vm = Vm::new();
     vm.set_compiler_service(Arc::new(DefaultCompilerService));
-    let result = eval(
+    let result = support::run(
         &mut vm,
         r#"(function() {
             var t = new Uint8Array([255, 255, 255, 255, 255]);
@@ -261,7 +255,7 @@ fn set_from_base64_writes_up_to_error() {
 fn set_from_hex_results_and_odd_length() {
     let mut vm = Vm::new();
     vm.set_compiler_service(Arc::new(DefaultCompilerService));
-    let result = eval(
+    let result = support::run(
         &mut vm,
         r#"(function() {
             var t = new Uint8Array(3);
@@ -296,7 +290,7 @@ fn set_from_hex_results_and_odd_length() {
 fn from_base64_static() {
     let mut vm = Vm::new();
     vm.set_compiler_service(Arc::new(DefaultCompilerService));
-    let result = eval(
+    let result = support::run(
         &mut vm,
         r#"(function() {
             var vectors = [
@@ -342,7 +336,7 @@ fn from_base64_static() {
 fn from_hex_static() {
     let mut vm = Vm::new();
     vm.set_compiler_service(Arc::new(DefaultCompilerService));
-    let result = eval(
+    let result = support::run(
         &mut vm,
         r#"(function() {
             var arr = Uint8Array.fromHex("666f6f626172");
@@ -366,7 +360,7 @@ fn from_hex_static() {
 fn typed_array_prototype_to_string_chain() {
     let mut vm = Vm::new();
     vm.set_compiler_service(Arc::new(DefaultCompilerService));
-    let result = eval(
+    let result = support::run(
         &mut vm,
         r#"(function() {
             // own toString 与 Array.prototype.toString 同一函数对象。
@@ -392,7 +386,7 @@ fn typed_array_prototype_to_string_chain() {
 fn clamped_inherits_base64_methods_but_rejects() {
     let mut vm = Vm::new();
     vm.set_compiler_service(Arc::new(DefaultCompilerService));
-    let result = eval(
+    let result = support::run(
         &mut vm,
         r#"(function() {
             // clamped 接收者被 kind 校验拒绝（原型链当前不继承方法，
@@ -416,7 +410,7 @@ fn clamped_inherits_base64_methods_but_rejects() {
 fn base64_method_metadata() {
     let mut vm = Vm::new();
     vm.set_compiler_service(Arc::new(DefaultCompilerService));
-    let result = eval(
+    let result = support::run(
         &mut vm,
         r#"(function() {
             function meta(obj, name, length) {

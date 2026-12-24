@@ -1,22 +1,13 @@
-use std::sync::Arc;
-
-use oxide_compiler::compiler::Compiler;
-use oxide_types::value::JsValue;
 use oxide_vm::vm::Vm;
 
-fn eval(vm: &mut Vm, source: &str) -> Result<JsValue, String> {
-    let allocator = oxide_parser::Allocator::default();
-    let program = oxide_parser::parse(&allocator, source).map_err(|e| format!("Parse error: {:?}", e))?;
-    let module = Compiler::new().compile(&program).map_err(|e| format!("Compile error: {}", e))?;
-    vm.run(&Arc::new(module))
-}
+use crate::support;
 
 /// 构造器终校验 detach 形：proto getter 内 detach → TypeError，
 /// 偏移 ToNumber 恰发生一次（重取点在强转之后）。
 #[test]
 fn dv_ctor_custom_proto_detach_throws() {
     let mut vm = Vm::new();
-    let result = eval(
+    let result = support::run(
         &mut vm,
         "var buffer = new ArrayBuffer(8); \
          var calls = 0; \
@@ -37,7 +28,7 @@ fn dv_ctor_custom_proto_detach_throws() {
 #[test]
 fn dv_ctor_custom_proto_resize_valid_by_offset() {
     let mut vm = Vm::new();
-    let result = eval(
+    let result = support::run(
         &mut vm,
         "var buffer = new ArrayBuffer(3, { maxByteLength: 3 }); \
          var newTarget = function() {}.bind(null); \
@@ -55,7 +46,7 @@ fn dv_ctor_custom_proto_resize_valid_by_offset() {
 #[test]
 fn dv_ctor_custom_proto_resize_valid_by_length() {
     let mut vm = Vm::new();
-    let result = eval(
+    let result = support::run(
         &mut vm,
         "var buffer = new ArrayBuffer(3, { maxByteLength: 3 }); \
          var newTarget = function() {}.bind(null); \
@@ -73,7 +64,7 @@ fn dv_ctor_custom_proto_resize_valid_by_length() {
 #[test]
 fn dv_ctor_custom_proto_resize_invalid_by_offset() {
     let mut vm = Vm::new();
-    let result = eval(
+    let result = support::run(
         &mut vm,
         "var buffer = new ArrayBuffer(3, { maxByteLength: 3 }); \
          var newTarget = function() {}.bind(null); \
@@ -92,7 +83,7 @@ fn dv_ctor_custom_proto_resize_invalid_by_offset() {
 #[test]
 fn dv_ctor_custom_proto_resize_invalid_by_length() {
     let mut vm = Vm::new();
-    let result = eval(
+    let result = support::run(
         &mut vm,
         "var buffer = new ArrayBuffer(3, { maxByteLength: 3 }); \
          var newTarget = function() {}.bind(null); \
@@ -111,7 +102,7 @@ fn dv_ctor_custom_proto_resize_invalid_by_length() {
 #[test]
 fn dv_bytelength_auto_tracks_resize() {
     let mut vm = Vm::new();
-    let result = eval(
+    let result = support::run(
         &mut vm,
         "var ab = new ArrayBuffer(4, { maxByteLength: 5 }); \
          var dv = new DataView(ab, 1); \
@@ -131,7 +122,7 @@ fn dv_bytelength_auto_tracks_resize() {
 #[test]
 fn dv_bytelength_fixed_shrink_typeerror() {
     let mut vm = Vm::new();
-    let result = eval(
+    let result = support::run(
         &mut vm,
         "var ab = new ArrayBuffer(4, { maxByteLength: 5 }); \
          var dv = new DataView(ab, 1, 2); \
@@ -151,7 +142,7 @@ fn dv_bytelength_fixed_shrink_typeerror() {
 #[test]
 fn dv_byteoffset_detach_throws() {
     let mut vm = Vm::new();
-    let result = eval(
+    let result = support::run(
         &mut vm,
         "var buffer = new ArrayBuffer(1); \
          var sample = new DataView(buffer, 0); \
@@ -168,7 +159,7 @@ fn dv_byteoffset_detach_throws() {
 #[test]
 fn dv_byteoffset_auto_shrink_typeerror() {
     let mut vm = Vm::new();
-    let result = eval(
+    let result = support::run(
         &mut vm,
         "var ab = new ArrayBuffer(4, { maxByteLength: 5 }); \
          var dv = new DataView(ab, 1); \
@@ -185,7 +176,7 @@ fn dv_byteoffset_auto_shrink_typeerror() {
 #[test]
 fn dv_get_shrunk_buffer_typeerror() {
     let mut vm = Vm::new();
-    let result = eval(
+    let result = support::run(
         &mut vm,
         "var buffer = new ArrayBuffer(24, { maxByteLength: 32 }); \
          var sample = new DataView(buffer, 0, 16); \
@@ -203,7 +194,7 @@ fn dv_get_shrunk_buffer_typeerror() {
 #[test]
 fn dv_set_shrunk_buffer_typeerror() {
     let mut vm = Vm::new();
-    let result = eval(
+    let result = support::run(
         &mut vm,
         "var buffer = new ArrayBuffer(24, { maxByteLength: 32 }); \
          var sample = new DataView(buffer, 0, 16); \
@@ -220,7 +211,7 @@ fn dv_set_shrunk_buffer_typeerror() {
 #[test]
 fn dv_set_immutable_before_conversion() {
     let mut vm = Vm::new();
-    let result = eval(
+    let result = support::run(
         &mut vm,
         "var iab = (new ArrayBuffer(8)).transferToImmutable(); \
          var view = new DataView(iab); \
@@ -241,7 +232,7 @@ fn dv_set_immutable_before_conversion() {
 #[test]
 fn dv_get_immutable_ok() {
     let mut vm = Vm::new();
-    let result = eval(
+    let result = support::run(
         &mut vm,
         "var iab = (new ArrayBuffer(8)).transferToImmutable(); \
          var src = new DataView(new ArrayBuffer(8)); \
@@ -257,7 +248,7 @@ fn dv_get_immutable_ok() {
 #[test]
 fn dv_get_oob_kind_split() {
     let mut vm = Vm::new();
-    let result = eval(
+    let result = support::run(
         &mut vm,
         "var buffer = new ArrayBuffer(12); \
          var sample = new DataView(buffer, 0); \
@@ -279,7 +270,7 @@ fn dv_get_oob_kind_split() {
 #[test]
 fn dv_ctor_fixed_default_len_static() {
     let mut vm = Vm::new();
-    let result = eval(
+    let result = support::run(
         &mut vm,
         "var ok = new DataView(new ArrayBuffer(8), 2).byteLength === 6; \
          var buffer = new ArrayBuffer(3); \
@@ -301,7 +292,7 @@ fn dv_ctor_fixed_default_len_static() {
 #[test]
 fn dv_sab_ctor_basic() {
     let mut vm = Vm::new();
-    let result = eval(
+    let result = support::run(
         &mut vm,
         "var sab = new SharedArrayBuffer(8); \
          var dv = new DataView(sab); \
@@ -316,7 +307,7 @@ fn dv_sab_ctor_basic() {
 #[test]
 fn dv_sab_ctor_offset_length() {
     let mut vm = Vm::new();
-    let result = eval(
+    let result = support::run(
         &mut vm,
         "var sab = new SharedArrayBuffer(8); \
          var dv = new DataView(sab, 2, 4); \
@@ -330,7 +321,7 @@ fn dv_sab_ctor_offset_length() {
 #[test]
 fn dv_sab_ctor_oob() {
     let mut vm = Vm::new();
-    let result = eval(
+    let result = support::run(
         &mut vm,
         "(function () { \
          var sab = new SharedArrayBuffer(4); \
@@ -347,7 +338,7 @@ fn dv_sab_ctor_oob() {
 #[test]
 fn dv_sab_get_set_roundtrip() {
     let mut vm = Vm::new();
-    let result = eval(
+    let result = support::run(
         &mut vm,
         "(function () { \
          var sab = new SharedArrayBuffer(32); \
@@ -384,7 +375,7 @@ fn dv_sab_get_set_roundtrip() {
 #[test]
 fn dv_sab_get_oob() {
     let mut vm = Vm::new();
-    let result = eval(
+    let result = support::run(
         &mut vm,
         "(function () { \
          var dv = new DataView(new SharedArrayBuffer(4)); \
@@ -398,7 +389,7 @@ fn dv_sab_get_oob() {
 #[test]
 fn dv_sab_live_getters() {
     let mut vm = Vm::new();
-    let result = eval(
+    let result = support::run(
         &mut vm,
         "(function () { \
          var sab = new SharedArrayBuffer(8); \
@@ -419,7 +410,7 @@ fn dv_sab_live_getters() {
 #[test]
 fn dv_sab_proto_chain() {
     let mut vm = Vm::new();
-    let result = eval(
+    let result = support::run(
         &mut vm,
         "(function () { \
          var sab = new SharedArrayBuffer(4); \
@@ -439,7 +430,7 @@ fn dv_sab_proto_chain() {
 #[test]
 fn dv_sab_brand_reject() {
     let mut vm = Vm::new();
-    let result = eval(
+    let result = support::run(
         &mut vm,
         "(function () { \
          function kind(expr) { try { expr(); return 'none'; } catch (e) { return e.name; } } \

@@ -1,18 +1,9 @@
-use std::sync::Arc;
-
-use oxide_compiler::compiler::Compiler;
-use oxide_types::value::JsValue;
 use oxide_vm::vm::Vm;
 
-fn eval(vm: &mut Vm, source: &str) -> Result<JsValue, String> {
-    let allocator = oxide_parser::Allocator::default();
-    let program = oxide_parser::parse(&allocator, source).map_err(|e| format!("Parse error: {:?}", e))?;
-    let module = Compiler::new().compile(&program).map_err(|e| format!("Compile error: {}", e))?;
-    vm.run(&Arc::new(module))
-}
+use crate::support;
 
 fn truthy(vm: &mut Vm, source: &str) {
-    let result = eval(vm, source).unwrap();
+    let result = support::run(vm, source).unwrap();
     assert!(result.as_bool(), "expected truthy for: {}", source);
 }
 
@@ -264,9 +255,9 @@ fn atomics_add_sub_wrap() {
 #[test]
 fn atomics_full_reset_rebinds() {
     let mut vm = Vm::new();
-    eval(&mut vm, "Atomics.add = function () { return 1; }; Atomics = 42; 0").expect("run1");
+    support::run(&mut vm, "Atomics.add = function () { return 1; }; Atomics = 42; 0").expect("run1");
     vm.full_reset();
-    let result = eval(
+    let result = support::run(
         &mut vm,
         "(function () { \
           var methods = ['load','store','exchange','add','sub','and','or','xor','compareExchange','isLockFree']; \
