@@ -8,18 +8,15 @@ use std::sync::Arc;
 
 use oxide_bytecode::module::CompiledModule;
 use oxide_compiler::compiler::Compiler;
-use oxide_compiler::DefaultCompilerService;
 use oxide_emit::module::{ModuleSourceLoader, ResolvedModule};
 use oxide_types::value::JsValue;
 use oxide_vm::vm::Vm;
 
+use crate::support;
+
 fn eval(source: &str) -> Result<JsValue, String> {
-    let allocator = oxide_parser::Allocator::default();
-    let program = oxide_parser::parse(&allocator, source).map_err(|e| format!("Parse error: {:?}", e))?;
-    let module = Compiler::new().compile(&program).map_err(|e| format!("Compile error: {}", e))?;
-    let mut vm = Vm::new();
-    vm.set_compiler_service(Arc::new(DefaultCompilerService));
-    vm.run(&Arc::new(module))
+    let mut vm = support::new_vm_with_default_service();
+    support::run(&mut vm, source).map_err(|e| e.message)
 }
 
 fn assert_err_contains(result: Result<JsValue, String>, expected: &str) {
@@ -31,12 +28,8 @@ fn assert_err_contains(result: Result<JsValue, String>, expected: &str) {
 
 /// 求值并把结果按字符串提取（`JsValue` Display 不携带字符串内容）。
 fn eval_str(source: &str) -> String {
-    let allocator = oxide_parser::Allocator::default();
-    let program = oxide_parser::parse(&allocator, source).expect("parse");
-    let module = Compiler::new().compile(&program).expect("compile");
-    let mut vm = Vm::new();
-    vm.set_compiler_service(Arc::new(DefaultCompilerService));
-    let result = vm.run(&Arc::new(module)).expect("run");
+    let mut vm = support::new_vm_with_default_service();
+    let result = support::run(&mut vm, source).expect("run");
     vm.lookup_str(result).unwrap_or_else(|| format!("{result}"))
 }
 
@@ -52,13 +45,9 @@ fn script_str(vm: &mut Vm, source: &str) -> Option<String> {
 
 /// 单脚本未捕获异常文本（脚本正常完成时 panic）。
 fn script_err_text(source: &str) -> String {
-    let allocator = oxide_parser::Allocator::default();
-    let program = oxide_parser::parse(&allocator, source).expect("parse");
-    let module = Compiler::new().compile(&program).expect("compile");
-    let mut vm = Vm::new();
-    vm.set_compiler_service(Arc::new(DefaultCompilerService));
-    match vm.run(&Arc::new(module)) {
-        Err(e) => e,
+    let mut vm = support::new_vm_with_default_service();
+    match support::run(&mut vm, source) {
+        Err(e) => e.message,
         Ok(v) => panic!("expected uncaught error, got: {v:?}\nsource: {source}"),
     }
 }
@@ -71,8 +60,7 @@ fn err_then_script_str(decl: &str, probe: &str) -> String {
         let program = oxide_parser::parse(&allocator, src).expect("parse");
         Arc::new(Compiler::new().compile(&program).expect("compile"))
     };
-    let mut vm = Vm::new();
-    vm.set_compiler_service(Arc::new(DefaultCompilerService));
+    let mut vm = support::new_vm_with_default_service();
     let err = vm.run(&compile(decl));
     assert!(err.is_err(), "声明脚本应抛未捕获异常，实际: {err:?}\ndecl: {decl}");
     let result = vm.run(&compile(probe)).expect("probe run");
@@ -185,8 +173,7 @@ fn module_fn_decl_undefined_keeps_global_constant() {
     let module = Compiler::new()
         .compile_module(&program, "test.mjs", &mut NoopLoader)
         .expect("compile module");
-    let mut vm = Vm::new();
-    vm.set_compiler_service(Arc::new(DefaultCompilerService));
+    let mut vm = support::new_vm_with_default_service();
     vm.run(&Arc::new(module)).expect("module run");
 
     assert_eq!(

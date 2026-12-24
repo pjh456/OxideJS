@@ -5,26 +5,16 @@
 //! CreateGlobalFunctionBinding——c:true 全重配 {可写, 可枚举, 不可配置}、
 //! c:false 可写数据保描述符仅更值；var 臂既有属性零动作为合规锁定。
 
-use std::sync::Arc;
-
-use oxide_bytecode::module::CompiledModule;
-use oxide_compiler::compiler::Compiler;
-use oxide_parser::Allocator;
 use oxide_types::value::JsValue;
-use oxide_vm::vm::Vm;
 
-fn compile(source: &str) -> CompiledModule {
-    let allocator = Allocator::default();
-    let program = oxide_parser::parse(&allocator, source).expect("parse");
-    Compiler::new().compile(&program).expect("compile")
-}
+use crate::support;
 
 /// 两阶段执行：phase1 → `reset()`（轻量重置，epoch 清空、session 保留）→ phase2。
 fn run_two_phases(phase1: &str, phase2: &str) -> Result<JsValue, String> {
-    let mut vm = Vm::new();
-    vm.run(&Arc::new(compile(phase1))).expect("run1");
+    let mut vm = support::new_vm();
+    support::run(&mut vm, phase1).expect("run1");
     vm.reset();
-    vm.run(&Arc::new(compile(phase2)))
+    support::run(&mut vm, phase2).map_err(|e| e.message)
 }
 
 /// 两阶段真值断言：phase2 须以 true 完成（不抛臂）。
@@ -47,11 +37,11 @@ fn phase2_err_text(phase1: &str, phase2: &str) -> String {
 /// （抛后 A 侧保留面的判别探针）。非字符串完成值走 Display（布尔形探针返回
 /// "true"/"false"）。
 fn phase2_err_then_probe(phase1: &str, phase2: &str, probe: &str) -> String {
-    let mut vm = Vm::new();
-    vm.run(&Arc::new(compile(phase1))).expect("run1");
+    let mut vm = support::new_vm();
+    support::run(&mut vm, phase1).expect("run1");
     vm.reset();
-    assert!(vm.run(&Arc::new(compile(phase2))).is_err(), "phase2 应抛未捕获异常: {phase2}");
-    let result = vm.run(&Arc::new(compile(probe))).expect("probe run");
+    assert!(support::run(&mut vm, phase2).is_err(), "phase2 应抛未捕获异常: {phase2}");
+    let result = support::run(&mut vm, probe).expect("probe run");
     vm.lookup_str(result).unwrap_or_else(|| format!("{result}"))
 }
 

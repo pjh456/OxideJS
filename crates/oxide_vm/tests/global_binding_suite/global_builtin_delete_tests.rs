@@ -10,13 +10,14 @@ use std::sync::Arc;
 
 use oxide_compiler::compiler::Compiler;
 use oxide_parser::Allocator;
-use oxide_vm::vm::Vm;
+
+use crate::support;
 
 fn eval_truthy(source: &str) {
     let allocator = Allocator::default();
     let program = oxide_parser::parse(&allocator, source).expect("parse");
     let module = Compiler::new().compile(&program).expect("compile");
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let result = vm.run(&Arc::new(module)).expect("run");
     assert!(result.is_bool() && result.as_bool(), "expected true, got: {result:?}\nsource: {source}");
 }
@@ -26,7 +27,7 @@ fn expect_reference_error(source: &str) {
     let allocator = Allocator::default();
     let program = oxide_parser::parse(&allocator, source).expect("parse");
     let module = Compiler::new().compile(&program).expect("compile");
-    let mut vm = Vm::new();
+    let mut vm = support::new_vm();
     let err = vm.run(&Arc::new(module)).expect_err("expected ReferenceError");
     assert!(
         err.to_lowercase().contains("referenceerror"),
