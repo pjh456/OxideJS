@@ -10,28 +10,23 @@
 use std::sync::Arc;
 
 use oxide_compiler::compiler::Compiler;
-use oxide_compiler::DefaultCompilerService;
 use oxide_parser::Allocator;
 use oxide_types::value::JsValue;
-use oxide_vm::vm::Vm;
+
+use crate::support;
 
 fn eval(source: &str) -> Result<JsValue, String> {
     let allocator = Allocator::default();
     let program = oxide_parser::parse(&allocator, source).map_err(|e| format!("Parse: {:?}", e))?;
     let module = Compiler::new().compile(&program).map_err(|e| format!("Compile: {}", e))?;
-    let mut vm = Vm::new();
-    vm.set_compiler_service(Arc::new(DefaultCompilerService));
+    let mut vm = support::new_vm_with_default_service();
     vm.run(&Arc::new(module))
 }
 
 fn eval_str(source: &str) -> Result<String, String> {
-    let value = eval(source)?;
-    if value.is_string() {
-        // SAFETY: 值已确认字符串类别，指针指向 VM 存活期内的 JsString。
-        Ok(unsafe { &*value.as_string_ptr() }.as_str().to_string())
-    } else {
-        Err(format!("expected string, got {value:?}"))
-    }
+    let mut vm = support::new_vm_with_default_service();
+    let value = support::run(&mut vm, source).map_err(|e| e.message)?;
+    Ok(support::to_str(&vm, value))
 }
 
 #[test]
