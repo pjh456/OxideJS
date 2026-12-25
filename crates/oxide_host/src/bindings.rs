@@ -6,7 +6,7 @@
 //! - 函数是 concrete `&mut Vm` 形态（`NativeFn`）；worker 派生 / 投递 / 终止 /
 //!   自关停走 `HostWorkerDelivery` trait 调用，不绕过 trait 直调固有方法。
 //! - Worker 构造器走 Box 分配（不占 `BuiltinWorld` P 字段、不新增 `BuiltinId`、
-//!   不占 `BuiltinDirtySet` 脏位），由 `bind_worker` 安装。
+//!   不占 `BuiltinDirtySet` 脏位），由 `crate::bind_worker::bind_worker` 安装。
 //! - `self_*` 方法绑 worker realm 的 global（`self` === global 故经 `self` 可达）；
 //!   主 realm 无 `self`，方法作为全局函数存在（无害占位）。
 //! - worker → 主线程输出通道与自关停请求位经 thread-local 传递（worker 线程独占，
@@ -22,10 +22,9 @@ use oxide_runtime_api::{
 };
 use oxide_types::object::{JsObject, PropAttributes};
 use oxide_types::value::JsValue;
+use oxide_vm::vm::Vm;
 
-use crate::vm::Vm;
-
-use super::WorkerOutMail;
+use crate::worker::WorkerOutMail;
 
 // worker → 主线程输出通道（worker realm 专用，`worker_event_loop` 建 Vm 后注入）。
 // thread-local：worker 线程独占，不跨线程共享。主 realm 的 Vm 不注入（恒 `None`）。
@@ -52,7 +51,7 @@ thread_local! {
 ///
 /// # 副作用
 /// - 覆盖本线程的 `WORKER_OUT_TX`（worker 线程内恰好一次）。
-pub(crate) fn set_worker_out_tx(tx: Sender<WorkerOutMail>) {
+pub fn set_worker_out_tx(tx: Sender<WorkerOutMail>) {
     WORKER_OUT_TX.with(|slot| *slot.borrow_mut() = Some(tx));
 }
 
@@ -60,12 +59,12 @@ pub(crate) fn set_worker_out_tx(tx: Sender<WorkerOutMail>) {
 ///
 /// # 副作用
 /// - 置位本线程的 `WORKER_CLOSE_REQUESTED`（事件循环每轮检查后退出）。
-pub(crate) fn request_worker_close() {
+pub fn request_worker_close() {
     WORKER_CLOSE_REQUESTED.with(|flag| flag.set(true));
 }
 
 /// 查询 worker 自关停请求位（事件循环每轮检查）。
-pub(crate) fn worker_close_requested() -> bool {
+pub fn worker_close_requested() -> bool {
     WORKER_CLOSE_REQUESTED.with(|flag| flag.get())
 }
 
@@ -74,13 +73,13 @@ pub(crate) fn worker_close_requested() -> bool {
 /// # 副作用
 /// - 覆盖本线程的 `WORKER_NAME` 与 `WORKER_LOCATION`（worker 线程内恰好一次）。
 /// - 建 Vm 前调用：`bind_worker` 据本线程是否置位区分 worker realm 与主 realm。
-pub(crate) fn set_worker_identity(name: String, location: String) {
+pub fn set_worker_identity(name: String, location: String) {
     WORKER_NAME.with(|slot| *slot.borrow_mut() = Some(name));
     WORKER_LOCATION.with(|slot| *slot.borrow_mut() = Some(location));
 }
 
 /// 查询当前线程是否 worker 线程（绑定层区分 worker realm 与主 realm）。
-pub(crate) fn worker_thread() -> bool {
+pub fn worker_thread() -> bool {
     WORKER_NAME.with(|slot| slot.borrow().is_some())
 }
 
@@ -106,7 +105,7 @@ pub(crate) fn worker_thread() -> bool {
 /// # 副作用
 /// - 派生一个 OS 线程（`spawn_worker`）；登记一个 `WorkerHandle` 与一条
 ///   Worker 对象注册表条目（GC 根）。
-pub(crate) fn worker_constructor(vm: &mut Vm, args: &[u8]) -> NativeResult {
+pub fn worker_constructor(vm: &mut Vm, args: &[u8]) -> NativeResult {
     // 构造形态校验（HTML 规范只有 [[Construct]]）。
     if !vm.constructing_native {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "Worker constructor requires new"));
@@ -248,7 +247,7 @@ fn read_worker_id(vm: &mut Vm, this_val: JsValue) -> Result<u64, JsValue> {
 /// # 边界
 /// - DataCloneError 经 `parse_transfer_list` 与 `detach_message` 的 `Err` 臂抛出。
 /// - worker 通道已断开（worker 线程退出）时 `worker_post_message` 返 `Err`。
-pub(crate) fn worker_post_message(vm: &mut Vm, args: &[u8]) -> NativeResult {
+pub fn worker_post_message(vm: &mut Vm, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     let id = match read_worker_id(vm, this_val) {
         Ok(id) => id,
@@ -274,7 +273,7 @@ pub(crate) fn worker_post_message(vm: &mut Vm, args: &[u8]) -> NativeResult {
 ///
 /// # 边界
 /// - `id` 不存在时 `worker_terminate` 返 `Err`。
-pub(crate) fn worker_terminate(vm: &mut Vm, args: &[u8]) -> NativeResult {
+pub fn worker_terminate(vm: &mut Vm, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     let id = match read_worker_id(vm, this_val) {
         Ok(id) => id,
@@ -297,7 +296,7 @@ pub(crate) fn worker_terminate(vm: &mut Vm, args: &[u8]) -> NativeResult {
 /// # 边界
 /// - DataCloneError 经 `parse_transfer_list` 与 `detach_message` 的 `Err` 臂抛出。
 /// - 主 realm（无 `WORKER_OUT_TX`）或主线程已 drop 接收端时静默丢弃。
-pub(crate) fn self_post_message(vm: &mut Vm, args: &[u8]) -> NativeResult {
+pub fn self_post_message(vm: &mut Vm, args: &[u8]) -> NativeResult {
     let msg_val = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
     let transfer_val = if args.len() > 2 { vm.reg(args[2]) } else { JsValue::undefined() };
     let transfer = match parse_transfer_list(vm, transfer_val) {
@@ -320,7 +319,7 @@ pub(crate) fn self_post_message(vm: &mut Vm, args: &[u8]) -> NativeResult {
 ///
 /// # 副作用
 /// - 置位本线程的 `WORKER_CLOSE_REQUESTED`（事件循环下一轮检查后退出）。
-pub(crate) fn self_close(vm: &mut Vm, _args: &[u8]) -> NativeResult {
+pub fn self_close(vm: &mut Vm, _args: &[u8]) -> NativeResult {
     HostWorkerDelivery::worker_request_close(vm);
     NativeResult::Ok(JsValue::undefined())
 }
@@ -342,7 +341,7 @@ pub(crate) fn self_close(vm: &mut Vm, _args: &[u8]) -> NativeResult {
 /// # 副作用
 /// - 每个 URL 扩展当前代际平表（动态脚本模块）并同步执行一段脚本
 ///   （顶层 var/function 声明落全局对象）。
-pub(crate) fn import_scripts(vm: &mut Vm, args: &[u8]) -> NativeResult {
+pub fn import_scripts(vm: &mut Vm, args: &[u8]) -> NativeResult {
     for i in 1..args.len() {
         let url_val = vm.reg(args[i]);
         let url = match vm.lookup_str(url_val) {
@@ -392,13 +391,13 @@ pub(crate) fn import_scripts(vm: &mut Vm, args: &[u8]) -> NativeResult {
 }
 
 /// `self.name` getter（worker 侧）：读本线程 worker 名称（未置位时返空串）。
-pub(crate) fn self_name(vm: &mut Vm, _args: &[u8]) -> NativeResult {
+pub fn self_name(vm: &mut Vm, _args: &[u8]) -> NativeResult {
     let name = WORKER_NAME.with(|slot| slot.borrow().as_deref().unwrap_or("").to_string());
     NativeResult::Ok(vm.new_string(&name))
 }
 
 /// `self.location` getter（worker 侧）：读本线程 worker 位置（未置位时返空串）。
-pub(crate) fn self_location(vm: &mut Vm, _args: &[u8]) -> NativeResult {
+pub fn self_location(vm: &mut Vm, _args: &[u8]) -> NativeResult {
     let location = WORKER_LOCATION.with(|slot| slot.borrow().as_deref().unwrap_or("").to_string());
     NativeResult::Ok(vm.new_string(&location))
 }
@@ -440,7 +439,7 @@ fn read_event_type_si(vm: &mut Vm) -> Option<u32> {
 ///
 /// # 边界
 /// - 注册表条目按目标对象裸指针为键（弱引用，不保活）。
-pub(crate) fn worker_event_handler_getter(vm: &mut Vm, args: &[u8]) -> NativeResult {
+pub fn worker_event_handler_getter(vm: &mut Vm, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(args[0]);
     if !this_val.is_object() {
         return NativeResult::Ok(JsValue::null());
@@ -468,7 +467,7 @@ pub(crate) fn worker_event_handler_getter(vm: &mut Vm, args: &[u8]) -> NativeRes
 ///
 /// # 副作用
 /// - 写注册表（`et_unregister` / `et_register`）。
-pub(crate) fn worker_event_handler_setter(vm: &mut Vm, args: &[u8]) -> NativeResult {
+pub fn worker_event_handler_setter(vm: &mut Vm, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(args[0]);
     if !this_val.is_object() {
         return NativeResult::Ok(JsValue::undefined());
@@ -519,7 +518,7 @@ pub(crate) fn worker_event_handler_setter(vm: &mut Vm, args: &[u8]) -> NativeRes
 ///
 /// # 副作用
 /// - 新建一个 MessageEvent 盒对象（经 `alloc_object` 入对象表）。
-pub(crate) fn message_event_constructor(vm: &mut Vm, args: &[u8]) -> NativeResult {
+pub fn message_event_constructor(vm: &mut Vm, args: &[u8]) -> NativeResult {
     let data_val = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
     let type_val = if args.len() > 2 { vm.reg(args[2]) } else { JsValue::undefined() };
 
@@ -548,7 +547,7 @@ pub(crate) fn message_event_constructor(vm: &mut Vm, args: &[u8]) -> NativeResul
 ///
 /// # 副作用
 /// - 新建一个 ErrorEvent 盒对象（经 `alloc_object` 入对象表）。
-pub(crate) fn build_error_event(vm: &mut Vm, args: &[u8]) -> NativeResult {
+pub fn build_error_event(vm: &mut Vm, args: &[u8]) -> NativeResult {
     let type_val = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
     let message_val = if args.len() > 2 { vm.reg(args[2]) } else { JsValue::undefined() };
 

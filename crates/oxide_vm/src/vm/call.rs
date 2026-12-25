@@ -89,7 +89,7 @@ impl Vm {
     }
 
     /// 分配对象并登记 GC 追踪表，返回裸指针。
-    pub(crate) fn alloc_object(&mut self, obj: JsObject) -> *mut JsObject {
+    pub fn alloc_object(&mut self, obj: JsObject) -> *mut JsObject {
         self.alloc_object_box(obj)
     }
 

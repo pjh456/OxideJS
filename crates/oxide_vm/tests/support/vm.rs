@@ -13,6 +13,23 @@ use oxide_parser::Allocator;
 use oxide_types::value::JsValue;
 use oxide_vm::vm::Vm;
 
+/// 进程级宿主初始化一次：Worker spec 注入注册表、宿主对象钩子注册。
+/// 先于任何 `Vm::new()`（构造器内的注册表注入幂等，首注生效）。
+fn init_host_once() {
+    static INIT: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    INIT.get_or_init(|| {
+        oxide_host::register_host_hooks();
+        if oxide_runtime_api::builtin_registry().is_none() {
+            let mut specs = oxide_runtime_api::builtin_specs::build_builtin_specs::<Vm>().into_specs();
+            specs.extend(oxide_vm::bindings::builtin_registry::vm_local_builtin_specs());
+            specs.extend(oxide_host::worker_builtin_specs());
+            let registry: &'static oxide_runtime_api::BuiltinRegistry =
+                Box::leak(Box::new(oxide_runtime_api::BuiltinRegistry::new(specs)));
+            oxide_runtime_api::register_builtin_registry(registry);
+        }
+    });
+}
+
 pub type EvalResult<T> = Result<T, EvalError>;
 
 /// 求值失败信息：message 是一行摘要，debug 是完整诊断文本。
@@ -29,14 +46,19 @@ impl fmt::Display for EvalError {
 }
 
 pub fn new_vm() -> Vm {
+    init_host_once();
     oxide_test262::test262_host::register_host_hook();
-    Vm::new()
+    let mut vm = Vm::new();
+    vm.set_host_worker_slot(oxide_host::host_worker_slot());
+    vm
 }
 
 pub fn new_vm_with_default_service() -> Vm {
+    init_host_once();
     oxide_test262::test262_host::register_host_hook();
     let mut vm = Vm::new();
     vm.set_compiler_service(Arc::new(DefaultCompilerService));
+    vm.set_host_worker_slot(oxide_host::host_worker_slot());
     vm
 }
 

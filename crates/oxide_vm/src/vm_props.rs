@@ -90,9 +90,7 @@ impl Vm {
     /// # 注意事项
     /// - 本入口不带目标寄存器，字节码 getter 的帧化变体见
     ///   `ordinary_get_with_target`。
-    pub(crate) fn ordinary_get(
-        &mut self, obj: &JsObject, prop_name_si: u32, receiver: JsValue,
-    ) -> Result<JsValue, String> {
+    pub fn ordinary_get(&mut self, obj: &JsObject, prop_name_si: u32, receiver: JsValue) -> Result<JsValue, String> {
         self.ordinary_get_inner(obj, prop_name_si, receiver, None)
     }
 
@@ -1711,7 +1709,7 @@ impl Vm {
     /// # 注意事项
     /// - 错误以 `Err(String)` 返回，由 `Object.defineProperty` 转 TypeError、
     ///   `Reflect.defineProperty` 转 `false`。
-    pub(crate) fn define_data_property(
+    pub fn define_data_property(
         &mut self, obj: &mut JsObject, prop_name_si: u32, val: JsValue, attributes: PropAttributes,
     ) -> Result<(), String> {
         vm_trace!("define_data_property: shape={} prop_si={}", obj.shape_id(), prop_name_si);

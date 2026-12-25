@@ -71,8 +71,6 @@ pub mod bind_temporal;
 pub mod bind_typed_array;
 /// WeakMap 构造器与原型四方法的 native 绑定（弱族不占 BuiltinWorld 槽）。
 pub mod bind_weak;
-/// Worker 构造器绑定（Box 分配，不占 BuiltinWorld P 字段）。
-pub mod bind_worker;
 /// 内置 spec 单一安装路径与进程级注册表兜底。
 pub mod builtin_registry;
 
@@ -115,11 +113,11 @@ impl<'a> BindEnv<'a> {
         self.realm_id
     }
     /// 共享 shape forge。
-    fn shape_forge(&self) -> &ShapeForge {
+    pub fn shape_forge(&self) -> &ShapeForge {
         self.core.shape_forge().as_ref()
     }
     /// 共享 perm interner（字符串 forge）。
-    fn string_forge(&self) -> &PermInterner {
+    pub fn string_forge(&self) -> &PermInterner {
         self.core.perm_interner().as_ref()
     }
 }
@@ -135,20 +133,29 @@ pub(crate) fn kernel_env<'a>(env: BindEnv<'a>) -> oxide_kernel::builtin::BindEnv
     }
 }
 
-/// 宿主对象注册钩子：入口侧（test262 runner 等）在进程级注入一次，绑定层在
-/// 完整初始化与 global 脏替换两条路径上各调用一次。未注入时两条路径都不绑定。
+/// 宿主对象注册钩子：入口侧（test262 runner、oxide_host 等）在进程级注入，
+/// 绑定层在完整初始化与 global 脏替换两条路径上按注册序逐个执行。未注入时
+/// 两条路径都不绑定宿主对象。
 pub type HostObjectHook = fn(BindEnv<'_>, &mut JsObject);
 
-static HOST_OBJECT_HOOK: std::sync::OnceLock<HostObjectHook> = std::sync::OnceLock::new();
+static HOST_OBJECT_HOOKS: std::sync::OnceLock<std::sync::Mutex<Vec<HostObjectHook>>> = std::sync::OnceLock::new();
 
-/// 注册进程级宿主对象钩子：首次注册生效，重复注册忽略。
+/// 注册进程级宿主对象钩子：按注册序追加，重复注册忽略。
 pub fn register_host_object_hook(hook: HostObjectHook) {
-    let _ = HOST_OBJECT_HOOK.set(hook);
+    let hooks = HOST_OBJECT_HOOKS.get_or_init(|| std::sync::Mutex::new(Vec::new()));
+    let mut hooks = hooks.lock().unwrap_or_else(|e| e.into_inner());
+    if !hooks.contains(&hook) {
+        hooks.push(hook);
+    }
 }
 
-/// 在两条绑定路径上执行已注册的宿主对象钩子；未注册时静默跳过。
+/// 在两条绑定路径上按注册序执行已注册的宿主对象钩子；未注册时静默跳过。
 pub(crate) fn run_host_object_hook(env: BindEnv<'_>, global: &mut JsObject) {
-    if let Some(hook) = HOST_OBJECT_HOOK.get() {
+    let Some(hooks) = HOST_OBJECT_HOOKS.get() else {
+        return;
+    };
+    let hooks = hooks.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    for hook in hooks {
         hook(env, global);
     }
 }
@@ -205,7 +212,8 @@ macro_rules! bind_constructor {
 /// # 注意事项
 /// - `native_fn` 须为调用方转成 `*const ()` 的合法 `NativeFn` 函数项指针。
 /// - 不设置 `length` 属性：需要 Function.length 的调用方自行补写。
-pub(crate) fn configure_native_constructor(ctor: &mut JsObject, native_fn: *const (), arg_count: u8) {
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
+pub fn configure_native_constructor(ctor: &mut JsObject, native_fn: *const (), arg_count: u8) {
     // SAFETY: native_fn 始终是调用方转成 *const () 的合法 NativeFn 函数项指针。
     ctor.set_native_fn(Some(unsafe { NativeFnPtr::from_raw(native_fn) }));
     ctor.set_native_arg_count(arg_count);
@@ -245,7 +253,7 @@ pub fn apply_binding_table(env: BindEnv<'_>, target: &mut JsObject, bindings: &[
 /// # 注意事项
 /// getter 函数对象登记进 world 释放表，与 `bind_method` 的方法 wrapper 同一生命周期约定
 /// （session 收尾时统一释放）。
-pub(crate) fn bind_accessor_getter(env: BindEnv<'_>, proto: &mut JsObject, name: &str, getter_fn: *const ()) {
+pub fn bind_accessor_getter(env: BindEnv<'_>, proto: &mut JsObject, name: &str, getter_fn: *const ()) {
     let si = env.string_forge().intern(name).0;
     let getter_name = format!("get {name}");
     bind_accessor_getter_key(env, proto, si, &getter_name, getter_fn)
@@ -326,7 +334,8 @@ pub fn bind_accessor_getter_key(
 /// # 注意事项
 /// getter/setter 函数对象登记进 world 释放表，session 收尾时统一释放，
 /// 与 `bind_accessor_getter` 的 getter 及方法 wrapper 同一生命周期约定。
-pub(crate) fn bind_accessor_getset(
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
+pub fn bind_accessor_getset(
     env: BindEnv<'_>, proto: &mut JsObject, key: u32, getter_name: &str, setter_name: &str, getter_fn: *const (),
     setter_fn: *const (),
 ) {
@@ -1148,7 +1157,6 @@ pub fn bind_global_builtin_slots(
 
     crate::bindings::builtin_registry::install_reflect_global(env, global);
     bind_iterator_global(env, global);
-    bind_worker::bind_worker(env, global);
     bind_shadow_realm::bind_shadow_realm(env, global);
     bind_disposable_stack::bind_disposable_stack(env, global);
     bind_async_disposable_stack::bind_async_disposable_stack(env, global);
@@ -1300,14 +1308,14 @@ pub fn rebind_dirty_builtins(
     if dirty.map_or(true, |d| d.console) {
         bind_console::bind_console(env, global);
     }
-    // worker 构造器是 Box 分配对象（不在 BuiltinWorld 快照内），不占脏位：
-    // 无条件重绑（构造器经 lookup_position 守卫复用，幂等）。
-    bind_worker::bind_worker(env, global);
     // ShadowRealm 构造器同为 Box 分配对象（不占脏位），无条件重绑，幂等。
     bind_shadow_realm::bind_shadow_realm(env, global);
     // tag 目标横跨多个脏分组（Map/Set/DataView/Math/JSON/迭代器原型），
     // 各组各自重绑后统一补装；安装点自带幂等检查。
     install_to_string_tags(env);
+    // Worker 构造器同为 Box 分配对象（不占脏位）：经宿主对象钩子表无条件重绑
+    // （钩子未注册时不绑定；构造器经 lookup_position 守卫复用，幂等）。
+    run_host_object_hook(env, global);
 }
 
 /// 完整初始化一个 session 的内置对象（全量绑定 + `globalThis` + 快照记录）。

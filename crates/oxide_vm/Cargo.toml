@@ -6,6 +6,12 @@ license-file.workspace = true
 rust-version.workspace = true
 description = "OxideJS - Register-based VM with epoch arena memory"
 
+[features]
+default = ["host"]
+# 宿主 worker 面：注册表字段、Drop 关停委托与绑定钩子路径。关闭时 worker 全局名
+# 不绑定（实现在 oxide_host，经 Engine 的 host 特性注入）。
+host = []
+
 [dependencies]
 oxide_bytecode = { path = "../oxide_bytecode" }
 oxide_kernel = { path = "../oxide_kernel" }
@@ -29,6 +35,7 @@ num-traits = "0.2"
 proptest.workspace = true
 regress.workspace = true
 oxide_builtins = { path = "../oxide_builtins" }
+oxide_host = { path = "../oxide_host" }
 oxide_test262 = { path = "../oxide_test262" }
 oxide_ir = { path = "../oxide_ir" }
 oxide_emit = { path = "../oxide_emit" }

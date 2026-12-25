@@ -2,28 +2,31 @@
 //! `BuiltinId`、不占 `BuiltinDirtySet` 脏位）加 `track_leaked_object` 加填原型
 //! 占位加全局槽，全槽 `lookup_position` 幂等守卫。
 //!
-//! 与 `bind_shadow_realm` 同型：构造器与原型方法/getter 表来自进程级注册表
-//! （VM 侧注册，VM 原生实现）。构造器经 `Box::into_raw` 登记 world 释放登记表
-//! （session 收尾统一释放），全局 `Worker` 槽经 `bind_constructor!` 原位安装
-//! （既有槽更新槽值、无槽新开）。
+//! 与 oxide_vm 的 `bind_shadow_realm` 同型：构造器与原型方法/getter 表来自进程级
+//! 注册表（`oxide_host::worker_builtin_specs` 注册）。构造器经 `Box::into_raw`
+//! 登记 world 释放登记表（session 收尾统一释放），全局 `Worker` 槽经
+//! `bind_constructor!` 原位安装（既有槽更新槽值、无槽新开）。
 
-use crate::bind_constructor;
-use crate::bindings::builtin_registry::{table_for, vm_builtin_registry, BindEnv};
-use crate::bindings::{apply_binding_table, bind_accessor_getset, bind_accessor_getter, configure_native_constructor};
 use oxide_kernel::shape_forge::{ShapeForge, EMPTY_SHAPE_ID};
 use oxide_runtime_api::{BuiltinCtorSlot, BuiltinTarget};
 use oxide_types::object::{JsObject, PropAttributes};
 use oxide_types::string_forge::PermInterner;
 use oxide_types::value::JsValue;
+use oxide_vm::bind_constructor;
+use oxide_vm::bindings::builtin_registry::{table_for, vm_builtin_registry};
+use oxide_vm::bindings::{
+    apply_binding_table, bind_accessor_getset, bind_accessor_getter, configure_native_constructor,
+};
+use oxide_vm::vm::Vm;
 
 /// 把 Worker 构造器（Box 分配）与 self 面方法绑定到 global。
 ///
 /// # 幂等
-/// 本函数从三条路径到达：`init_kernel_builtins`（初始）、`rebind_dirty_builtins`
-/// 的无条件分支（构造器不在脏体系内）、global-dirty 路径
-/// （`bind_global_builtin_slots`）。构造器本体经 `lookup_position` 守卫复用（有
-/// 槽即不新建）；原型槽位经 `lookup_position` 守卫（有槽即跳过）；
-/// `bind_constructor!` 的全局槽臂自带既有槽原位更新。
+/// 本函数从两条绑定路径到达（均经宿主对象钩子表）：`init_kernel_builtins`
+/// （初始）、`rebind_dirty_builtins` 的无条件分支（构造器不在脏体系内）与
+/// global-dirty 路径（`bind_global_builtin_slots`）。构造器本体经
+/// `lookup_position` 守卫复用（有槽即不新建）；原型槽位经 `lookup_position`
+/// 守卫（有槽即跳过）；`bind_constructor!` 的全局槽臂自带既有槽原位更新。
 ///
 /// # 副作用
 /// - 构造器与原型对象经 `Box::into_raw` 登记 world 释放登记表（session 收尾统一
@@ -33,17 +36,20 @@ use oxide_types::value::JsValue;
 ///   主 realm 无 `self` 时为无害占位）。
 ///
 /// `realm_id` 未使用（Worker 无 well-known 符号键），保留签名与其他绑定函数一致。
-pub fn bind_worker(env: BindEnv<'_>, global: &mut JsObject) {
+pub fn bind_worker(env: oxide_vm::bindings::BindEnv<'_>, global: &mut JsObject) {
     let world = env.world();
     let sf = env.string_forge();
     let sh = env.shape_forge();
     let slot = BuiltinCtorSlot::WorkerConstructor;
 
-    // 构造器 spec（VM 原生实现，VM 侧注册）。
-    let ctor_spec = vm_builtin_registry()
+    // 构造器 spec（宿主侧注册）。注册表先于本钩子注入时（进程内首批 Vm 构造）
+    // Worker spec 可能缺席：静默跳过，后续 Vm 构造补绑（绑定幂等）。
+    let Some(ctor_spec) = vm_builtin_registry()
         .by_target(BuiltinTarget::GlobalConstructor)
         .find(|spec| spec.ctor_slot == slot)
-        .expect("Worker 构造器 spec 必须已注册");
+    else {
+        return;
+    };
 
     // ---- 构造器本体（Box 分配，不占 P 字段）----
     // 幂等：全局 `Worker` 槽已有构造器时复用（不新建）。
@@ -121,7 +127,7 @@ pub fn bind_worker(env: BindEnv<'_>, global: &mut JsObject) {
             apply_binding_table(env, proto, &table_for(BuiltinTarget::ProtoMethod, slot));
         }
 
-        // onmessage / onerror / onmessageerror 访问器属性（注册表 spec，VM 本地
+        // onmessage / onerror / onmessageerror 访问器属性（注册表 spec，宿主本地
         // 事件处理器；getter 读注册表属性条目、setter 写）。幂等守卫。
         for spec in vm_builtin_registry().by_target(BuiltinTarget::ProtoAccessorGetset) {
             if spec.ctor_slot != slot {
@@ -148,7 +154,7 @@ pub fn bind_worker(env: BindEnv<'_>, global: &mut JsObject) {
         global,
         "Worker",
         ctor_ptr,
-        crate::worker::bindings::worker_constructor,
+        crate::bindings::worker_constructor,
         1,
         hash: true
     );
@@ -161,8 +167,8 @@ pub fn bind_worker(env: BindEnv<'_>, global: &mut JsObject) {
             env,
             global,
             &[
-                ("postMessage", crate::worker::bindings::self_post_message as *const (), 1),
-                ("close", crate::worker::bindings::self_close as *const (), 0),
+                ("postMessage", crate::bindings::self_post_message as *const (), 1),
+                ("close", crate::bindings::self_close as *const (), 0),
             ],
         );
     }
@@ -170,7 +176,7 @@ pub fn bind_worker(env: BindEnv<'_>, global: &mut JsObject) {
     // 幂等守卫。
     let si_import_scripts = sf.intern("importScripts").0;
     if sh.lookup_position(global.shape_id(), si_import_scripts).is_none() {
-        apply_binding_table(env, global, &[("importScripts", crate::worker::bindings::import_scripts as *const (), 1)]);
+        apply_binding_table(env, global, &[("importScripts", crate::bindings::import_scripts as *const (), 1)]);
     }
     // EventTarget 三方法直绑全局（worker realm 经 self === global 可达；全局原型链
     // 是 Object.prototype，首版不改全局原型，三方法直绑全局等价可见）。幂等守卫。
@@ -182,17 +188,17 @@ pub fn bind_worker(env: BindEnv<'_>, global: &mut JsObject) {
             &[
                 (
                     "addEventListener",
-                    oxide_runtime_api::event_target::event_target_add_event_listener::<crate::vm::Vm> as *const (),
+                    oxide_runtime_api::event_target::event_target_add_event_listener::<Vm> as *const (),
                     3,
                 ),
                 (
                     "removeEventListener",
-                    oxide_runtime_api::event_target::event_target_remove_event_listener::<crate::vm::Vm> as *const (),
+                    oxide_runtime_api::event_target::event_target_remove_event_listener::<Vm> as *const (),
                     3,
                 ),
                 (
                     "dispatchEvent",
-                    oxide_runtime_api::event_target::event_target_dispatch_event::<crate::vm::Vm> as *const (),
+                    oxide_runtime_api::event_target::event_target_dispatch_event::<Vm> as *const (),
                     1,
                 ),
             ],
@@ -222,19 +228,19 @@ pub fn bind_worker(env: BindEnv<'_>, global: &mut JsObject) {
                 key,
                 &format!("get {name}"),
                 &format!("set {name}"),
-                crate::worker::bindings::worker_event_handler_getter as *const (),
-                crate::worker::bindings::worker_event_handler_setter as *const (),
+                crate::bindings::worker_event_handler_getter as *const (),
+                crate::bindings::worker_event_handler_setter as *const (),
             );
         }
     }
     // name / location：worker realm 绑 getter（读 thread-local 真值，规范中
     // WorkerGlobalScope.name 为只读访问器）；主 realm 绑空串数据属性（与浏览器
     // window.name 同一形状的无害占位，不挡全局 var name 赋值）。幂等守卫。
-    let worker_realm = crate::worker::bindings::worker_thread();
+    let worker_realm = crate::bindings::worker_thread();
     let si_name_global = sf.intern("name").0;
     if sh.lookup_position(global.shape_id(), si_name_global).is_none() {
         if worker_realm {
-            bind_accessor_getter(env, global, "name", crate::worker::bindings::self_name as *const ());
+            bind_accessor_getter(env, global, "name", crate::bindings::self_name as *const ());
         } else {
             bind_global_empty_string_property(global, sf, sh, si_name_global);
         }
@@ -242,7 +248,7 @@ pub fn bind_worker(env: BindEnv<'_>, global: &mut JsObject) {
     let si_location = sf.intern("location").0;
     if sh.lookup_position(global.shape_id(), si_location).is_none() {
         if worker_realm {
-            bind_accessor_getter(env, global, "location", crate::worker::bindings::self_location as *const ());
+            bind_accessor_getter(env, global, "location", crate::bindings::self_location as *const ());
         } else {
             bind_global_empty_string_property(global, sf, sh, si_location);
         }

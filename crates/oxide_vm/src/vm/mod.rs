@@ -32,10 +32,13 @@ mod dynamic;
 mod error;
 mod frames;
 mod gc_hooks;
+mod host;
 mod inline;
 mod props;
 mod tables;
 mod vmhost;
+
+pub use host::{HostWorkerSlot, WorkerHandle};
 
 pub(crate) use call::ConstructArgs;
 pub(crate) use dynamic::NoopCompilerService;
@@ -233,7 +236,7 @@ pub struct Vm {
     /// points 与动态编译测试经 `set_compiler_service` 注入真实实现。
     /// `Arc<dyn CompilerService>` 因 trait `Send + Sync` 而 Send + Sync，
     /// 不破坏 `unsafe impl Send for Vm`。
-    pub(crate) compiler: Arc<dyn oxide_runtime_api::CompilerService>,
+    pub compiler: Arc<dyn oxide_runtime_api::CompilerService>,
     /// 每 VM 的 realm 组合：内核会话（builtin world 与 global 对象）、
     /// session GC 簿记与 10 个内建原型槽（见 `realm` 模块）。以 `Arc` 持有：
     /// 可变组经 `RefCell` 内部可变性在 `&Arc<Realm>` 下改写，teardown 归
@@ -320,7 +323,7 @@ pub struct Vm {
     /// 同步调用抛出的原始 JsValue 侧通道：`call_function_sync`/`unwind` 把错误展平为
     /// String 后，for-of 需要重新抛出原值。放在 VM 顶层字段（不在 InlineSyncState 中）
     /// 以便跨内联调用的恢复过程存活。
-    pub(crate) last_uncaught_value: Option<JsValue>,
+    pub last_uncaught_value: Option<JsValue>,
     /// 「正在求值模块」cyclic 守卫标记（deferred namespace 求值触发用）：
     /// `run` 在 dispatch 前置 `Some(undefined)`（入口模块哨兵）、`module_eval`
     /// 在 `call_function_sync` 前置 `Some(fn)`，两者均 save/restore（嵌套安全）。
@@ -431,7 +434,7 @@ pub struct Vm {
     /// 寄存器推断——native 调用与调用方共享寄存器文件，类构造器帧内的
     /// new.target 槽会残留类构造器对象，按寄存器判定会把成员式普通调用
     /// 误判为构造。调用结束即恢复/清零，不跨 native 调用存活。
-    pub(crate) constructing_native: bool,
+    pub constructing_native: bool,
     /// 当前正在执行的异步生成器上下文对象（`OBJ_TYPE_ASYNC_GENERATOR`，持有
     /// `AsyncGeneratorState` 快照）。AWAIT dispatch 据此登记异步生成器恢复反应；
     /// 跨嵌套 async 调用保存/恢复（与 `async_context` 同生命周期，二者互斥占用）。
@@ -477,17 +480,23 @@ pub struct Vm {
     /// 池回收的 `full_reset` 路径清位；`run()` 入口的 `clear_execution_state`
     /// 刻意不清（清在那会把执行路径刚设的覆盖抹掉）。
     pub(crate) max_steps_override: Option<u64>,
+    /// 宿主 worker 实现注入表（`Engine` 首次 run 前注入；`Drop for Vm` 关停委托）。
+    #[cfg(feature = "host")]
+    pub host_worker: Option<HostWorkerSlot>,
     /// worker 注册表：键 = worker 编号，值 = `WorkerHandle`（主线程 → worker
     /// 通道 + worker → 主线程通道 + OS 线程句柄）。worker 对象被 GC 不终止
     /// worker 线程，条目孤儿至 `shutdown_workers()`（`Drop for Vm` 调用）。
-    pub(crate) worker_registry: std::collections::HashMap<u64, crate::worker::WorkerHandle>,
+    #[cfg(feature = "host")]
+    pub worker_registry: std::collections::HashMap<u64, WorkerHandle>,
     /// 下一个 worker 编号（单调递增，首个为 0）。
-    pub(crate) worker_next_id: u64,
+    #[cfg(feature = "host")]
+    pub worker_next_id: u64,
     /// Worker 对象注册表：键 = worker 编号，值 = Worker 对象（主 realm session
     /// 对象）。主线程事件循环据编号反查 Worker 对象读 `onmessage`。Worker 对象
     /// 是 GC 根（`for_each_value` 遍历），注册表保活至 `worker_terminate` /
     /// `full_reset` 清表，无悬垂风险。
-    pub(crate) worker_objects: std::collections::HashMap<u64, JsValue>,
+    #[cfg(feature = "host")]
+    pub worker_objects: std::collections::HashMap<u64, JsValue>,
     /// ShadowRealm 实例注册表：键 = 影子 realm 编号，值 = （实例对象，影子
     /// Vm）。实例对象是 GC 根（`for_each_value` 遍历）；影子 Vm 不跨线程，
     /// 随主 Vm 整体迁移，在 `full_reset` / `Drop` 清表时统一释放。
@@ -507,6 +516,122 @@ pub struct Vm {
     /// realm 包装主 realm 函数场景）。与属主 Vm 同线程、同生命周期（属主 Vm
     /// 侧表持影子 Vm，先于影子 Vm 存活），指针有效。
     pub(crate) owner_vm: *mut Vm,
+}
+
+impl Vm {
+    /// 注入宿主 worker 实现表（`Engine` 在首次 run 前调用；`Drop` 关停依赖本表）。
+    #[cfg(feature = "host")]
+    pub fn set_host_worker_slot(&mut self, slot: HostWorkerSlot) {
+        self.host_worker = Some(slot);
+    }
+
+    /// 派生一个 worker（委托宿主实现表；未注入时返回错误）。
+    pub fn spawn_worker(&mut self, script: &str, name: &str, location: &str) -> Result<u64, String> {
+        #[cfg(feature = "host")]
+        if let Some(slot) = self.host_worker {
+            return (slot.spawn_worker)(self, script, name, location);
+        }
+        #[cfg(not(feature = "host"))]
+        let _ = (script, name, location);
+        Err("worker host not injected".to_string())
+    }
+
+    /// 向 worker 投递一条消息（委托宿主实现表）。
+    pub fn worker_post_message(
+        &mut self, id: u64, msg: oxide_runtime_api::message_value::MessageValue,
+    ) -> Result<(), String> {
+        #[cfg(feature = "host")]
+        if let Some(slot) = self.host_worker {
+            return (slot.worker_post_message)(self, id, msg);
+        }
+        #[cfg(not(feature = "host"))]
+        let _ = (id, msg);
+        Err(format!("worker {id} 不存在"))
+    }
+
+    /// 终止 worker（委托宿主实现表）。
+    pub fn worker_terminate(&mut self, id: u64) -> Result<(), String> {
+        #[cfg(feature = "host")]
+        if let Some(slot) = self.host_worker {
+            return (slot.worker_terminate)(self, id);
+        }
+        #[cfg(not(feature = "host"))]
+        let _ = id;
+        Err(format!("worker {id} 不存在"))
+    }
+
+    /// 置位 worker 自关停请求位（委托宿主实现表）。
+    pub fn worker_request_close(&mut self) {
+        #[cfg(feature = "host")]
+        if let Some(slot) = self.host_worker {
+            (slot.worker_request_close)(self);
+        }
+    }
+
+    /// 轮询 worker 消息（委托宿主实现表；未注入时返空轮询结果）。
+    pub fn poll_worker_messages(&mut self, id: u64) -> oxide_runtime_api::WorkerPoll {
+        #[cfg(feature = "host")]
+        if let Some(slot) = self.host_worker {
+            return (slot.poll_worker_messages)(self, id);
+        }
+        #[cfg(not(feature = "host"))]
+        let _ = id;
+        oxide_runtime_api::WorkerPoll {
+            messages: Vec::new(),
+            errors: Vec::new(),
+            message_errors: Vec::new(),
+        }
+    }
+
+    /// 列出活跃 worker 编号（升序；未注入时恒空）。
+    pub fn active_workers(&self) -> Vec<u64> {
+        #[cfg(feature = "host")]
+        {
+            let mut ids: Vec<u64> = self.worker_registry.keys().copied().collect();
+            ids.sort_unstable();
+            ids
+        }
+        #[cfg(not(feature = "host"))]
+        {
+            Vec::new()
+        }
+    }
+
+    /// 终止全部 worker 并 join（委托宿主实现表；未注入时无操作）。
+    pub fn shutdown_workers(&mut self) {
+        #[cfg(feature = "host")]
+        if let Some(slot) = self.host_worker {
+            (slot.shutdown_workers)(self);
+        }
+    }
+
+    /// 按 worker 编号反查 Worker 对象（GC 根；未注入时 `None`）。
+    pub fn worker_object(&self, id: u64) -> Option<JsValue> {
+        #[cfg(feature = "host")]
+        return self.worker_objects.get(&id).copied();
+        #[cfg(not(feature = "host"))]
+        {
+            let _ = id;
+            None
+        }
+    }
+
+    /// 主线程事件循环消息交付（委托宿主实现表；未注入时返 false）。
+    pub fn deliver_worker_messages(&mut self) -> bool {
+        #[cfg(feature = "host")]
+        if let Some(slot) = self.host_worker {
+            return (slot.deliver_worker_messages)(self);
+        }
+        false
+    }
+
+    /// 清理已断开 worker（委托宿主实现表；未注入时无操作）。
+    pub fn cleanup_disconnected_workers(&mut self) {
+        #[cfg(feature = "host")]
+        if let Some(slot) = self.host_worker {
+            (slot.cleanup_disconnected_workers)(self);
+        }
+    }
 }
 
 impl Drop for Vm {

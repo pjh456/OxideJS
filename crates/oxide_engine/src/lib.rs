@@ -48,10 +48,14 @@ impl Engine {
         if oxide_runtime_api::builtin_registry().is_none() {
             let mut specs = oxide_builtins::builtin_specs::build_builtin_specs::<Vm>().into_specs();
             specs.extend(oxide_vm::bindings::builtin_registry::vm_local_builtin_specs());
+            #[cfg(feature = "host")]
+            specs.extend(oxide_host::worker_builtin_specs());
             let registry: &'static oxide_runtime_api::BuiltinRegistry =
                 Box::leak(Box::new(oxide_runtime_api::BuiltinRegistry::new(specs)));
             oxide_runtime_api::register_builtin_registry(registry);
         }
+        #[cfg(feature = "host")]
+        oxide_host::register_host_hooks();
         let kernel = KernelCore::new(config);
         let pool = VmPool::new(
             Arc::clone(&kernel),
@@ -119,12 +123,17 @@ impl Engine {
     pub fn eval(&self, source: &str) -> Result<JsValue, String> {
         let module = self.compile(source)?;
         let mut guard = self.pool.spawn();
+        #[cfg(feature = "host")]
+        guard.vm_mut().set_host_worker_slot(oxide_host::host_worker_slot());
         guard.vm_mut().run(&module)
     }
 
     /// 池借出 Vm（RAII `VmGuard`，drop 归还池）。
     pub fn spawn(&self) -> VmGuard {
-        self.pool.spawn()
+        let mut guard = self.pool.spawn();
+        #[cfg(feature = "host")]
+        guard.vm_mut().set_host_worker_slot(oxide_host::host_worker_slot());
+        guard
     }
 
     /// 建独立 Vm（不经池），供常驻 / 每测试独立场景。
@@ -133,6 +142,8 @@ impl Engine {
     pub fn new_vm(&self) -> Vm {
         let mut vm = Vm::with_kernel_core(Arc::clone(&self.kernel));
         vm.set_compiler_service(Arc::new(DefaultCompilerService));
+        #[cfg(feature = "host")]
+        vm.set_host_worker_slot(oxide_host::host_worker_slot());
         vm
     }
 

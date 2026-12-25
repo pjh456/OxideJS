@@ -43,8 +43,8 @@ pub fn vm_builtin_registry() -> &'static BuiltinRegistry {
 }
 
 /// VM 本地 spec 追加集（表序即安装顺序）：模块求值辅助、eval（VM 本地实现）、
-/// ShadowRealm、Worker、MessageChannel/BroadcastChannel on* 访问器与
-/// AsyncDisposableStack 原型方法。
+/// ShadowRealm 与 AsyncDisposableStack 原型方法。Worker 族 spec 见
+/// `oxide_host::worker_builtin_specs`（Engine 注入时追加）。
 pub fn vm_local_builtin_specs() -> Vec<BuiltinSpec> {
     let mut specs: Vec<BuiltinSpec> =
         vec![BuiltinSpec::global_function("__moduleWaitAll", 0, module_wait_all as *const ())];
@@ -69,48 +69,7 @@ pub fn vm_local_builtin_specs() -> Vec<BuiltinSpec> {
         2,
         crate::shadow_realm::import_value as *const (),
     ));
-    // Worker 为 VM 原生实现（构造器 Box 自建，不占 BuiltinWorld 槽）。
-    specs.push(BuiltinSpec::global_constructor(
-        "Worker",
-        BuiltinCtorSlot::WorkerConstructor,
-        1,
-        1,
-        crate::worker::bindings::worker_constructor as *const (),
-    ));
-    specs.push(BuiltinSpec::proto_method(
-        "postMessage",
-        BuiltinCtorSlot::WorkerConstructor,
-        1,
-        crate::worker::bindings::worker_post_message as *const (),
-    ));
-    specs.push(BuiltinSpec::proto_method(
-        "terminate",
-        BuiltinCtorSlot::WorkerConstructor,
-        0,
-        crate::worker::bindings::worker_terminate as *const (),
-    ));
-    for name in ["onmessage", "onerror", "onmessageerror"] {
-        specs.push(BuiltinSpec::proto_accessor_getset(
-            name,
-            BuiltinCtorSlot::WorkerConstructor,
-            crate::worker::bindings::worker_event_handler_getter as *const (),
-            crate::worker::bindings::worker_event_handler_setter as *const (),
-        ));
-    }
-    // MessageChannel/MessagePort 与 BroadcastChannel 的 on* 访问器（VM 本地事件处理器）。
-    for (slot, names) in [
-        (BuiltinCtorSlot::MessageChannelConstructor, ["onmessage", "onmessageerror", "onerror"]),
-        (BuiltinCtorSlot::BroadcastChannelConstructor, ["onmessage", "onmessageerror", "onerror"]),
-    ] {
-        for name in names {
-            specs.push(BuiltinSpec::proto_accessor_getset(
-                name,
-                slot,
-                crate::worker::bindings::worker_event_handler_getter as *const (),
-                crate::worker::bindings::worker_event_handler_setter as *const (),
-            ));
-        }
-    }
+    // Worker 族 spec 迁 oxide_host（worker_builtin_specs），Engine 注入时追加。
     // AsyncDisposableStack 原型方法（disposeAsync 为 VM 本地实现）。
     for (name, fn_ptr, nargs) in [
         (

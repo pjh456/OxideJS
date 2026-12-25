@@ -96,8 +96,10 @@ fn eval(source: &str) -> Result<(Vm, JsValue), String> {
     let module = oxide_compiler::compiler::Compiler::new()
         .compile(&program)
         .map_err(|e| format!("compile: {e}"))?;
+    super::host_init::init_host_once();
     register_host_hook();
     let mut vm = Vm::new();
+    vm.set_host_worker_slot(oxide_host::host_worker_slot());
     let result = vm.run(&std::sync::Arc::new(module))?;
     Ok((vm, result))
 }

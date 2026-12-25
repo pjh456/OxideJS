@@ -203,7 +203,7 @@ impl Vm {
         None
     }
 
-    pub(crate) fn resolve_property(&self, obj: &JsObject, prop_name_si: u32) -> Option<JsValue> {
+    pub fn resolve_property(&self, obj: &JsObject, prop_name_si: u32) -> Option<JsValue> {
         vm_trace!("resolve_property: shape_id={} prop_name_si={}", obj.shape_id(), prop_name_si);
         // Proxy：本方法是不可变签名，无法同步调 get trap；代理无自身属性，
         // 保守返 None（get trap 是权威，须由可变签名入口承载）。
@@ -378,7 +378,7 @@ impl Vm {
     /// （hole 视缺失），shape 槽命中即属性在场并返回存储下标（数组加元素区
     /// 偏移，普通对象槽位即下标）；值可为显式 undefined，不参与存在性判定；
     /// 未命中返回 `None`。
-    pub(crate) fn get_own_property_slot(&self, obj: &JsObject, prop_name_si: u32) -> Option<u32> {
+    pub fn get_own_property_slot(&self, obj: &JsObject, prop_name_si: u32) -> Option<u32> {
         let length_si = self.length_si;
         if obj.is_array() && prop_name_si == length_si {
             return None;

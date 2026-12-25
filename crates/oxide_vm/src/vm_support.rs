@@ -259,8 +259,13 @@ impl Vm {
             trace_instructions: false,
             pc_watch: None,
             max_steps_override: None,
+            #[cfg(feature = "host")]
+            host_worker: None,
+            #[cfg(feature = "host")]
             worker_registry: std::collections::HashMap::new(),
+            #[cfg(feature = "host")]
             worker_next_id: 0,
+            #[cfg(feature = "host")]
             worker_objects: std::collections::HashMap::new(),
             shadow_realm_objects: std::collections::HashMap::new(),
             shadow_keepalive: std::vec::Vec::new(),
@@ -437,8 +442,13 @@ impl Vm {
             trace_instructions: false,
             pc_watch: None,
             max_steps_override: None,
+            #[cfg(feature = "host")]
+            host_worker: None,
+            #[cfg(feature = "host")]
             worker_registry: std::collections::HashMap::new(),
+            #[cfg(feature = "host")]
             worker_next_id: 0,
+            #[cfg(feature = "host")]
             worker_objects: std::collections::HashMap::new(),
             shadow_realm_objects: std::collections::HashMap::new(),
             shadow_keepalive: std::vec::Vec::new(),
@@ -581,6 +591,7 @@ impl Vm {
         self.realm.gc.borrow_mut().event_targets.clear();
         // Worker 对象注册表持 session 对象指针：teardown 释放全部 session 对象
         // 前须清表，否则残留悬垂指针。
+        #[cfg(feature = "host")]
         self.worker_objects.clear();
         // ShadowRealm 实例注册表同持 session 对象指针（实例对象）：teardown
         // 释放全部 session 对象前须清表，影子 Vm 随条目 drop 统一释放。

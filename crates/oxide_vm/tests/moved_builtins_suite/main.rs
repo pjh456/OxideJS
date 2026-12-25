@@ -2,6 +2,7 @@
 mod array_buffer_tests;
 mod atomics_tests;
 mod broadcast_channel_tests;
+mod host_init;
 mod message_channel_tests;
 mod message_value_tests;
 mod module_tests;

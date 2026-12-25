@@ -1,4 +1,4 @@
-//! worker 线程基础设施：WorkerMail 消息通道、WorkerHandle 句柄与 worker 事件循环。
+//! worker 线程基础设施：worker 事件循环、`WorkerHandle` 通道操作与消息交付。
 //!
 //! 关键约定：
 //! - 每 worker 是独立 OS 线程，线程内经 `Vm::with_kernel_core` 建专属 Vm（新 realm），
@@ -10,11 +10,9 @@
 //!   通道载 `WorkerOutMail`（数据 / 错误两面），主线程轮询时 rehydrate 进主 realm。
 //! - worker 脚本编译或执行失败不 panic：经 worker → 主线程通道错误面上报错误串
 //!   （主线程交付 onerror），worker 继续事件循环（可被干净终止）。
-
-pub mod bindings;
+//! - 本模块入口经 `HostWorkerSlot` 注入 `oxide_vm` 的 Vm（见 `crate::host_worker_slot`）。
 
 use std::sync::Arc;
-use std::thread::JoinHandle;
 use std::time::Duration;
 
 use oxide_kernel::kernel::KernelCore;
@@ -23,30 +21,11 @@ use oxide_runtime_api::message_value::{rehydrate_message, MessageValue};
 use oxide_runtime_api::{CompilerService, NativeResult};
 use oxide_types::object::JsObject;
 use oxide_types::value::JsValue;
+use oxide_vm::vm::{Vm, WorkerHandle};
+use oxide_vm::{vm_debug, vm_warn};
 
-use crate::vm::Vm;
-use crate::vm_debug;
-use crate::vm_warn;
-
-// 邮件类型定义在 runtime_api（宿主 trait 的方法面引用它们），此处 re-export
-// 保持既有导入路径。
+/// worker 入站邮件（主线程 → worker 线程）：数据 / 错误 / 关停三面。
 pub use oxide_runtime_api::{WorkerMail, WorkerOutMail, WorkerPoll};
-
-/// worker 句柄：主线程对单个 worker 的持有。
-///
-/// `id` 是单调递增的 worker 编号（主线程分配）；`tx` 是主线程 → worker 通道
-/// （发 `WorkerMail`）；`rx_out` 是 worker → 主线程消息通道（收 `WorkerOutMail`，
-/// 轮询时 rehydrate 进主 realm）；`handle` 是 OS 线程句柄（终止时 join）。
-pub struct WorkerHandle {
-    /// worker 编号（主线程分配，单调递增）。
-    pub id: u64,
-    /// 主线程 → worker 通道（发 `WorkerMail`）。
-    pub tx: Sender<WorkerMail>,
-    /// worker → 主线程消息通道（收 `WorkerOutMail`）。
-    pub(crate) rx_out: Receiver<WorkerOutMail>,
-    /// OS 线程句柄（终止时 join）。
-    pub(crate) handle: JoinHandle<()>,
-}
 
 /// worker 事件循环：在 worker 线程内运行。
 ///
@@ -76,11 +55,11 @@ fn worker_event_loop(
 ) {
     // 注入 worker 名称与位置（建 Vm 前：bind_worker 据本线程 thread-local 区分
     // worker realm 与主 realm；self.name / self.location 经 thread-local 读取）。
-    bindings::set_worker_identity(name, location);
+    crate::bindings::set_worker_identity(name, location);
     let mut vm = Vm::with_kernel_core(core);
     vm.set_compiler_service(Arc::clone(&compiler));
     // 注入 worker → 主线程输出通道（self.postMessage 经 thread-local 发回主线程）。
-    bindings::set_worker_out_tx(out_tx.clone());
+    crate::bindings::set_worker_out_tx(out_tx.clone());
 
     // 编译 worker 脚本（worker 的程序）。失败不 panic：经错误面上报后继续循环。
     let script_module = match compiler.compile_script(&script) {
@@ -102,14 +81,14 @@ fn worker_event_loop(
     // 事件循环：recv_timeout 驱动，超时查断开。
     loop {
         // 自关停请求（self.close()）：事件循环每轮检查，置位即退出。
-        if bindings::worker_close_requested() {
+        if crate::bindings::worker_close_requested() {
             break;
         }
         match rx.recv_timeout(Duration::from_millis(100)) {
             Ok(WorkerMail::Message(value)) => {
                 // rehydrate → 建 MessageEvent → 交付 self.onmessage → drain 微任务
                 // （onmessage 语义替换早期回显语义）。
-                vm.deliver_self_message(value);
+                deliver_self_message(&mut vm, value);
             }
             Ok(WorkerMail::Error(err)) => {
                 // 主线程上报的错误记入 last_uncaught_value。
@@ -130,376 +109,374 @@ fn worker_event_loop(
     vm_debug!("worker: event loop exited");
 }
 
-impl Vm {
-    /// 派生一个 worker：建 `WorkerHandle` 并 spawn 一个 OS 线程运行事件循环。
-    ///
-    /// # 步骤
-    /// 1. 分配 worker 编号（`worker_next_id` 自增）。
-    /// 2. 建主线程 → worker 与 worker → 主线程两条通道。
-    /// 3. spawn 线程，线程内建专属 Vm 并进入事件循环（`name` / `location`
-    ///    物化为 `String` 随线程闭包传入，置入 worker 线程 thread-local）。
-    /// 4. 把 `WorkerHandle` 登记进 `worker_registry`。
-    ///
-    /// # 边界与前提
-    /// - `script` 是 worker 的程序源码（普通脚本）；编译在 worker 线程内完成，
-    ///   编译失败经 worker → 主线程通道上报，不 panic。
-    /// - `name` 是 worker 名称（构造器 options.name，缺省空串）；`location`
-    ///   是 worker 位置（构造器 url 字符串），供 `self.name` / `self.location` 读取。
-    /// - realm 计数受 512 上界约束（每 worker 一个 realm），worker 数须远低于 512。
-    ///
-    /// # 返回值
-    /// 新 worker 的编号。
-    ///
-    /// # 副作用
-    /// - 派生一个 OS 线程；登记一个 `WorkerHandle`。
-    pub fn spawn_worker(&mut self, script: &str, name: &str, location: &str) -> Result<u64, String> {
-        let id = self.worker_next_id;
-        self.worker_next_id += 1;
+/// 派生一个 worker：建 `WorkerHandle` 并 spawn 一个 OS 线程运行事件循环。
+///
+/// # 步骤
+/// 1. 分配 worker 编号（`worker_next_id` 自增）。
+/// 2. 建主线程 → worker 与 worker → 主线程两条通道。
+/// 3. spawn 线程，线程内建专属 Vm 并进入事件循环（`name` / `location`
+///    物化为 `String` 随线程闭包传入，置入 worker 线程 thread-local）。
+/// 4. 把 `WorkerHandle` 登记进 `worker_registry`。
+///
+/// # 边界与前提
+/// - `script` 是 worker 的程序源码（普通脚本）；编译在 worker 线程内完成，
+///   编译失败经 worker → 主线程通道上报，不 panic。
+/// - `name` 是 worker 名称（构造器 options.name，缺省空串）；`location`
+///   是 worker 位置（构造器 url 字符串），供 `self.name` / `self.location` 读取。
+/// - realm 计数受 512 上界约束（每 worker 一个 realm），worker 数须远低于 512。
+///
+/// # 返回值
+/// 新 worker 的编号。
+///
+/// # 副作用
+/// - 派生一个 OS 线程；登记一个 `WorkerHandle`。
+pub fn spawn_worker(vm: &mut Vm, script: &str, name: &str, location: &str) -> Result<u64, String> {
+    let id = vm.worker_next_id;
+    vm.worker_next_id += 1;
 
-        let (tx, rx) = channel::<WorkerMail>();
-        let (out_tx, out_rx) = channel::<WorkerOutMail>();
+    let (tx, rx) = channel::<WorkerMail>();
+    let (out_tx, out_rx) = channel::<WorkerOutMail>();
 
-        let core = Arc::clone(&self.kernel_core);
-        let compiler = Arc::clone(&self.compiler);
-        let script_owned = script.to_string();
-        let name_owned = name.to_string();
-        let location_owned = location.to_string();
+    let core = Arc::clone(vm.kernel_core());
+    let compiler = Arc::clone(&vm.compiler);
+    let script_owned = script.to_string();
+    let name_owned = name.to_string();
+    let location_owned = location.to_string();
 
-        let handle = std::thread::spawn(move || {
-            worker_event_loop(core, compiler, script_owned, rx, out_tx, name_owned, location_owned);
-        });
+    let handle = std::thread::spawn(move || {
+        worker_event_loop(core, compiler, script_owned, rx, out_tx, name_owned, location_owned);
+    });
 
-        let worker = WorkerHandle { id, tx, rx_out: out_rx, handle };
-        self.worker_registry.insert(id, worker);
-        Ok(id)
+    let worker = WorkerHandle { id, tx, rx_out: out_rx, handle };
+    vm.worker_registry.insert(id, worker);
+    Ok(id)
+}
+
+/// 向 worker 投递一条消息（经主线程 → worker 通道的 `WorkerMail::Message`）。
+///
+/// # 边界与前提
+/// - `id` 不存在时返回 `Err`。
+/// - worker 通道已断开（worker 线程退出）时返回 `Err`，消息归还调用方。
+///
+/// # 返回值
+/// 投递成功 `Ok(())`，失败 `Err`（含错误描述）。
+pub fn worker_post_message(vm: &mut Vm, id: u64, msg: MessageValue) -> Result<(), String> {
+    let worker = vm.worker_registry.get_mut(&id).ok_or_else(|| format!("worker {id} 不存在"))?;
+    worker
+        .tx
+        .send(WorkerMail::Message(msg))
+        .map_err(|_| format!("worker {id} 通道已断开"))
+}
+
+/// 终止 worker：发 `Terminate` 并 join 线程。
+///
+/// # 步骤
+/// 1. 发 `WorkerMail::Terminate`（worker 收到即退出事件循环）。
+/// 2. 从 `worker_registry` 移除（取走 `WorkerHandle`）。
+/// 3. join 线程（须在句柄 drop 前完成，防线程泄漏）。
+/// 4. 从 `worker_objects` 移除 Worker 对象注册表条目（GC 根解除）。
+///
+/// # 边界与前提
+/// - `id` 不存在时返回 `Err`。
+/// - 线程 panic 时返回 `Err`。
+///
+/// # 副作用
+/// - 移除一个 `WorkerHandle` 与一条 Worker 对象注册表条目；join 一个 OS 线程。
+pub fn worker_terminate(vm: &mut Vm, id: u64) -> Result<(), String> {
+    // 发关停信号（worker 收到即退出事件循环）。
+    if let Some(worker) = vm.worker_registry.get_mut(&id) {
+        let _ = worker.tx.send(WorkerMail::Terminate);
     }
+    // 从注册表移除并 join 线程（句柄 drop 前必须 join）。
+    let worker = vm.worker_registry.remove(&id).ok_or_else(|| format!("worker {id} 不存在"))?;
+    worker.handle.join().map_err(|_| format!("worker {id} 线程异常退出"))?;
+    // 解除 Worker 对象注册表条目（GC 根解除，对象可被回收）。
+    vm.worker_objects.remove(&id);
+    Ok(())
+}
 
-    /// 向 worker 投递一条消息（经主线程 → worker 通道的 `WorkerMail::Message`）。
-    ///
-    /// # 边界与前提
-    /// - `id` 不存在时返回 `Err`。
-    /// - worker 通道已断开（worker 线程退出）时返回 `Err`，消息归还调用方。
-    ///
-    /// # 返回值
-    /// 投递成功 `Ok(())`，失败 `Err`（含错误描述）。
-    pub fn worker_post_message(&mut self, id: u64, msg: MessageValue) -> Result<(), String> {
-        let worker = self.worker_registry.get_mut(&id).ok_or_else(|| format!("worker {id} 不存在"))?;
-        worker
-            .tx
-            .send(WorkerMail::Message(msg))
-            .map_err(|_| format!("worker {id} 通道已断开"))
-    }
+/// 置位 worker 自关停请求位（`self.close()` 调用，事件循环每轮检查后退出）。
+pub fn worker_request_close(_vm: &mut Vm) {
+    crate::bindings::request_worker_close();
+}
 
-    /// 终止 worker：发 `Terminate` 并 join 线程。
-    ///
-    /// # 步骤
-    /// 1. 发 `WorkerMail::Terminate`（worker 收到即退出事件循环）。
-    /// 2. 从 `worker_registry` 移除（取走 `WorkerHandle`）。
-    /// 3. join 线程（须在句柄 drop 前完成，防线程泄漏）。
-    /// 4. 从 `worker_objects` 移除 Worker 对象注册表条目（GC 根解除）。
-    ///
-    /// # 边界与前提
-    /// - `id` 不存在时返回 `Err`。
-    /// - 线程 panic 时返回 `Err`。
-    ///
-    /// # 副作用
-    /// - 移除一个 `WorkerHandle` 与一条 Worker 对象注册表条目；join 一个 OS 线程。
-    pub fn worker_terminate(&mut self, id: u64) -> Result<(), String> {
-        // 发关停信号（worker 收到即退出事件循环）。
-        if let Some(worker) = self.worker_registry.get_mut(&id) {
-            let _ = worker.tx.send(WorkerMail::Terminate);
-        }
-        // 从注册表移除并 join 线程（句柄 drop 前必须 join）。
-        let worker = self.worker_registry.remove(&id).ok_or_else(|| format!("worker {id} 不存在"))?;
-        worker.handle.join().map_err(|_| format!("worker {id} 线程异常退出"))?;
-        // 解除 Worker 对象注册表条目（GC 根解除，对象可被回收）。
-        self.worker_objects.remove(&id);
-        Ok(())
-    }
-
-    /// 置位 worker 自关停请求位（`self.close()` 调用，事件循环每轮检查后退出）。
-    pub fn worker_request_close(&mut self) {
-        bindings::request_worker_close();
-    }
-
-    /// 轮询 worker 消息：排空 worker → 主线程通道，数据面 rehydrate 进主 realm。
-    ///
-    /// # 步骤
-    /// 1. 取 `WorkerHandle`（`id` 不存在时返回空轮询结果）。
-    /// 2. `try_recv` 循环排空 `rx_out`，逐条按信封分面：
-    ///    - `Message` 臂 rehydrate 进主 realm 归数据面。
-    ///    - `Error` 臂错误串原样透传归错误面。
-    ///
-    /// # 返回值
-    /// 本批排空的轮询结果（数据 / 错误 / 消息交付失败三面，无消息时各面为空）。
-    ///
-    /// # 边界与前提
-    /// - 非阻塞（`try_recv`），不等待新消息。
-    /// - rehydrate 当前架构不可失败；若未来变可失败，失败面进 `message_errors`
-    ///   （SAB 真传递的前向钩子）。
-    pub fn poll_worker_messages(&mut self, id: u64) -> WorkerPoll {
-        let mut poll = WorkerPoll {
-            messages: Vec::new(),
-            errors: Vec::new(),
-            message_errors: Vec::new(),
+/// 轮询 worker 消息：排空 worker → 主线程通道，数据面 rehydrate 进主 realm。
+///
+/// # 步骤
+/// 1. 取 `WorkerHandle`（`id` 不存在时返回空轮询结果）。
+/// 2. `try_recv` 循环排空 `rx_out`，逐条按信封分面：
+///    - `Message` 臂 rehydrate 进主 realm 归数据面。
+///    - `Error` 臂错误串原样透传归错误面。
+///
+/// # 返回值
+/// 本批排空的轮询结果（数据 / 错误 / 消息交付失败三面，无消息时各面为空）。
+///
+/// # 边界与前提
+/// - 非阻塞（`try_recv`），不等待新消息。
+/// - rehydrate 当前架构不可失败；若未来变可失败，失败面进 `message_errors`
+///   （SAB 真传递的前向钩子）。
+pub fn poll_worker_messages(vm: &mut Vm, id: u64) -> WorkerPoll {
+    let mut poll = WorkerPoll {
+        messages: Vec::new(),
+        errors: Vec::new(),
+        message_errors: Vec::new(),
+    };
+    // 先排空 worker → 主线程通道到本地列表（注册表借用与 rehydrate 借用
+    // 不重叠，避免对 vm 的双重可变借用）。
+    let drained: Vec<WorkerOutMail> = {
+        let Some(worker) = vm.worker_registry.get_mut(&id) else {
+            return poll;
         };
-        // 先排空 worker → 主线程通道到本地列表（注册表借用与 rehydrate 借用
-        // 不重叠，避免对 self 的双重可变借用）。
-        let drained: Vec<WorkerOutMail> = {
-            let Some(worker) = self.worker_registry.get_mut(&id) else {
-                return poll;
-            };
-            let mut drained = Vec::new();
-            while let Ok(mail) = worker.rx_out.try_recv() {
-                drained.push(mail);
+        let mut drained = Vec::new();
+        while let Ok(mail) = worker.rx_out.try_recv() {
+            drained.push(mail);
+        }
+        drained
+    };
+    for mail in &drained {
+        match mail {
+            WorkerOutMail::Message(mv) => {
+                poll.messages.push(rehydrate_message(vm, mv));
             }
-            drained
+            WorkerOutMail::Error(err) => {
+                poll.errors.push(err.clone());
+            }
+        }
+    }
+    poll
+}
+
+/// 列出活跃 worker 编号（升序）。
+pub fn active_workers(vm: &Vm) -> Vec<u64> {
+    let mut ids: Vec<u64> = vm.worker_registry.keys().copied().collect();
+    ids.sort_unstable();
+    ids
+}
+
+/// 终止全部 worker 并 join（`Drop for Vm` 委托，防线程泄漏）。
+///
+/// # 步骤
+/// 1. 收集全部活跃 worker 编号。
+/// 2. 逐一 `worker_terminate`（发 `Terminate` + join）。
+///
+/// # 副作用
+/// - 清空 `worker_registry`；join 全部 worker 线程。
+pub fn shutdown_workers(vm: &mut Vm) {
+    let ids = active_workers(vm);
+    for id in ids {
+        let _ = worker_terminate(vm, id);
+    }
+}
+
+/// 按 worker 编号反查 Worker 对象（注册表查找，GC 根）。
+///
+/// # 返回值
+/// 注册表中该编号的 Worker 对象值；编号不存在时 `None`。
+pub fn worker_object(vm: &Vm, id: u64) -> Option<JsValue> {
+    vm.worker_objects.get(&id).copied()
+}
+
+/// 主线程事件循环消息交付：排空 worker → 主线程通道，数据面 rehydrate 进主
+/// realm 交付到 Worker 对象的 `onmessage`，错误面交付到 `onerror`，消息交付
+/// 失败面交付到 `onmessageerror`。
+///
+/// # 步骤
+/// 1. 遍历活跃 worker 编号。
+/// 2. 对每个 worker `poll_worker_messages` 排空通道（数据面 rehydrate 进主 realm）。
+/// 3. 反查 Worker 对象（GC 根）。
+/// 4. 错误面逐条交付 `onerror`；消息交付失败面逐条交付 `onmessageerror`。
+/// 5. 数据面逐条建真实 MessageEvent 经 `dispatchEvent` 交付（注册表查
+///    监听器），后 `drain_microtasks`。
+///
+/// # 返回值
+/// 本轮是否交付了任何面（false 时调用方 1ms 轮询，避免忙等）。
+///
+/// # 边界与前提
+/// - 各 handler 缺失或非可调用时静默跳过（邮件已消费，符合浏览器
+///   "无 handler 即丢弃"语义）。
+/// - 交付前二次 `worker_object` 校验存活（GC 防护）：worker 在事件循环中
+///   被终止（注册表条目移除）即停止交付。
+///
+/// # 副作用
+/// - 消费 worker → 主线程通道邮件；触发 `onmessage` / `onerror` /
+///   `onmessageerror` 回调与微任务 drain。
+pub fn deliver_worker_messages(vm: &mut Vm) -> bool {
+    let mut any = false;
+    for id in active_workers(vm) {
+        let poll = poll_worker_messages(vm, id);
+        if poll.messages.is_empty() && poll.errors.is_empty() && poll.message_errors.is_empty() {
+            continue;
+        }
+        any = true;
+        // Worker 对象注册表反查（GC 根，注册即存活）。
+        let Some(worker_obj) = worker_object(vm, id) else {
+            continue;
         };
-        for mail in &drained {
-            match mail {
-                WorkerOutMail::Message(mv) => {
-                    poll.messages.push(rehydrate_message(self, mv));
-                }
-                WorkerOutMail::Error(err) => {
-                    poll.errors.push(err.clone());
-                }
+        // 错误面：逐条经 dispatchEvent 交付 error 事件（编译 / 执行失败）。
+        for err in &poll.errors {
+            if worker_object(vm, id).is_none() {
+                break;
             }
+            deliver_error_event(vm, worker_obj, "error", err);
         }
-        poll
-    }
-
-    /// 列出活跃 worker 编号（升序）。
-    pub fn active_workers(&self) -> Vec<u64> {
-        let mut ids: Vec<u64> = self.worker_registry.keys().copied().collect();
-        ids.sort_unstable();
-        ids
-    }
-
-    /// 终止全部 worker 并 join（`Drop for Vm` 调用，防线程泄漏）。
-    ///
-    /// # 步骤
-    /// 1. 收集全部活跃 worker 编号。
-    /// 2. 逐一 `worker_terminate`（发 `Terminate` + join）。
-    ///
-    /// # 副作用
-    /// - 清空 `worker_registry`；join 全部 worker 线程。
-    pub fn shutdown_workers(&mut self) {
-        let ids = self.active_workers();
-        for id in ids {
-            let _ = self.worker_terminate(id);
+        // 消息交付失败面：逐条经 dispatchEvent 交付 messageerror 事件
+        // （当前架构不可达，前向钩子）。
+        for msg_err in &poll.message_errors {
+            if worker_object(vm, id).is_none() {
+                break;
+            }
+            deliver_error_event(vm, worker_obj, "messageerror", msg_err);
+        }
+        // 数据面：经 dispatchEvent 交付（注册表查监听器，addEventListener 与
+        // 属性 handler 同权；首版属性 handler 尚不支持，8.7 完成）。
+        for data in poll.messages {
+            // 交付前二次校验存活（GC 防护）：worker 在事件循环中被终止
+            // （注册表条目移除）即停止交付。
+            if worker_object(vm, id).is_none() {
+                break;
+            }
+            let event = build_message_event(vm, data, "message");
+            dispatch_event_on(vm, worker_obj, event);
+            vm.drain_microtasks();
         }
     }
+    any
+}
 
-    /// 按 worker 编号反查 Worker 对象（注册表查找，GC 根）。
-    ///
-    /// # 返回值
-    /// 注册表中该编号的 Worker 对象值；编号不存在时 `None`。
-    pub(crate) fn worker_object(&self, id: u64) -> Option<JsValue> {
-        self.worker_objects.get(&id).copied()
-    }
-
-    /// 主线程事件循环消息交付：排空 worker → 主线程通道，数据面 rehydrate 进主
-    /// realm 交付到 Worker 对象的 `onmessage`，错误面交付到 `onerror`，消息交付
-    /// 失败面交付到 `onmessageerror`。
-    ///
-    /// # 步骤
-    /// 1. 遍历活跃 worker 编号。
-    /// 2. 对每个 worker `poll_worker_messages` 排空通道（数据面 rehydrate 进主 realm）。
-    /// 3. 反查 Worker 对象（GC 根）。
-    /// 4. 错误面逐条交付 `onerror`；消息交付失败面逐条交付 `onmessageerror`。
-    /// 5. 数据面逐条建真实 MessageEvent 经 `dispatchEvent` 交付（注册表查
-    ///    监听器），后 `drain_microtasks`。
-    ///
-    /// # 返回值
-    /// 本轮是否交付了任何面（false 时调用方 1ms 轮询，避免忙等）。
-    ///
-    /// # 边界与前提
-    /// - 各 handler 缺失或非可调用时静默跳过（邮件已消费，符合浏览器
-    ///   "无 handler 即丢弃"语义）。
-    /// - 交付前二次 `worker_object` 校验存活（GC 防护）：worker 在事件循环中
-    ///   被终止（注册表条目移除）即停止交付。
-    ///
-    /// # 副作用
-    /// - 消费 worker → 主线程通道邮件；触发 `onmessage` / `onerror` /
-    ///   `onmessageerror` 回调与微任务 drain。
-    pub fn deliver_worker_messages(&mut self) -> bool {
-        let mut any = false;
-        for id in self.active_workers() {
-            let poll = self.poll_worker_messages(id);
-            if poll.messages.is_empty() && poll.errors.is_empty() && poll.message_errors.is_empty() {
-                continue;
-            }
-            any = true;
-            // Worker 对象注册表反查（GC 根，注册即存活）。
-            let Some(worker_obj) = self.worker_object(id) else {
-                continue;
-            };
-            // 错误面：逐条经 dispatchEvent 交付 error 事件（编译 / 执行失败）。
-            for err in &poll.errors {
-                if self.worker_object(id).is_none() {
-                    break;
-                }
-                self.deliver_error_event(worker_obj, "error", err);
-            }
-            // 消息交付失败面：逐条经 dispatchEvent 交付 messageerror 事件
-            // （当前架构不可达，前向钩子）。
-            for msg_err in &poll.message_errors {
-                if self.worker_object(id).is_none() {
-                    break;
-                }
-                self.deliver_error_event(worker_obj, "messageerror", msg_err);
-            }
-            // 数据面：经 dispatchEvent 交付（注册表查监听器，addEventListener 与
-            // 属性 handler 同权；首版属性 handler 尚不支持，8.7 完成）。
-            for data in poll.messages {
-                // 交付前二次校验存活（GC 防护）：worker 在事件循环中被终止
-                // （注册表条目移除）即停止交付。
-                if self.worker_object(id).is_none() {
-                    break;
-                }
-                let event = self.build_message_event(data, "message");
-                self.dispatch_event_on(worker_obj, event);
-                self.drain_microtasks();
-            }
-        }
-        any
-    }
-
-    /// 经 `dispatchEvent` 交付事件到目标对象（注册表查监听器，按登记序调用）。
-    ///
-    /// # 步骤
-    /// 1. 目标与事件钉入寄存器 0 / 1（GC 根，防交付窗口内被回收）。
-    /// 2. 调 `event_target_dispatch_event`（this = 目标，实参 = 事件）。
-    ///
-    /// # 边界与前提
-    /// - 监听器回调的异常原值上抛（不吞）；无监听器时 no-op（返回 true）。
-    ///
-    /// # 副作用
-    /// - 触发监听器回调与 `once` 条目移除；写事件载荷盒（target / 阶段）。
-    fn dispatch_event_on(&mut self, target: JsValue, event: JsValue) {
-        self.set_reg(0, target);
-        self.set_reg(1, event);
-        let _ = oxide_runtime_api::event_target::event_target_dispatch_event(self, &[0, 1]);
-    }
-
-    /// 交付错误事件：建事件、经 `dispatchEvent` 交付（注册表查监听器）。
-    ///
-    /// # 步骤
-    /// 1. 建错误事件（`type` = `event_type`、`message` = `message`）。
-    /// 2. 经 `dispatch_event_on` 交付到 `worker_obj`，后 `drain_microtasks`。
-    ///
-    /// # 边界与前提
-    /// - `event_type` 是 `"error"` 或 `"messageerror"`。
-    /// - `worker_obj` 是 `JsValue`（Copy），不跨 `&mut self` 持引用。
-    /// - 无监听器时 `dispatchEvent` 返回 true（no-op）。
-    ///
-    /// # 副作用
-    /// - 触发监听器回调与微任务 drain。
-    fn deliver_error_event(&mut self, worker_obj: JsValue, event_type: &str, message: &str) {
-        let event = self.build_error_event(event_type, message);
-        self.dispatch_event_on(worker_obj, event);
-        self.drain_microtasks();
-    }
-
-    /// 消息路径建事件对象：建真实 MessageEvent（`data` + `type`，`ports` 空
-    /// 数组），委托 `message_event_constructor` 构造辅助。
-    ///
-    /// # 步骤
-    /// 1. `type` 串物化为 session 串。
-    /// 2. `data` / `type` 写入寄存器 1 / 2，委托 `message_event_constructor`
-    ///    （按寄存器下标读取）建对象。
-    ///
-    /// # 返回值
-    /// 新建的事件对象值（构造失败时返回错误对象值）。
-    ///
-    /// # 副作用
-    /// - 新建一个 MessageEvent 盒对象（经 `alloc_object` 入对象表）。
-    fn build_message_event(&mut self, data: JsValue, type_str: &str) -> JsValue {
-        let type_val = self.new_string(type_str);
-        self.set_reg(1, data);
-        self.set_reg(2, type_val);
-        match bindings::message_event_constructor(self, &[0, 1, 2]) {
-            NativeResult::Ok(v) => v,
-            NativeResult::Err(e) => e,
-            // 构造辅助只建对象，不产生尾调用（防御臂，不可达）。
-            NativeResult::TailCall { .. } => JsValue::undefined(),
+/// 清理已断开 worker：通道断开即 worker 线程已退出，join 并移除。
+///
+/// # 步骤
+/// 1. 遍历活跃 worker 编号。
+/// 2. 对每个 worker 查 `rx_out.is_disconnected()`（worker 线程退出后其
+///    发送端 drop，接收端转断开）。
+/// 3. 断开者 `worker_terminate`（发 `Terminate` + join + 移除注册表条目）。
+///
+/// # 副作用
+/// - 移除已断开 worker 的注册表条目；join 其 OS 线程。
+pub fn cleanup_disconnected_workers(vm: &mut Vm) {
+    for id in active_workers(vm) {
+        let disconnected = vm.worker_registry.get(&id).is_some_and(|w| w.rx_out.is_disconnected());
+        if disconnected {
+            let _ = worker_terminate(vm, id);
         }
     }
+}
 
-    /// 错误路径建事件对象：建真实 ErrorEvent（`message` 为错误串、`filename`
-    /// 空串、`lineno` 与 `colno` 为 0、`error` 为 null），委托
-    /// `build_error_event` 构造辅助。
-    ///
-    /// # 步骤
-    /// 1. `type` 与 `message` 串物化为 session 串。
-    /// 2. `type` / `message` 写入寄存器 1 / 2，委托 `build_error_event`
-    ///    （按寄存器下标读取）建对象。
-    ///
-    /// # 返回值
-    /// 新建的事件对象值（构造失败时返回错误对象值）。
-    ///
-    /// # 副作用
-    /// - 新建一个 ErrorEvent 盒对象（经 `alloc_object` 入对象表）。
-    fn build_error_event(&mut self, type_str: &str, message: &str) -> JsValue {
-        let type_val = self.new_string(type_str);
-        let message_val = self.new_string(message);
-        self.set_reg(1, type_val);
-        self.set_reg(2, message_val);
-        match bindings::build_error_event(self, &[0, 1, 2]) {
-            NativeResult::Ok(v) => v,
-            NativeResult::Err(e) => e,
-            // 构造辅助只建对象，不产生尾调用（防御臂，不可达）。
-            NativeResult::TailCall { .. } => JsValue::undefined(),
-        }
-    }
+/// 经 `dispatchEvent` 交付事件到目标对象（注册表查监听器，按登记序调用）。
+///
+/// # 步骤
+/// 1. 目标与事件钉入寄存器 0 / 1（GC 根，防交付窗口内被回收）。
+/// 2. 调 `event_target_dispatch_event`（this = 目标，实参 = 事件）。
+///
+/// # 边界与前提
+/// - 监听器回调的异常原值上抛（不吞）；无监听器时 no-op（返回 true）。
+///
+/// # 副作用
+/// - 触发监听器回调与 `once` 条目移除；写事件载荷盒（target / 阶段）。
+pub fn dispatch_event_on(vm: &mut Vm, target: JsValue, event: JsValue) {
+    vm.set_reg(0, target);
+    vm.set_reg(1, event);
+    let _ = oxide_runtime_api::event_target::event_target_dispatch_event(vm, &[0, 1]);
+}
 
-    /// 清理已断开 worker：通道断开即 worker 线程已退出，join 并移除。
-    ///
-    /// # 步骤
-    /// 1. 遍历活跃 worker 编号。
-    /// 2. 对每个 worker 查 `rx_out.is_disconnected()`（worker 线程退出后其
-    ///    发送端 drop，接收端转断开）。
-    /// 3. 断开者 `worker_terminate`（发 `Terminate` + join + 移除注册表条目）。
-    ///
-    /// # 副作用
-    /// - 移除已断开 worker 的注册表条目；join 其 OS 线程。
-    pub fn cleanup_disconnected_workers(&mut self) {
-        for id in self.active_workers() {
-            let disconnected = self.worker_registry.get(&id).is_some_and(|w| w.rx_out.is_disconnected());
-            if disconnected {
-                let _ = self.worker_terminate(id);
-            }
-        }
-    }
+/// 交付错误事件：建事件、经 `dispatchEvent` 交付（注册表查监听器）。
+///
+/// # 步骤
+/// 1. 建错误事件（`type` = `event_type`、`message` = `message`）。
+/// 2. 经 `dispatch_event_on` 交付到 `worker_obj`，后 `drain_microtasks`。
+///
+/// # 边界与前提
+/// - `event_type` 是 `"error"` 或 `"messageerror"`。
+/// - `worker_obj` 是 `JsValue`（Copy），不跨 `&mut` 持引用。
+/// - 无监听器时 `dispatchEvent` 返回 true（no-op）。
+///
+/// # 副作用
+/// - 触发监听器回调与微任务 drain。
+pub fn deliver_error_event(vm: &mut Vm, worker_obj: JsValue, event_type: &str, message: &str) {
+    let event = build_error_event(vm, event_type, message);
+    dispatch_event_on(vm, worker_obj, event);
+    vm.drain_microtasks();
+}
 
-    /// worker 侧消息交付：rehydrate 进 worker realm、建 MessageEvent、经
-    /// `dispatchEvent` 交付到 worker global（注册表查监听器）。
-    ///
-    /// # 步骤
-    /// 1. rehydrate 消息值进 worker realm。
-    /// 2. 建 MessageEvent（data + type "message"）。
-    /// 3. 取 worker global 对象，经 `dispatch_event_on` 交付，后 `drain_microtasks`。
-    ///
-    /// # 边界与前提
-    /// - 无监听器时 `dispatchEvent` 返回 true（消息已消费，符合浏览器
-    ///   "无 handler 即丢弃"语义）。
-    ///
-    /// # 副作用
-    /// - 触发监听器回调与微任务 drain。
-    pub(crate) fn deliver_self_message(&mut self, value: MessageValue) {
-        let data = rehydrate_message(self, &value);
-        let event = self.build_message_event(data, "message");
-        // 取 worker global 对象指针（Ref 守卫在语句块内消费，不跨 &mut 借用长存）。
-        let global_ptr = {
-            let session = self.realm.session.borrow();
-            session.global_object().as_ptr() as *mut JsObject
-        };
-        // SAFETY: global_ptr 是当前 session 的 global 对象，存活。
-        let global_val = JsValue::from_js_object(global_ptr);
-        // 经 dispatchEvent 交付（注册表查监听器，属性 handler 与 addEventListener 同权）。
-        self.dispatch_event_on(global_val, event);
-        self.drain_microtasks();
+/// 消息路径建事件对象：建真实 MessageEvent（`data` + `type`，`ports` 空
+/// 数组），委托 `message_event_constructor` 构造辅助。
+///
+/// # 步骤
+/// 1. `type` 串物化为 session 串。
+/// 2. `data` / `type` 写入寄存器 1 / 2，委托 `message_event_constructor`
+///    （按寄存器下标读取）建对象。
+///
+/// # 返回值
+/// 新建的事件对象值（构造失败时返回错误对象值）。
+///
+/// # 副作用
+/// - 新建一个 MessageEvent 盒对象（经 `alloc_object` 入对象表）。
+pub fn build_message_event(vm: &mut Vm, data: JsValue, type_str: &str) -> JsValue {
+    let type_val = vm.new_string(type_str);
+    vm.set_reg(1, data);
+    vm.set_reg(2, type_val);
+    match crate::bindings::message_event_constructor(vm, &[0, 1, 2]) {
+        NativeResult::Ok(v) => v,
+        NativeResult::Err(e) => e,
+        // 构造辅助只建对象，不产生尾调用（防御臂，不可达）。
+        NativeResult::TailCall { .. } => JsValue::undefined(),
     }
+}
+
+/// 错误路径建事件对象：建真实 ErrorEvent（`message` 为错误串、`filename`
+/// 空串、`lineno` 与 `colno` 为 0、`error` 为 null），委托
+/// `build_error_event` 构造辅助。
+///
+/// # 步骤
+/// 1. `type` 与 `message` 串物化为 session 串。
+/// 2. `type` / `message` 写入寄存器 1 / 2，委托 `build_error_event`
+///    （按寄存器下标读取）建对象。
+///
+/// # 返回值
+/// 新建的事件对象值（构造失败时返回错误对象值）。
+///
+/// # 副作用
+/// - 新建一个 ErrorEvent 盒对象（经 `alloc_object` 入对象表）。
+pub fn build_error_event(vm: &mut Vm, type_str: &str, message: &str) -> JsValue {
+    let type_val = vm.new_string(type_str);
+    let message_val = vm.new_string(message);
+    vm.set_reg(1, type_val);
+    vm.set_reg(2, message_val);
+    match crate::bindings::build_error_event(vm, &[0, 1, 2]) {
+        NativeResult::Ok(v) => v,
+        NativeResult::Err(e) => e,
+        // 构造辅助只建对象，不产生尾调用（防御臂，不可达）。
+        NativeResult::TailCall { .. } => JsValue::undefined(),
+    }
+}
+
+/// worker 侧消息交付：rehydrate 进 worker realm、建 MessageEvent、经
+/// `dispatchEvent` 交付到 worker global（注册表查监听器）。
+///
+/// # 步骤
+/// 1. rehydrate 消息值进 worker realm。
+/// 2. 建 MessageEvent（data + type "message"）。
+/// 3. 取 worker global 对象，经 `dispatch_event_on` 交付，后 `drain_microtasks`。
+///
+/// # 边界与前提
+/// - 无监听器时 `dispatchEvent` 返回 true（消息已消费，符合浏览器
+///   "无 handler 即丢弃"语义）。
+///
+/// # 副作用
+/// - 触发监听器回调与微任务 drain。
+pub fn deliver_self_message(vm: &mut Vm, value: MessageValue) {
+    let data = rehydrate_message(vm, &value);
+    let event = build_message_event(vm, data, "message");
+    // 取 worker global 对象指针（Ref 守卫在语句块内消费，不跨 &mut 借用长存）。
+    let global_ptr = {
+        let session = vm.realm.session.borrow();
+        session.global_object().as_ptr() as *mut JsObject
+    };
+    // SAFETY: global_ptr 是当前 session 的 global 对象，存活。
+    let global_val = JsValue::from_js_object(global_ptr);
+    // 经 dispatchEvent 交付（注册表查监听器，属性 handler 与 addEventListener 同权）。
+    dispatch_event_on(vm, global_val, event);
+    vm.drain_microtasks();
 }
 
 #[cfg(test)]
@@ -512,11 +489,18 @@ mod tests {
     use oxide_kernel::kernel::KernelConfig;
     use oxide_parser::Allocator;
 
-    /// 建一个带真实编译服务的 Vm（worker 脚本编译需要）。
+    /// 建一个带真实编译服务与宿主 worker 注入表的 Vm（worker 脚本编译需要）。
+    /// 注册表与宿主钩子进程级注册一次（OnceLock 保证先于任何 Vm 构造完成）。
     fn vm_with_compiler() -> Vm {
+        static INIT: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+        INIT.get_or_init(|| {
+            crate::register_specs_once();
+            crate::register_host_hooks();
+        });
         let core = KernelCore::new(KernelConfig::minimal());
         let mut vm = Vm::with_kernel_core(core);
         vm.set_compiler_service(Arc::new(DefaultCompilerService));
+        vm.set_host_worker_slot(crate::host_worker_slot());
         vm
     }
 
@@ -1073,7 +1057,7 @@ mod tests {
 
         // 取 Worker 对象，直接调交付辅助（模拟 rehydrate 失败，经 dispatchEvent 交付）。
         let worker_obj = global_value_opt(&vm, "w").expect("w 应被设置");
-        vm.deliver_error_event(worker_obj, "messageerror", "合成 rehydrate 失败");
+        deliver_error_event(&mut vm, worker_obj, "messageerror", "合成 rehydrate 失败");
 
         // 断言 handler 被调用、message 为错误串、type 为 "messageerror"。
         let me = global_value_opt(&vm, "me").expect("me 应被设置");

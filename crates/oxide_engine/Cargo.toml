@@ -13,9 +13,15 @@ oxide_parser = { path = "../oxide_parser" }
 oxide_compiler = { path = "../oxide_compiler" }
 oxide_kernel = { path = "../oxide_kernel" }
 oxide_vm = { path = "../oxide_vm" }
+oxide_host = { path = "../oxide_host", optional = true }
 oxide_types = { path = "../oxide_types" }
 oxide_runtime_api = { path = "../oxide_runtime_api" }
 oxide_builtins = { path = "../oxide_builtins" }
+
+[features]
+default = ["host"]
+# 宿主 worker 面：Worker spec 追加、宿主对象钩子注册与 Vm 注入表设置。
+host = ["dep:oxide_host"]
 
 [lints]
 workspace = true

@@ -1293,6 +1293,7 @@ dependencies = [
  "oxide_bytecode",
  "oxide_compiler",
  "oxide_emit",
+ "oxide_host",
  "oxide_kernel",
  "oxide_parser",
  "oxide_runtime_api",
@@ -1310,6 +1311,20 @@ dependencies = [
  "oxide_log",
  "oxide_runtime_api",
  "oxide_types",
+]
+
+[[package]]
+name = "oxide_host"
+version = "0.21.86"
+dependencies = [
+ "oxide_bytecode",
+ "oxide_compiler",
+ "oxide_kernel",
+ "oxide_log",
+ "oxide_parser",
+ "oxide_runtime_api",
+ "oxide_types",
+ "oxide_vm",
 ]
 
 [[package]]
@@ -1460,6 +1475,7 @@ dependencies = [
  "oxide_bytecode",
  "oxide_compiler",
  "oxide_emit",
+ "oxide_host",
  "oxide_ir",
  "oxide_kernel",
  "oxide_log",

@@ -16,6 +16,7 @@ members = [
     "crates/oxide_regalloc",
     "crates/oxide_types",
     "crates/oxide_vm",
+    "crates/oxide_host",
     "crates/oxide_kernel",
     "crates/oxide_runtime_api",
     "crates/oxide_builtins",

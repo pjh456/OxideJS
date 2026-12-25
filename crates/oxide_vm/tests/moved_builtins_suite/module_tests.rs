@@ -11,7 +11,7 @@ use oxide_vm::vm::Vm;
 use std::sync::Arc;
 
 use oxide_compiler::DefaultCompilerService;
-use oxide_runtime_api::{HostCalls, HostKernel, HostProperties, HostValues};
+use oxide_runtime_api::{HostCalls, HostKernel};
 
 /// 建一个带编译服务的 VM 与一个依赖模块函数（deferred ns 的 `[[Module]]` 载荷）。
 fn vm_with_function() -> (Vm, JsValue) {

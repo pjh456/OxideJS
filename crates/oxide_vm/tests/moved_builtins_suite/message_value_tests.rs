@@ -11,7 +11,7 @@ use oxide_vm::vm::Vm;
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use oxide_runtime_api::{HostKernel, HostProperties};
+use oxide_runtime_api::HostKernel;
 
 /// 编译并执行单脚本，返回 VM 与完成值。
 fn eval(source: &str) -> Result<(Vm, JsValue), String> {

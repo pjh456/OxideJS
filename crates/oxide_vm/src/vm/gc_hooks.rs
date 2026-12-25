@@ -40,6 +40,7 @@ pub(crate) enum RootGroup {
     AtomicsWaiters,
     ForInIters,
     Global,
+    #[cfg(feature = "host")]
     WorkerObjects,
     ShadowRealmObjects,
     DisposeStack,
@@ -192,6 +193,7 @@ impl Vm {
         );
         // Worker 对象注册表：Worker 对象是 GC 根（注册表保活至 terminate /
         // full_reset 清表），漏根 → sweep 释放 → 事件循环反查悬垂。
+        #[cfg(feature = "host")]
         for &worker_obj in self.worker_objects.values() {
             f(RootGroup::WorkerObjects, worker_obj);
         }
