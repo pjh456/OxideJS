@@ -730,6 +730,7 @@ pub(crate) fn data_clone_error<H: VmHost>(vm: &mut H, msg: &str) -> JsValue {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use oxide_runtime_api::{HostKernel, HostProperties};
     use std::sync::Arc;
 
     use oxide_vm::vm::Vm;

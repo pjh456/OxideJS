@@ -1,4 +1,4 @@
-use oxide_runtime_api::VmHost;
+use oxide_runtime_api::HostValues;
 use oxide_types::value::JsValue;
 use oxide_vm::vm::Vm;
 

@@ -678,6 +678,7 @@ fn rehydrate_symbol<H: VmHost>(vm: &mut H, well_known: &Option<u32>, description
 #[cfg(test)]
 mod tests {
     use super::*;
+    use oxide_runtime_api::{HostKernel, HostProperties};
     use std::sync::Arc;
 
     use oxide_vm::vm::Vm;

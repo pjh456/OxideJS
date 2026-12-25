@@ -2,7 +2,7 @@ use crate::vm::{Completion, ConstructArgs, FrameArgs, FrameContinuation, Pending
 use crate::vm_dispatch_misc::DisposePhase;
 use crate::vm_trace;
 use oxide_bytecode::opcode;
-use oxide_runtime_api::VmHost;
+use oxide_runtime_api::HostCalls;
 use oxide_types::object::{JsObject, PropAttributes};
 use oxide_types::private_key::make_private_name_id;
 use oxide_types::value::JsValue;

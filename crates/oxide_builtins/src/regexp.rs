@@ -2228,6 +2228,7 @@ pub fn regexp_symbol_match_all<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResu
 #[cfg(test)]
 mod tests {
     use super::*;
+    use oxide_runtime_api::{HostKernel, HostProperties};
     use std::sync::Arc;
 
     use oxide_vm::vm::Vm;

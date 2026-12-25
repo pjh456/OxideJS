@@ -2,7 +2,7 @@
 //! 数组下标反解、非对象基删除与属性解析及自身属性槽查找。
 
 use oxide_runtime_api as coercion;
-use oxide_runtime_api::VmHost;
+use oxide_runtime_api::{HostCalls, HostKernel, HostProperties};
 
 use oxide_types::object::JsObject;
 use oxide_types::private_key::{encode_symbol_key, int_key_value, is_int_key, make_int_key, INT_KEY_COUNT};

@@ -21,7 +21,7 @@ use std::sync::Arc;
 
 use oxide_builtins::error;
 use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
-use oxide_runtime_api::{to_integer_or_infinity, NativeResult, ProtoKind, VmHost};
+use oxide_runtime_api::{to_integer_or_infinity, HostKernel, HostRegisters, HostSymbols, NativeResult, ProtoKind};
 use oxide_types::object::{JsObject, NativeFnPtr, PropAttributes};
 use oxide_types::private_key::WELL_KNOWN_SYMBOL_COUNT;
 use oxide_types::value::JsValue;

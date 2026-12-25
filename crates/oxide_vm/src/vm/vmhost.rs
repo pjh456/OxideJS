@@ -1,17 +1,19 @@
-//! `oxide_runtime_api::VmHost` 委托实现：宿主接口各项委托到 `Vm` 同名固有方法。
+//! `oxide_runtime_api` 能力子 trait 委托实现：宿主接口各项委托到 `Vm` 同名固有方法。
 
 use std::ffi::c_void;
 use std::sync::Arc;
 
 use oxide_kernel::KernelCore;
-use oxide_runtime_api::{EvalCallForm, ListenerEntry, ModuleEvalState, ProtoKind, ShapeNode};
+use oxide_runtime_api::{
+    EvalCallForm, HostKernel, HostProperties, ListenerEntry, ModuleEvalState, ProtoKind, ShapeNode,
+};
 use oxide_types::mem::P;
 use oxide_types::object::{Cell, JsObject, PropAttributes};
 use oxide_types::value::JsValue;
 
 use super::Vm;
 
-impl oxide_runtime_api::VmHost for Vm {
+impl oxide_runtime_api::HostRegisters for Vm {
     fn reg(&self, idx: u8) -> JsValue {
         self.reg(idx)
     }
@@ -27,6 +29,9 @@ impl oxide_runtime_api::VmHost for Vm {
     fn constructing_native(&self) -> bool {
         self.constructing_native
     }
+}
+
+impl oxide_runtime_api::HostValues for Vm {
     fn alloc_object(&mut self, obj: JsObject) -> *mut JsObject {
         self.alloc_object(obj)
     }
@@ -45,6 +50,21 @@ impl oxide_runtime_api::VmHost for Vm {
     fn bigint_value(&mut self, val: JsValue) -> &num_bigint::BigInt {
         Vm::bigint_value(self, val)
     }
+    fn string_units(&self, val: JsValue) -> std::borrow::Cow<'_, [u16]> {
+        // SAFETY: 调用方保证 val 为字符串值。perm 串由内核持有永不释放；session
+        // 串仅经 &mut self 路径（new_string/GC）释放，&self 借用期间编译器强制
+        // 不存在 &mut 存续，字符串不会在借用期内回收。
+        unsafe { (*val.as_string_ptr()).units() }
+    }
+    fn new_string_units(&mut self, units: &[u16]) -> JsValue {
+        Vm::new_string_units(self, units)
+    }
+    fn new_string_units_owned(&mut self, units: Vec<u16>) -> JsValue {
+        Vm::new_string_units_owned(self, units)
+    }
+}
+
+impl oxide_runtime_api::HostKernel for Vm {
     fn perm_intern(&self, s: &str) -> u32 {
         self.kernel_core.perm_interner().intern(s).0
     }
@@ -182,24 +202,9 @@ impl oxide_runtime_api::VmHost for Vm {
     fn kernel_core(&self) -> Arc<KernelCore> {
         Arc::clone(self.kernel_core())
     }
-    fn pc(&self) -> usize {
-        self.pc
-    }
-    fn take_uncaught_value(&mut self) -> Option<JsValue> {
-        self.last_uncaught_value.take()
-    }
-    fn restore_uncaught_value(&mut self, value: Option<JsValue>) {
-        self.last_uncaught_value = value;
-    }
-    fn take_pending_length_exception(&mut self) -> Option<JsValue> {
-        self.pending_length_exception.take()
-    }
-    fn clear_uncaught_value(&mut self) {
-        self.last_uncaught_value = None;
-    }
-    fn move_uncaught_to_pending_length(&mut self) {
-        self.pending_length_exception = self.last_uncaught_value.take();
-    }
+}
+
+impl oxide_runtime_api::HostProperties for Vm {
     fn property_key_si(&mut self, val: JsValue) -> u32 {
         // 对象键转换（to_string_full）失败时降级为空键：本 trait 路径供不传播
         // 键转换异常的内置站点（Object defineProperty/fromEntries/hasOwn、
@@ -217,18 +222,6 @@ impl oxide_runtime_api::VmHost for Vm {
         // 与运行时字符串键同口径：含 FFFD 的键文本按 encode_key 形态入键空间
         // （FFFD 键的 JSON.parse 键与字面量/拼接构造的运行时键身份一致）。
         self.string_key_text(s)
-    }
-    fn string_units(&self, val: JsValue) -> std::borrow::Cow<'_, [u16]> {
-        // SAFETY: 调用方保证 val 为字符串值。perm 串由内核持有永不释放；session
-        // 串仅经 &mut self 路径（new_string/GC）释放，&self 借用期间编译器强制
-        // 不存在 &mut 存续，字符串不会在借用期内回收。
-        unsafe { (*val.as_string_ptr()).units() }
-    }
-    fn new_string_units(&mut self, units: &[u16]) -> JsValue {
-        Vm::new_string_units(self, units)
-    }
-    fn new_string_units_owned(&mut self, units: Vec<u16>) -> JsValue {
-        Vm::new_string_units_owned(self, units)
     }
     fn resolve_property(&self, obj: &JsObject, prop_name_si: u32) -> Option<JsValue> {
         self.resolve_property(obj, prop_name_si)
@@ -420,6 +413,9 @@ impl oxide_runtime_api::VmHost for Vm {
     fn sync_global_builtin_mirror(&mut self, obj: &JsObject, key_si: u32, val: JsValue) {
         self.sync_global_builtin_mirror(obj, key_si, val)
     }
+}
+
+impl oxide_runtime_api::HostCoercion for Vm {
     fn lookup_str(&self, val: JsValue) -> Option<String> {
         self.lookup_str(val)
     }
@@ -430,6 +426,24 @@ impl oxide_runtime_api::VmHost for Vm {
     }
     fn coerce_number_bounded(&mut self, value: JsValue) -> Result<f64, String> {
         self.coerce_number_bounded(value)
+    }
+}
+
+impl oxide_runtime_api::HostCalls for Vm {
+    fn take_uncaught_value(&mut self) -> Option<JsValue> {
+        self.last_uncaught_value.take()
+    }
+    fn restore_uncaught_value(&mut self, value: Option<JsValue>) {
+        self.last_uncaught_value = value;
+    }
+    fn take_pending_length_exception(&mut self) -> Option<JsValue> {
+        self.pending_length_exception.take()
+    }
+    fn clear_uncaught_value(&mut self) {
+        self.last_uncaught_value = None;
+    }
+    fn move_uncaught_to_pending_length(&mut self) {
+        self.pending_length_exception = self.last_uncaught_value.take();
     }
     fn call_function_sync(&mut self, callee: JsValue, receiver: JsValue, args: &[JsValue]) -> Result<JsValue, String> {
         self.call_function_sync(callee, receiver, args)
@@ -559,6 +573,12 @@ impl oxide_runtime_api::VmHost for Vm {
     fn construct_ctor_nt(&mut self, ctor: JsValue, new_target: JsValue, args: &[JsValue]) -> Result<JsValue, JsValue> {
         Vm::construct_with(self, ctor, new_target, args)
     }
+}
+
+impl oxide_runtime_api::HostErrors for Vm {
+    fn pc(&self) -> usize {
+        self.pc
+    }
     fn checked_object_ptr(&mut self, val: JsValue, error_msg: &str) -> Result<Option<*mut JsObject>, String> {
         self.checked_object_ptr(val, error_msg)
     }
@@ -624,6 +644,9 @@ impl oxide_runtime_api::VmHost for Vm {
             .and_then(|cells| cells.get(cell_idx as usize).copied())
             .filter(|p| !p.is_null())
     }
+}
+
+impl oxide_runtime_api::HostDynamicCompile for Vm {
     fn create_dynamic_function(
         &mut self, params: &[String], body: &str, is_generator: bool, is_async: bool,
     ) -> Result<JsValue, String> {
@@ -634,6 +657,9 @@ impl oxide_runtime_api::VmHost for Vm {
     ) -> Result<JsValue, String> {
         self.create_dynamic_script(code, form, caller_env, with_chain)
     }
+}
+
+impl oxide_runtime_api::HostSymbols for Vm {
     fn realm_id(&self) -> u32 {
         self.realm_id()
     }
@@ -652,6 +678,9 @@ impl oxide_runtime_api::VmHost for Vm {
     fn symbol_key_for_id(&self, idx: u32) -> Option<String> {
         self.realm.symbols.borrow().key_for_id(idx)
     }
+}
+
+impl oxide_runtime_api::HostAtomics for Vm {
     fn atomics_new_waiter_promise(&mut self) -> JsValue {
         self.atomics_new_waiter_promise()
     }
@@ -661,6 +690,9 @@ impl oxide_runtime_api::VmHost for Vm {
     fn atomics_wake_waiters(&mut self, buffer: *mut JsObject, offset: usize, count: f64) -> usize {
         self.atomics_wake_waiters(buffer, offset, count)
     }
+}
+
+impl oxide_runtime_api::HostBroadcast for Vm {
     fn bc_register(&self, name: &str, port: *mut JsObject) {
         self.realm
             .gc
@@ -678,6 +710,9 @@ impl oxide_runtime_api::VmHost for Vm {
     fn bc_lookup(&self, name: &str) -> Vec<*mut JsObject> {
         self.realm.gc.borrow().broadcast_channels.get(name).cloned().unwrap_or_default()
     }
+}
+
+impl oxide_runtime_api::HostEventTarget for Vm {
     fn et_register(&self, target: *mut JsObject, entry: ListenerEntry) {
         self.realm
             .gc

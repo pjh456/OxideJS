@@ -9,7 +9,7 @@
 //! 完整语义（不变量检查、receiver 语义、target 自身属性描述符）由后续卡补全。
 
 use oxide_builtins::proxy::ProxyState;
-use oxide_runtime_api::VmHost;
+use oxide_runtime_api::HostKernel;
 use oxide_types::object::{JsObject, PropAttributes};
 use oxide_types::value::JsValue;
 
@@ -228,7 +228,7 @@ mod tests {
     use crate::native::NativeFn;
     use crate::vm::Vm;
     use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
-    use oxide_runtime_api::{NativeResult, ProtoKind, VmHost};
+    use oxide_runtime_api::{HostProperties, NativeResult, ProtoKind};
     use oxide_types::object::NativeFnPtr;
 
     /// 建一个带状态盒的 Proxy 对象（测试构造路径，不经 Vm 分配）。

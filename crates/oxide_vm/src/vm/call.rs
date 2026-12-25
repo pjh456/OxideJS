@@ -429,7 +429,7 @@ mod tests {
 
     use oxide_bytecode::module::CompiledModule;
     use oxide_bytecode::opcode;
-    use oxide_runtime_api::VmHost;
+    use oxide_runtime_api::HostRegisters;
     use oxide_types::object::NativeFnPtr;
 
     use crate::vm_support::FunctionFlags;

@@ -16,7 +16,7 @@ mod coercion;
 pub mod compiler_service;
 /// EventTarget 监听器注册表数据类型（`ListenerEntry` / `EventTargetState`）。
 pub mod event_target;
-/// builtins 依赖的 `VmHost` 能力面。
+/// builtins 依赖的 `VmHost` 能力面：门面组合各能力子 trait。
 mod host;
 /// builtin native 函数的三态返回值。
 mod native_result;
@@ -32,5 +32,8 @@ pub use coercion::{
 };
 pub use compiler_service::{CompilerService, ModuleSourceLoader};
 pub use event_target::{EventTargetState, ListenerEntry};
-pub use host::{EvalCallForm, ModuleEvalState, ProtoKind, ShapeNode, VmHost};
+pub use host::{
+    EvalCallForm, HostAtomics, HostBroadcast, HostCalls, HostCoercion, HostDynamicCompile, HostErrors, HostEventTarget,
+    HostKernel, HostProperties, HostRegisters, HostSymbols, HostValues, ModuleEvalState, ProtoKind, ShapeNode, VmHost,
+};
 pub use native_result::NativeResult;

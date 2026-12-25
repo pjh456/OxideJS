@@ -4,7 +4,7 @@ use crate::vm::{
 };
 use crate::vm_trace;
 use oxide_builtins::iterator::is_callable;
-use oxide_runtime_api::{push_units_to, to_boolean, to_units_full, VmHost};
+use oxide_runtime_api::{push_units_to, to_boolean, to_units_full, HostCalls, HostProperties};
 use oxide_types::object::{JsObject, PropAttributes};
 use oxide_types::private_key::{
     encode_symbol_key, int_key_value, is_int_key, is_private_name_key, is_symbol_key, make_int_key, INT_KEY_COUNT,

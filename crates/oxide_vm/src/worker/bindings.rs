@@ -17,7 +17,7 @@ use std::cell::{Cell, RefCell};
 use oxide_builtins::message_value::{detach_message, parse_transfer_list};
 use oxide_kernel::message_queue::Sender;
 use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
-use oxide_runtime_api::{ListenerEntry, NativeResult, ProtoKind, VmHost};
+use oxide_runtime_api::{HostCalls, HostEventTarget, HostKernel, ListenerEntry, NativeResult, ProtoKind};
 use oxide_types::object::{JsObject, PropAttributes};
 use oxide_types::value::JsValue;
 

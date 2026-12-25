@@ -5,7 +5,7 @@ use crate::{vm_debug, vm_trace};
 use oxide_builtins::iterator::make_iterator_for_value;
 use oxide_builtins::{builtins_debug, builtins_trace};
 use oxide_bytecode::opcode;
-use oxide_runtime_api::{to_boolean, EvalCallForm, NativeResult, VmHost};
+use oxide_runtime_api::{to_boolean, EvalCallForm, HostProperties, NativeResult};
 use oxide_types::object::{Cell, JsObject, PropAttributes};
 use oxide_types::value::JsValue;
 

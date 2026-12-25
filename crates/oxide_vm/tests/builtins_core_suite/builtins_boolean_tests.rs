@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use oxide_builtins::boolean::{boolean_constructor, boolean_prototype_to_string, boolean_prototype_value_of};
 use oxide_compiler::compiler::Compiler;
-use oxide_runtime_api::VmHost;
+use oxide_runtime_api::HostValues;
 use oxide_types::object::JsObject;
 use oxide_types::value::JsValue;
 use oxide_vm::vm::Vm;

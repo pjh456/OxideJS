@@ -1179,6 +1179,7 @@ pub fn module_source_object<H: VmHost>(vm: &mut H, _args: &[u8]) -> NativeResult
 mod tests {
     use super::*;
     use oxide_compiler::DefaultCompilerService;
+    use oxide_runtime_api::{HostCalls, HostKernel, HostProperties, HostValues};
     use oxide_vm::vm::Vm;
     use std::sync::Arc;
 

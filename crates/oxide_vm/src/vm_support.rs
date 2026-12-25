@@ -828,7 +828,7 @@ impl Vm {
     /// 单单元的属性值：ASCII 单元命中共享 perm 串（零分配、可指针短路），
     /// 非 ASCII（含孤立 surrogate）物化为 1 单元会话串。
     pub(crate) fn unit_char_value(&mut self, u: u16) -> JsValue {
-        if let Some(v) = oxide_runtime_api::VmHost::single_unit(self, u) {
+        if let Some(v) = oxide_runtime_api::HostValues::single_unit(self, u) {
             return v;
         }
         self.new_string_units(&[u])
