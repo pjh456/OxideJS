@@ -13,6 +13,8 @@ use oxide_types::value::JsValue;
 
 use crate::support;
 
+/// 求值返回完成值。JsValue 的堆对象随 VM 析构消亡，调用方只用 as_int / as_bool /
+/// is_undefined 等立即值访问器；要字符串内容走 assert_ok_str。
 fn eval(source: &str) -> Result<JsValue, String> {
     let mut vm = support::new_vm_with_default_service();
     support::run(&mut vm, source).map_err(|e| {
@@ -31,12 +33,23 @@ fn assert_ok(source: &str) -> JsValue {
     eval(source).unwrap_or_else(|e| panic!("expected ok, got: {e}\nsource: {source}"))
 }
 
-/// 断言编译 + 运行均成功且完成值为字符串，返回字符串内容。
+/// 断言编译 + 运行均成功且完成值为字符串，返回字符串内容。函数内新建 VM，
+/// 字符串内容在 VM 存活期内经 support::to_str 拷出后再析构。
 fn assert_ok_str(source: &str) -> String {
-    let value = assert_ok(source);
+    let mut vm = support::new_vm_with_default_service();
+    let value = support::run(&mut vm, source)
+        .map_err(|e| {
+            if e.message.starts_with("parse error") {
+                format!("Parse: {}", e.debug)
+            } else if e.message.starts_with("compile error") {
+                format!("Compile: {}", e.debug)
+            } else {
+                e.message
+            }
+        })
+        .unwrap_or_else(|e| panic!("expected ok, got: {e}\nsource: {source}"));
     if value.is_string() {
-        // SAFETY: 值已确认字符串类别，指针指向 VM 存活期内的 JsString。
-        unsafe { &*value.as_string_ptr() }.as_str().to_string()
+        support::to_str(&vm, value)
     } else {
         panic!("expected string, got {value:?}\nsource: {source}")
     }

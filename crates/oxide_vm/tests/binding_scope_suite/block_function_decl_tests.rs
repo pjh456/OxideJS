@@ -9,9 +9,18 @@ use oxide_types::value::JsValue;
 
 use crate::support;
 
+/// 求值返回完成值。JsValue 的堆对象随 VM 析构消亡，调用方只用 as_int / as_bool /
+/// is_undefined 等立即值访问器；要字符串内容走 eval_str。
 fn eval(source: &str) -> Result<JsValue, String> {
     let mut vm = support::new_vm_with_default_service();
     support::run(&mut vm, source).map_err(|e| e.message)
+}
+
+/// 求值为字符串的用例：函数内新建 VM，字符串内容在 VM 存活期内经 support::to_str 拷出。
+fn eval_str(source: &str) -> String {
+    let mut vm = support::new_vm_with_default_service();
+    let value = support::run(&mut vm, source).unwrap();
+    support::to_str(&vm, value)
 }
 
 #[test]
@@ -85,11 +94,8 @@ fn block_function_decl_nested_outer_var_capture() {
 fn block_fn_if_arm_decl_no_entry_init() {
     // 支臂声明不做块入口初始化：声明点前读命中未初始化的块槽，typeof 为
     // undefined 而非 function（与直接子声明的块入口可见性区分）。
-    let result = eval("{ var t = typeof g; if (true) function g(){return 1}; t }").unwrap();
-    assert!(
-        result.is_string() && unsafe { &*result.as_string_ptr() }.as_str() == "undefined",
-        "支臂声明前读应为 undefined，得 {result:?}"
-    );
+    let result = eval_str("{ var t = typeof g; if (true) function g(){return 1}; t }");
+    assert_eq!(result, "undefined", "支臂声明前读应为 undefined");
 }
 
 #[test]
@@ -152,11 +158,8 @@ fn block_fn_else_arm_decl_evaluated() {
 #[test]
 fn block_fn_labeled_direct_body_entry_visible() {
     // 标签直接子体声明保持块入口可见：声明点前读命中入口物化的闭包。
-    let result = eval("{ var t = typeof g; l: function g(){return 1}; t }").unwrap();
-    assert!(
-        result.is_string() && unsafe { &*result.as_string_ptr() }.as_str() == "function",
-        "标签声明前读应为 function，得 {result:?}"
-    );
+    let result = eval_str("{ var t = typeof g; l: function g(){return 1}; t }");
+    assert_eq!(result, "function", "标签声明前读应为 function");
 }
 
 #[test]

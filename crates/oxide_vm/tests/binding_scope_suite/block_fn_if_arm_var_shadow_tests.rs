@@ -12,16 +12,19 @@ use oxide_types::value::JsValue;
 
 use crate::support;
 
+/// 求值返回完成值。JsValue 的堆对象随 VM 析构消亡，调用方只用 as_int / as_bool /
+/// is_undefined 等立即值访问器；要字符串内容走 eval_str。
 fn eval(source: &str) -> Result<JsValue, String> {
     let mut vm = support::new_vm_with_default_service();
     support::run(&mut vm, source).map_err(|e| e.message)
 }
 
+/// 求值为字符串的用例：函数内新建 VM，字符串内容在 VM 存活期内经 support::to_str 拷出。
 fn eval_str(source: &str) -> Result<String, String> {
-    let value = eval(source)?;
+    let mut vm = support::new_vm_with_default_service();
+    let value = support::run(&mut vm, source).map_err(|e| e.message)?;
     if value.is_string() {
-        // SAFETY: 值已确认字符串类别，指针指向 VM 存活期内的 JsString。
-        Ok(unsafe { &*value.as_string_ptr() }.as_str().to_string())
+        Ok(support::to_str(&vm, value))
     } else {
         Err(format!("expected string, got {value:?}"))
     }
