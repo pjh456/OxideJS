@@ -304,6 +304,8 @@ impl Drop for VmGuard {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use oxide_bytecode::module::CompiledModule;
+    use oxide_compiler::compiler::Compiler;
     use oxide_compiler::DefaultCompilerService;
     use oxide_kernel::kernel::KernelConfig;
 
@@ -311,9 +313,31 @@ mod tests {
         KernelCore::new(KernelConfig::minimal())
     }
 
-    /// 测试池的编译服务（池测试不 exercise 动态编译，缺省实现即可）。
+    /// 测试池的编译服务：与生产同口径的缺省实现，
+    /// eval 与 Function 构造器的动态编译走它。
     fn test_compiler() -> Arc<dyn CompilerService> {
         Arc::new(DefaultCompilerService)
+    }
+
+    /// 把 JS 脚本编译成可执行的模块：解析与编译在同一解析上下文内完成，
+    /// AST 不逃逸闭包边界。
+    fn compile_script(src: &str) -> Arc<CompiledModule> {
+        oxide_parser::with_parse_allocator(|alloc| {
+            let program = oxide_parser::parse(alloc, src).expect("测试脚本应解析通过");
+            Arc::new(Compiler::new().compile(&program).expect("测试脚本应编译通过"))
+        })
+    }
+
+    /// 从池借出 Vm 同步执行脚本，返回完成值的字符串形态；
+    /// 归还时走 drop 的干净重置路径。
+    fn run_script(pool: &Arc<VmPool>, src: &str) -> String {
+        let module = compile_script(src);
+        let mut guard = pool.spawn();
+        let vm = guard.vm_mut();
+        let result = vm.run(&module).unwrap_or_else(|e| panic!("脚本执行失败：{e}"));
+        let text = vm.lookup_str(result).unwrap_or_default();
+        drop(guard);
+        text
     }
 
     #[test]
@@ -470,5 +494,92 @@ mod tests {
         let guard = pool.spawn();
         drop(guard);
         assert_eq!(pool.collect_idle_gc(), 1, "归还一个空闲 VM 后收集数应为 1");
+    }
+
+    /// 连续复用隔离：首次借出的全局写与原型写，第二次借出全部不可见，
+    /// 隔离由 drop 时的 full_reset 承担。
+    #[test]
+    fn test_pool_reuse_isolates_global_and_prototype_writes() {
+        let kernel = test_kernel();
+        let pool = VmPool::new(kernel, test_compiler(), 1, None);
+
+        let first =
+            run_script(&pool, "globalThis.__reuse_probe = 'dirty'; Object.prototype.__proto_probe = 7; 'written'");
+        assert_eq!(first, "written");
+
+        let second = run_script(
+            &pool,
+            "[typeof globalThis.__reuse_probe, typeof Object.prototype.__proto_probe].join(',')",
+        );
+        assert_eq!(second, "undefined,undefined", "复用后全局写与原型写应全部清除");
+    }
+
+    /// 删除内置原型方法后 full_reset 恢复干净世界：第二次借出仍能看到内置。
+    #[test]
+    fn test_pool_reuse_restores_deleted_builtin() {
+        let kernel = test_kernel();
+        let pool = VmPool::new(kernel, test_compiler(), 1, None);
+
+        let first = run_script(&pool, "delete Object.prototype.hasOwnProperty; typeof Object.prototype.hasOwnProperty");
+        assert_eq!(first, "undefined", "同一 Vm 内删除后应立即不可见");
+
+        let second = run_script(&pool, "typeof Object.prototype.hasOwnProperty");
+        assert_eq!(second, "function", "复用后内置原型方法应被 full_reset 恢复");
+    }
+
+    /// 展开期丢弃：借出期间 panic，VmGuard drop 走脏丢弃路径，
+    /// 不在损坏 Vm 上执行 full_reset，池以新 Vm 替补且不 abort。
+    #[test]
+    fn test_pool_panic_during_unwind_replaces_vm() {
+        let kernel = test_kernel();
+        let pool = VmPool::new(kernel, test_compiler(), 1, None);
+
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let mut guard = pool.spawn();
+            let module = compile_script("globalThis.__panic_probe = 1; 'ok'");
+            guard.vm_mut().run(&module).unwrap();
+            panic!("模拟 VM 损坏");
+        }));
+        assert!(caught.is_err(), "panic 应被 catch_unwind 捕获");
+
+        assert_eq!(pool.available_count(), 1, "替补 Vm 应进入空闲队列");
+        assert_eq!(pool.total_count(), 1, "丢弃替补后总数应不变");
+
+        let after = run_script(&pool, "typeof globalThis.__panic_probe");
+        assert_eq!(after, "undefined", "替补 Vm 不应携带损坏 Vm 写过的全局");
+    }
+
+    /// 借出与归还的计数一致：安静态在借数等于总数减空闲数，
+    /// 总数只增不减，峰值反映实际借出数。
+    #[test]
+    fn test_pool_counters_track_reuse_cycle() {
+        let kernel = test_kernel();
+        let pool = VmPool::new(kernel, test_compiler(), 1, None);
+        assert_eq!(pool.available_count(), 1);
+        assert_eq!(pool.total_count(), 1);
+
+        {
+            let module = compile_script("'borrowed'");
+            let mut guard = pool.spawn();
+            guard.vm_mut().run(&module).unwrap();
+            assert_eq!(pool.available_count(), 0, "借出一个后空闲应为 0");
+            assert_eq!(pool.total_count() - pool.available_count(), 1, "在借数应为 1");
+            drop(guard);
+        }
+        assert_eq!(pool.available_count(), 1, "归还后空闲应复原");
+        assert_eq!(pool.total_count(), 1, "总数应不变");
+        assert_eq!(pool.peak_count(), 1, "峰值应为 1");
+    }
+
+    /// 动态编译路径跨复用可用：eval 与 Function 构造器经池注入的编译服务，
+    /// full_reset 后两轮都可执行。
+    #[test]
+    fn test_pool_eval_and_function_survive_reuse() {
+        let kernel = test_kernel();
+        let pool = VmPool::new(kernel, test_compiler(), 1, None);
+        for round in 0..2 {
+            let out = run_script(&pool, "String(eval('40') + new Function('return 2')())");
+            assert_eq!(out, "42", "第 {round} 轮 eval 与 Function 应可用");
+        }
     }
 }
