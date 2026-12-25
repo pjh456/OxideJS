@@ -1,4 +1,4 @@
-//! 共享 KernelCore 的多线程并发执行与并发编译测试。
+//! 共享 KernelCore 的多线程并发执行、并发编译、session 隔离与 panic 丢弃测试。
 //!
 //! 全部线程共用一份 minimal 配置的 KernelCore，每线程自建池大小 1 的
 //! VmPool（编译服务在池构造期注入），Barrier 让各线程逐轮同时进入执行段。
@@ -6,6 +6,11 @@
 //! 并发编译用例走 eval 同款入口：parse 后经共享 CodeForge 的
 //! `get_or_insert_with` 编译，覆盖同键预热命中、冷并发同键、异源并发、
 //! 容量 1 淘汰与 PermInterner 并发 intern。
+//! session 隔离用例每轮两次借还：第一次写线程专属全局、原型属性与轮次
+//! 标记并冻结、密封、关闭 Object.prototype 可扩展性，第二次断言归还触发的
+//! selective_reset 清掉全部写入、邻线程 session 的全局互不可见。
+//! panic 丢弃用例让一个线程在借出期触发 Rust panic 并由 catch_unwind 承接，
+//! 断言池以新 Vm 替补、计数正确且其余线程同轮不受影响。
 //! 线程 join 后先 drop 各线程的池（Vm 随池归还内核计数），再断言
 //! active_vms 归零；kernel 的 Arc 最后 drop，触发其 Drop 的零存活断言。
 
@@ -255,5 +260,170 @@ fn test_shared_kernel_concurrent_intern_same_strings() {
     assert_eq!(distinct_unique.len(), THREADS, "各线程独有串 id 必须互异");
     let after = kernel.perm_interner().entry_count();
     assert_eq!(after - before, shared.len() as u32 + THREADS as u32, "条目增量必须等于唯一串数");
+    drop(kernel);
+}
+
+/// 并发 session 隔离：4 线程各持池大小 1 的池共享 kernel 循环借还。
+/// 每轮第一次借出写线程专属全局、原型属性与轮次标记，再对
+/// Object.prototype 依次 freeze、seal、preventExtensions 各 bump 一次世代；
+/// 第二次借出断言归还触发的 selective_reset 清掉全部写入，
+/// 邻线程 session 写的全局互不可见，内置原型回到干净状态。
+/// 工作线程只收集返回值，断言全部放在 join 之后，避免单线程失败
+/// 让其余线程在 Barrier 永久等待。
+#[test]
+fn test_shared_kernel_concurrent_session_isolation() {
+    let kernel = KernelCore::new(KernelConfig::minimal());
+    let barrier = Arc::new(Barrier::new(THREADS));
+    let mut handles = Vec::with_capacity(THREADS);
+
+    for idx in 0..THREADS {
+        let kernel = Arc::clone(&kernel);
+        let barrier = Arc::clone(&barrier);
+        handles.push(thread::spawn(move || {
+            let pool = VmPool::new(Arc::clone(&kernel), Arc::new(DefaultCompilerService), 1, Some(1));
+            let nbr = (idx + 1) % THREADS;
+            let mut rounds = Vec::with_capacity(ROUNDS);
+            for round in 0..ROUNDS {
+                barrier.wait();
+                let g = format!("g{idx}_{round}");
+                let p = format!("p{idx}_{round}");
+                let write_src = format!(
+                    "globalThis.{g} = {idx}; Object.prototype.{p} = {idx}; globalThis.w{idx} = {idx}; \
+                     Object.freeze(Object.prototype); Object.seal(Object.prototype); Object.preventExtensions(Object.prototype); \
+                     [typeof globalThis.{g}, typeof Object.prototype.{p}, typeof globalThis.w{idx}].join(',')"
+                );
+                let probe_src = format!(
+                    "[typeof globalThis.{g}, typeof Object.prototype.{p}, typeof globalThis.w{idx}, typeof globalThis.w{nbr}, \
+                     String(Object.isFrozen(Object.prototype)), String(Object.isSealed(Object.prototype)), String(Object.isExtensible(Object.prototype))].join(',')"
+                );
+                let module_write = compile_script(&write_src);
+                let module_probe = compile_script(&probe_src);
+                let mut guard = pool.spawn();
+                let avail_borrowed = pool.available_count();
+                let total = pool.total_count();
+                let write_result = guard.vm_mut().run(&module_write).expect("写入脚本执行失败");
+                let write_out = guard.vm().lookup_str(write_result).unwrap_or_default();
+                drop(guard);
+                let avail_idle = pool.available_count();
+                let mut probe_guard = pool.spawn();
+                let probe_result = probe_guard.vm_mut().run(&module_probe).expect("探测脚本执行失败");
+                let probe_out = probe_guard.vm().lookup_str(probe_result).unwrap_or_default();
+                drop(probe_guard);
+                rounds.push((avail_borrowed, total, avail_idle, write_out, probe_out));
+            }
+            (pool, rounds)
+        }));
+    }
+
+    let results: Vec<(Arc<VmPool>, Vec<(usize, usize, usize, String, String)>)> =
+        handles.into_iter().map(|h| h.join().expect("工作线程 panic")).collect();
+    for (idx, (_, rounds)) in results.iter().enumerate() {
+        for (round, (avail_borrowed, total, avail_idle, write_out, probe_out)) in rounds.iter().enumerate() {
+            let where_ = format!("线程 {idx} 第 {round} 轮");
+            assert_eq!(*avail_borrowed, 0, "{where_}：借出后空闲应为 0");
+            assert_eq!(*total, 1, "{where_}：池大小 1 总数应为 1");
+            assert_eq!(*avail_idle, 1, "{where_}：归还后空闲应复原");
+            assert_eq!(write_out, "number,number,number", "{where_}：本轮写入应立即可见");
+            assert_eq!(
+                probe_out, "undefined,undefined,undefined,undefined,false,false,true",
+                "{where_}：重借应清掉全局写、原型写与轮次标记，邻线程全局互不可见，原型回到干净状态"
+            );
+        }
+    }
+
+    let pools: Vec<Arc<VmPool>> = results.into_iter().map(|(pool, _)| pool).collect();
+    let total_sum: usize = pools.iter().map(|pool| pool.total_count()).sum();
+    assert_eq!(kernel.active_vms(), total_sum, "安静态 active_vms 应等于各池总数之和");
+    drop(pools);
+    assert_eq!(kernel.active_vms(), 0, "drop 各池后 active_vms 应归零");
+    drop(kernel);
+}
+
+/// 并发 panic 丢弃：第 0 轮线程 0 写全局与原型后触发 Rust panic，
+/// catch_unwind 承接，VmGuard 在展开期走脏丢弃路径，池以新 Vm 替补；
+/// 其余线程同轮正常借还。join 后断言被丢弃池 available 为 1、total 不变、
+/// active_vms 等于各池总数之和，且各池重借不带被丢弃 Vm 写过的全局与原型。
+#[test]
+fn test_shared_kernel_concurrent_panic_discard_isolation() {
+    let kernel = KernelCore::new(KernelConfig::minimal());
+    let barrier = Arc::new(Barrier::new(THREADS));
+    let mut handles = Vec::with_capacity(THREADS);
+
+    for idx in 0..THREADS {
+        let kernel = Arc::clone(&kernel);
+        let barrier = Arc::clone(&barrier);
+        handles.push(thread::spawn(move || {
+            let pool = VmPool::new(Arc::clone(&kernel), Arc::new(DefaultCompilerService), 1, Some(1));
+            let round0 = if idx == 0 {
+                let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let module =
+                        compile_script("globalThis.panic_probe_0 = 0; Object.prototype.proto_probe_0 = 0; 'poisoned'");
+                    let mut guard = pool.spawn();
+                    guard.vm_mut().run(&module).expect("投毒脚本执行失败");
+                    panic!("模拟 VM 损坏");
+                }));
+                format!("err={}", caught.is_err())
+            } else {
+                let src = format!(
+                    "globalThis.panic_probe_{idx} = {idx}; Object.prototype.proto_probe_{idx} = {idx}; \
+                     [typeof globalThis.panic_probe_{idx}, typeof Object.prototype.proto_probe_{idx}].join(',')"
+                );
+                let module = compile_script(&src);
+                let mut guard = pool.spawn();
+                let result = guard.vm_mut().run(&module).expect("投毒脚本执行失败");
+                let out = guard.vm().lookup_str(result).unwrap_or_default();
+                drop(guard);
+                out
+            };
+            let avail = pool.available_count();
+            let total = pool.total_count();
+            let mut later = Vec::with_capacity(ROUNDS - 1);
+            for round in 1..ROUNDS {
+                barrier.wait();
+                let src =
+                    format!("globalThis.later_probe_{idx} = {round}; [typeof globalThis.later_probe_{idx}].join(',')");
+                let module = compile_script(&src);
+                let mut guard = pool.spawn();
+                let result = guard.vm_mut().run(&module).expect("后续脚本执行失败");
+                let out = guard.vm().lookup_str(result).unwrap_or_default();
+                drop(guard);
+                later.push(out);
+            }
+            (pool, round0, avail, total, later)
+        }));
+    }
+
+    let results: Vec<(Arc<VmPool>, String, usize, usize, Vec<String>)> =
+        handles.into_iter().map(|h| h.join().expect("工作线程 panic")).collect();
+    for (idx, (_, round0, avail, total, later)) in results.iter().enumerate() {
+        if idx == 0 {
+            assert_eq!(round0, "err=true", "线程 0 的 Rust panic 应被 catch_unwind 承接");
+        } else {
+            assert_eq!(round0, "number,number", "线程 {idx} 同轮写入应立即可见");
+        }
+        assert_eq!(*avail, 1, "线程 {idx}：panic 丢弃或干净归还后空闲应为 1（替补入空闲队列）");
+        assert_eq!(*total, 1, "线程 {idx}：丢弃替补后总数应不变");
+        for (round, out) in later.iter().enumerate() {
+            assert_eq!(out, "number", "线程 {idx} 第 {round} 轮复用应正常");
+        }
+    }
+
+    let total_sum: usize = results.iter().map(|(_, _, _, total, _)| *total).sum();
+    assert_eq!(kernel.active_vms(), total_sum, "安静态 active_vms 应等于各池总数之和");
+    for (idx, (pool, _, _, _, _)) in results.iter().enumerate() {
+        let src = format!(
+            "[typeof globalThis.panic_probe_{idx}, typeof Object.prototype.proto_probe_{idx}, typeof globalThis.later_probe_{idx}].join(',')"
+        );
+        let module = compile_script(&src);
+        let mut guard = pool.spawn();
+        let result = guard.vm_mut().run(&module).expect("回收检查脚本执行失败");
+        let out = guard.vm().lookup_str(result).unwrap_or_default();
+        drop(guard);
+        assert_eq!(out, "undefined,undefined,undefined", "线程 {idx}：重借不应携带被丢弃 Vm 的写入");
+    }
+
+    let pools: Vec<Arc<VmPool>> = results.into_iter().map(|(pool, _, _, _, _)| pool).collect();
+    drop(pools);
+    assert_eq!(kernel.active_vms(), 0, "drop 各池后 active_vms 应归零");
     drop(kernel);
 }
