@@ -1,9 +1,9 @@
 //! 内置 spec 的单一安装路径：global 函数幂等安装、核心构造器（Object/Function/
 //! Error）安装、Error 子类型 Box 构造器安装与 Object/Function/Error 原型方法、
 //! Reflect 单例、console 方法、ShadowRealm 构造器安装，以及 math、number、
-//! bigint、boolean、symbol、string、regexp、json 八域与 array_buffer、
-//! shared_array_buffer、data_view、typed_array 家族、atomics 的构造器、原型、
-//! 常量、访问器与全局槽安装。进程级注册表经 runtime_api 静态钩子注入；未注册时由
+//! bigint、boolean、symbol、string、regexp、json、date、temporal、intl 各域与
+//! array_buffer、shared_array_buffer、data_view、typed_array 家族、atomics 的
+//! 构造器、原型、常量、访问器与全局槽安装。进程级注册表经 runtime_api 静态钩子注入；未注册时由
 //! builtins 按 `Vm` 单态化兜底建表并注册，全部 session 创建路径（`Vm::new`、
 //! `with_kernel_core`、VM 池与 worker）读到同一份表。
 
@@ -20,8 +20,8 @@ use oxide_types::value::JsValue;
 pub use crate::bindings::BindEnv;
 use crate::bindings::{
     apply_binding_table, bind_accessor_getset, bind_accessor_getter, bind_accessor_getter_key, bind_global_value,
-    bind_iterator_ctor_identity, bind_iterator_function_prototype, bind_method_alias, bind_well_known_method,
-    bind_well_known_method_alias, configure_native_constructor, kernel_env,
+    bind_iterator_ctor_identity, bind_iterator_function_prototype, bind_method_alias, bind_well_known_data_property,
+    bind_well_known_method, bind_well_known_method_alias, configure_native_constructor, kernel_env,
 };
 use crate::vm::Vm;
 
@@ -127,6 +127,7 @@ pub fn install_core_ctor_slot(env: BindEnv<'_>, global: &mut JsObject, slot: Bui
             BuiltinCtorSlot::ArrayConstructor => world.array_constructor.as_ptr() as *mut JsObject,
             BuiltinCtorSlot::MapConstructor => world.map_constructor.as_ptr() as *mut JsObject,
             BuiltinCtorSlot::SetConstructor => world.set_constructor.as_ptr() as *mut JsObject,
+            BuiltinCtorSlot::DateConstructor => world.date_constructor.as_ptr() as *mut JsObject,
             _ => continue,
         };
         let si = env.string_forge().intern(spec.name).0;
@@ -369,6 +370,87 @@ fn domain_ptrs(env: BindEnv<'_>, slot: BuiltinCtorSlot) -> (*mut JsObject, *mut 
             world.biguint64array_constructor.as_ptr() as *mut JsObject,
             world.biguint64array_proto.as_ptr() as *mut JsObject,
         ),
+        BuiltinCtorSlot::DateConstructor => (
+            world.date_constructor.as_ptr() as *mut JsObject,
+            world.date_proto.as_ptr() as *mut JsObject,
+        ),
+        BuiltinCtorSlot::TemporalObject => (world.temporal_object.as_ptr() as *mut JsObject, std::ptr::null_mut()),
+        BuiltinCtorSlot::TemporalNowObject => {
+            (world.temporal_now_object.as_ptr() as *mut JsObject, std::ptr::null_mut())
+        }
+        BuiltinCtorSlot::TemporalInstantConstructor => (
+            world.instant_constructor.as_ptr() as *mut JsObject,
+            world.instant_proto.as_ptr() as *mut JsObject,
+        ),
+        BuiltinCtorSlot::TemporalZonedDateTimeConstructor => (
+            world.zoned_date_time_constructor.as_ptr() as *mut JsObject,
+            world.zoned_date_time_proto.as_ptr() as *mut JsObject,
+        ),
+        BuiltinCtorSlot::TemporalPlainDateConstructor => (
+            world.plain_date_constructor.as_ptr() as *mut JsObject,
+            world.plain_date_proto.as_ptr() as *mut JsObject,
+        ),
+        BuiltinCtorSlot::TemporalPlainTimeConstructor => (
+            world.plain_time_constructor.as_ptr() as *mut JsObject,
+            world.plain_time_proto.as_ptr() as *mut JsObject,
+        ),
+        BuiltinCtorSlot::TemporalPlainDateTimeConstructor => (
+            world.plain_date_time_constructor.as_ptr() as *mut JsObject,
+            world.plain_date_time_proto.as_ptr() as *mut JsObject,
+        ),
+        BuiltinCtorSlot::TemporalDurationConstructor => (
+            world.duration_constructor.as_ptr() as *mut JsObject,
+            world.duration_proto.as_ptr() as *mut JsObject,
+        ),
+        BuiltinCtorSlot::TemporalPlainMonthDayConstructor => (
+            world.plain_month_day_constructor.as_ptr() as *mut JsObject,
+            world.plain_month_day_proto.as_ptr() as *mut JsObject,
+        ),
+        BuiltinCtorSlot::TemporalPlainYearMonthConstructor => (
+            world.plain_year_month_constructor.as_ptr() as *mut JsObject,
+            world.plain_year_month_proto.as_ptr() as *mut JsObject,
+        ),
+        BuiltinCtorSlot::IntlObject => (world.intl_object.as_ptr() as *mut JsObject, std::ptr::null_mut()),
+        BuiltinCtorSlot::IntlNumberFormatConstructor => (
+            world.number_format_constructor.as_ptr() as *mut JsObject,
+            world.number_format_proto.as_ptr() as *mut JsObject,
+        ),
+        BuiltinCtorSlot::IntlDateTimeFormatConstructor => (
+            world.date_time_format_constructor.as_ptr() as *mut JsObject,
+            world.date_time_format_proto.as_ptr() as *mut JsObject,
+        ),
+        BuiltinCtorSlot::IntlCollatorConstructor => (
+            world.collator_constructor.as_ptr() as *mut JsObject,
+            world.collator_proto.as_ptr() as *mut JsObject,
+        ),
+        BuiltinCtorSlot::IntlPluralRulesConstructor => (
+            world.plural_rules_constructor.as_ptr() as *mut JsObject,
+            world.plural_rules_proto.as_ptr() as *mut JsObject,
+        ),
+        BuiltinCtorSlot::IntlListFormatConstructor => (
+            world.list_format_constructor.as_ptr() as *mut JsObject,
+            world.list_format_proto.as_ptr() as *mut JsObject,
+        ),
+        BuiltinCtorSlot::IntlRelativeTimeFormatConstructor => (
+            world.relative_time_format_constructor.as_ptr() as *mut JsObject,
+            world.relative_time_format_proto.as_ptr() as *mut JsObject,
+        ),
+        BuiltinCtorSlot::IntlDisplayNamesConstructor => (
+            world.display_names_constructor.as_ptr() as *mut JsObject,
+            world.display_names_proto.as_ptr() as *mut JsObject,
+        ),
+        BuiltinCtorSlot::IntlSegmenterConstructor => (
+            world.segmenter_constructor.as_ptr() as *mut JsObject,
+            world.segmenter_proto.as_ptr() as *mut JsObject,
+        ),
+        BuiltinCtorSlot::IntlLocaleConstructor => (
+            world.locale_constructor.as_ptr() as *mut JsObject,
+            world.locale_proto.as_ptr() as *mut JsObject,
+        ),
+        BuiltinCtorSlot::IntlDurationFormatConstructor => (
+            world.duration_format_constructor.as_ptr() as *mut JsObject,
+            world.duration_format_proto.as_ptr() as *mut JsObject,
+        ),
         _ => panic!("domain_ptrs: 槽位不属于构造器/原型域表"),
     }
 }
@@ -399,6 +481,7 @@ pub fn install_ctor_global_name(env: BindEnv<'_>, global: &mut JsObject, slot: B
         BuiltinCtorSlot::Float64ArrayConstructor => "Float64Array",
         BuiltinCtorSlot::BigInt64ArrayConstructor => "BigInt64Array",
         BuiltinCtorSlot::BigUint64ArrayConstructor => "BigUint64Array",
+        BuiltinCtorSlot::DateConstructor => "Date",
         _ => panic!("install_ctor_global_name: 槽位无构造器 global 名"),
     };
     bind_global_value(env.core, global, name, JsValue::from_js_object(ctor_ptr));
@@ -820,4 +903,166 @@ pub fn iterator_proto_symbol_fn(well_known_id: u32) -> *const () {
         .by_target(BuiltinTarget::ProtoSymbolMethod)
         .find(|s| s.ctor_slot == BuiltinCtorSlot::IteratorConstructor && s.symbol_id == well_known_id)
         .map_or(std::ptr::null(), |s| s.fn_ptr)
+}
+
+/// 构造器 native 函数面与 `length` 安装：按 GlobalConstructor spec 的
+/// `native_nargs` configure，`length` 值取 `nargs`（描述符 {f,f,t}）。
+pub fn install_ctor_fn_length(env: BindEnv<'_>, ctor: &mut JsObject, slot: BuiltinCtorSlot) {
+    let spec = vm_builtin_registry()
+        .by_target(BuiltinTarget::GlobalConstructor)
+        .find(|s| s.ctor_slot == slot)
+        .expect("install_ctor_fn_length: 槽位无构造器 spec");
+    configure_native_constructor(ctor, spec.fn_ptr, spec.native_nargs);
+    install_ctor_length(env, ctor, spec.nargs);
+}
+
+/// well-known 符号数据属性安装：值为 `name` 内串的 perm_string，描述符
+/// {f,f,t}；重复经过持续追加符号槽（与手写 bind_well_known_data_property 路径一致）。
+pub fn install_symbol_tags(env: BindEnv<'_>, target: &mut JsObject, slot: BuiltinCtorSlot) {
+    for spec in vm_builtin_registry().by_target(BuiltinTarget::SymbolDataProp) {
+        if spec.ctor_slot != slot {
+            continue;
+        }
+        let si = env.string_forge().intern(spec.name).0;
+        let value = JsValue::perm_string(env.string_forge().string_ptr(si));
+        bind_well_known_data_property(
+            env.core,
+            target,
+            spec.symbol_id,
+            value,
+            PropAttributes::new(false, false, true),
+            env.realm_id,
+        );
+    }
+}
+
+/// 命名空间成员槽安装：成员对象取 `domain_ptrs(slot)` 的构造器/对象槽，
+/// 既有槽原位更新、无槽新开（描述符 {w:true, f:false, t:true}）。
+pub fn install_namespace_member(env: BindEnv<'_>, ns: &mut JsObject, slot: BuiltinCtorSlot) {
+    for spec in vm_builtin_registry().by_target(BuiltinTarget::NamespaceMember) {
+        if spec.ctor_slot != slot {
+            continue;
+        }
+        let (obj_ptr, _) = domain_ptrs(env, slot);
+        bind_global_value(env.core, ns, spec.name, JsValue::from_js_object(obj_ptr));
+    }
+}
+
+/// Date 构造器、3 个静态方法、48 个原型方法、@@toPrimitive 与 global 槽安装。
+///
+/// global 槽与构造器面（length 7）经 `install_core_ctor_slot`；@@toPrimitive
+/// 绑定后把描述符改不可写（bind 默认描述符可写，规范为不可写）。
+pub fn install_date(env: BindEnv<'_>, global: &mut JsObject) {
+    let slot = BuiltinCtorSlot::DateConstructor;
+    let ctor_ptr = env.world().date_constructor.as_ptr() as *mut JsObject;
+    let ctor = unsafe { &mut *ctor_ptr };
+    let proto_ptr = env.world().date_proto.as_ptr() as *mut JsObject;
+    let proto = unsafe { &mut *proto_ptr };
+
+    install_core_ctor_slot(env, global, slot);
+    install_ctor_methods(env, ctor, slot);
+    install_proto_methods(env, proto, slot);
+    install_proto_symbol_methods(env, proto, slot);
+    let to_prim_key = encode_symbol_key(env.realm_id, oxide_types::private_key::WELL_KNOWN_SYMBOL_TO_PRIMITIVE);
+    if let Some(pos) = env.shape_forge().lookup_position(proto.shape_id(), to_prim_key) {
+        proto.set_data_meta(pos, PropAttributes::new(false, false, true));
+        proto.bump_generation();
+    }
+}
+
+/// Temporal 命名空间、Temporal.Now 与 8 个构造器域安装（表序即原手工顺序）。
+pub fn install_temporal(env: BindEnv<'_>, global: &mut JsObject) {
+    let world = env.world();
+    let temporal_ptr = world.temporal_object.as_ptr() as *mut JsObject;
+    let temporal = unsafe { &mut *temporal_ptr };
+
+    // Temporal.Now：8 个方法与 @@toStringTag。
+    let now_ptr = world.temporal_now_object.as_ptr() as *mut JsObject;
+    let now = unsafe { &mut *now_ptr };
+    install_ctor_methods(env, now, BuiltinCtorSlot::TemporalNowObject);
+    install_symbol_tags(env, now, BuiltinCtorSlot::TemporalNowObject);
+
+    install_temporal_ctor(env, BuiltinCtorSlot::TemporalInstantConstructor);
+    install_temporal_ctor(env, BuiltinCtorSlot::TemporalZonedDateTimeConstructor);
+    install_temporal_ctor(env, BuiltinCtorSlot::TemporalPlainDateConstructor);
+    install_temporal_ctor(env, BuiltinCtorSlot::TemporalPlainTimeConstructor);
+    install_temporal_ctor(env, BuiltinCtorSlot::TemporalPlainDateTimeConstructor);
+    install_temporal_ctor(env, BuiltinCtorSlot::TemporalDurationConstructor);
+    install_temporal_ctor(env, BuiltinCtorSlot::TemporalPlainMonthDayConstructor);
+    install_temporal_ctor(env, BuiltinCtorSlot::TemporalPlainYearMonthConstructor);
+
+    // Temporal 命名空间 @@toStringTag、成员槽与 global 槽。
+    install_symbol_tags(env, temporal, BuiltinCtorSlot::TemporalObject);
+    for member in [
+        BuiltinCtorSlot::TemporalNowObject,
+        BuiltinCtorSlot::TemporalInstantConstructor,
+        BuiltinCtorSlot::TemporalPlainDateConstructor,
+        BuiltinCtorSlot::TemporalPlainTimeConstructor,
+        BuiltinCtorSlot::TemporalPlainDateTimeConstructor,
+        BuiltinCtorSlot::TemporalDurationConstructor,
+        BuiltinCtorSlot::TemporalZonedDateTimeConstructor,
+        BuiltinCtorSlot::TemporalPlainMonthDayConstructor,
+        BuiltinCtorSlot::TemporalPlainYearMonthConstructor,
+    ] {
+        install_namespace_member(env, temporal, member);
+    }
+    install_global_value_specs(env, global, BuiltinCtorSlot::TemporalObject);
+}
+
+/// 一个 Temporal 构造器域安装：构造器面与 length、静态方法、原型访问器、
+/// 原型方法与原型 @@toStringTag。@@toStringTag 在原型方法之后安装
+/// （ZonedDateTime 例外，在原型方法之前）。
+fn install_temporal_ctor(env: BindEnv<'_>, slot: BuiltinCtorSlot) {
+    let (ctor_ptr, proto_ptr) = domain_ptrs(env, slot);
+    let ctor = unsafe { &mut *ctor_ptr };
+    let proto = unsafe { &mut *proto_ptr };
+    install_ctor_fn_length(env, ctor, slot);
+    install_ctor_methods(env, ctor, slot);
+    install_proto_accessors(env, proto, slot);
+    if matches!(slot, BuiltinCtorSlot::TemporalZonedDateTimeConstructor) {
+        install_symbol_tags(env, proto, slot);
+        install_proto_methods(env, proto, slot);
+    } else {
+        install_proto_methods(env, proto, slot);
+        install_symbol_tags(env, proto, slot);
+    }
+}
+
+/// Intl 命名空间、10 组构造器/原型对与 global 槽安装（表序即原手工顺序）。
+pub fn install_intl(env: BindEnv<'_>, global: &mut JsObject) {
+    let world = env.world();
+    let intl_ptr = world.intl_object.as_ptr() as *mut JsObject;
+    let intl = unsafe { &mut *intl_ptr };
+
+    // Intl 命名空间静态方法与 @@toStringTag。
+    install_ctor_methods(env, intl, BuiltinCtorSlot::IntlObject);
+    install_symbol_tags(env, intl, BuiltinCtorSlot::IntlObject);
+
+    for slot in [
+        BuiltinCtorSlot::IntlNumberFormatConstructor,
+        BuiltinCtorSlot::IntlDateTimeFormatConstructor,
+        BuiltinCtorSlot::IntlCollatorConstructor,
+        BuiltinCtorSlot::IntlPluralRulesConstructor,
+        BuiltinCtorSlot::IntlListFormatConstructor,
+        BuiltinCtorSlot::IntlRelativeTimeFormatConstructor,
+        BuiltinCtorSlot::IntlDisplayNamesConstructor,
+        BuiltinCtorSlot::IntlSegmenterConstructor,
+        BuiltinCtorSlot::IntlLocaleConstructor,
+        BuiltinCtorSlot::IntlDurationFormatConstructor,
+    ] {
+        install_intl_ctor(env, intl, slot);
+    }
+    install_global_value_specs(env, global, BuiltinCtorSlot::IntlObject);
+}
+
+/// 一组 Intl 构造器/原型对安装：构造器面与 length、supportedLocalesOf、
+/// 原型 @@toStringTag 与命名空间成员槽。
+fn install_intl_ctor(env: BindEnv<'_>, intl: &mut JsObject, slot: BuiltinCtorSlot) {
+    let (ctor_ptr, proto_ptr) = domain_ptrs(env, slot);
+    let ctor = unsafe { &mut *ctor_ptr };
+    let proto = unsafe { &mut *proto_ptr };
+    install_ctor_fn_length(env, ctor, slot);
+    install_ctor_methods(env, ctor, slot);
+    install_symbol_tags(env, proto, slot);
+    install_namespace_member(env, intl, slot);
 }

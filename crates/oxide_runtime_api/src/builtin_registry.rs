@@ -56,6 +56,10 @@ pub enum BuiltinTarget {
     WeakMapProtoMethod,
     /// Iterator 构造器上的静态方法（from/zip/zipKeyed/concat）。
     IteratorStaticMethod,
+    /// well-known 符号数据属性（值为 `name` 内串的 perm_string；符号 id 见 `symbol_id`）。
+    SymbolDataProp,
+    /// 命名空间成员槽（命名空间对象由安装器指明，值取 `domain_ptrs(ctor_slot)` 的构造器/对象槽）。
+    NamespaceMember,
 }
 
 /// 核心构造器槽位（`BuiltinTarget::GlobalConstructor` 的安装来源）。
@@ -149,6 +153,50 @@ pub enum BuiltinCtorSlot {
     BigInt64ArrayConstructor,
     /// `BuiltinWorld::biguint64array_constructor` / `biguint64array_proto`。
     BigUint64ArrayConstructor,
+    /// `BuiltinWorld::date_constructor` / `date_proto`。
+    DateConstructor,
+    /// `BuiltinWorld::temporal_object`（Temporal 命名空间对象，非构造器）。
+    TemporalObject,
+    /// `BuiltinWorld::temporal_now_object`（Temporal.Now 命名空间对象，非构造器）。
+    TemporalNowObject,
+    /// `BuiltinWorld::instant_constructor` / `instant_proto`。
+    TemporalInstantConstructor,
+    /// `BuiltinWorld::zoned_date_time_constructor` / `zoned_date_time_proto`。
+    TemporalZonedDateTimeConstructor,
+    /// `BuiltinWorld::plain_date_constructor` / `plain_date_proto`。
+    TemporalPlainDateConstructor,
+    /// `BuiltinWorld::plain_time_constructor` / `plain_time_proto`。
+    TemporalPlainTimeConstructor,
+    /// `BuiltinWorld::plain_date_time_constructor` / `plain_date_time_proto`。
+    TemporalPlainDateTimeConstructor,
+    /// `BuiltinWorld::duration_constructor` / `duration_proto`。
+    TemporalDurationConstructor,
+    /// `BuiltinWorld::plain_month_day_constructor` / `plain_month_day_proto`。
+    TemporalPlainMonthDayConstructor,
+    /// `BuiltinWorld::plain_year_month_constructor` / `plain_year_month_proto`。
+    TemporalPlainYearMonthConstructor,
+    /// `BuiltinWorld::intl_object`（Intl 命名空间对象，非构造器）。
+    IntlObject,
+    /// `BuiltinWorld::number_format_constructor` / `number_format_proto`。
+    IntlNumberFormatConstructor,
+    /// `BuiltinWorld::date_time_format_constructor` / `date_time_format_proto`。
+    IntlDateTimeFormatConstructor,
+    /// `BuiltinWorld::collator_constructor` / `collator_proto`。
+    IntlCollatorConstructor,
+    /// `BuiltinWorld::plural_rules_constructor` / `plural_rules_proto`。
+    IntlPluralRulesConstructor,
+    /// `BuiltinWorld::list_format_constructor` / `list_format_proto`。
+    IntlListFormatConstructor,
+    /// `BuiltinWorld::relative_time_format_constructor` / `relative_time_format_proto`。
+    IntlRelativeTimeFormatConstructor,
+    /// `BuiltinWorld::display_names_constructor` / `display_names_proto`。
+    IntlDisplayNamesConstructor,
+    /// `BuiltinWorld::segmenter_constructor` / `segmenter_proto`。
+    IntlSegmenterConstructor,
+    /// `BuiltinWorld::locale_constructor` / `locale_proto`。
+    IntlLocaleConstructor,
+    /// `BuiltinWorld::duration_format_constructor` / `duration_format_proto`。
+    IntlDurationFormatConstructor,
 }
 
 /// 常量数据属性的取值（`BuiltinTarget::CtorConst` 专用）。
@@ -592,6 +640,39 @@ impl BuiltinSpec {
             native_nargs: nargs,
             const_value: BuiltinConstValue::None,
             fn_ptr,
+            fn_ptr2: std::ptr::null(),
+            symbol_id: 0,
+            alias_name: "",
+            site_label: "",
+        }
+    }
+    /// well-known 符号数据属性 spec（值为 `name` 内串的 perm_string，
+    /// 描述符 {writable:false, enumerable:false, configurable:true}）。
+    pub const fn symbol_data_prop(name: &'static str, ctor_slot: BuiltinCtorSlot, symbol_id: u32) -> Self {
+        BuiltinSpec {
+            name,
+            target: BuiltinTarget::SymbolDataProp,
+            ctor_slot,
+            nargs: 0,
+            native_nargs: 0,
+            const_value: BuiltinConstValue::None,
+            fn_ptr: std::ptr::null(),
+            fn_ptr2: std::ptr::null(),
+            symbol_id,
+            alias_name: "",
+            site_label: "",
+        }
+    }
+    /// 命名空间成员 spec（`name` 为命名空间对象上的成员键，ctor_slot 指明成员对象槽）。
+    pub const fn namespace_member(name: &'static str, ctor_slot: BuiltinCtorSlot) -> Self {
+        BuiltinSpec {
+            name,
+            target: BuiltinTarget::NamespaceMember,
+            ctor_slot,
+            nargs: 0,
+            native_nargs: 0,
+            const_value: BuiltinConstValue::None,
+            fn_ptr: std::ptr::null(),
             fn_ptr2: std::ptr::null(),
             symbol_id: 0,
             alias_name: "",

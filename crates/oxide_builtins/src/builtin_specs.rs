@@ -1077,5 +1077,781 @@ pub fn build_builtin_specs<V: VmHost>() -> BuiltinRegistry {
     ] {
         specs.push(BuiltinSpec::ctor_method(name, BuiltinCtorSlot::AtomicsObject, nargs, fn_ptr));
     }
+    // Date 构造器（length 7）、3 个静态方法、48 个原型方法、@@toPrimitive 与 global 槽。
+    specs.push(BuiltinSpec::global_constructor(
+        "Date",
+        BuiltinCtorSlot::DateConstructor,
+        7,
+        7,
+        crate::date::date_constructor::<V> as *const (),
+    ));
+    for (name, fn_ptr, nargs) in [
+        ("now", crate::date::date_now::<V> as *const (), 0),
+        ("parse", crate::date::date_parse::<V> as *const (), 1),
+        ("UTC", crate::date::date_utc::<V> as *const (), 7),
+    ] {
+        specs.push(BuiltinSpec::ctor_method(name, BuiltinCtorSlot::DateConstructor, nargs, fn_ptr));
+    }
+    for (name, fn_ptr, nargs) in [
+        ("getTime", crate::date::date_get_time::<V> as *const (), 0),
+        ("getFullYear", crate::date::date_get_full_year::<V> as *const (), 0),
+        ("getMonth", crate::date::date_get_month::<V> as *const (), 0),
+        ("getDate", crate::date::date_get_date::<V> as *const (), 0),
+        ("getDay", crate::date::date_get_day::<V> as *const (), 0),
+        ("getHours", crate::date::date_get_hours::<V> as *const (), 0),
+        ("getMinutes", crate::date::date_get_minutes::<V> as *const (), 0),
+        ("getSeconds", crate::date::date_get_seconds::<V> as *const (), 0),
+        ("getMilliseconds", crate::date::date_get_milliseconds::<V> as *const (), 0),
+        ("getUTCFullYear", crate::date::date_get_utc_full_year::<V> as *const (), 0),
+        ("getUTCMonth", crate::date::date_get_utc_month::<V> as *const (), 0),
+        ("getUTCDate", crate::date::date_get_utc_date::<V> as *const (), 0),
+        ("getUTCDay", crate::date::date_get_utc_day::<V> as *const (), 0),
+        ("getUTCHours", crate::date::date_get_utc_hours::<V> as *const (), 0),
+        ("getUTCMinutes", crate::date::date_get_utc_minutes::<V> as *const (), 0),
+        ("getUTCSeconds", crate::date::date_get_utc_seconds::<V> as *const (), 0),
+        ("getUTCMilliseconds", crate::date::date_get_utc_milliseconds::<V> as *const (), 0),
+        ("getTimezoneOffset", crate::date::date_get_timezone_offset::<V> as *const (), 0),
+        ("setTime", crate::date::date_set_time::<V> as *const (), 1),
+        ("setFullYear", crate::date::date_set_full_year::<V> as *const (), 3),
+        ("setMonth", crate::date::date_set_month::<V> as *const (), 2),
+        ("setDate", crate::date::date_set_date::<V> as *const (), 1),
+        ("setHours", crate::date::date_set_hours::<V> as *const (), 4),
+        ("setMinutes", crate::date::date_set_minutes::<V> as *const (), 3),
+        ("setSeconds", crate::date::date_set_seconds::<V> as *const (), 2),
+        ("setMilliseconds", crate::date::date_set_milliseconds::<V> as *const (), 1),
+        ("setUTCFullYear", crate::date::date_set_utc_full_year::<V> as *const (), 3),
+        ("setUTCMonth", crate::date::date_set_utc_month::<V> as *const (), 2),
+        ("setUTCDate", crate::date::date_set_utc_date::<V> as *const (), 1),
+        ("setUTCHours", crate::date::date_set_utc_hours::<V> as *const (), 4),
+        ("setUTCMinutes", crate::date::date_set_utc_minutes::<V> as *const (), 3),
+        ("setUTCSeconds", crate::date::date_set_utc_seconds::<V> as *const (), 2),
+        ("setUTCMilliseconds", crate::date::date_set_utc_milliseconds::<V> as *const (), 1),
+        ("getYear", crate::date::date_get_year::<V> as *const (), 0),
+        ("setYear", crate::date::date_set_year::<V> as *const (), 1),
+        ("toISOString", crate::date::date_to_iso_string::<V> as *const (), 0),
+        ("toJSON", crate::date::date_to_json::<V> as *const (), 1),
+        ("toString", crate::date::date_to_string::<V> as *const (), 0),
+        ("toDateString", crate::date::date_to_date_string::<V> as *const (), 0),
+        ("toTimeString", crate::date::date_to_time_string::<V> as *const (), 0),
+        ("toUTCString", crate::date::date_to_utc_string::<V> as *const (), 0),
+        ("toGMTString", crate::date::date_to_gmt_string::<V> as *const (), 0),
+        ("toLocaleDateString", crate::date::date_to_locale_date_string::<V> as *const (), 0),
+        ("toLocaleString", crate::date::date_to_locale_string::<V> as *const (), 0),
+        ("toLocaleTimeString", crate::date::date_to_locale_time_string::<V> as *const (), 0),
+        ("valueOf", crate::date::date_value_of::<V> as *const (), 0),
+        ("toTemporalInstant", crate::date::date_to_temporal_instant::<V> as *const (), 0),
+        ("toSource", crate::to_source::to_source_date::<V> as *const (), 0),
+    ] {
+        specs.push(BuiltinSpec::proto_method(name, BuiltinCtorSlot::DateConstructor, nargs, fn_ptr));
+    }
+    specs.push(BuiltinSpec::proto_symbol_method(
+        "[Symbol.toPrimitive]",
+        BuiltinCtorSlot::DateConstructor,
+        oxide_types::private_key::WELL_KNOWN_SYMBOL_TO_PRIMITIVE,
+        1,
+        crate::date::date_to_primitive::<V> as *const (),
+    ));
+    // Temporal.Now：8 个方法与 @@toStringTag。
+    for (name, fn_ptr, nargs) in [
+        ("instant", crate::temporal::now_instant::<V> as *const (), 0),
+        ("timeZoneId", crate::temporal::now_time_zone_id::<V> as *const (), 0),
+        ("plainDateISO", crate::temporal::now_plain_date_iso::<V> as *const (), 0),
+        ("plainDateTimeISO", crate::temporal::now_plain_date_time_iso::<V> as *const (), 0),
+        ("plainTimeISO", crate::temporal::now_plain_time_iso::<V> as *const (), 0),
+        ("plainMonthDayISO", crate::temporal::now_plain_month_day_iso::<V> as *const (), 0),
+        ("plainYearMonthISO", crate::temporal::now_plain_year_month_iso::<V> as *const (), 0),
+        ("zonedDateTimeISO", crate::temporal::now_zoned_date_time_iso::<V> as *const (), 0),
+    ] {
+        specs.push(BuiltinSpec::ctor_method(name, BuiltinCtorSlot::TemporalNowObject, nargs, fn_ptr));
+    }
+    specs.push(BuiltinSpec::symbol_data_prop(
+        "Temporal.Now",
+        BuiltinCtorSlot::TemporalNowObject,
+        oxide_types::private_key::WELL_KNOWN_SYMBOL_TO_STRING_TAG,
+    ));
+    // Temporal.Instant：构造器（length 1）、4 个静态方法、4 个访问器、
+    // 13 个原型方法与 @@toStringTag。
+    specs.push(BuiltinSpec::global_constructor(
+        "Instant",
+        BuiltinCtorSlot::TemporalInstantConstructor,
+        1,
+        1,
+        crate::temporal::instant_constructor::<V> as *const (),
+    ));
+    for (name, fn_ptr, nargs) in [
+        ("from", crate::temporal::instant_from::<V> as *const (), 1),
+        ("compare", crate::temporal::instant_compare::<V> as *const (), 2),
+        (
+            "fromEpochMilliseconds",
+            crate::temporal::instant_from_epoch_milliseconds::<V> as *const (),
+            1,
+        ),
+        (
+            "fromEpochNanoseconds",
+            crate::temporal::instant_from_epoch_nanoseconds::<V> as *const (),
+            1,
+        ),
+    ] {
+        specs.push(BuiltinSpec::ctor_method(name, BuiltinCtorSlot::TemporalInstantConstructor, nargs, fn_ptr));
+    }
+    for (name, getter) in [
+        ("epochSeconds", crate::temporal::instant_epoch_seconds::<V> as *const ()),
+        ("epochMilliseconds", crate::temporal::instant_epoch_milliseconds::<V> as *const ()),
+        ("epochMicroseconds", crate::temporal::instant_epoch_microseconds::<V> as *const ()),
+        ("epochNanoseconds", crate::temporal::instant_epoch_nanoseconds::<V> as *const ()),
+    ] {
+        specs.push(BuiltinSpec::proto_accessor_getter(
+            name,
+            BuiltinCtorSlot::TemporalInstantConstructor,
+            getter,
+        ));
+    }
+    for (name, fn_ptr, nargs) in [
+        ("add", crate::temporal::instant_add::<V> as *const (), 1),
+        ("equals", crate::temporal::instant_equals::<V> as *const (), 1),
+        ("round", crate::temporal::instant_round::<V> as *const (), 1),
+        ("since", crate::temporal::instant_since::<V> as *const (), 1),
+        ("subtract", crate::temporal::instant_subtract::<V> as *const (), 1),
+        ("toJSON", crate::temporal::instant_to_json::<V> as *const (), 0),
+        ("toLocaleString", crate::temporal::instant_to_locale_string::<V> as *const (), 0),
+        ("toString", crate::temporal::instant_to_string::<V> as *const (), 0),
+        ("toZonedDateTimeISO", crate::temporal::instant_to_zoned_date_time_iso::<V> as *const (), 1),
+        ("until", crate::temporal::instant_until::<V> as *const (), 1),
+        ("valueOf", crate::temporal::instant_value_of::<V> as *const (), 0),
+        ("with", crate::temporal::instant_with::<V> as *const (), 1),
+        ("toDate", crate::temporal::instant_to_date::<V> as *const (), 0),
+    ] {
+        specs.push(BuiltinSpec::proto_method(
+            name,
+            BuiltinCtorSlot::TemporalInstantConstructor,
+            nargs,
+            fn_ptr,
+        ));
+    }
+    specs.push(BuiltinSpec::symbol_data_prop(
+        "Temporal.Instant",
+        BuiltinCtorSlot::TemporalInstantConstructor,
+        oxide_types::private_key::WELL_KNOWN_SYMBOL_TO_STRING_TAG,
+    ));
+    // Temporal.ZonedDateTime：构造器（length 2）、2 个静态方法、30 个访问器、
+    // @@toStringTag（在原型方法之前）与 20 个原型方法。
+    specs.push(BuiltinSpec::global_constructor(
+        "ZonedDateTime",
+        BuiltinCtorSlot::TemporalZonedDateTimeConstructor,
+        2,
+        2,
+        crate::temporal::zoned_date_time_constructor::<V> as *const (),
+    ));
+    for (name, fn_ptr, nargs) in [
+        ("from", crate::temporal::zoned_date_time_from::<V> as *const (), 1),
+        ("compare", crate::temporal::zoned_date_time_compare::<V> as *const (), 2),
+    ] {
+        specs.push(BuiltinSpec::ctor_method(
+            name,
+            BuiltinCtorSlot::TemporalZonedDateTimeConstructor,
+            nargs,
+            fn_ptr,
+        ));
+    }
+    for (name, getter) in [
+        ("epochNanoseconds", crate::temporal::zoned_date_time_epoch_nanoseconds::<V> as *const ()),
+        ("timeZoneId", crate::temporal::zoned_date_time_time_zone_id::<V> as *const ()),
+        ("calendarId", crate::temporal::zoned_date_time_calendar_id::<V> as *const ()),
+        ("epochSeconds", crate::temporal::zoned_date_time_epoch_seconds::<V> as *const ()),
+        ("epochMilliseconds", crate::temporal::zoned_date_time_epoch_milliseconds::<V> as *const ()),
+        ("epochMicroseconds", crate::temporal::zoned_date_time_epoch_microseconds::<V> as *const ()),
+        ("offset", crate::temporal::zoned_date_time_offset::<V> as *const ()),
+        ("offsetNanoseconds", crate::temporal::zoned_date_time_offset_nanoseconds::<V> as *const ()),
+        ("year", crate::temporal::zoned_date_time_year::<V> as *const ()),
+        ("month", crate::temporal::zoned_date_time_month::<V> as *const ()),
+        ("day", crate::temporal::zoned_date_time_day::<V> as *const ()),
+        ("hour", crate::temporal::zoned_date_time_hour::<V> as *const ()),
+        ("minute", crate::temporal::zoned_date_time_minute::<V> as *const ()),
+        ("second", crate::temporal::zoned_date_time_second::<V> as *const ()),
+        ("millisecond", crate::temporal::zoned_date_time_millisecond::<V> as *const ()),
+        ("microsecond", crate::temporal::zoned_date_time_microsecond::<V> as *const ()),
+        ("nanosecond", crate::temporal::zoned_date_time_nanosecond::<V> as *const ()),
+        ("dayOfWeek", crate::temporal::zoned_date_time_day_of_week::<V> as *const ()),
+        ("dayOfYear", crate::temporal::zoned_date_time_day_of_year::<V> as *const ()),
+        ("weekOfYear", crate::temporal::zoned_date_time_week_of_year::<V> as *const ()),
+        ("yearOfWeek", crate::temporal::zoned_date_time_year_of_week::<V> as *const ()),
+        ("monthCode", crate::temporal::zoned_date_time_month_code::<V> as *const ()),
+        ("daysInMonth", crate::temporal::zoned_date_time_days_in_month::<V> as *const ()),
+        ("daysInWeek", crate::temporal::zoned_date_time_days_in_week::<V> as *const ()),
+        ("daysInYear", crate::temporal::zoned_date_time_days_in_year::<V> as *const ()),
+        ("monthsInYear", crate::temporal::zoned_date_time_months_in_year::<V> as *const ()),
+        ("inLeapYear", crate::temporal::zoned_date_time_in_leap_year::<V> as *const ()),
+        ("era", crate::temporal::zoned_date_time_era::<V> as *const ()),
+        ("eraYear", crate::temporal::zoned_date_time_era_year::<V> as *const ()),
+        ("hoursInDay", crate::temporal::zoned_date_time_hours_in_day::<V> as *const ()),
+    ] {
+        specs.push(BuiltinSpec::proto_accessor_getter(
+            name,
+            BuiltinCtorSlot::TemporalZonedDateTimeConstructor,
+            getter,
+        ));
+    }
+    specs.push(BuiltinSpec::symbol_data_prop(
+        "Temporal.ZonedDateTime",
+        BuiltinCtorSlot::TemporalZonedDateTimeConstructor,
+        oxide_types::private_key::WELL_KNOWN_SYMBOL_TO_STRING_TAG,
+    ));
+    for (name, fn_ptr, nargs) in [
+        ("toJSON", crate::temporal::zoned_date_time_to_json::<V> as *const (), 0),
+        ("toLocaleString", crate::temporal::zoned_date_time_to_locale_string::<V> as *const (), 0),
+        ("toString", crate::temporal::zoned_date_time_to_string::<V> as *const (), 0),
+        ("valueOf", crate::temporal::zoned_date_time_value_of::<V> as *const (), 0),
+        ("withTimeZone", crate::temporal::zoned_date_time_with_time_zone::<V> as *const (), 1),
+        ("equals", crate::temporal::zoned_date_time_equals::<V> as *const (), 1),
+        ("round", crate::temporal::zoned_date_time_round::<V> as *const (), 1),
+        ("until", crate::temporal::zoned_date_time_until::<V> as *const (), 1),
+        ("since", crate::temporal::zoned_date_time_since::<V> as *const (), 1),
+        ("with", crate::temporal::zoned_date_time_with::<V> as *const (), 1),
+        ("withCalendar", crate::temporal::zoned_date_time_with_calendar::<V> as *const (), 1),
+        ("withPlainTime", crate::temporal::zoned_date_time_with_plain_time::<V> as *const (), 1),
+        ("add", crate::temporal::zoned_date_time_add::<V> as *const (), 1),
+        ("subtract", crate::temporal::zoned_date_time_subtract::<V> as *const (), 1),
+        ("toInstant", crate::temporal::zoned_date_time_to_instant::<V> as *const (), 0),
+        ("toPlainDate", crate::temporal::zoned_date_time_to_plain_date::<V> as *const (), 0),
+        (
+            "toPlainDateTime",
+            crate::temporal::zoned_date_time_to_plain_date_time::<V> as *const (),
+            0,
+        ),
+        ("toPlainTime", crate::temporal::zoned_date_time_to_plain_time::<V> as *const (), 0),
+        ("startOfDay", crate::temporal::zoned_date_time_start_of_day::<V> as *const (), 0),
+        (
+            "getTimeZoneTransition",
+            crate::temporal::zoned_date_time_get_time_zone_transition::<V> as *const (),
+            1,
+        ),
+    ] {
+        specs.push(BuiltinSpec::proto_method(
+            name,
+            BuiltinCtorSlot::TemporalZonedDateTimeConstructor,
+            nargs,
+            fn_ptr,
+        ));
+    }
+    // Temporal.PlainDate：构造器（length 3）、2 个静态方法、16 个访问器、
+    // 15 个原型方法与 @@toStringTag。
+    specs.push(BuiltinSpec::global_constructor(
+        "PlainDate",
+        BuiltinCtorSlot::TemporalPlainDateConstructor,
+        3,
+        3,
+        crate::temporal::plain_date_constructor::<V> as *const (),
+    ));
+    for (name, fn_ptr, nargs) in [
+        ("from", crate::temporal::plain_date_from::<V> as *const (), 1),
+        ("compare", crate::temporal::plain_date_compare::<V> as *const (), 2),
+    ] {
+        specs.push(BuiltinSpec::ctor_method(
+            name,
+            BuiltinCtorSlot::TemporalPlainDateConstructor,
+            nargs,
+            fn_ptr,
+        ));
+    }
+    for (name, getter) in [
+        ("year", crate::temporal::plain_date_year::<V> as *const ()),
+        ("month", crate::temporal::plain_date_month::<V> as *const ()),
+        ("day", crate::temporal::plain_date_day::<V> as *const ()),
+        ("dayOfWeek", crate::temporal::plain_date_day_of_week::<V> as *const ()),
+        ("dayOfYear", crate::temporal::plain_date_day_of_year::<V> as *const ()),
+        ("daysInMonth", crate::temporal::plain_date_days_in_month::<V> as *const ()),
+        ("daysInWeek", crate::temporal::plain_date_days_in_week::<V> as *const ()),
+        ("daysInYear", crate::temporal::plain_date_days_in_year::<V> as *const ()),
+        ("monthsInYear", crate::temporal::plain_date_months_in_year::<V> as *const ()),
+        ("inLeapYear", crate::temporal::plain_date_in_leap_year::<V> as *const ()),
+        ("weekOfYear", crate::temporal::plain_date_week_of_year::<V> as *const ()),
+        ("yearOfWeek", crate::temporal::plain_date_year_of_week::<V> as *const ()),
+        ("monthCode", crate::temporal::plain_date_month_code::<V> as *const ()),
+        ("era", crate::temporal::plain_date_era::<V> as *const ()),
+        ("eraYear", crate::temporal::plain_date_era_year::<V> as *const ()),
+        ("calendarId", crate::temporal::plain_date_calendar_id::<V> as *const ()),
+    ] {
+        specs.push(BuiltinSpec::proto_accessor_getter(
+            name,
+            BuiltinCtorSlot::TemporalPlainDateConstructor,
+            getter,
+        ));
+    }
+    for (name, fn_ptr, nargs) in [
+        ("toString", crate::temporal::plain_date_to_string::<V> as *const (), 0),
+        ("toJSON", crate::temporal::plain_date_to_json::<V> as *const (), 0),
+        ("valueOf", crate::temporal::plain_date_value_of::<V> as *const (), 0),
+        ("equals", crate::temporal::plain_date_equals::<V> as *const (), 1),
+        ("add", crate::temporal::plain_date_add::<V> as *const (), 1),
+        ("subtract", crate::temporal::plain_date_subtract::<V> as *const (), 1),
+        ("until", crate::temporal::plain_date_until::<V> as *const (), 1),
+        ("since", crate::temporal::plain_date_since::<V> as *const (), 1),
+        ("with", crate::temporal::plain_date_with::<V> as *const (), 1),
+        ("withCalendar", crate::temporal::plain_date_with_calendar::<V> as *const (), 1),
+        ("toPlainDateTime", crate::temporal::plain_date_to_plain_date_time::<V> as *const (), 0),
+        ("toPlainMonthDay", crate::temporal::plain_date_to_plain_month_day::<V> as *const (), 0),
+        ("toPlainYearMonth", crate::temporal::plain_date_to_plain_year_month::<V> as *const (), 0),
+        ("toZonedDateTime", crate::temporal::plain_date_to_zoned_datetime::<V> as *const (), 1),
+        ("round", crate::temporal::plain_date_round::<V> as *const (), 1),
+    ] {
+        specs.push(BuiltinSpec::proto_method(
+            name,
+            BuiltinCtorSlot::TemporalPlainDateConstructor,
+            nargs,
+            fn_ptr,
+        ));
+    }
+    specs.push(BuiltinSpec::symbol_data_prop(
+        "Temporal.PlainDate",
+        BuiltinCtorSlot::TemporalPlainDateConstructor,
+        oxide_types::private_key::WELL_KNOWN_SYMBOL_TO_STRING_TAG,
+    ));
+    // Temporal.PlainTime：构造器（native 6 参、length 0）、2 个静态方法、
+    // 6 个访问器、11 个原型方法与 @@toStringTag。
+    specs.push(BuiltinSpec::global_constructor(
+        "PlainTime",
+        BuiltinCtorSlot::TemporalPlainTimeConstructor,
+        0,
+        6,
+        crate::temporal::plain_time_constructor::<V> as *const (),
+    ));
+    for (name, fn_ptr, nargs) in [
+        ("from", crate::temporal::plain_time_from::<V> as *const (), 1),
+        ("compare", crate::temporal::plain_time_compare::<V> as *const (), 2),
+    ] {
+        specs.push(BuiltinSpec::ctor_method(
+            name,
+            BuiltinCtorSlot::TemporalPlainTimeConstructor,
+            nargs,
+            fn_ptr,
+        ));
+    }
+    for (name, getter) in [
+        ("hour", crate::temporal::plain_time_hour::<V> as *const ()),
+        ("minute", crate::temporal::plain_time_minute::<V> as *const ()),
+        ("second", crate::temporal::plain_time_second::<V> as *const ()),
+        ("millisecond", crate::temporal::plain_time_millisecond::<V> as *const ()),
+        ("microsecond", crate::temporal::plain_time_microsecond::<V> as *const ()),
+        ("nanosecond", crate::temporal::plain_time_nanosecond::<V> as *const ()),
+    ] {
+        specs.push(BuiltinSpec::proto_accessor_getter(
+            name,
+            BuiltinCtorSlot::TemporalPlainTimeConstructor,
+            getter,
+        ));
+    }
+    for (name, fn_ptr, nargs) in [
+        ("toString", crate::temporal::plain_time_to_string::<V> as *const (), 0),
+        ("toJSON", crate::temporal::plain_time_to_json::<V> as *const (), 0),
+        ("toLocaleString", crate::temporal::plain_time_to_locale_string::<V> as *const (), 0),
+        ("valueOf", crate::temporal::plain_time_value_of::<V> as *const (), 0),
+        ("equals", crate::temporal::plain_time_equals::<V> as *const (), 1),
+        ("until", crate::temporal::plain_time_until::<V> as *const (), 1),
+        ("since", crate::temporal::plain_time_since::<V> as *const (), 1),
+        ("add", crate::temporal::plain_time_add::<V> as *const (), 1),
+        ("subtract", crate::temporal::plain_time_subtract::<V> as *const (), 1),
+        ("round", crate::temporal::plain_time_round::<V> as *const (), 1),
+        ("with", crate::temporal::plain_time_with::<V> as *const (), 1),
+    ] {
+        specs.push(BuiltinSpec::proto_method(
+            name,
+            BuiltinCtorSlot::TemporalPlainTimeConstructor,
+            nargs,
+            fn_ptr,
+        ));
+    }
+    specs.push(BuiltinSpec::symbol_data_prop(
+        "Temporal.PlainTime",
+        BuiltinCtorSlot::TemporalPlainTimeConstructor,
+        oxide_types::private_key::WELL_KNOWN_SYMBOL_TO_STRING_TAG,
+    ));
+    // Temporal.PlainDateTime：构造器（length 3）、2 个静态方法、23 个访问器、
+    // 15 个原型方法与 @@toStringTag。
+    specs.push(BuiltinSpec::global_constructor(
+        "PlainDateTime",
+        BuiltinCtorSlot::TemporalPlainDateTimeConstructor,
+        3,
+        3,
+        crate::temporal::plain_date_time_constructor::<V> as *const (),
+    ));
+    for (name, fn_ptr, nargs) in [
+        ("from", crate::temporal::plain_date_time_from::<V> as *const (), 1),
+        ("compare", crate::temporal::plain_date_time_compare::<V> as *const (), 2),
+    ] {
+        specs.push(BuiltinSpec::ctor_method(
+            name,
+            BuiltinCtorSlot::TemporalPlainDateTimeConstructor,
+            nargs,
+            fn_ptr,
+        ));
+    }
+    for (name, getter) in [
+        ("year", crate::temporal::plain_date_time_year::<V> as *const ()),
+        ("month", crate::temporal::plain_date_time_month::<V> as *const ()),
+        ("day", crate::temporal::plain_date_time_day::<V> as *const ()),
+        ("dayOfWeek", crate::temporal::plain_date_time_day_of_week::<V> as *const ()),
+        ("dayOfYear", crate::temporal::plain_date_time_day_of_year::<V> as *const ()),
+        ("daysInMonth", crate::temporal::plain_date_time_days_in_month::<V> as *const ()),
+        ("daysInWeek", crate::temporal::plain_date_time_days_in_week::<V> as *const ()),
+        ("daysInYear", crate::temporal::plain_date_time_days_in_year::<V> as *const ()),
+        ("monthsInYear", crate::temporal::plain_date_time_months_in_year::<V> as *const ()),
+        ("inLeapYear", crate::temporal::plain_date_time_in_leap_year::<V> as *const ()),
+        ("weekOfYear", crate::temporal::plain_date_time_week_of_year::<V> as *const ()),
+        ("yearOfWeek", crate::temporal::plain_date_time_year_of_week::<V> as *const ()),
+        ("monthCode", crate::temporal::plain_date_time_month_code::<V> as *const ()),
+        ("era", crate::temporal::plain_date_time_era::<V> as *const ()),
+        ("eraYear", crate::temporal::plain_date_time_era_year::<V> as *const ()),
+        ("hour", crate::temporal::plain_date_time_hour::<V> as *const ()),
+        ("minute", crate::temporal::plain_date_time_minute::<V> as *const ()),
+        ("second", crate::temporal::plain_date_time_second::<V> as *const ()),
+        ("millisecond", crate::temporal::plain_date_time_millisecond::<V> as *const ()),
+        ("microsecond", crate::temporal::plain_date_time_microsecond::<V> as *const ()),
+        ("nanosecond", crate::temporal::plain_date_time_nanosecond::<V> as *const ()),
+        ("calendarId", crate::temporal::plain_date_time_calendar_id::<V> as *const ()),
+    ] {
+        specs.push(BuiltinSpec::proto_accessor_getter(
+            name,
+            BuiltinCtorSlot::TemporalPlainDateTimeConstructor,
+            getter,
+        ));
+    }
+    for (name, fn_ptr, nargs) in [
+        ("toPlainDate", crate::temporal::plain_date_time_to_plain_date::<V> as *const (), 0),
+        ("toPlainTime", crate::temporal::plain_date_time_to_plain_time::<V> as *const (), 0),
+        ("toZonedDateTime", crate::temporal::plain_date_time_to_zoned_datetime::<V> as *const (), 1),
+        ("valueOf", crate::temporal::plain_date_time_value_of::<V> as *const (), 0),
+        ("toString", crate::temporal::plain_date_time_to_string::<V> as *const (), 0),
+        ("toJSON", crate::temporal::plain_date_time_to_json::<V> as *const (), 0),
+        ("add", crate::temporal::plain_date_time_add::<V> as *const (), 1),
+        ("subtract", crate::temporal::plain_date_time_subtract::<V> as *const (), 1),
+        ("until", crate::temporal::plain_date_time_until::<V> as *const (), 1),
+        ("since", crate::temporal::plain_date_time_since::<V> as *const (), 1),
+        ("equals", crate::temporal::plain_date_time_equals::<V> as *const (), 1),
+        ("with", crate::temporal::plain_date_time_with::<V> as *const (), 1),
+        ("withCalendar", crate::temporal::plain_date_time_with_calendar::<V> as *const (), 1),
+        ("withPlainTime", crate::temporal::plain_date_time_with_plain_time::<V> as *const (), 0),
+        ("round", crate::temporal::plain_date_time_round::<V> as *const (), 1),
+    ] {
+        specs.push(BuiltinSpec::proto_method(
+            name,
+            BuiltinCtorSlot::TemporalPlainDateTimeConstructor,
+            nargs,
+            fn_ptr,
+        ));
+    }
+    specs.push(BuiltinSpec::symbol_data_prop(
+        "Temporal.PlainDateTime",
+        BuiltinCtorSlot::TemporalPlainDateTimeConstructor,
+        oxide_types::private_key::WELL_KNOWN_SYMBOL_TO_STRING_TAG,
+    ));
+    // Temporal.Duration：构造器（native 10 参、length 0）、2 个静态方法、
+    // 12 个访问器、12 个原型方法与 @@toStringTag。
+    specs.push(BuiltinSpec::global_constructor(
+        "Duration",
+        BuiltinCtorSlot::TemporalDurationConstructor,
+        0,
+        10,
+        crate::temporal::duration_constructor::<V> as *const (),
+    ));
+    for (name, fn_ptr, nargs) in [
+        ("from", crate::temporal::duration_from::<V> as *const (), 1),
+        ("compare", crate::temporal::duration_compare::<V> as *const (), 2),
+    ] {
+        specs.push(BuiltinSpec::ctor_method(
+            name,
+            BuiltinCtorSlot::TemporalDurationConstructor,
+            nargs,
+            fn_ptr,
+        ));
+    }
+    for (name, getter) in [
+        ("years", crate::temporal::duration_years::<V> as *const ()),
+        ("months", crate::temporal::duration_months::<V> as *const ()),
+        ("weeks", crate::temporal::duration_weeks::<V> as *const ()),
+        ("days", crate::temporal::duration_days::<V> as *const ()),
+        ("hours", crate::temporal::duration_hours::<V> as *const ()),
+        ("minutes", crate::temporal::duration_minutes::<V> as *const ()),
+        ("seconds", crate::temporal::duration_seconds::<V> as *const ()),
+        ("milliseconds", crate::temporal::duration_milliseconds::<V> as *const ()),
+        ("microseconds", crate::temporal::duration_microseconds::<V> as *const ()),
+        ("nanoseconds", crate::temporal::duration_nanoseconds::<V> as *const ()),
+        ("sign", crate::temporal::duration_sign::<V> as *const ()),
+        ("blank", crate::temporal::duration_blank::<V> as *const ()),
+    ] {
+        specs.push(BuiltinSpec::proto_accessor_getter(
+            name,
+            BuiltinCtorSlot::TemporalDurationConstructor,
+            getter,
+        ));
+    }
+    for (name, fn_ptr, nargs) in [
+        ("abs", crate::temporal::duration_abs::<V> as *const (), 0),
+        ("negated", crate::temporal::duration_negated::<V> as *const (), 0),
+        ("add", crate::temporal::duration_add::<V> as *const (), 1),
+        ("subtract", crate::temporal::duration_subtract::<V> as *const (), 1),
+        ("equals", crate::temporal::duration_equals::<V> as *const (), 1),
+        ("round", crate::temporal::duration_round::<V> as *const (), 1),
+        ("with", crate::temporal::duration_with::<V> as *const (), 1),
+        ("total", crate::temporal::duration_total::<V> as *const (), 1),
+        ("toString", crate::temporal::duration_to_string::<V> as *const (), 0),
+        ("toJSON", crate::temporal::duration_to_json::<V> as *const (), 0),
+        ("toLocaleString", crate::temporal::duration_to_locale_string::<V> as *const (), 0),
+        ("valueOf", crate::temporal::duration_value_of::<V> as *const (), 0),
+    ] {
+        specs.push(BuiltinSpec::proto_method(
+            name,
+            BuiltinCtorSlot::TemporalDurationConstructor,
+            nargs,
+            fn_ptr,
+        ));
+    }
+    specs.push(BuiltinSpec::symbol_data_prop(
+        "Temporal.Duration",
+        BuiltinCtorSlot::TemporalDurationConstructor,
+        oxide_types::private_key::WELL_KNOWN_SYMBOL_TO_STRING_TAG,
+    ));
+    // Temporal.PlainMonthDay：构造器（length 2）、from、3 个访问器、
+    // 10 个原型方法与 @@toStringTag。
+    specs.push(BuiltinSpec::global_constructor(
+        "PlainMonthDay",
+        BuiltinCtorSlot::TemporalPlainMonthDayConstructor,
+        2,
+        2,
+        crate::temporal::plain_month_day_constructor::<V> as *const (),
+    ));
+    specs.push(BuiltinSpec::ctor_method(
+        "from",
+        BuiltinCtorSlot::TemporalPlainMonthDayConstructor,
+        1,
+        crate::temporal::plain_month_day_from::<V> as *const (),
+    ));
+    for (name, getter) in [
+        ("day", crate::temporal::plain_month_day_day::<V> as *const ()),
+        ("monthCode", crate::temporal::plain_month_day_month_code::<V> as *const ()),
+        ("calendarId", crate::temporal::plain_month_day_calendar_id::<V> as *const ()),
+    ] {
+        specs.push(BuiltinSpec::proto_accessor_getter(
+            name,
+            BuiltinCtorSlot::TemporalPlainMonthDayConstructor,
+            getter,
+        ));
+    }
+    for (name, fn_ptr, nargs) in [
+        ("toString", crate::temporal::plain_month_day_to_string::<V> as *const (), 0),
+        ("toJSON", crate::temporal::plain_month_day_to_json::<V> as *const (), 0),
+        ("toLocaleString", crate::temporal::plain_month_day_to_locale_string::<V> as *const (), 0),
+        ("valueOf", crate::temporal::plain_month_day_value_of::<V> as *const (), 0),
+        ("equals", crate::temporal::plain_month_day_equals::<V> as *const (), 1),
+        ("with", crate::temporal::plain_month_day_with::<V> as *const (), 1),
+        ("toPlainDate", crate::temporal::plain_month_day_to_plain_date::<V> as *const (), 1),
+        ("add", crate::temporal::plain_month_day_add::<V> as *const (), 1),
+        ("subtract", crate::temporal::plain_month_day_subtract::<V> as *const (), 1),
+        ("round", crate::temporal::plain_month_day_round::<V> as *const (), 1),
+    ] {
+        specs.push(BuiltinSpec::proto_method(
+            name,
+            BuiltinCtorSlot::TemporalPlainMonthDayConstructor,
+            nargs,
+            fn_ptr,
+        ));
+    }
+    specs.push(BuiltinSpec::symbol_data_prop(
+        "Temporal.PlainMonthDay",
+        BuiltinCtorSlot::TemporalPlainMonthDayConstructor,
+        oxide_types::private_key::WELL_KNOWN_SYMBOL_TO_STRING_TAG,
+    ));
+    // Temporal.PlainYearMonth：构造器（length 2）、2 个静态方法、10 个访问器、
+    // 12 个原型方法与 @@toStringTag。
+    specs.push(BuiltinSpec::global_constructor(
+        "PlainYearMonth",
+        BuiltinCtorSlot::TemporalPlainYearMonthConstructor,
+        2,
+        2,
+        crate::temporal::plain_year_month_constructor::<V> as *const (),
+    ));
+    for (name, fn_ptr, nargs) in [
+        ("from", crate::temporal::plain_year_month_from::<V> as *const (), 1),
+        ("compare", crate::temporal::plain_year_month_compare::<V> as *const (), 2),
+    ] {
+        specs.push(BuiltinSpec::ctor_method(
+            name,
+            BuiltinCtorSlot::TemporalPlainYearMonthConstructor,
+            nargs,
+            fn_ptr,
+        ));
+    }
+    for (name, getter) in [
+        ("year", crate::temporal::plain_year_month_year::<V> as *const ()),
+        ("month", crate::temporal::plain_year_month_month::<V> as *const ()),
+        ("monthCode", crate::temporal::plain_year_month_month_code::<V> as *const ()),
+        ("calendarId", crate::temporal::plain_year_month_calendar_id::<V> as *const ()),
+        ("daysInMonth", crate::temporal::plain_year_month_days_in_month::<V> as *const ()),
+        ("daysInYear", crate::temporal::plain_year_month_days_in_year::<V> as *const ()),
+        ("monthsInYear", crate::temporal::plain_year_month_months_in_year::<V> as *const ()),
+        ("inLeapYear", crate::temporal::plain_year_month_in_leap_year::<V> as *const ()),
+        ("era", crate::temporal::plain_year_month_era::<V> as *const ()),
+        ("eraYear", crate::temporal::plain_year_month_era_year::<V> as *const ()),
+    ] {
+        specs.push(BuiltinSpec::proto_accessor_getter(
+            name,
+            BuiltinCtorSlot::TemporalPlainYearMonthConstructor,
+            getter,
+        ));
+    }
+    for (name, fn_ptr, nargs) in [
+        ("toString", crate::temporal::plain_year_month_to_string::<V> as *const (), 0),
+        ("toJSON", crate::temporal::plain_year_month_to_json::<V> as *const (), 0),
+        ("toLocaleString", crate::temporal::plain_year_month_to_locale_string::<V> as *const (), 0),
+        ("valueOf", crate::temporal::plain_year_month_value_of::<V> as *const (), 0),
+        ("equals", crate::temporal::plain_year_month_equals::<V> as *const (), 1),
+        ("add", crate::temporal::plain_year_month_add::<V> as *const (), 1),
+        ("subtract", crate::temporal::plain_year_month_subtract::<V> as *const (), 1),
+        ("with", crate::temporal::plain_year_month_with::<V> as *const (), 1),
+        ("toPlainDate", crate::temporal::plain_year_month_to_plain_date::<V> as *const (), 1),
+        ("until", crate::temporal::plain_year_month_until::<V> as *const (), 1),
+        ("since", crate::temporal::plain_year_month_since::<V> as *const (), 1),
+        ("round", crate::temporal::plain_year_month_round::<V> as *const (), 1),
+    ] {
+        specs.push(BuiltinSpec::proto_method(
+            name,
+            BuiltinCtorSlot::TemporalPlainYearMonthConstructor,
+            nargs,
+            fn_ptr,
+        ));
+    }
+    specs.push(BuiltinSpec::symbol_data_prop(
+        "Temporal.PlainYearMonth",
+        BuiltinCtorSlot::TemporalPlainYearMonthConstructor,
+        oxide_types::private_key::WELL_KNOWN_SYMBOL_TO_STRING_TAG,
+    ));
+    // Temporal 命名空间：成员槽（表序即安装顺序）、@@toStringTag 与 global 槽。
+    specs.push(BuiltinSpec::namespace_member("Now", BuiltinCtorSlot::TemporalNowObject));
+    specs.push(BuiltinSpec::namespace_member("Instant", BuiltinCtorSlot::TemporalInstantConstructor));
+    specs.push(BuiltinSpec::namespace_member("PlainDate", BuiltinCtorSlot::TemporalPlainDateConstructor));
+    specs.push(BuiltinSpec::namespace_member("PlainTime", BuiltinCtorSlot::TemporalPlainTimeConstructor));
+    specs.push(BuiltinSpec::namespace_member(
+        "PlainDateTime",
+        BuiltinCtorSlot::TemporalPlainDateTimeConstructor,
+    ));
+    specs.push(BuiltinSpec::namespace_member("Duration", BuiltinCtorSlot::TemporalDurationConstructor));
+    specs.push(BuiltinSpec::namespace_member(
+        "ZonedDateTime",
+        BuiltinCtorSlot::TemporalZonedDateTimeConstructor,
+    ));
+    specs.push(BuiltinSpec::namespace_member(
+        "PlainMonthDay",
+        BuiltinCtorSlot::TemporalPlainMonthDayConstructor,
+    ));
+    specs.push(BuiltinSpec::namespace_member(
+        "PlainYearMonth",
+        BuiltinCtorSlot::TemporalPlainYearMonthConstructor,
+    ));
+    specs.push(BuiltinSpec::symbol_data_prop(
+        "Temporal",
+        BuiltinCtorSlot::TemporalObject,
+        oxide_types::private_key::WELL_KNOWN_SYMBOL_TO_STRING_TAG,
+    ));
+    specs.push(BuiltinSpec::global_value("Temporal", BuiltinCtorSlot::TemporalObject));
+    // Intl 命名空间：global 槽、2 个静态方法与 @@toStringTag。
+    specs.push(BuiltinSpec::global_value("Intl", BuiltinCtorSlot::IntlObject));
+    for (name, fn_ptr, nargs) in [
+        ("getCanonicalLocales", crate::intl::get_canonical_locales::<V> as *const (), 1),
+        ("supportedValuesOf", crate::intl::supported_values_of::<V> as *const (), 1),
+    ] {
+        specs.push(BuiltinSpec::ctor_method(name, BuiltinCtorSlot::IntlObject, nargs, fn_ptr));
+    }
+    specs.push(BuiltinSpec::symbol_data_prop(
+        "Intl",
+        BuiltinCtorSlot::IntlObject,
+        oxide_types::private_key::WELL_KNOWN_SYMBOL_TO_STRING_TAG,
+    ));
+    // 十组 Intl 构造器/原型对：构造器（length 为表内值、native 0 参）、
+    // supportedLocalesOf、原型 @@toStringTag 与命名空间成员槽。
+    for (name, ctor_slot, ctor_fn, length, tag) in [
+        (
+            "NumberFormat",
+            BuiltinCtorSlot::IntlNumberFormatConstructor,
+            crate::intl::number_format_constructor::<V> as *const (),
+            0,
+            "Intl.NumberFormat",
+        ),
+        (
+            "DateTimeFormat",
+            BuiltinCtorSlot::IntlDateTimeFormatConstructor,
+            crate::intl::date_time_format_constructor::<V> as *const (),
+            0,
+            "Intl.DateTimeFormat",
+        ),
+        (
+            "Collator",
+            BuiltinCtorSlot::IntlCollatorConstructor,
+            crate::intl::collator_constructor::<V> as *const (),
+            0,
+            "Intl.Collator",
+        ),
+        (
+            "PluralRules",
+            BuiltinCtorSlot::IntlPluralRulesConstructor,
+            crate::intl::plural_rules_constructor::<V> as *const (),
+            0,
+            "Intl.PluralRules",
+        ),
+        (
+            "ListFormat",
+            BuiltinCtorSlot::IntlListFormatConstructor,
+            crate::intl::list_format_constructor::<V> as *const (),
+            0,
+            "Intl.ListFormat",
+        ),
+        (
+            "RelativeTimeFormat",
+            BuiltinCtorSlot::IntlRelativeTimeFormatConstructor,
+            crate::intl::relative_time_format_constructor::<V> as *const (),
+            0,
+            "Intl.RelativeTimeFormat",
+        ),
+        (
+            "DisplayNames",
+            BuiltinCtorSlot::IntlDisplayNamesConstructor,
+            crate::intl::display_names_constructor::<V> as *const (),
+            2,
+            "Intl.DisplayNames",
+        ),
+        (
+            "Segmenter",
+            BuiltinCtorSlot::IntlSegmenterConstructor,
+            crate::intl::segmenter_constructor::<V> as *const (),
+            0,
+            "Intl.Segmenter",
+        ),
+        (
+            "Locale",
+            BuiltinCtorSlot::IntlLocaleConstructor,
+            crate::intl::locale_constructor::<V> as *const (),
+            1,
+            "Intl.Locale",
+        ),
+        (
+            "DurationFormat",
+            BuiltinCtorSlot::IntlDurationFormatConstructor,
+            crate::intl::duration_format_constructor::<V> as *const (),
+            0,
+            "Intl.DurationFormat",
+        ),
+    ] {
+        specs.push(BuiltinSpec::global_constructor(name, ctor_slot, length, 0, ctor_fn));
+        specs.push(BuiltinSpec::ctor_method(
+            "supportedLocalesOf",
+            ctor_slot,
+            1,
+            crate::intl::supported_locales_of::<V> as *const (),
+        ));
+        specs.push(BuiltinSpec::symbol_data_prop(
+            tag,
+            ctor_slot,
+            oxide_types::private_key::WELL_KNOWN_SYMBOL_TO_STRING_TAG,
+        ));
+        specs.push(BuiltinSpec::namespace_member(name, ctor_slot));
+    }
     BuiltinRegistry::new(specs)
 }
