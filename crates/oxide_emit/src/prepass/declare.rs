@@ -285,7 +285,11 @@ impl Emitter {
                         // （与发射侧配对）。strict 帧无 Annex B 改写，if 支臂函数
                         // 是块作用域绑定，不受词法压掉。
                         let carried_hit = ctx.block_fn_carried_lex.last().is_some_and(|c| c.contains(name));
-                        if !ctx.is_strict && (carried_hit || ctx.has_lexical_binding_in_scopes(name)) {
+                        if !ctx.is_strict
+                            && (carried_hit
+                                || ctx.has_lexical_binding_in_scopes(name)
+                                || ctx.param_names.contains(name))
+                        {
                             ctx.if_arm_lex_suppressed_nodes.insert(&**f as *const _ as *const () as usize);
                             continue;
                         }

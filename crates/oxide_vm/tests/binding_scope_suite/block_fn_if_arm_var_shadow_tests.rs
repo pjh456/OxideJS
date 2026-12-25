@@ -94,6 +94,21 @@ fn if_arm_fn_keeps_outer_param_binding() {
 }
 
 #[test]
+fn if_arm_fn_param_typeof_inside_block_sees_param() {
+    // 形参同名时块内读须见形参值，支臂函数不建块级绑定。
+    let source = "function f(g){ { var t=typeof g; if(true) function g(){return 2}; return t } } f(42)";
+    assert_eq!(eval_str(source).unwrap(), "number");
+}
+
+#[test]
+fn if_arm_fn_param_second_branch_does_not_reuse_first_binding() {
+    // 两个支臂各自压掉，第二次声明不得复用第一次自建的块绑定，块内读仍见形参。
+    let source =
+        "function f(g){ { if(true) function g(){return 1}; if(true) function g(){return 2}; return typeof g } } f(42)";
+    assert_eq!(eval_str(source).unwrap(), "number");
+}
+
+#[test]
 fn nested_else_if_arm_fn_eval_top_level_keeps_block_binding() {
     // 嵌套 `else if` 支臂在 eval 顶层无外层 var 面承载：须下钻到叶子并建块级
     // 绑定，否则声明点无绑定可物化而报 `Identifier is not defined`。
