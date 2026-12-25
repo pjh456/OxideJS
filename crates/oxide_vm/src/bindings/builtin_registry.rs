@@ -1,20 +1,26 @@
 //! 内置 spec 的单一安装路径：global 函数幂等安装、核心构造器（Object/Function/
 //! Error）安装、Error 子类型 Box 构造器安装与 Object/Function/Error 原型方法、
-//! Reflect 单例、console 方法、ShadowRealm 构造器安装。进程级注册表经
-//! runtime_api 静态钩子注入；未注册时由 builtins 按 `Vm` 单态化兜底建表并注册，
-//! 全部 session 创建路径（`Vm::new`、`with_kernel_core`、VM 池与 worker）
-//! 读到同一份表。
+//! Reflect 单例、console 方法、ShadowRealm 构造器安装，以及 math、number、
+//! bigint、boolean、symbol、string、regexp、json 八域的构造器、原型、常量、
+//! 访问器与全局槽安装。进程级注册表经 runtime_api 静态钩子注入；未注册时由
+//! builtins 按 `Vm` 单态化兜底建表并注册，全部 session 创建路径（`Vm::new`、
+//! `with_kernel_core`、VM 池与 worker）读到同一份表。
 
 use oxide_kernel::builtin::FnWrapperKey;
 use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
 use oxide_runtime_api::{
-    builtin_registry, register_builtin_registry, BuiltinCtorSlot, BuiltinRegistry, BuiltinSpec, BuiltinTarget,
-    NativeResult,
+    builtin_registry, register_builtin_registry, BuiltinConstValue, BuiltinCtorSlot, BuiltinRegistry, BuiltinSpec,
+    BuiltinTarget, NativeResult,
 };
 use oxide_types::object::{JsObject, NativeFnPtr, PropAttributes};
+use oxide_types::private_key::encode_symbol_key;
 use oxide_types::value::JsValue;
 
-use crate::bindings::{apply_binding_table, bind_global_value, configure_native_constructor, BindEnv};
+pub use crate::bindings::BindEnv;
+use crate::bindings::{
+    apply_binding_table, bind_accessor_getset, bind_accessor_getter, bind_accessor_getter_key, bind_global_value,
+    bind_well_known_method, configure_native_constructor,
+};
 use crate::vm::Vm;
 
 /// `__moduleWaitAll` 原生入口：委托 `Vm::module_wait_all`（聚合 gate，见 promise 模块）。
@@ -34,6 +40,7 @@ pub fn vm_builtin_registry() -> &'static BuiltinRegistry {
     specs.push(BuiltinSpec::global_constructor(
         "ShadowRealm",
         BuiltinCtorSlot::ShadowRealm,
+        0,
         0,
         crate::shadow_realm::shadow_realm_constructor as *const (),
     ));
@@ -264,4 +271,195 @@ pub fn install_console_methods(env: BindEnv<'_>, console: &mut JsObject) {
         bindings.push((spec.name, spec.fn_ptr, spec.nargs));
     }
     apply_binding_table(env, console, &bindings);
+}
+
+/// 八域槽位的构造器与原型指针（Math/JSON 单例无原型面，返回 null）。
+fn domain_ptrs(env: BindEnv<'_>, slot: BuiltinCtorSlot) -> (*mut JsObject, *mut JsObject) {
+    let world = env.world();
+    match slot {
+        BuiltinCtorSlot::NumberConstructor => (
+            world.number_constructor.as_ptr() as *mut JsObject,
+            world.number_proto.as_ptr() as *mut JsObject,
+        ),
+        BuiltinCtorSlot::BigIntConstructor => (
+            world.bigint_constructor.as_ptr() as *mut JsObject,
+            world.bigint_proto.as_ptr() as *mut JsObject,
+        ),
+        BuiltinCtorSlot::BooleanConstructor => (
+            world.boolean_constructor.as_ptr() as *mut JsObject,
+            world.boolean_proto.as_ptr() as *mut JsObject,
+        ),
+        BuiltinCtorSlot::SymbolConstructor => (
+            world.symbol_constructor.as_ptr() as *mut JsObject,
+            world.symbol_proto.as_ptr() as *mut JsObject,
+        ),
+        BuiltinCtorSlot::StringConstructor => (
+            world.string_constructor.as_ptr() as *mut JsObject,
+            world.string_proto.as_ptr() as *mut JsObject,
+        ),
+        BuiltinCtorSlot::RegExpConstructor => (
+            world.regexp_constructor.as_ptr() as *mut JsObject,
+            world.regexp_proto.as_ptr() as *mut JsObject,
+        ),
+        BuiltinCtorSlot::MathObject => (world.math_object.as_ptr() as *mut JsObject, std::ptr::null_mut()),
+        BuiltinCtorSlot::JsonObject => (world.json_object.as_ptr() as *mut JsObject, std::ptr::null_mut()),
+        _ => panic!("domain_ptrs: 槽位不属于八域表"),
+    }
+}
+
+/// 八域构造器的 global 名槽安装：既有槽原位更新、无槽新开，描述符
+/// { writable:true, enumerable:false, configurable:true }。
+pub fn install_ctor_global_name(env: BindEnv<'_>, global: &mut JsObject, slot: BuiltinCtorSlot) {
+    let (ctor_ptr, _) = domain_ptrs(env, slot);
+    let name = match slot {
+        BuiltinCtorSlot::NumberConstructor => "Number",
+        BuiltinCtorSlot::BigIntConstructor => "BigInt",
+        BuiltinCtorSlot::BooleanConstructor => "Boolean",
+        BuiltinCtorSlot::SymbolConstructor => "Symbol",
+        BuiltinCtorSlot::StringConstructor => "String",
+        BuiltinCtorSlot::RegExpConstructor => "RegExp",
+        _ => panic!("install_ctor_global_name: 槽位无构造器 global 名"),
+    };
+    bind_global_value(env.core, global, name, JsValue::from_js_object(ctor_ptr));
+}
+
+/// 构造器 `length` 属性安装：值 `nargs`，描述符 { writable:false,
+/// enumerable:false, configurable:true }。
+pub fn install_ctor_length(env: BindEnv<'_>, ctor: &mut JsObject, nargs: u8) {
+    let length_si = env.string_forge().intern("length").0;
+    let length_shape = env.shape_forge().make_shape(ctor.shape_id(), length_si);
+    ctor.set_shape_id(length_shape);
+    ctor.ensure_hash_props().push(JsValue::int(nargs as i32));
+    let length_pos = ctor.hash_props_vec().map_or(0, |v| v.len() as u32).saturating_sub(1);
+    ctor.set_data_meta(length_pos, PropAttributes::new(false, false, true));
+}
+
+/// 构造器/单例命名方法 spec 安装（表序即安装顺序）。
+pub fn install_ctor_methods(env: BindEnv<'_>, target: &mut JsObject, slot: BuiltinCtorSlot) {
+    let mut bindings: Vec<(&'static str, *const (), u8)> = Vec::new();
+    for spec in vm_builtin_registry().by_target(BuiltinTarget::CtorMethod) {
+        if spec.ctor_slot != slot {
+            continue;
+        }
+        bindings.push((spec.name, spec.fn_ptr, spec.nargs));
+    }
+    apply_binding_table(env, target, &bindings);
+}
+
+/// 原型命名方法 spec 安装（表序即安装顺序）。
+pub fn install_proto_methods(env: BindEnv<'_>, proto: &mut JsObject, slot: BuiltinCtorSlot) {
+    let mut bindings: Vec<(&'static str, *const (), u8)> = Vec::new();
+    for spec in vm_builtin_registry().by_target(BuiltinTarget::ProtoMethod) {
+        if spec.ctor_slot != slot {
+            continue;
+        }
+        bindings.push((spec.name, spec.fn_ptr, spec.nargs));
+    }
+    apply_binding_table(env, proto, &bindings);
+}
+
+/// 构造器/单例常量数据属性 spec 安装：描述符 { writable:false,
+/// enumerable:false, configurable:false }，值按类型标签取 f64/i32。
+pub fn install_ctor_consts(env: BindEnv<'_>, target: &mut JsObject, slot: BuiltinCtorSlot) {
+    for spec in vm_builtin_registry().by_target(BuiltinTarget::CtorConst) {
+        if spec.ctor_slot != slot {
+            continue;
+        }
+        let value = match spec.const_value {
+            BuiltinConstValue::Float(v) => JsValue::float(v),
+            BuiltinConstValue::Int(v) => JsValue::int(v),
+            BuiltinConstValue::None => continue,
+        };
+        let si = env.string_forge().intern(spec.name).0;
+        let shape = env.shape_forge().make_shape(target.shape_id(), si);
+        target.set_shape_id(shape);
+        target.ensure_hash_props().push(value);
+        let pos = target.hash_props_vec().map_or(0, |v| v.len() as u32).saturating_sub(1);
+        target.set_data_meta(pos, PropAttributes::new(false, false, false));
+    }
+}
+
+/// 原型 well-known 符号方法 spec 安装（键按 realm 编号与符号 id 编码）。
+pub fn install_proto_symbol_methods(env: BindEnv<'_>, proto: &mut JsObject, slot: BuiltinCtorSlot) {
+    for spec in vm_builtin_registry().by_target(BuiltinTarget::ProtoSymbolMethod) {
+        if spec.ctor_slot != slot {
+            continue;
+        }
+        bind_well_known_method(env, proto, spec.symbol_id, spec.name, spec.fn_ptr, spec.nargs);
+    }
+}
+
+/// 原型字符串键访问器 getter spec 安装（set 恒 undefined）。
+pub fn install_proto_accessors(env: BindEnv<'_>, proto: &mut JsObject, slot: BuiltinCtorSlot) {
+    for spec in vm_builtin_registry().by_target(BuiltinTarget::ProtoAccessorGetter) {
+        if spec.ctor_slot != slot {
+            continue;
+        }
+        bind_accessor_getter(env, proto, spec.name, spec.fn_ptr);
+    }
+}
+
+/// 构造器访问器 spec 安装：get+set 对（表序）→ 字符串键 getter → well-known
+/// 符号 getter（表序即安装顺序）。
+pub fn install_ctor_accessors(env: BindEnv<'_>, ctor: &mut JsObject, slot: BuiltinCtorSlot) {
+    let sf = env.string_forge();
+    for spec in vm_builtin_registry().by_target(BuiltinTarget::CtorAccessorGetset) {
+        if spec.ctor_slot != slot {
+            continue;
+        }
+        let key = sf.intern(spec.name).0;
+        bind_accessor_getset(
+            env,
+            ctor,
+            key,
+            &format!("get {}", spec.name),
+            &format!("set {}", spec.name),
+            spec.fn_ptr,
+            spec.fn_ptr2,
+        );
+    }
+    for spec in vm_builtin_registry().by_target(BuiltinTarget::CtorAccessorGetter) {
+        if spec.ctor_slot != slot {
+            continue;
+        }
+        bind_accessor_getter(env, ctor, spec.name, spec.fn_ptr);
+    }
+    for spec in vm_builtin_registry().by_target(BuiltinTarget::CtorSymbolGetter) {
+        if spec.ctor_slot != slot {
+            continue;
+        }
+        let key = encode_symbol_key(env.realm_id, spec.symbol_id);
+        bind_accessor_getter_key(env, ctor, key, spec.name, spec.fn_ptr);
+    }
+}
+
+/// global 单例对象槽位 spec 安装（Math/JSON）。
+pub fn install_global_value_specs(env: BindEnv<'_>, global: &mut JsObject, slot: BuiltinCtorSlot) {
+    for spec in vm_builtin_registry().by_target(BuiltinTarget::GlobalValue) {
+        if spec.ctor_slot != slot {
+            continue;
+        }
+        let (obj_ptr, _) = domain_ptrs(env, slot);
+        bind_global_value(env.core, global, spec.name, JsValue::from_js_object(obj_ptr));
+    }
+}
+
+/// global 普通函数按名幂等安装（名槽已存在则跳过）：供 Number 写回等局部依赖
+/// 使用，不铺全表。
+pub fn install_global_functions_by_name(env: BindEnv<'_>, global: &mut JsObject, names: &[&str]) {
+    let mut bindings: Vec<(&'static str, *const (), u8)> = Vec::new();
+    for name in names {
+        let Some(spec) = vm_builtin_registry()
+            .by_target(BuiltinTarget::GlobalFunction)
+            .find(|s| s.name == *name)
+        else {
+            continue;
+        };
+        let si = env.string_forge().intern(spec.name).0;
+        if env.shape_forge().lookup_position(global.shape_id(), si).is_some() {
+            continue;
+        }
+        bindings.push((spec.name, spec.fn_ptr, spec.nargs));
+    }
+    apply_binding_table(env, global, &bindings);
 }

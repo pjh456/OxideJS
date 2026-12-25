@@ -1,7 +1,11 @@
-use crate::bindings::{apply_binding_table, configure_native_constructor, kernel_env, BindEnv};
 use oxide_kernel::builtin::StringMethods;
-use oxide_types::object::{JsObject, PropAttributes};
-use oxide_types::value::JsValue;
+use oxide_runtime_api::BuiltinCtorSlot;
+use oxide_types::object::JsObject;
+
+use crate::bindings::builtin_registry::{
+    install_ctor_global_name, install_ctor_length, install_proto_methods, install_proto_symbol_methods, BindEnv,
+};
+use crate::bindings::{configure_native_constructor, kernel_env};
 
 /// 把 String 构造器与原型方法绑定到 global。
 ///
@@ -62,37 +66,19 @@ pub fn bind_string(env: BindEnv<'_>, global: &mut JsObject) {
     };
     oxide_kernel::builtin::BuiltinWorld::bind_string_methods(kernel_env(env), &string_methods);
 
+    let slot = BuiltinCtorSlot::StringConstructor;
     let ctor_ptr = env.world().string_constructor.as_ptr() as *mut JsObject;
     let ctor = unsafe { &mut *ctor_ptr };
     configure_native_constructor(ctor, oxide_builtins::string::string_constructor::<crate::vm::Vm> as *const (), 1);
     // String.length = 1，描述符 { writable:false, enumerable:false, configurable:true }。
-    let length_si = env.string_forge().intern("length").0;
-    let length_shape = env.shape_forge().make_shape(ctor.shape_id(), length_si);
-    ctor.set_shape_id(length_shape);
-    ctor.ensure_hash_props().push(JsValue::int(1));
-    let length_pos = ctor.hash_props_vec().map_or(0, |v| v.len() as u32).saturating_sub(1);
-    ctor.set_data_meta(length_pos, PropAttributes::new(false, false, true));
+    install_ctor_length(env, ctor, 1);
 
     let proto_ptr = env.world().string_proto.as_ptr() as *mut JsObject;
     let proto = unsafe { &mut *proto_ptr };
-    apply_binding_table(
-        env,
-        proto,
-        &[
-            ("toString", oxide_builtins::string::string_to_string::<crate::vm::Vm> as *const (), 0),
-            ("toSource", oxide_builtins::to_source::to_source_string::<crate::vm::Vm> as *const (), 0),
-        ],
-    );
+    install_proto_methods(env, proto, slot);
     // String.prototype[@@iterator]：逐 code point 迭代字符；name 属性按规范
     // 落 "[Symbol.iterator]"。
-    super::bind_well_known_method(
-        env,
-        proto,
-        0,
-        "[Symbol.iterator]",
-        oxide_builtins::string::string_symbol_iterator::<crate::vm::Vm> as *const (),
-        0,
-    );
+    install_proto_symbol_methods(env, proto, slot);
     // 捕获默认迭代器函数对象指针写入 world：String 臂覆盖判定以此做指针比较。
     // 此时槽为初始数据属性（用户覆盖尚未可能），读回即默认函数本体。
     let iter_key = oxide_types::private_key::encode_symbol_key(env.realm_id, 0);
@@ -103,18 +89,5 @@ pub fn bind_string(env: BindEnv<'_>, global: &mut JsObject) {
         }
     }
 
-    // 全局 String 槽位既有槽原位更新（旧家族构造器指针不得滞留在属性 vec），
-    // 无槽时开新槽；描述符非枚举（规范 { writable:true, enumerable:false, configurable:true }）。
-    let si_str = env.string_forge().intern("String").0;
-    let str_val = JsValue::from_js_object(env.world().string_constructor.as_ptr() as *mut JsObject);
-    if let Some(pos) = env.shape_forge().lookup_position(global.shape_id(), si_str) {
-        global.set_prop_at(pos, str_val);
-    } else {
-        let str_shape = env.shape_forge().make_shape(global.shape_id(), si_str);
-        global.set_shape_id(str_shape);
-        global.ensure_hash_props().push(str_val);
-        let pos = global.prop_vec_len().saturating_sub(1) as u32;
-        global.set_data_meta(pos, PropAttributes::new(true, false, true));
-        global.bump_generation();
-    }
+    install_ctor_global_name(env, global, slot);
 }

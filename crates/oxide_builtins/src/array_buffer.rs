@@ -1161,7 +1161,6 @@ fn array_buffer_copy_and_detach<H: VmHost>(
     let copy_len = new_len.min(cur_len);
     let mut new_data: Vec<u8> = unsafe { &*payload_ptr }
         .bytes
-        .as_slice()
         .get(..copy_len)
         .map_or_else(Vec::new, |d| d.to_vec());
     new_data.resize(new_len, 0);

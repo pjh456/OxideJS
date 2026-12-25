@@ -97,18 +97,6 @@ pub struct CallFrame {
     pub upvalues: *const [*mut Cell],
 }
 
-#[cfg(test)]
-mod tests {
-    use super::CallFrame;
-
-    /// CallFrame 尺寸钉：constructed_this 的判别位并入尾部 bool 组后，
-    /// 帧固定 104 字节（Option 包装时代为 112 字节）。
-    #[test]
-    fn call_frame_size_pinned() {
-        assert_eq!(std::mem::size_of::<CallFrame>(), 104);
-    }
-}
-
 /// 一次 `for-in` 迭代的游标：已收集的 key 列表与当前下标。
 ///
 /// 体是堆上 `Box`：迭代器表与挂起状态盒各独占持有体，出表/状态盒释放时
@@ -250,5 +238,17 @@ impl Completion {
                 dispose_count,
             },
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::CallFrame;
+
+    /// CallFrame 尺寸钉：constructed_this 的判别位并入尾部 bool 组后，
+    /// 帧固定 104 字节（Option 包装时代为 112 字节）。
+    #[test]
+    fn call_frame_size_pinned() {
+        assert_eq!(std::mem::size_of::<CallFrame>(), 104);
     }
 }

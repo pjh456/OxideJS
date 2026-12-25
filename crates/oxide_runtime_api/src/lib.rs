@@ -25,7 +25,8 @@ mod native_result;
 mod runtime_api_log;
 
 pub use builtin_registry::{
-    builtin_registry, register_builtin_registry, BuiltinCtorSlot, BuiltinRegistry, BuiltinSpec, BuiltinTarget,
+    builtin_registry, register_builtin_registry, BuiltinConstValue, BuiltinCtorSlot, BuiltinRegistry, BuiltinSpec,
+    BuiltinTarget,
 };
 pub use coercion::{
     abstract_eq, abstract_eq_primitives, bigint_data, bigint_to_f64, bigint_to_string, format_error_message,

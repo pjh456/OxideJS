@@ -1,8 +1,10 @@
-use crate::bindings::{
-    apply_binding_table, bind_global_value, bind_well_known_data_property, configure_native_constructor, BindEnv,
-};
+use oxide_runtime_api::BuiltinCtorSlot;
 use oxide_types::object::{JsObject, PropAttributes};
+use oxide_types::private_key::WELL_KNOWN_SYMBOL_TO_STRING_TAG;
 use oxide_types::value::JsValue;
+
+use crate::bindings::builtin_registry::{install_ctor_length, install_ctor_methods, install_proto_methods, BindEnv};
+use crate::bindings::{bind_global_value, bind_well_known_data_property, configure_native_constructor};
 
 /// 把 BigInt 构造器与原型方法绑定到 global。
 ///
@@ -13,6 +15,7 @@ use oxide_types::value::JsValue;
 /// `realm_id` 是目标所属 realm 的编号：`@@toStringTag` 符号键按 (realm 编号,
 /// 局部下标) 编码，realm 编号为 0 时与旧编码逐字节一致。
 pub fn bind_bigint(env: BindEnv<'_>, global: &mut JsObject) {
+    let slot = BuiltinCtorSlot::BigIntConstructor;
     let world = env.world();
     let ctor_ptr = world.bigint_constructor.as_ptr() as *mut JsObject;
     let ctor = unsafe { &mut *ctor_ptr };
@@ -30,36 +33,10 @@ pub fn bind_bigint(env: BindEnv<'_>, global: &mut JsObject) {
     if !already_bound {
         configure_native_constructor(ctor, oxide_builtins::bigint::bigint_constructor::<crate::vm::Vm> as *const (), 1);
         // BigInt.length = 1，属性 { [[Writable]]: false, [[Enumerable]]: false, [[Configurable]]: true }。
-        let length_si = env.string_forge().intern("length").0;
-        let length_shape = env.shape_forge().make_shape(ctor.shape_id(), length_si);
-        ctor.set_shape_id(length_shape);
-        ctor.ensure_hash_props().push(JsValue::int(1));
-        let length_pos = ctor.hash_props_vec().map_or(0, |v| v.len() as u32).saturating_sub(1);
-        ctor.set_data_meta(length_pos, PropAttributes::new(false, false, true));
-
+        install_ctor_length(env, ctor, 1);
         // 静态方法：asIntN / asUintN（length 均为 2）。
-        apply_binding_table(
-            env,
-            ctor,
-            &[
-                ("asIntN", oxide_builtins::bigint::bigint_as_int_n::<crate::vm::Vm> as *const (), 2),
-                ("asUintN", oxide_builtins::bigint::bigint_as_uint_n::<crate::vm::Vm> as *const (), 2),
-            ],
-        );
-
-        apply_binding_table(
-            env,
-            proto,
-            &[
-                ("toString", oxide_builtins::bigint::bigint_to_string::<crate::vm::Vm> as *const (), 0),
-                (
-                    "toLocaleString",
-                    oxide_builtins::bigint::bigint_to_locale_string::<crate::vm::Vm> as *const (),
-                    0,
-                ),
-                ("valueOf", oxide_builtins::bigint::bigint_value_of::<crate::vm::Vm> as *const (), 0),
-            ],
-        );
+        install_ctor_methods(env, ctor, slot);
+        install_proto_methods(env, proto, slot);
 
         // BigInt.prototype[@@toStringTag] = "BigInt"，属性 { writable:false, enumerable:false, configurable:true }。
         let tag_si = env.string_forge().intern("BigInt").0;
@@ -67,7 +44,7 @@ pub fn bind_bigint(env: BindEnv<'_>, global: &mut JsObject) {
         bind_well_known_data_property(
             env.core,
             proto,
-            9,
+            WELL_KNOWN_SYMBOL_TO_STRING_TAG,
             tag_value,
             PropAttributes::new(false, false, true),
             env.realm_id,
