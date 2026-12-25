@@ -804,124 +804,9 @@ fn bind_existing_global(core: &Arc<KernelCore>, global: &mut JsObject, name: &st
     bind_global_value(core, global, name, value);
 }
 
-fn bind_error_subtype_global(
-    env: BindEnv<'_>, global: &mut JsObject, name: &str, proto: &P<JsObject>, ctor_fn: *const (), arg_count: u8,
-) {
-    let core = env.core;
-    let constructor_si = core.perm_interner().intern("constructor").0;
-    if let Some(pos) = core.shape_forge().lookup_position(proto.shape_id(), constructor_si) {
-        let existing_ctor = proto.get_prop_at(pos);
-        if existing_ctor.is_object() {
-            bind_existing_global(core, global, name, existing_ctor);
-            return;
-        }
-    }
-
-    // fallback 自建路径与 bind_error 的 Box 自建路径保持同一形态：[[Prototype]] 指向
-    // Error 构造器（NativeError 构造器继承 Error 构造器），prototype/name 描述符按规范。
-    // 家族重建后新原型无既有槽：按复用键查找前轮旧构造器迁移，避免每轮新建。
-    let world = env.world();
-    let sf = env.string_forge();
-    let sh = env.shape_forge();
-    let si_prototype = sf.intern("prototype").0;
-    let name_si = sf.intern(name).0;
-    // SAFETY: ctor_fn 是转成 *const () 的 NativeFn 函数项指针。
-    let ctor_fn_ptr = unsafe { oxide_types::object::NativeFnPtr::from_raw(ctor_fn) };
-    let reuse_key = oxide_kernel::builtin::FnWrapperKey::new(0, 0, name_si, name_si);
-    let ctor_ptr = match world.find_fn_wrapper(reuse_key, ctor_fn_ptr, arg_count) {
-        Some(ptr) => {
-            // 迁移内引用：prototype 槽改指新子类型原型（旧原型已被重建替换）。
-            let ctor = unsafe { &mut *ptr };
-            if let Some(pos) = sh.lookup_position(ctor.shape_id(), si_prototype) {
-                ctor.set_prop_at(pos, JsValue::from_js_object(proto.as_ptr() as *mut JsObject));
-            }
-            ptr
-        }
-        None => {
-            let error_ctor_ptr = world.error_constructor.as_ptr() as *mut JsObject;
-            let mut ctor = Box::new(JsObject::new_empty(EMPTY_SHAPE_ID, JsValue::from_js_object(error_ctor_ptr)));
-            ctor.set_function(true);
-            configure_native_constructor(&mut ctor, ctor_fn, arg_count);
-
-            let si_name = sf.intern("name").0;
-            let ctor_shape1 = sh.make_shape(EMPTY_SHAPE_ID, si_prototype);
-            let ctor_shape2 = sh.make_shape(ctor_shape1, si_name);
-            ctor.set_shape_id(ctor_shape2);
-            ctor.ensure_hash_props()
-                .push(JsValue::from_js_object(proto.as_ptr() as *mut JsObject));
-            ctor.ensure_hash_props().push(JsValue::perm_string(sf.string_ptr(name_si)));
-            // prototype/name 描述符与 Box 自建路径一致：{f,f,f} / {f,f,t}。
-            ctor.set_data_meta(0u32, PropAttributes::new(false, false, false));
-            ctor.set_data_meta(1u32, PropAttributes::new(false, false, true));
-
-            let ctor_ptr = Box::into_raw(ctor);
-            world.track_fn_wrapper(ctor_ptr, reuse_key);
-            ctor_ptr
-        }
-    };
-    bind_existing_global(core, global, name, JsValue::from_js_object(ctor_ptr));
-}
-
 fn bind_global_functions(env: BindEnv<'_>, global: &mut JsObject) {
     // 单一安装路径：进程级注册表的 global 函数 spec 幂等安装。
     crate::bindings::builtin_registry::install_global_function_specs(env, global);
-}
-
-fn bind_reflect_global(env: BindEnv<'_>, global: &mut JsObject) {
-    let mut reflect = Box::new(JsObject::new_empty(
-        EMPTY_SHAPE_ID,
-        JsValue::from_js_object(env.world().object_proto.as_ptr() as *mut JsObject),
-    ));
-    apply_binding_table(
-        env,
-        &mut reflect,
-        &[
-            ("apply", oxide_builtins::reflect::reflect_apply::<crate::vm::Vm> as *const (), 3),
-            ("construct", oxide_builtins::reflect::reflect_construct::<crate::vm::Vm> as *const (), 2),
-            (
-                "defineProperty",
-                oxide_builtins::reflect::reflect_define_property::<crate::vm::Vm> as *const (),
-                3,
-            ),
-            (
-                "deleteProperty",
-                oxide_builtins::reflect::reflect_delete_property::<crate::vm::Vm> as *const (),
-                2,
-            ),
-            ("get", oxide_builtins::reflect::reflect_get::<crate::vm::Vm> as *const (), 2),
-            (
-                "getOwnPropertyDescriptor",
-                oxide_builtins::reflect::reflect_get_own_property_descriptor::<crate::vm::Vm> as *const (),
-                2,
-            ),
-            (
-                "getPrototypeOf",
-                oxide_builtins::reflect::reflect_get_prototype_of::<crate::vm::Vm> as *const (),
-                1,
-            ),
-            ("has", oxide_builtins::reflect::reflect_has::<crate::vm::Vm> as *const (), 2),
-            (
-                "isExtensible",
-                oxide_builtins::reflect::reflect_is_extensible::<crate::vm::Vm> as *const (),
-                1,
-            ),
-            ("ownKeys", oxide_builtins::reflect::reflect_own_keys::<crate::vm::Vm> as *const (), 1),
-            (
-                "preventExtensions",
-                oxide_builtins::reflect::reflect_prevent_extensions::<crate::vm::Vm> as *const (),
-                1,
-            ),
-            ("set", oxide_builtins::reflect::reflect_set::<crate::vm::Vm> as *const (), 3),
-            (
-                "setPrototypeOf",
-                oxide_builtins::reflect::reflect_set_prototype_of::<crate::vm::Vm> as *const (),
-                2,
-            ),
-        ],
-    );
-    let reflect_ptr = Box::into_raw(reflect);
-    env.world().track_leaked_object(reflect_ptr);
-    bind_existing_global(env.core, global, "Reflect", JsValue::from_js_object(reflect_ptr));
 }
 
 fn bind_iterator_global(env: BindEnv<'_>, global: &mut JsObject) {
@@ -1240,67 +1125,11 @@ pub fn bind_global_builtin_slots(
         bind_existing_global(core, global, name, JsValue::from_js_object(ctor.as_ptr() as *mut JsObject));
     }
 
-    bind_error_subtype_global(
-        env,
-        global,
-        "TypeError",
-        &world.type_error_proto,
-        oxide_builtins::error::type_error_constructor::<crate::vm::Vm> as *const (),
-        1,
-    );
-    bind_error_subtype_global(
-        env,
-        global,
-        "ReferenceError",
-        &world.reference_error_proto,
-        oxide_builtins::error::reference_error_constructor::<crate::vm::Vm> as *const (),
-        1,
-    );
-    bind_error_subtype_global(
-        env,
-        global,
-        "RangeError",
-        &world.range_error_proto,
-        oxide_builtins::error::range_error_constructor::<crate::vm::Vm> as *const (),
-        1,
-    );
-    bind_error_subtype_global(
-        env,
-        global,
-        "SyntaxError",
-        &world.syntax_error_proto,
-        oxide_builtins::error::syntax_error_constructor::<crate::vm::Vm> as *const (),
-        1,
-    );
-    bind_error_subtype_global(
-        env,
-        global,
-        "URIError",
-        &world.uri_error_proto,
-        oxide_builtins::error::uri_error_constructor::<crate::vm::Vm> as *const (),
-        1,
-    );
-    bind_error_subtype_global(
-        env,
-        global,
-        "EvalError",
-        &world.eval_error_proto,
-        oxide_builtins::error::eval_error_constructor::<crate::vm::Vm> as *const (),
-        1,
-    );
+    // Error 子类型构造器（TypeError/.../SuppressedError）：global 槽 + Box
+    // 构造器面 + 原型 constructor 回指，全部经注册表 spec 安装（表序即安装顺序）。
+    crate::bindings::builtin_registry::install_error_subtype_ctor_specs(env, global);
 
-    // SuppressedError 为三参构造器（error, suppressed, message），length=3；
-    // 与 bind_error 的 Box 自建路径参数一致，保证 reset 重建后 length 不回落。
-    bind_error_subtype_global(
-        env,
-        global,
-        "SuppressedError",
-        &world.suppressed_error_proto,
-        oxide_builtins::error::suppressed_error_constructor::<crate::vm::Vm> as *const (),
-        3,
-    );
-
-    bind_reflect_global(env, global);
+    crate::bindings::builtin_registry::install_reflect_global(env, global);
     bind_iterator_global(env, global);
     bind_worker::bind_worker(env, global);
     bind_shadow_realm::bind_shadow_realm(env, global);

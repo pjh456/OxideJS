@@ -14,14 +14,49 @@ pub enum BuiltinTarget {
     GlobalConstructor,
     /// Object 原型上的命名方法。
     ObjectProtoMethod,
+    /// Function 原型上的命名方法。
+    FunctionProtoMethod,
+    /// Error 原型上的命名方法。
+    ErrorProtoMethod,
+    /// Reflect 单例对象上的命名方法。
+    ReflectMethod,
+    /// console 对象上的命名方法。
+    ConsoleMethod,
+    /// ShadowRealm 原型上的命名方法。
+    ShadowRealmProtoMethod,
 }
 
-/// 核心构造器在 `BuiltinWorld` 中的槽位（`BuiltinTarget::GlobalConstructor`
-/// 的安装来源；1019.3.1 仅迁移 Object，其余槽位随后续族扩展）。
+/// 核心构造器槽位（`BuiltinTarget::GlobalConstructor` 的安装来源）。
+/// `BuiltinWorld` P 字段槽位由构造器安装器直接解析；Error 子类型、stub 与
+/// ShadowRealm 槽位仅作判别，构造器本体由专用安装器 Box 自建。
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum BuiltinCtorSlot {
     /// `BuiltinWorld::object_constructor`。
     ObjectConstructor,
+    /// `BuiltinWorld::function_constructor`。
+    FunctionConstructor,
+    /// `BuiltinWorld::error_constructor`。
+    ErrorConstructor,
+    /// `BuiltinWorld::type_error_proto` 对应的 Box 子类型构造器。
+    TypeErrorConstructor,
+    /// `BuiltinWorld::reference_error_proto` 对应的 Box 子类型构造器。
+    ReferenceErrorConstructor,
+    /// `BuiltinWorld::range_error_proto` 对应的 Box 子类型构造器。
+    RangeErrorConstructor,
+    /// `BuiltinWorld::syntax_error_proto` 对应的 Box 子类型构造器。
+    SyntaxErrorConstructor,
+    /// `BuiltinWorld::uri_error_proto` 对应的 Box 子类型构造器。
+    URIErrorConstructor,
+    /// `BuiltinWorld::eval_error_proto` 对应的 Box 子类型构造器。
+    EvalErrorConstructor,
+    /// `BuiltinWorld::suppressed_error_proto` 对应的 Box 子类型构造器。
+    SuppressedErrorConstructor,
+    /// WeakRef stub 构造器（Box 自建，原型带 constructor 回指）。
+    WeakRefStub,
+    /// FinalizationRegistry stub 构造器（Box 自建，原型带 constructor 回指）。
+    FinalizationRegistryStub,
+    /// ShadowRealm 构造器（VM 原生实现，Box 自建）。
+    ShadowRealm,
 }
 
 /// 单条内置绑定的声明式描述。
@@ -75,6 +110,56 @@ impl BuiltinSpec {
             name,
             target: BuiltinTarget::ObjectProtoMethod,
             ctor_slot: BuiltinCtorSlot::ObjectConstructor,
+            nargs,
+            fn_ptr,
+        }
+    }
+    /// Function 原型命名方法 spec。
+    pub const fn function_proto_method(name: &'static str, nargs: u8, fn_ptr: *const ()) -> Self {
+        BuiltinSpec {
+            name,
+            target: BuiltinTarget::FunctionProtoMethod,
+            ctor_slot: BuiltinCtorSlot::FunctionConstructor,
+            nargs,
+            fn_ptr,
+        }
+    }
+    /// Error 原型命名方法 spec。
+    pub const fn error_proto_method(name: &'static str, nargs: u8, fn_ptr: *const ()) -> Self {
+        BuiltinSpec {
+            name,
+            target: BuiltinTarget::ErrorProtoMethod,
+            ctor_slot: BuiltinCtorSlot::ErrorConstructor,
+            nargs,
+            fn_ptr,
+        }
+    }
+    /// Reflect 单例方法 spec。
+    pub const fn reflect_method(name: &'static str, nargs: u8, fn_ptr: *const ()) -> Self {
+        BuiltinSpec {
+            name,
+            target: BuiltinTarget::ReflectMethod,
+            ctor_slot: BuiltinCtorSlot::ObjectConstructor,
+            nargs,
+            fn_ptr,
+        }
+    }
+    /// console 方法 spec。
+    pub const fn console_method(name: &'static str, nargs: u8, fn_ptr: *const ()) -> Self {
+        BuiltinSpec {
+            name,
+            target: BuiltinTarget::ConsoleMethod,
+            ctor_slot: BuiltinCtorSlot::ObjectConstructor,
+            nargs,
+            fn_ptr,
+        }
+    }
+    /// ShadowRealm 原型命名方法 spec。
+    pub const fn shadow_realm_proto_method(name: &'static str, nargs: u8, fn_ptr: *const ()) -> Self {
+        BuiltinSpec {
+            name,
+            target: BuiltinTarget::ShadowRealmProtoMethod,
+            ctor_slot: BuiltinCtorSlot::ShadowRealm,
             nargs,
             fn_ptr,
         }
@@ -133,9 +218,37 @@ mod tests {
             BuiltinSpec::object_proto_method("toString", 0, fn_ptr("toString")),
         ]);
         registry.push(BuiltinSpec::global_function("__moduleWaitAll", 0, fn_ptr("waitAll")));
+        registry.push(BuiltinSpec::global_constructor(
+            "Function",
+            BuiltinCtorSlot::FunctionConstructor,
+            1,
+            fn_ptr("Function"),
+        ));
+        registry.push(BuiltinSpec::global_constructor(
+            "Error",
+            BuiltinCtorSlot::ErrorConstructor,
+            1,
+            fn_ptr("Error"),
+        ));
+        registry.push(BuiltinSpec::global_constructor(
+            "TypeError",
+            BuiltinCtorSlot::TypeErrorConstructor,
+            1,
+            fn_ptr("TypeError"),
+        ));
+        registry.push(BuiltinSpec::function_proto_method("toSource", 0, fn_ptr("toSource")));
+        registry.push(BuiltinSpec::error_proto_method("toSource", 0, fn_ptr("toSource")));
+        registry.push(BuiltinSpec::reflect_method("apply", 3, fn_ptr("apply")));
+        registry.push(BuiltinSpec::console_method("log", 1, fn_ptr("log")));
+        registry.push(BuiltinSpec::shadow_realm_proto_method("evaluate", 1, fn_ptr("evaluate")));
         assert_eq!(registry.by_target(BuiltinTarget::GlobalFunction).count(), 2);
-        assert_eq!(registry.by_target(BuiltinTarget::GlobalConstructor).count(), 1);
+        assert_eq!(registry.by_target(BuiltinTarget::GlobalConstructor).count(), 4);
         assert_eq!(registry.by_target(BuiltinTarget::ObjectProtoMethod).count(), 1);
-        assert_eq!(registry.specs().len(), 4);
+        assert_eq!(registry.by_target(BuiltinTarget::FunctionProtoMethod).count(), 1);
+        assert_eq!(registry.by_target(BuiltinTarget::ErrorProtoMethod).count(), 1);
+        assert_eq!(registry.by_target(BuiltinTarget::ReflectMethod).count(), 1);
+        assert_eq!(registry.by_target(BuiltinTarget::ConsoleMethod).count(), 1);
+        assert_eq!(registry.by_target(BuiltinTarget::ShadowRealmProtoMethod).count(), 1);
+        assert_eq!(registry.specs().len(), 12);
     }
 }

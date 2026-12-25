@@ -2,13 +2,14 @@
 //! `BuiltinId`、不占 `BuiltinDirtySet` 脏位）加 prototype 与全局槽，全槽
 //! `lookup_position` 幂等守卫。
 //!
-//! 与 `bind_worker` 同型：构造器经 `Box::into_raw` 登记 world 释放
-//! 登记表（session 收尾统一释放），全局 `ShadowRealm` 槽经 `bind_constructor!`
-//! 原位安装（既有槽更新槽值、无槽新开）。
+//! 构造器与原型方法表来自进程级注册表（VM 侧注册，VM 原生实现）。构造器经
+//! `Box::into_raw` 登记 world 释放登记表（session 收尾统一释放），全局
+//! `ShadowRealm` 槽既有槽原位更新、无槽新开。
 
-use crate::bind_constructor;
+use crate::bindings::builtin_registry::vm_builtin_registry;
 use crate::bindings::{apply_binding_table, bind_well_known_data_property, configure_native_constructor, BindEnv};
 use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
+use oxide_runtime_api::{BuiltinCtorSlot, BuiltinTarget};
 use oxide_types::object::{JsObject, PropAttributes};
 use oxide_types::value::JsValue;
 
@@ -18,8 +19,8 @@ use oxide_types::value::JsValue;
 /// 本函数从三条路径到达：`init_kernel_builtins`（初始）、`rebind_dirty_builtins`
 /// 的无条件分支（构造器不在脏体系内）、global-dirty 路径
 /// （`bind_global_builtin_slots`）。构造器本体经 `lookup_position` 守卫复用（有
-/// 槽即不新建）；原型槽位经 `lookup_position` 守卫（有槽即跳过）；
-/// `bind_constructor!` 的全局槽臂自带既有槽原位更新。
+/// 槽即不新建）；原型槽位经 `lookup_position` 守卫（有槽即跳过）；全局槽既有槽
+/// 原位更新、无槽新开。
 ///
 /// # 副作用
 /// - 构造器与原型对象经 `Box::into_raw` 登记 world 释放登记表（session 收尾统一
@@ -34,6 +35,12 @@ pub fn bind_shadow_realm(env: BindEnv<'_>, global: &mut JsObject) {
     let sf = env.string_forge();
     let sh = env.shape_forge();
 
+    // 构造器 spec（VM 原生实现，VM 侧注册）。
+    let spec = vm_builtin_registry()
+        .by_target(BuiltinTarget::GlobalConstructor)
+        .find(|spec| spec.ctor_slot == BuiltinCtorSlot::ShadowRealm)
+        .expect("ShadowRealm 构造器 spec 必须已注册");
+
     // ---- 构造器本体（Box 分配，不占 P 字段）----
     // 幂等：全局 `ShadowRealm` 槽已有构造器时复用（不新建）。
     let si_shadow_realm = sf.intern("ShadowRealm").0;
@@ -43,7 +50,7 @@ pub fn bind_shadow_realm(env: BindEnv<'_>, global: &mut JsObject) {
             let function_proto = world.function_proto.as_ptr() as *mut JsObject;
             let mut ctor = JsObject::new_empty(EMPTY_SHAPE_ID, JsValue::from_js_object(function_proto));
             ctor.set_function(true);
-            configure_native_constructor(&mut ctor, crate::shadow_realm::shadow_realm_constructor as *const (), 0);
+            configure_native_constructor(&mut ctor, spec.fn_ptr, spec.nargs);
             let ptr = Box::into_raw(Box::new(ctor));
             world.track_leaked_object(ptr);
             ptr
@@ -121,25 +128,37 @@ pub fn bind_shadow_realm(env: BindEnv<'_>, global: &mut JsObject) {
             );
         }
 
-        // evaluate / importValue 方法（真实现，幂等守卫）。
-        let si_evaluate = sf.intern("evaluate").0;
-        if sh.lookup_position(proto.shape_id(), si_evaluate).is_none() {
-            apply_binding_table(env, proto, &[("evaluate", crate::shadow_realm::evaluate as *const (), 1)]);
-        }
-        let si_import_value = sf.intern("importValue").0;
-        if sh.lookup_position(proto.shape_id(), si_import_value).is_none() {
-            apply_binding_table(env, proto, &[("importValue", crate::shadow_realm::import_value as *const (), 2)]);
+        // evaluate / importValue 方法（注册表 spec，真实现，幂等守卫）。
+        for pspec in vm_builtin_registry().by_target(BuiltinTarget::ShadowRealmProtoMethod) {
+            let si = sf.intern(pspec.name).0;
+            if sh.lookup_position(proto.shape_id(), si).is_none() {
+                apply_binding_table(env, proto, &[(pspec.name, pspec.fn_ptr, pspec.nargs)]);
+            }
         }
     }
 
-    // 全局 `ShadowRealm` 槽（bind_constructor! 自带既有槽原位更新、无槽新开）。
-    bind_constructor!(
-        env,
-        global,
-        "ShadowRealm",
-        ctor_ptr,
-        crate::shadow_realm::shadow_realm_constructor,
-        0,
-        hash: true
-    );
+    // 构造器面：native 函数项、形参个数、构造器标签与 length（描述符 {f,f,t}）。
+    {
+        let ctor = unsafe { &mut *ctor_ptr };
+        configure_native_constructor(ctor, spec.fn_ptr, spec.nargs);
+        let length_si = sf.intern("length").0;
+        let length_shape = sh.make_shape(ctor.shape_id(), length_si);
+        ctor.set_shape_id(length_shape);
+        ctor.ensure_hash_props().push(JsValue::int(spec.nargs as i32));
+        let length_pos = ctor.hash_props_vec().map_or(0, |v| v.len() as u32).saturating_sub(1);
+        ctor.set_data_meta(length_pos, PropAttributes::new(false, false, true));
+    }
+
+    // 全局 `ShadowRealm` 槽：既有槽原位更新、无槽新开（描述符 {t,f,t}）。
+    let val = JsValue::from_js_object(ctor_ptr);
+    if let Some(pos) = sh.lookup_position(global.shape_id(), si_shadow_realm) {
+        global.set_prop_at(pos, val);
+    } else {
+        let shape = sh.make_shape(global.shape_id(), si_shadow_realm);
+        global.set_shape_id(shape);
+        global.ensure_hash_props().push(val);
+        let pos = global.prop_vec_len().saturating_sub(1) as u32;
+        global.set_data_meta(pos, PropAttributes::new(true, false, true));
+        global.bump_generation();
+    }
 }

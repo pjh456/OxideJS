@@ -1,9 +1,11 @@
 use oxide_kernel::builtin::{FnWrapperKey, FunctionMethods};
 use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
+use oxide_runtime_api::BuiltinCtorSlot;
 use oxide_types::object::{JsObject, NativeFnPtr, PropAttributes};
 use oxide_types::value::JsValue;
 
-use super::{apply_binding_table, bind_global_value, configure_native_constructor, kernel_env, BindEnv};
+use super::builtin_registry::{install_core_ctor_slot, install_function_proto_specs};
+use super::{kernel_env, BindEnv};
 
 /// 把 Function 构造器与原型方法绑定到 global。
 ///
@@ -19,26 +21,15 @@ pub fn bind_function(env: BindEnv<'_>, global: &mut JsObject) {
     };
     oxide_kernel::builtin::BuiltinWorld::bind_function_methods(kernel_env(env), &function_methods, env.realm_id);
 
-    let function_ctor = env.world().function_constructor.as_ptr() as *mut JsObject;
-    configure_native_constructor(
-        unsafe { &mut *function_ctor },
-        oxide_builtins::function::function_constructor::<crate::vm::Vm> as *const (),
-        1,
-    );
-    // 设置 Function.length = 1（configure_native_constructor 不写 length 属性），
-    // 属性为不可写不可枚举可配置。
-    let length_si = env.string_forge().intern("length").0;
-    let length_shape = env.shape_forge().make_shape(unsafe { &*function_ctor }.shape_id(), length_si);
-    let ctor = unsafe { &mut *function_ctor };
-    ctor.set_shape_id(length_shape);
-    ctor.ensure_hash_props().push(JsValue::int(1));
-    let length_pos = ctor.hash_props_vec().map_or(0, |v| v.len() as u32).saturating_sub(1);
-    ctor.set_data_meta(length_pos, PropAttributes::new(false, false, true));
+    // Function 核心构造器：global 槽既有原位更新、无槽新开，构造器面装 native
+    // 函数项与 length（注册表 spec，nargs=1）。
+    install_core_ctor_slot(env, global, BuiltinCtorSlot::FunctionConstructor);
 
     // Function.prototype 自身属性：length = 0、name = ""（不可写不可枚举可配置），
     // 自身属性名序 length 在 name 之前。
     let proto_ptr = env.world().function_proto.as_ptr() as *mut JsObject;
     let proto = unsafe { &mut *proto_ptr };
+    let length_si = env.string_forge().intern("length").0;
     let proto_length_shape = env.shape_forge().make_shape(proto.shape_id(), length_si);
     proto.set_shape_id(proto_length_shape);
     proto.ensure_hash_props().push(JsValue::int(0));
@@ -57,15 +48,8 @@ pub fn bind_function(env: BindEnv<'_>, global: &mut JsObject) {
     // 函数对象，任何访问抛 TypeError（AddRestrictedFunctionProperties 语义）。
     bind_function_proto_restricted(env, proto);
 
-    // toSource 遗留扩展（Function 原型方法不走 kernel 侧 bind_function_methods，
-    // 此处独立经 apply_binding_table 安装，描述符非枚举由绑定器内置）。
-    apply_binding_table(
-        env,
-        proto,
-        &[("toSource", oxide_builtins::to_source::to_source_function::<crate::vm::Vm> as *const (), 0)],
-    );
-
-    bind_global_value(env.core, global, "Function", JsValue::from_js_object(function_ctor));
+    // toSource 遗留扩展（注册表 spec，描述符非枚举由绑定器内置）。
+    install_function_proto_specs(env, proto);
 }
 
 /// 在 Function.prototype 上绑定 caller/arguments 受限访问器：两属性的

@@ -1,65 +1,9 @@
-use crate::bindings::{apply_binding_table, bind_global_value, BindEnv};
-use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
+use crate::bindings::builtin_registry::install_reflect_global;
+use crate::bindings::BindEnv;
 use oxide_types::object::JsObject;
-use oxide_types::value::JsValue;
 
 /// 把 Reflect 单例对象及其方法（get/set/construct/defineProperty 等）绑定到 global。
+/// 方法表来自进程级注册表，对象 Box 自建并登记 world 释放表。
 pub fn bind_reflect(env: BindEnv<'_>, global: &mut JsObject) {
-    let mut reflect = Box::new(JsObject::new_empty(
-        EMPTY_SHAPE_ID,
-        JsValue::from_js_object(env.world().object_proto.as_ptr() as *mut JsObject),
-    ));
-
-    apply_binding_table(
-        env,
-        &mut reflect,
-        &[
-            ("apply", oxide_builtins::reflect::reflect_apply::<crate::vm::Vm> as *const (), 3),
-            ("construct", oxide_builtins::reflect::reflect_construct::<crate::vm::Vm> as *const (), 2),
-            (
-                "defineProperty",
-                oxide_builtins::reflect::reflect_define_property::<crate::vm::Vm> as *const (),
-                3,
-            ),
-            (
-                "deleteProperty",
-                oxide_builtins::reflect::reflect_delete_property::<crate::vm::Vm> as *const (),
-                2,
-            ),
-            ("get", oxide_builtins::reflect::reflect_get::<crate::vm::Vm> as *const (), 2),
-            (
-                "getOwnPropertyDescriptor",
-                oxide_builtins::reflect::reflect_get_own_property_descriptor::<crate::vm::Vm> as *const (),
-                2,
-            ),
-            (
-                "getPrototypeOf",
-                oxide_builtins::reflect::reflect_get_prototype_of::<crate::vm::Vm> as *const (),
-                1,
-            ),
-            ("has", oxide_builtins::reflect::reflect_has::<crate::vm::Vm> as *const (), 2),
-            (
-                "isExtensible",
-                oxide_builtins::reflect::reflect_is_extensible::<crate::vm::Vm> as *const (),
-                1,
-            ),
-            ("ownKeys", oxide_builtins::reflect::reflect_own_keys::<crate::vm::Vm> as *const (), 1),
-            (
-                "preventExtensions",
-                oxide_builtins::reflect::reflect_prevent_extensions::<crate::vm::Vm> as *const (),
-                1,
-            ),
-            ("set", oxide_builtins::reflect::reflect_set::<crate::vm::Vm> as *const (), 3),
-            (
-                "setPrototypeOf",
-                oxide_builtins::reflect::reflect_set_prototype_of::<crate::vm::Vm> as *const (),
-                2,
-            ),
-        ],
-    );
-
-    let reflect_ptr = Box::into_raw(reflect);
-    // 登记进 world 释放表：session 收尾统一释放对象本体与属性区。
-    env.world().track_leaked_object(reflect_ptr);
-    bind_global_value(env.core, global, "Reflect", JsValue::from_js_object(reflect_ptr));
+    install_reflect_global(env, global);
 }
