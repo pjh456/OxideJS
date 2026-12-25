@@ -11,7 +11,6 @@
 
 use std::sync::Arc;
 use std::sync::Barrier;
-use std::sync::Mutex;
 use std::thread;
 
 use oxide_bytecode::module::CompiledModule;
@@ -224,32 +223,25 @@ fn test_shared_kernel_concurrent_compile_evicts_at_capacity_one() {
     drop(kernel);
 }
 
-/// 并发 intern：同串跨线程必须拿到同一 id 与哈希，线程独有串 id 互异，
-/// 条目增量恰好等于唯一串数（共享串 + 各线程独有串）。
-/// 同串首插经逐串锁串行：PermInterner 慢路径在放掉写锁后才更新哈希表，
-/// 两线程并发首插同一串会各得一个 id；独有串仍全程无锁并发。
+/// 并发 intern：各线程无锁并发首插同一批共享串，跨线程必须拿到同一
+/// id 与哈希；线程独有串 id 互异；条目增量恰好等于唯一串数
+/// （共享串 + 各线程独有串）。
 #[test]
 fn test_shared_kernel_concurrent_intern_same_strings() {
     let kernel = KernelCore::new(KernelConfig::minimal());
     let shared = ["intern_shared_alpha", "intern_shared_beta"];
-    let locks = Arc::new(shared.iter().map(|_| Mutex::new(())).collect::<Vec<_>>());
     let before = kernel.perm_interner().entry_count();
     let barrier = Arc::new(Barrier::new(THREADS));
     let mut handles = Vec::with_capacity(THREADS);
 
     for idx in 0..THREADS {
         let kernel = Arc::clone(&kernel);
-        let locks = Arc::clone(&locks);
         let barrier = Arc::clone(&barrier);
         handles.push(thread::spawn(move || {
             barrier.wait();
             let interner = kernel.perm_interner();
             let unique_id = interner.intern(&format!("intern_unique_{idx}")).0;
-            let mut shared_ids = Vec::with_capacity(shared.len());
-            for (slot, key) in locks.iter().zip(shared.iter()) {
-                let _guard = slot.lock().unwrap();
-                shared_ids.push(interner.intern(key));
-            }
+            let shared_ids: Vec<(u32, u64)> = shared.iter().map(|key| interner.intern(key)).collect();
             (shared_ids, unique_id)
         }));
     }

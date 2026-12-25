@@ -284,10 +284,17 @@ impl PermInterner {
     pub fn intern(&self, s: &str) -> (u32, u64) {
         let hash = hash64(s);
 
-        // 快路径：无锁候选读，短 entries 读锁。
-        if let Some(candidates) = self.hash_map.get(&hash) {
+        // 快路径：先把候选 id 拷出分片并放掉分片读引用，再取短 entries
+        // 读锁。若持分片读引用等 entries 写锁，会与慢路径的持 entries
+        // 写锁等分片写锁互相卡死。
+        let candidates: Vec<u32> = self
+            .hash_map
+            .get(&hash)
+            .map(|shard| shard.iter().copied().collect())
+            .unwrap_or_default();
+        if !candidates.is_empty() {
             let entries = self.entries.read().unwrap();
-            for &id in candidates.iter() {
+            for &id in &candidates {
                 if entries[id as usize].data == s {
                     types_trace!("PermInterner intern hit id={}", id);
                     return (id, hash);
@@ -295,7 +302,8 @@ impl PermInterner {
             }
         }
 
-        // 慢路径：写锁下追加，重查是否存在并发插入。
+        // 慢路径：写锁下追加并重查并发插入，hash_map 更新在同一锁作用域
+        // 内完成，并发首插同串只产一个 id。
         let mut entries = self.entries.write().unwrap();
         if let Some(candidates) = self.hash_map.get(&hash) {
             for &id in candidates.iter() {
@@ -308,8 +316,8 @@ impl PermInterner {
         let leaked: &'static str = Box::leak(s.to_string().into_boxed_str());
         entries.push(PermEntry { data: leaked });
         let entry_count = entries.len();
-        drop(entries);
         self.hash_map.entry(hash).or_default().push(id);
+        drop(entries);
         types_debug!("PermInterner intern new id={} len={}", id, s.len());
         if entry_count % 1000 == 0 {
             types_debug!("PermInterner stats: {} strings", entry_count);
