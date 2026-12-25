@@ -4,128 +4,118 @@
 
 ## Responsibilities and boundaries
 
-- Builds the `test262-runner` binary (a binary-only crate); it discovers test262 files,
-  prepares harness prefixes, compiles and executes each test through `Engine`, and classifies
-  results as pass, fail, or skip.
-- Supports serial execution, parallel worker windows, supervised child-process windows,
-  remote shard supervision, crash-isolated safe mode, and chunked child execution.
-- Provides failure categorization, aggregate statistics, grouped failure reports, heartbeat
-  files, failure logs, last-program-counter snapshots, and window transport abstractions.
-- Provides a loopback TCP/Unix frame protocol between supervisors and remote workers.
-- Does not implement ECMAScript behavior or compatibility fixes; it reports the behavior of
-  the engine under test. It also does not own the repository-level compatibility promise,
-  which lives in the compatibility documentation.
+- Builds the `test262-runner` binary (a binary-only crate).
+- Discovers test262 files, prepares harness prefixes, runs each test via `Engine`.
+- Classifies results as pass, fail, or skip.
+- Supports serial, parallel worker windows, supervised child windows,
+- remote shards, crash-isolated safe mode, and chunked child execution.
+- Gives failure categories, aggregate stats, grouped failure reports.
+- Gives heartbeat files, failure logs, last-pc snapshots, window transport.
+- Gives a loopback TCP/Unix frame protocol for supervisor/worker.
+- Does not implement ECMAScript behavior; it reports the engine's behavior.
+- Does not own the repo compatibility promise (in the compatibility docs).
 
 ## Key entry points and types
 
-- `main.rs`: binary entry, command-line and environment parsing, mode dispatch, worker
-  orchestration, and summary output.
-- `config::RunConfig`: root and path filter, run modes (`--supervise`, `--worker`,
-  `--remote-supervise`, `--safe`), `--no-skip`, `--no-regalloc`, `--verbose`,
-  `--no-fail-list`, and endpoint normalization for remote supervision.
-- `discovery`: recursively finds and deterministically orders `.js` tests, applies the
-  path filter, and checks skip gates.
-- `harness::HarnessSources`: embedded test262 harness sources, per-test `includes` assembly,
-  strict/async wrappers, and cached harness prefix artifacts per worker.
-- `judge::TestOutcome` and `judge::TestResult`: pass/fail/skip classification including
-  negative test expectations, `$DONOTEVALUATE`, async completion, and step-limit handling.
-- `stats::RunStats` and `report`: aggregate counts, fail categories and subkeys, bounded fail
-  records, verbose lines, fail lists, directory groupings, and log escaping.
-- `window_transport::WindowTransport`, `LocalFileWindowTransport`, `TcpWindowTransport`, and
-  `shard_protocol`: supervisor/worker window assignment, heartbeats, failure merging, last-pc
-  scenes, and frame encoding with bounded frame size.
-- `supervise`, `safe_supervise`, `worker`, and `chunked`: execution strategies for windows,
-  crash isolation, remote workers, and child chunks; `heartbeat` handles liveness files.
-- `runner::Test262ModuleLoader`: module-source loader for test262 module tests, resolving
-  relative imports from the suite tree.
+- `main.rs`: entry, CLI/env parsing, mode dispatch, worker orchestration.
+- `config::RunConfig`: root, path filter, run modes, `--no-skip`, `--no-regalloc`.
+- `config::RunConfig` also has `--no-fail-list` and remote endpoint setup.
+- `discovery`: finds and orders `.js` tests, applies the path filter.
+- `harness::HarnessSources`: embedded sources, `includes` assembly, wrappers.
+- `judge::TestOutcome`/`TestResult`: pass/fail/skip with negative tests.
+- `stats::RunStats`/`report`: counts, categories, subkeys, bounded records.
+- `window_transport`: windows, heartbeats, failure merge, last-pc, frames.
+- `supervise`, `safe_supervise`, `worker`, `chunked`: mode strategies.
+- `runner::Test262ModuleLoader`: module loader for relative imports.
 
 ## Internal data flow
 
-1. `main` parses `RunConfig`, initializes logging from `OXIDE_TEST262_LOG_LEVEL`/`OXIDE_LOG_FILE`,
-   discovers and filters test paths, and selects an execution mode.
-2. In the default worker path, the discovered range is split into contiguous windows across
-   worker threads. Each worker builds its own `Engine` because VM/kernel/session state is not
-   `Send`, and executes its window sequentially. Workers rebuild their kernel/engine every
-   `OXIDE_TEST262_KERNEL_BATCH` tests (default 256, clamped to the 512-realm limit).
-3. For each test, the runner assembles harness source and test source, applies strict or async
-   wrappers, parses/compiles through the engine (script or module loader), executes, and feeds
-   the outcome to `judge`. Engine configuration uses minimal pool settings, a 50,000,000-step
-   limit, depth limit 256, and one VM per engine.
-4. Supervised mode cuts the range into `OXIDE_TEST262_WINDOW` windows and runs up to
-   `OXIDE_TEST262_SUPERVISORS` child workers. Each child writes heartbeats, failure lines, and
-   last-pc scenes; the supervisor enforces per-test wall timeouts, kills a stuck worker, and
-   resumes after the offending test. `LocalFileWindowTransport` handles the file protocol.
-5. Remote supervision binds a loopback TCP endpoint and assigns one connection per window;
-   `TcpWindowTransport` exchanges NDJSON frames with `--worker` processes, authenticating
-   with the sidecar token and carrying heartbeats, failure events, scenes, and done events.
-   Safe mode uses a Unix socket variant for crash-isolated worker processes.
-6. The runner aggregates results into `RunStats`, prints pass/fail/skip totals and
-   compatibility percentages, and emits failure categories, sample fail lists, and directory
-   or subkey groupings. `--verbose` adds per-test lines; `--no-fail-list` suppresses the fail
-   list while keeping aggregates.
-7. `--version` reports the injected git short hash from `build.rs`. Chunk mode spawns child
-   processes for fixed chunks and parses each child's summary line `pass   : N` to aggregate
-   totals.
+1. `main` parses `RunConfig`, sets logging, filters paths, picks a mode.
+2. The worker path splits the range into contiguous windows across threads.
+3. Each worker builds its own `Engine` (VM/session state is thread-affine).
+4. Each worker thread owns its pool and runs its window in order.
+5. Workers rebuild kernel/engine every `OXIDE_TEST262_KERNEL_BATCH` tests.
+6. The batch defaults to 256 and is clamped to the 512-realm limit.
+7. Per test the runner assembles harness + test source, applies wrappers.
+8. It compiles (script or module loader) and borrows a VM via `Engine::spawn`.
+9. It feeds the outcome to `judge`; the guard returns the VM on drop.
+10. Clean VMs reuse after `Vm::full_reset`; unwound VMs are discarded.
+11. Config: minimal pool (0 to 1), 50M-step limit, depth limit 256.
+12. Supervised mode cuts `OXIDE_TEST262_WINDOW` windows, runs child workers.
+13. Each child writes heartbeats, failure lines, and last-pc scenes.
+14. The supervisor enforces wall timeouts, kills a stuck worker, resumes after.
+15. `LocalFileWindowTransport` handles the file protocol.
+16. Remote supervision binds a loopback TCP endpoint, one conn per window.
+17. `TcpWindowTransport` swaps NDJSON frames with `--worker`, auth by token.
+18. Frames carry heartbeats, failures, scenes, and done events.
+19. Safe mode uses a Unix socket variant for crash-isolated workers.
+20. The runner aggregates into `RunStats`, prints pass/fail/skip totals.
+21. It emits categories, sample fail lists, directory/subkey groupings.
+22. `--verbose` adds lines; `--no-fail-list` drops the list, keeps stats.
+23. `--version` reports the git short hash from `build.rs`.
+24. Chunk mode spawns child processes and parses each summary line.
 
 ## Contracts and invariants
 
-- **Worker isolation.** Each worker engine owns its own `KernelCore`, pool, and VM because
-  runtime state is thread-affine and not `Send`. Kernel batching must stay at or below the
-  512-realm limit; the environment override is clamped to `MAX_KERNEL_BATCH`.
-- **Deterministic discovery.** Test paths are discovered and ordered deterministically, and
-  path filters are applied consistently across direct, supervised, and remote modes.
-- **Outcome classification.** Pass, fail, and skip are derived from metadata, execution
-  result, and engine limits. Step-limit failures are treated as skips unless `--no-skip` is
-  set; negative tests expect the recorded failure behavior; async tests wait for completion.
-- **Harness fidelity.** Each test receives its declared harness includes plus strict/async
-  wrappers; harness prefixes are cached per worker but must remain equivalent to per-test
-  assembly.
-- **Timeout and crash recovery.** Supervised windows require per-test timeout enforcement;
-  a killed or crashed worker is recovered from its window offset using heartbeats and failure
-  files without losing earlier results beyond the offending test.
-- **Protocol bounds.** Supervisor/worker frames are length-bounded and authenticated in
-  remote mode; malformed frames return protocol errors instead of panicking. Remote
-  endpoints are restricted to loopback addresses.
-- **Report bounds.** Fail records and messages are bounded in memory and on disk; aggregate
-  counts and grouping must remain consistent across serial and supervised paths.
-- **Runner versus engine.** All language behavior and limits are delegated to `Engine` and
-  `oxide_vm`; the runner only prepares inputs, manages processes, and judges outcomes.
+- **Worker isolation.** Each worker engine owns its `KernelCore`, pool, VMs.
+- VM/session state is thread-affine; each worker thread owns its pool.
+- `KernelCore` is `Send`/`Sync`, shareable through `Arc`.
+- Kernel batching stays at or below the 512-realm limit.
+- The env override is clamped to `MAX_KERNEL_BATCH`.
+- **VM reuse.** Each test borrows a VM from its pool via `Engine::spawn`.
+- Returning the guard recycles clean VMs via `Vm::full_reset`.
+- A test never sees another test's leftovers.
+- **Deterministic discovery.** Paths are found and ordered deterministically.
+- Path filters apply the same way in direct, supervised, remote modes.
+- **Outcome classification.** Pass/fail/skip come from metadata, result, limits.
+- Step-limit failures are skips unless `--no-skip` is set.
+- Negative tests expect the recorded failure; async tests await completion.
+- **Harness fidelity.** Each test gets its declared includes plus wrappers.
+- Prefixes are cached per worker but match per-test assembly.
+- **Timeout and crash recovery.** Supervised windows need per-test timeouts.
+- A crashed worker is recovered from its window offset via heartbeats/logs.
+- Earlier results past the offending test are not lost.
+- **Protocol bounds.** Frames are length-bounded, authed in remote mode.
+- Malformed frames return protocol errors, not panics.
+- Remote endpoints are loopback only.
+- **Report bounds.** Fail records and messages are bounded in memory/disk.
+- Counts and grouping stay consistent across serial and supervised paths.
+- **Runner versus engine.** Language behavior is delegated to `Engine`/`oxide_vm`.
+- The runner preps inputs, manages processes, judges outcomes.
 
 ## Module relationships
 
-- [generated/deps.md](./generated/deps.md) places `oxide_test262` at layer 7 with normal
-  dependencies on `oxide_bytecode`, `oxide_compiler`, `oxide_emit`, `oxide_engine`,
-  `oxide_kernel`, `oxide_log`, `oxide_net`, `oxide_parser`, `oxide_types`, and `oxide_vm`.
-- `oxide_test262` is a top-level entry crate with no reverse normal dependents; the test262
-  corpus under `tests/test262/` is its data input.
-- `oxide_engine` supplies compile/run and `Engine::new`/`compile_module_source` paths;
-  `oxide_net` supplies TCP/Unix listeners and connections for remote/safe modes;
-  `oxide_parser` and `oxide_compiler` support module compilation and harness preparation.
-- `oxide_log` supplies runner logging; `oxide_kernel` supplies `KernelConfig` and batch
-  rebuild boundaries; `oxide_vm` supplies the runtime under test.
+- [generated/deps.md](./generated/deps.md) places `oxide_test262` at layer 7.
+- Normal deps: `oxide_bytecode`, `oxide_compiler`, `oxide_emit`, `oxide_engine`,
+- `oxide_kernel`, `oxide_log`, `oxide_net`, `oxide_parser`, `oxide_types`, `oxide_vm`.
+- `oxide_test262` is a top-level entry crate, no reverse normal dependents.
+- The test262 corpus under `tests/test262/` is its data input.
+- `oxide_engine` gives compile/run and `Engine::new`/`compile_module_source`.
+- `oxide_net` gives TCP/Unix listeners/conns for remote/safe modes.
+- `oxide_parser`/`oxide_compiler` support module compile and harness prep.
+- `oxide_log` gives logging; `oxide_kernel` gives `KernelConfig` and rebuilds.
+- `oxide_vm` gives the runtime under test.
 
 ## Change points and verification
 
-- Changing test discovery, filters, or skip gates requires checking serial, supervised,
-  remote, safe, and chunked modes; keep path ordering deterministic.
-- Changing harness assembly or strict/async wrappers requires verifying module and script
-  test paths and cache reuse; regressions can appear as broad category failures.
-- Changing window transport or supervisor strategy requires testing timeouts, worker crashes,
-  heartbeats, failure-log tailing, and last-pc scene reading.
-- Changing remote protocol framing requires matching `TcpWindowTransport`, `worker`, safe-mode
-  transports, endpoint parsing, and `oxide_net` behavior.
-- Changing kernel batching or engine configuration requires checking the 512-realm invariant,
-  step-limit skip behavior, and worker engine lifecycle.
-- Verify with `cargo nextest run -p oxide_test262`; run focused test262 subsets with
-  `cargo run -p oxide_test262 -- <path>` and use supervised mode for full or built-ins runs.
+- Changing discovery/filters/skip gates: check serial, supervised, remote,
+- safe, chunked modes; keep path order deterministic.
+- Changing harness assembly/wrappers: verify module and script test paths.
+- Regressions can show up as broad category failures.
+- Changing window transport/supervisor: test timeouts, crashes, heartbeats,
+- failure-log tailing, last-pc scene reading.
+- Changing remote framing: match `TcpWindowTransport`, `worker`, safe mode,
+- endpoint parsing, `oxide_net`.
+- Changing kernel batching/config: check 512-realm invariant, step-limit
+- skips, worker engine lifecycle.
+- Verify: `cargo nextest run -p oxide_test262`; focused subsets via
+- `cargo run -p oxide_test262 -- <path>`; supervised for full/built-ins.
 
 ## Known gaps
 
-- The crate is binary-only; runner internals are tested through binary modules and integration
-  behavior rather than a public library API.
-- The runner's report is a compatibility measurement, not a guarantee for every ECMAScript
-  feature or host environment; results depend on the engine revision, build profile, and
-  timeout settings.
-- Remote and supervised modes add child-process, file, and socket protocols; they are more
-  complex than default parallel workers and must be selected explicitly for crash isolation or
-  per-test timeout guarantees.
+- Binary-only crate; internals tested via binary modules and integration.
+- The report is a compatibility measurement, not a per-feature guarantee.
+- Results depend on engine revision, build profile, timeout settings.
+- Remote/supervised modes add child-process, file, socket protocols.
+- They are pricier than default parallel workers; pick them for crash
+- isolation or per-test timeout guarantees.

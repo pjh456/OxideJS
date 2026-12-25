@@ -347,10 +347,9 @@ pub(crate) fn process_path(
     )
 }
 
-/// 构建带步数上限的 runner 引擎。每个并行 worker 拥有自己的引擎，
-/// 因为 `KernelCore` + session 状态是 `!Send`（持有 `P<JsObject>` =
-/// `Arc<JsObject>`，而 `JsObject` 存有裸 `*mut u8` 属性指针）。任何 kernel
-/// 形态的对象都不能跨线程边界，因此共享不可能；每 worker 自建是唯一正确设计。
+/// 构建带步数上限的 runner 引擎。每个并行 worker 拥有自己的引擎：
+/// Vm 与 session 状态线程相关，池归各 worker 线程所有，内核批次重建按引擎计。
+/// `KernelCore` 本身是 Send/Sync，可经 `Arc` 跨线程共享。
 pub(crate) fn build_runner_engine() -> Engine {
     // 约束每个测试的执行步数，使单个死循环 / 未支持特性循环失败（或跳过）
     // 而非拖垮整个运行。VM 超限时抛 "VM step limit exceeded" 错误，
