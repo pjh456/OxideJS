@@ -142,7 +142,7 @@ impl Vm {
             let exc = self
                 .last_uncaught_value
                 .take()
-                .unwrap_or_else(|| oxide_builtins::error::create_from_text(self, err));
+                .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, err));
             let kind = self.thrown_error_kind(exc);
             self.exception_value = Some(exc);
             self.pending_error_kind = Some(kind);
@@ -151,7 +151,7 @@ impl Vm {
         }
         let exc = self
             .last_uncaught_value
-            .unwrap_or_else(|| oxide_builtins::error::create_from_text(self, err));
+            .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, err));
         let kind = self.thrown_error_kind(exc);
         self.exception_value = Some(exc);
         self.pending_error_kind = Some(kind);
@@ -179,7 +179,7 @@ impl Vm {
         if self.native_call_depth == 0 {
             return self.unwind();
         }
-        Err(oxide_builtins::typed_array::element_error_text(self, exc))
+        Err(oxide_runtime_api::typed_array::element_error_text(self, exc))
     }
 
     /// ToNumber 有界版：先按 number hint 做 ToPrimitive，再转 `f64`。
@@ -268,7 +268,7 @@ impl Vm {
     pub(crate) fn raise_js_error(&mut self, err: JsError) -> Result<(), String> {
         let kind = js_error_kind_name(err.kind);
         vm_debug!("raise_js_error: {} \"{}\"", kind, err.message);
-        let error = oxide_builtins::error::create_kind_error(self, kind, &err.message);
+        let error = oxide_runtime_api::error::create_kind_error(self, kind, &err.message);
         self.exception_value = Some(error);
         self.pending_error_kind = Some(kind);
         self.unwind()

@@ -10,7 +10,6 @@ description = "OxideJS - Register-based VM with epoch arena memory"
 oxide_bytecode = { path = "../oxide_bytecode" }
 oxide_kernel = { path = "../oxide_kernel" }
 oxide_runtime_api = { path = "../oxide_runtime_api" }
-oxide_builtins = { path = "../oxide_builtins" }
 oxide_types = { path = "../oxide_types" }
 oxide_log = { path = "../oxide_log" }
 bumpalo.workspace = true
@@ -29,6 +28,7 @@ num-traits = "0.2"
 [dev-dependencies]
 proptest.workspace = true
 regress.workspace = true
+oxide_builtins = { path = "../oxide_builtins" }
 oxide_ir = { path = "../oxide_ir" }
 oxide_emit = { path = "../oxide_emit" }
 oxide_compiler = { path = "../oxide_compiler" }

@@ -3,7 +3,7 @@ use crate::vm::{
     TryHandler, Vm, MAX_PROTO_CHAIN_DEPTH,
 };
 use crate::vm_trace;
-use oxide_builtins::iterator::is_callable;
+use oxide_runtime_api::iterator::is_callable;
 use oxide_runtime_api::{push_units_to, to_boolean, to_units_full, HostCalls, HostProperties};
 use oxide_types::object::{JsObject, PropAttributes};
 use oxide_types::private_key::{
@@ -122,7 +122,7 @@ impl Vm {
                     return Ok(false);
                 }
                 Ok(None) => {
-                    let target = oxide_builtins::proxy::proxy_state_ref(ctor_obj).expect("状态盒").target;
+                    let target = oxide_runtime_api::proxy::proxy_state_ref(ctor_obj).expect("状态盒").target;
                     let target_obj = unsafe { &*target.as_js_object_ptr() };
                     return self.dispatch_new_target(target_obj, target, new_target, rd, args, call_window);
                 }
@@ -164,7 +164,7 @@ impl Vm {
                     let exc = self
                         .last_uncaught_value
                         .take()
-                        .unwrap_or_else(|| oxide_builtins::error::create_from_text(self, &err));
+                        .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &err));
                     self.exception_value = Some(exc);
                     self.pending_error_kind = Some(self.thrown_error_kind(exc));
                     return self.unwind().map(|_| true);
@@ -203,7 +203,7 @@ impl Vm {
                     let exc = self
                         .last_uncaught_value
                         .take()
-                        .unwrap_or_else(|| oxide_builtins::error::create_from_text(self, "constructor call failed"));
+                        .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, "constructor call failed"));
                     self.exception_value = Some(exc);
                     self.pending_error_kind = Some(self.thrown_error_kind(exc));
                     self.unwind().map(|_| true)
@@ -280,9 +280,9 @@ impl Vm {
         let mut target_val = wrapper_val;
         loop {
             let wrapper_obj = unsafe { &*target_val.as_js_object_ptr() };
-            // 绑定状态对象 [target, thisArg, ...boundArgs]（oxide_builtins::function
+            // 绑定状态对象 [target, thisArg, ...boundArgs]（oxide_runtime_api::function
             // 固定第 4 号 shape 属性）：target 取存储槽 0，绑定实参取存储槽 2+。
-            let state = oxide_builtins::function::bound_state_values(wrapper_obj);
+            let state = oxide_runtime_api::function::bound_state_values(wrapper_obj);
             let target = state.first().copied().unwrap_or(JsValue::undefined());
             let mut combined: Vec<JsValue> = state.iter().skip(2).copied().collect();
             combined.extend_from_slice(&call_args);
@@ -329,7 +329,7 @@ impl Vm {
                     let exc = self
                         .last_uncaught_value
                         .take()
-                        .unwrap_or_else(|| oxide_builtins::error::create_from_text(self, &err));
+                        .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &err));
                     self.exception_value = Some(exc);
                     self.pending_error_kind = Some(self.thrown_error_kind(exc));
                     return self.unwind().map(|_| true);
@@ -366,7 +366,7 @@ impl Vm {
                     let exc = self
                         .last_uncaught_value
                         .take()
-                        .unwrap_or_else(|| oxide_builtins::error::create_from_text(self, "constructor call failed"));
+                        .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, "constructor call failed"));
                     self.exception_value = Some(exc);
                     self.pending_error_kind = Some(self.thrown_error_kind(exc));
                     self.unwind().map(|_| true)
@@ -586,7 +586,7 @@ impl Vm {
         if current.is_object() {
             let arr = unsafe { &*current.as_js_object_ptr() };
             if arr.is_proxy_obj() {
-                let (keys, storage) = match oxide_builtins::object::own_keys_proxy_aware(self, arr) {
+                let (keys, storage) = match oxide_runtime_api::object::own_keys_proxy_aware(self, arr) {
                     Ok(k) => k,
                     Err(exc) => return self.raise_captured(exc),
                 };
@@ -601,7 +601,7 @@ impl Vm {
                     if !enumerable {
                         continue;
                     }
-                    let key_val = oxide_builtins::object::key_si_to_js_value(self, si);
+                    let key_val = oxide_runtime_api::object::key_si_to_js_value(self, si);
                     keys_vec.push((key_val, si));
                 }
                 let iter = Box::into_raw(Box::new(ForInIter { keys: keys_vec, index: 0 }));
@@ -636,7 +636,7 @@ impl Vm {
             // TA 元素键：整数下标 0..live 长升序排前（尾稳定排序负责序）；
             // 越界（含 detach）live 长 0 零枚；元素住 buffer，不在形状链。
             if arr.is_typed_array_obj() {
-                let len = oxide_builtins::typed_array::ta_view_length(self, arr) as u32;
+                let len = oxide_runtime_api::typed_array::ta_view_length(self, arr) as u32;
                 for i in 0..len.min(INT_KEY_COUNT) {
                     keys_vec.push((self.new_string(&i.to_string()), make_int_key(i)));
                 }
@@ -712,12 +712,12 @@ impl Vm {
                     if is_symbol_key(*si) {
                         continue;
                     }
-                    let target = oxide_builtins::module::deferred_ns_read_target(ns_obj);
-                    if let Some(oxide_builtins::module::ModuleNsQuery::Uninitialized) =
-                        oxide_builtins::module::module_ns_export(target, *si)
+                    let target = oxide_runtime_api::module::deferred_ns_read_target(ns_obj);
+                    if let Some(oxide_runtime_api::module::ModuleNsQuery::Uninitialized) =
+                        oxide_runtime_api::module::module_ns_export(target, *si)
                     {
                         return self
-                            .raise_error_kind("ReferenceError", oxide_builtins::module::NS_UNINITIALIZED_MESSAGE);
+                            .raise_error_kind("ReferenceError", oxide_runtime_api::module::NS_UNINITIALIZED_MESSAGE);
                     }
                 }
             }
@@ -825,7 +825,7 @@ impl Vm {
             match self.dispose_value(value, hint)? {
                 DisposeOutcome::Done | DisposeOutcome::NoMethod => {}
                 DisposeOutcome::Err(exc) => {
-                    completion = oxide_builtins::disposable_stack::merge_dispose_error(self, completion, exc);
+                    completion = oxide_runtime_api::disposable_stack::merge_dispose_error(self, completion, exc);
                 }
                 DisposeOutcome::Suspended(promise) => {
                     // 异步挂起：登记在途状态（水位已在循环前弹出，恢复后续循环不
@@ -890,7 +890,7 @@ impl Vm {
             match self.dispose_value(value, hint)? {
                 DisposeOutcome::Done | DisposeOutcome::NoMethod => {}
                 DisposeOutcome::Err(exc) => {
-                    completion = oxide_builtins::disposable_stack::merge_dispose_error(self, completion, exc);
+                    completion = oxide_runtime_api::disposable_stack::merge_dispose_error(self, completion, exc);
                     threw = true;
                 }
                 DisposeOutcome::Suspended(promise) => {
@@ -1048,14 +1048,14 @@ impl Vm {
     fn dispose_exc(&mut self, e: String) -> JsValue {
         self.last_uncaught_value
             .take()
-            .unwrap_or_else(|| oxide_builtins::error::create_from_text(self, &e))
+            .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e))
     }
 
     pub(crate) fn dispatch_for_of_init(&mut self, a: usize) -> Result<(), String> {
         vm_trace!("FOR_OF_INIT r{}={:?}", a, self.regs[a]);
         let iterable = self.regs[a];
         let pc_before = self.pc;
-        match oxide_builtins::iterator::make_iterator_for_value(self, iterable) {
+        match oxide_runtime_api::iterator::make_iterator_for_value(self, iterable) {
             Ok(iterator) => {
                 // 取迭代器期间源 getter 抛出：深度 0 的 raise_call_error 已就地
                 // unwind（跳转 catch），pc 已改写——迭代器值无效，直接返回，
@@ -1065,7 +1065,7 @@ impl Vm {
                 }
                 // 内置包装器检测：Array/String/TA/Map/Set 走快路径（异步恒慢）。
                 // init 期把 inner 快照入条目，步内不重读 `__inner__` 槽。
-                let (kind, inner) = match oxide_builtins::iterator::builtin_iter_kind(self, iterator) {
+                let (kind, inner) = match oxide_runtime_api::iterator::builtin_iter_kind(self, iterator) {
                     Some((k, i)) => (Some(k), i),
                     None => (None, JsValue::undefined()),
                 };
@@ -1215,7 +1215,7 @@ impl Vm {
                 (e.fast_inner, e.fast_cursor)
             };
             let stack_len = self.iters.for_of_iters.len();
-            let step = oxide_builtins::iterator::builtin_iter_fast_step(self, inner, cursor);
+            let step = oxide_runtime_api::iterator::builtin_iter_fast_step(self, inner, cursor);
             // 元素 getter / 访问器抛出：深度 0 的 raise_call_error 已就地 unwind
             // （跳转 catch），条目已弹出、异常值已入异常通道——直接返回，派发循环
             // 自 catch 点续行，不得再触碰迭代器栈。
@@ -1294,7 +1294,7 @@ impl Vm {
     fn throw_for_of_error(&mut self, msg: String) -> Result<(), String> {
         let exc = match self.last_uncaught_value.take() {
             Some(v) => v,
-            None => oxide_builtins::error::create_from_text(self, &msg),
+            None => oxide_runtime_api::error::create_from_text(self, &msg),
         };
         self.throw_for_of_error_value(exc)
     }
@@ -1320,7 +1320,7 @@ impl Vm {
         let exc = self
             .last_uncaught_value
             .take()
-            .unwrap_or_else(|| oxide_builtins::error::create_from_text(self, msg));
+            .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, msg));
         self.exception_value = Some(exc);
         self.pending_error_kind = Some(self.thrown_error_kind(exc));
         self.unwind()
@@ -1496,7 +1496,7 @@ impl Vm {
 
         // 自身属性：walk_own_keys 已合并数组元素区（hole 跳过）并返回绝对存储索引，
         // 仅可枚举，跳过 pattern 已绑定的键。
-        let keys = oxide_builtins::object::walk_own_keys(self, src_obj);
+        let keys = oxide_runtime_api::object::walk_own_keys(self, src_obj);
         for (si, pos) in keys {
             let enumerable = src_obj
                 .prop_meta_at(pos)
@@ -1582,7 +1582,7 @@ impl Vm {
 
         // 自身属性：walk_own_keys 已合并数组元素区（hole 跳过）并返回绝对存储索引，
         // 仅可枚举；取值经 ordinary_get 触发访问器 getter。
-        let keys = oxide_builtins::object::walk_own_keys(self, src_obj);
+        let keys = oxide_runtime_api::object::walk_own_keys(self, src_obj);
         for (si, pos) in keys {
             let enumerable = src_obj
                 .prop_meta_at(pos)

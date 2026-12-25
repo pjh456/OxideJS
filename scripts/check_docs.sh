@@ -12,7 +12,8 @@
 #   4. 工具链：edition / rust-version 与 STACK 一致；
 #   5. 测试命令：STACK 用 nextest，不写日常 cargo test；
 #   6. lints：每个 crate 继承 workspace lints，STACK 有说明；
-#   7. 依赖方向：builtins / 分析 pass 不依赖 oxide_vm（dev-dependency 除外）；
+#   7. 依赖方向：builtins / 分析 pass 不依赖 oxide_vm，oxide_vm 常规依赖不含
+#      oxide_builtins（dev-dependency 除外）；
 #   8. STRUCTURE 覆盖全部 crate，CONVENTIONS 不含已证伪的错误处理说法；
 #   9. 工作区不引入 thiserror / anyhow。
 #
@@ -176,6 +177,7 @@ def fail(msg):
 
 forbidden = {
     "oxide_builtins": "oxide_vm",
+    "oxide_vm": "oxide_builtins",
     "oxide_cfg": "oxide_vm",
     "oxide_liveness": "oxide_vm",
     "oxide_dce": "oxide_vm",

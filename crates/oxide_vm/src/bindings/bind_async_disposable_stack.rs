@@ -66,7 +66,7 @@ pub fn bind_async_disposable_stack(env: BindEnv<'_>, global: &mut JsObject) {
         // 选择性重建复用：非 P 目标（家族 0）按键查找前轮旧构造器迁移，避免每轮
         // 新建导致登记表无界累积；槽键取 global 槽名，该命名空间内全局唯一。
         let ctor_fn =
-            oxide_builtins::disposable_stack::async_disposable_stack_constructor::<crate::vm::Vm> as *const ();
+            oxide_runtime_api::disposable_stack::async_disposable_stack_constructor::<crate::vm::Vm> as *const ();
         // SAFETY: ctor_fn 是转成 *const () 的 NativeFn 函数项指针。
         let ctor_fn_ptr = unsafe { NativeFnPtr::from_raw(ctor_fn) };
         let reuse_key = oxide_kernel::builtin::FnWrapperKey::new(0, 0, name_si, name_si);

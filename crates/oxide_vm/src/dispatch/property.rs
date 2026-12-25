@@ -858,7 +858,7 @@ impl Vm {
         let obj = unsafe { &mut *obj_ptr };
         // 统一走共享删除逻辑（与 Reflect.deleteProperty 同源）；严格模式分派见
         // finish_member_delete。
-        let outcome = oxide_builtins::object::delete_own_property_outcome(self, obj, prop_name_si);
+        let outcome = oxide_runtime_api::object::delete_own_property_outcome(self, obj, prop_name_si);
         match outcome {
             // deferred namespace 求值触发失败（cyclic / 失败缓存重抛）原值重抛。
             Err(exc) => self.raise_captured(exc).map(|_| true),
@@ -880,7 +880,7 @@ impl Vm {
         let obj = unsafe { &mut *obj_ptr };
         // 统一走共享删除逻辑（与 Reflect.deleteProperty 同源）；严格模式分派见
         // finish_member_delete。
-        let outcome = oxide_builtins::object::delete_own_property_outcome(self, obj, prop_name_si);
+        let outcome = oxide_runtime_api::object::delete_own_property_outcome(self, obj, prop_name_si);
         match outcome {
             // deferred namespace 求值触发失败（cyclic / 失败缓存重抛）原值重抛。
             Err(exc) => self.raise_captured(exc).map(|_| true),
@@ -902,13 +902,13 @@ impl Vm {
     /// # 副作用
     /// - 抛错路径经 `unwind` 改写 pc / 异常通道；成功路径写 `regs[rd]`
     fn finish_member_delete(
-        &mut self, rd: usize, outcome: oxide_builtins::object::DeleteOutcome,
+        &mut self, rd: usize, outcome: oxide_runtime_api::object::DeleteOutcome,
     ) -> Result<bool, String> {
-        if outcome == oxide_builtins::object::DeleteOutcome::NonConfigurable && self.current_strict() {
+        if outcome == oxide_runtime_api::object::DeleteOutcome::NonConfigurable && self.current_strict() {
             self.raise_type_error("Cannot delete property")?;
             return Ok(true);
         }
-        self.regs[rd] = JsValue::bool(outcome != oxide_builtins::object::DeleteOutcome::NonConfigurable);
+        self.regs[rd] = JsValue::bool(outcome != oxide_runtime_api::object::DeleteOutcome::NonConfigurable);
         Ok(false)
     }
 
@@ -951,7 +951,7 @@ impl Vm {
         let obj = unsafe { &mut *global_ptr };
         // 统一走共享删除逻辑（与 Reflect.deleteProperty 同源）；不可配置返回
         // false 且属性保留。全局对象非 deferred namespace，触发恒 no-op。
-        let deleted = match oxide_builtins::object::delete_own_property(self, obj, si) {
+        let deleted = match oxide_runtime_api::object::delete_own_property(self, obj, si) {
             Ok(d) => d,
             Err(exc) => return self.raise_captured(exc),
         };

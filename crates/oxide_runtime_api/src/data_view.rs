@@ -13,11 +13,11 @@ use oxide_runtime_api::{NativeResult, ProtoKind, VmHost};
 /// 定长视图存静态长；auto 视图（构造时 byteLength 缺省且构造期缓冲可 resize）
 /// 存构造期 live − offset 初值，活读一律现算 live − offset。
 #[derive(Clone, Copy)]
-pub(crate) struct DataViewData {
-    pub(crate) buffer: JsValue,
-    pub(crate) byte_offset: usize,
-    pub(crate) byte_length: usize,
-    pub(crate) length_is_auto: bool,
+pub struct DataViewData {
+    pub buffer: JsValue,
+    pub byte_offset: usize,
+    pub byte_length: usize,
+    pub length_is_auto: bool,
 }
 
 macro_rules! native_try {

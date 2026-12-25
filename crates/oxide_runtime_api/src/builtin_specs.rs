@@ -21,7 +21,7 @@ pub fn build_builtin_specs<V: VmHost>() -> BuiltinRegistry {
         ("decodeURI", crate::global::decode_uri::<V> as *const (), 1),
         ("encodeURIComponent", crate::global::encode_uri_component::<V> as *const (), 1),
         ("decodeURIComponent", crate::global::decode_uri_component::<V> as *const (), 1),
-        ("eval", crate::eval::eval::<V> as *const (), 1),
+        // eval 为 VM 本地实现，spec 由 VM 侧注册表追加（名槽幂等，先注册者赢）。
         ("structuredClone", crate::structured_clone::structured_clone_entry::<V> as *const (), 1),
     ] {
         specs.push(BuiltinSpec::global_function(name, nargs, fn_ptr));
@@ -67,6 +67,57 @@ pub fn build_builtin_specs<V: VmHost>() -> BuiltinRegistry {
     ] {
         specs.push(BuiltinSpec::object_proto_method(name, nargs, fn_ptr));
     }
+    // Object 原型补装（kernel ObjectMethods 表按名读指针）。
+    specs.push(BuiltinSpec::object_proto_method(
+        "hasOwnProperty",
+        1,
+        crate::object::object_proto_has_own_property::<V> as *const (),
+    ));
+    specs.push(BuiltinSpec::object_proto_method(
+        "propertyIsEnumerable",
+        1,
+        crate::object::object_proto_property_is_enumerable::<V> as *const (),
+    ));
+    // Object 静态方法（kernel ObjectMethods 表按名读指针）。
+    for (name, fn_ptr, nargs) in [
+        ("keys", crate::object::object_keys::<V> as *const (), 1),
+        ("values", crate::object::object_values::<V> as *const (), 1),
+        ("entries", crate::object::object_entries::<V> as *const (), 1),
+        ("create", crate::object::object_create::<V> as *const (), 2),
+        ("assign", crate::object::object_assign::<V> as *const (), 2),
+        ("is", crate::object::object_is::<V> as *const (), 2),
+        ("defineProperty", crate::object::object_define_property::<V> as *const (), 3),
+        ("defineProperties", crate::object::object_define_properties::<V> as *const (), 2),
+        (
+            "getOwnPropertyDescriptor",
+            crate::object::object_get_own_property_descriptor::<V> as *const (),
+            2,
+        ),
+        (
+            "getOwnPropertyDescriptors",
+            crate::object::object_get_own_property_descriptors::<V> as *const (),
+            1,
+        ),
+        ("getOwnPropertyNames", crate::object::object_get_own_property_names::<V> as *const (), 1),
+        (
+            "getOwnPropertySymbols",
+            crate::object::object_get_own_property_symbols::<V> as *const (),
+            1,
+        ),
+        ("freeze", crate::object::object_freeze::<V> as *const (), 1),
+        ("seal", crate::object::object_seal::<V> as *const (), 1),
+        ("preventExtensions", crate::object::object_prevent_extensions::<V> as *const (), 1),
+        ("isFrozen", crate::object::object_is_frozen::<V> as *const (), 1),
+        ("isSealed", crate::object::object_is_sealed::<V> as *const (), 1),
+        ("isExtensible", crate::object::object_is_extensible::<V> as *const (), 1),
+        ("getPrototypeOf", crate::object::object_get_prototype_of::<V> as *const (), 1),
+        ("setPrototypeOf", crate::object::object_set_prototype_of::<V> as *const (), 2),
+        ("hasOwn", crate::object::object_has_own::<V> as *const (), 2),
+        ("fromEntries", crate::object::object_from_entries::<V> as *const (), 1),
+        ("groupBy", crate::object::object_group_by::<V> as *const (), 2),
+    ] {
+        specs.push(BuiltinSpec::ctor_method(name, BuiltinCtorSlot::ObjectConstructor, nargs, fn_ptr));
+    }
     // Function 核心构造器（global 槽 + 构造器面，length=1）。
     specs.push(BuiltinSpec::global_constructor(
         "Function",
@@ -81,6 +132,16 @@ pub fn build_builtin_specs<V: VmHost>() -> BuiltinRegistry {
         0,
         crate::to_source::to_source_function::<V> as *const (),
     ));
+    // Function.prototype 方法（kernel FunctionMethods 表按名读指针）。
+    for (name, fn_ptr, nargs) in [
+        ("call", crate::function::function_call::<V> as *const (), 1),
+        ("apply", crate::function::function_apply::<V> as *const (), 2),
+        ("bind", crate::function::function_bind::<V> as *const (), 1),
+        ("toString", crate::function::function_to_string::<V> as *const (), 0),
+        ("[Symbol.hasInstance]", crate::function::function_symbol_has_instance::<V> as *const (), 1),
+    ] {
+        specs.push(BuiltinSpec::function_proto_method(name, nargs, fn_ptr));
+    }
     // Error 核心构造器（global 槽 + 构造器面，length=1）。
     specs.push(BuiltinSpec::global_constructor(
         "Error",
@@ -142,6 +203,23 @@ pub fn build_builtin_specs<V: VmHost>() -> BuiltinRegistry {
         0,
         crate::to_source::to_source_error::<V> as *const (),
     ));
+    // Error.prototype 与 Error.isError（kernel ErrorMethods 表按名读指针）。
+    specs.push(BuiltinSpec::error_proto_method(
+        "toString",
+        0,
+        crate::error::error_to_string::<V> as *const (),
+    ));
+    specs.push(BuiltinSpec::error_proto_method(
+        "toJSON",
+        1,
+        crate::error::error_to_json::<V> as *const (),
+    ));
+    specs.push(BuiltinSpec::ctor_method(
+        "isError",
+        BuiltinCtorSlot::ErrorConstructor,
+        1,
+        crate::error::error_is_error::<V> as *const (),
+    ));
     // Reflect 单例方法（Reflect 对象由 VM 侧 Box 自建，方法表来自这里）。
     for (name, fn_ptr, nargs) in [
         ("apply", crate::reflect::reflect_apply::<V> as *const (), 3),
@@ -201,8 +279,64 @@ pub fn build_builtin_specs<V: VmHost>() -> BuiltinRegistry {
     for (name, fn_ptr, nargs) in [
         ("toString", crate::string::string_to_string::<V> as *const (), 0),
         ("toSource", crate::to_source::to_source_string::<V> as *const (), 0),
+        // kernel StringMethods 表按名读指针（nargs 与 kernel bind 表一致）。
+        ("indexOf", crate::string::string_index_of::<V> as *const (), 1),
+        ("includes", crate::string::string_includes::<V> as *const (), 1),
+        ("charAt", crate::string::string_char_at::<V> as *const (), 1),
+        ("charCodeAt", crate::string::string_char_code_at::<V> as *const (), 1),
+        ("concat", crate::string::string_concat::<V> as *const (), 1),
+        ("slice", crate::string::string_slice::<V> as *const (), 2),
+        ("substring", crate::string::string_substring::<V> as *const (), 2),
+        ("toUpperCase", crate::string::string_to_upper_case::<V> as *const (), 0),
+        ("toLowerCase", crate::string::string_to_lower_case::<V> as *const (), 0),
+        ("toLocaleUpperCase", crate::string::string_to_locale_upper_case::<V> as *const (), 0),
+        ("toLocaleLowerCase", crate::string::string_to_locale_lower_case::<V> as *const (), 0),
+        ("localeCompare", crate::string::string_locale_compare::<V> as *const (), 1),
+        ("trim", crate::string::string_trim::<V> as *const (), 0),
+        ("repeat", crate::string::string_repeat::<V> as *const (), 1),
+        ("padStart", crate::string::string_pad_start::<V> as *const (), 1),
+        ("padEnd", crate::string::string_pad_end::<V> as *const (), 1),
+        ("startsWith", crate::string::string_starts_with::<V> as *const (), 1),
+        ("endsWith", crate::string::string_ends_with::<V> as *const (), 1),
+        ("split", crate::string::string_split::<V> as *const (), 2),
+        ("replace", crate::string::string_replace::<V> as *const (), 2),
+        ("match", crate::string::string_match_fn::<V> as *const (), 1),
+        ("search", crate::string::string_search::<V> as *const (), 1),
+        ("trimStart", crate::string::string_trim_start::<V> as *const (), 0),
+        ("trimEnd", crate::string::string_trim_end::<V> as *const (), 0),
+        ("codePointAt", crate::string::string_code_point_at::<V> as *const (), 1),
+        ("normalize", crate::string::string_normalize::<V> as *const (), 0),
+        ("matchAll", crate::string::string_match_all::<V> as *const (), 1),
+        ("replaceAll", crate::string::string_replace_all::<V> as *const (), 2),
+        ("valueOf", crate::string::string_value_of::<V> as *const (), 0),
+        ("substr", crate::string::string_substr::<V> as *const (), 2),
+        ("at", crate::string::string_at::<V> as *const (), 1),
+        ("lastIndexOf", crate::string::string_last_index_of::<V> as *const (), 1),
+        ("isWellFormed", crate::string::string_is_well_formed::<V> as *const (), 0),
+        ("toWellFormed", crate::string::string_to_well_formed::<V> as *const (), 0),
+        ("anchor", crate::string::string_anchor::<V> as *const (), 1),
+        ("big", crate::string::string_big::<V> as *const (), 0),
+        ("blink", crate::string::string_blink::<V> as *const (), 0),
+        ("bold", crate::string::string_bold::<V> as *const (), 0),
+        ("fixed", crate::string::string_fixed::<V> as *const (), 0),
+        ("fontcolor", crate::string::string_fontcolor::<V> as *const (), 1),
+        ("fontsize", crate::string::string_fontsize::<V> as *const (), 1),
+        ("italics", crate::string::string_italics::<V> as *const (), 0),
+        ("link", crate::string::string_link::<V> as *const (), 1),
+        ("small", crate::string::string_small::<V> as *const (), 0),
+        ("strike", crate::string::string_strike::<V> as *const (), 0),
+        ("sub", crate::string::string_sub::<V> as *const (), 0),
+        ("sup", crate::string::string_sup::<V> as *const (), 0),
     ] {
         specs.push(BuiltinSpec::proto_method(name, BuiltinCtorSlot::StringConstructor, nargs, fn_ptr));
+    }
+    // String 构造器静态方法（kernel StringMethods 表按名读指针）。
+    for (name, fn_ptr, nargs) in [
+        ("fromCharCode", crate::string::string_from_char_code::<V> as *const (), 1),
+        ("fromCodePoint", crate::string::string_from_code_point::<V> as *const (), 1),
+        ("raw", crate::string::string_raw::<V> as *const (), 1),
+    ] {
+        specs.push(BuiltinSpec::ctor_method(name, BuiltinCtorSlot::StringConstructor, nargs, fn_ptr));
     }
     specs.push(BuiltinSpec::proto_symbol_method(
         "[Symbol.iterator]",

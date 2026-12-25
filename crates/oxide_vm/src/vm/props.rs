@@ -294,8 +294,8 @@ impl Vm {
         // 报 true 即存在；报 false 时 target 自身属性不可配置或 target 不可
         // 扩展抛 TypeError。
         if obj.is_proxy_obj() {
-            let target = oxide_builtins::proxy::proxy_state_ref(obj).expect("状态盒").target;
-            let key = oxide_builtins::object::key_si_to_js_key(self, prop_name_si);
+            let target = oxide_runtime_api::proxy::proxy_state_ref(obj).expect("状态盒").target;
+            let key = oxide_runtime_api::object::key_si_to_js_key(self, prop_name_si);
             let trap_result = match crate::proxy::call_trap(self, obj, self.perm_intern("has"), &[target, key]) {
                 Ok(r) => r,
                 Err(e) => return self.proxy_trap_call_failure(e).map(|_| false),
@@ -353,10 +353,10 @@ impl Vm {
             // 统一数值键门（exotic [[HasProperty]]）：同 `ordinary_get_inner`
             // 的口径，链上每层同口径判定。
             if obj.is_typed_array_obj() {
-                match oxide_builtins::typed_array::ta_index_gate(self, obj, prop_name_si) {
-                    oxide_builtins::typed_array::TaIndexGate::NumericValid(_) => return Ok(true),
-                    oxide_builtins::typed_array::TaIndexGate::NumericInvalid => return Ok(false),
-                    oxide_builtins::typed_array::TaIndexGate::Ordinary => {}
+                match oxide_runtime_api::typed_array::ta_index_gate(self, obj, prop_name_si) {
+                    oxide_runtime_api::typed_array::TaIndexGate::NumericValid(_) => return Ok(true),
+                    oxide_runtime_api::typed_array::TaIndexGate::NumericInvalid => return Ok(false),
+                    oxide_runtime_api::typed_array::TaIndexGate::Ordinary => {}
                 }
             }
             if self.get_own_property_slot(obj, prop_name_si).is_some() {

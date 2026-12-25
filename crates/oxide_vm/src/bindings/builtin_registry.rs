@@ -5,8 +5,9 @@
 //! 各域与 array_buffer、shared_array_buffer、data_view、typed_array 家族、
 //! atomics、event 族、message_channel、broadcast_channel、disposable_stack 的
 //! 构造器、原型、常量、访问器与全局槽安装。进程级注册表经 runtime_api 静态钩子
-//! 注入；未注册时由 builtins 按 `Vm` 单态化兜底建表并注册，全部 session 创建
-//! 路径（`Vm::new`、`with_kernel_core`、VM 池与 worker）读到同一份表。
+//! 注入（`Engine::new` 或 `register_builtin_specs`）；未注册时直接 panic 报明确
+//! 错误，不静默建表。全部 session 创建路径（`Vm::new`、`with_kernel_core`、
+//! VM 池与 worker）读到同一份表。
 
 use oxide_kernel::builtin::FnWrapperKey;
 use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
@@ -31,15 +32,25 @@ fn module_wait_all(vm: &mut Vm, args: &[u8]) -> NativeResult {
     vm.module_wait_all(args)
 }
 
-/// 进程级内置注册表：builtins spec 表追加 VM 本地模块求值辅助、ShadowRealm 与
-/// Worker 构造器/原型方法、MessageChannel/BroadcastChannel on* 访问器与
-/// AsyncDisposableStack 原型方法后注入静态钩子。
+/// 进程级内置注册表：入口侧注入一份表后全部安装路径读它；未注册直接 panic，
+/// 防静默缺装内置。
 pub fn vm_builtin_registry() -> &'static BuiltinRegistry {
-    if let Some(registry) = builtin_registry() {
-        return registry;
-    }
-    let mut specs = oxide_builtins::builtin_specs::build_builtin_specs::<Vm>().into_specs();
-    specs.push(BuiltinSpec::global_function("__moduleWaitAll", 0, module_wait_all as *const ()));
+    builtin_registry().unwrap_or_else(|| {
+        panic!(
+            "内置 spec 注册表未注入：先调用 oxide_vm::bindings::builtin_registry::register_builtin_specs() 或经 Engine::new 建引擎"
+        )
+    })
+}
+
+/// VM 本地 spec 追加集（表序即安装顺序）：模块求值辅助、eval（VM 本地实现）、
+/// ShadowRealm、Worker、MessageChannel/BroadcastChannel on* 访问器与
+/// AsyncDisposableStack 原型方法。
+pub fn vm_local_builtin_specs() -> Vec<BuiltinSpec> {
+    let mut specs: Vec<BuiltinSpec> =
+        vec![BuiltinSpec::global_function("__moduleWaitAll", 0, module_wait_all as *const ())];
+    // eval 为 VM 本地实现（动态编译经 VmHost::create_dynamic_script），
+    // builtin_specs 表不含 eval，直接调用形态的 marker 比对读本表指针。
+    specs.push(BuiltinSpec::global_function("eval", 1, crate::eval::eval::<Vm> as *const ()));
     // ShadowRealm 为 VM 原生实现（构造器 Box 自建，不占 BuiltinWorld 槽）。
     specs.push(BuiltinSpec::global_constructor(
         "ShadowRealm",
@@ -102,20 +113,24 @@ pub fn vm_builtin_registry() -> &'static BuiltinRegistry {
     }
     // AsyncDisposableStack 原型方法（disposeAsync 为 VM 本地实现）。
     for (name, fn_ptr, nargs) in [
-        ("use", oxide_builtins::disposable_stack::async_disposable_stack_use::<Vm> as *const (), 1),
+        (
+            "use",
+            oxide_runtime_api::disposable_stack::async_disposable_stack_use::<Vm> as *const (),
+            1,
+        ),
         (
             "adopt",
-            oxide_builtins::disposable_stack::async_disposable_stack_adopt::<Vm> as *const (),
+            oxide_runtime_api::disposable_stack::async_disposable_stack_adopt::<Vm> as *const (),
             2,
         ),
         (
             "defer",
-            oxide_builtins::disposable_stack::async_disposable_stack_defer::<Vm> as *const (),
+            oxide_runtime_api::disposable_stack::async_disposable_stack_defer::<Vm> as *const (),
             1,
         ),
         (
             "move",
-            oxide_builtins::disposable_stack::async_disposable_stack_move::<Vm> as *const (),
+            oxide_runtime_api::disposable_stack::async_disposable_stack_move::<Vm> as *const (),
             0,
         ),
         ("disposeAsync", crate::async_disposable::dispose_async as *const (), 0),
@@ -125,21 +140,26 @@ pub fn vm_builtin_registry() -> &'static BuiltinRegistry {
     specs.push(BuiltinSpec::proto_accessor_getter(
         "disposed",
         BuiltinCtorSlot::AsyncDisposableStackProto,
-        oxide_builtins::disposable_stack::async_disposable_stack_disposed_getter::<Vm> as *const (),
+        oxide_runtime_api::disposable_stack::async_disposable_stack_disposed_getter::<Vm> as *const (),
     ));
     specs.push(BuiltinSpec::symbol_data_prop(
         "AsyncDisposableStack",
         BuiltinCtorSlot::AsyncDisposableStackProto,
         oxide_types::private_key::WELL_KNOWN_SYMBOL_TO_STRING_TAG,
     ));
-    let registry: &'static BuiltinRegistry = Box::leak(Box::new(BuiltinRegistry::new(specs)));
-    register_builtin_registry(registry);
-    registry
+    specs
 }
 
-/// 入口侧显式注册（`Engine::new` 调用；惰性路径同样生效）。
+/// 幂等注册进程级内置注册表：builtins spec 表追加 VM 本地集后经静态钩子注入；
+/// 已注册即 no-op。`Engine::new` 与 `Vm::new` 路径都经此。
 pub fn register_builtin_specs() {
-    let _ = vm_builtin_registry();
+    if builtin_registry().is_some() {
+        return;
+    }
+    let mut specs = oxide_runtime_api::builtin_specs::build_builtin_specs::<Vm>().into_specs();
+    specs.extend(vm_local_builtin_specs());
+    let registry: &'static BuiltinRegistry = Box::leak(Box::new(BuiltinRegistry::new(specs)));
+    register_builtin_registry(registry);
 }
 
 /// global 普通函数 spec 幂等安装：名槽已存在则跳过，重复经过不产生双份属性。
@@ -169,19 +189,33 @@ pub fn install_object_proto_specs(env: BindEnv<'_>, proto: &mut JsObject) {
 }
 
 /// Function.prototype 遗留扩展 spec 安装（toSource；描述符非枚举由 bind_method
-/// 统一设置，重复经过由 wrapper 复用键收敛）。
+/// 统一设置，重复经过由 wrapper 复用键收敛）：名槽已存在则跳过（kernel 方法表
+/// 先行的域防重复槽）。`[Symbol.x]` 标签名由 kernel 表按符号键安装，此处跳过
+/// 防字符串键误装。
 pub fn install_function_proto_specs(env: BindEnv<'_>, proto: &mut JsObject) {
     let mut bindings: Vec<(&'static str, *const (), u8)> = Vec::new();
     for spec in vm_builtin_registry().by_target(BuiltinTarget::FunctionProtoMethod) {
+        if spec.name.starts_with('[') {
+            continue;
+        }
+        let si = env.string_forge().intern(spec.name).0;
+        if env.shape_forge().lookup_position(proto.shape_id(), si).is_some() {
+            continue;
+        }
         bindings.push((spec.name, spec.fn_ptr, spec.nargs));
     }
     apply_binding_table(env, proto, &bindings);
 }
 
-/// Error.prototype 遗留扩展 spec 安装（toSource）。
+/// Error.prototype 遗留扩展 spec 安装（toSource/toString/toJSON）：名槽已存在
+/// 则跳过（kernel 方法表先行的域防重复槽）。
 pub fn install_error_proto_specs(env: BindEnv<'_>, proto: &mut JsObject) {
     let mut bindings: Vec<(&'static str, *const (), u8)> = Vec::new();
     for spec in vm_builtin_registry().by_target(BuiltinTarget::ErrorProtoMethod) {
+        let si = env.string_forge().intern(spec.name).0;
+        if env.shape_forge().lookup_position(proto.shape_id(), si).is_some() {
+            continue;
+        }
         bindings.push((spec.name, spec.fn_ptr, spec.nargs));
     }
     apply_binding_table(env, proto, &bindings);
@@ -630,11 +664,16 @@ pub fn install_ctor_methods(env: BindEnv<'_>, target: &mut JsObject, slot: Built
     apply_binding_table(env, target, &bindings);
 }
 
-/// 原型命名方法 spec 安装（表序即安装顺序）。
+/// 原型命名方法 spec 安装（表序即安装顺序）：名槽已存在则跳过（kernel 方法表
+/// 先行的域防重复槽），重复经过由 wrapper 复用键收敛。
 pub fn install_proto_methods(env: BindEnv<'_>, proto: &mut JsObject, slot: BuiltinCtorSlot) {
     let mut bindings: Vec<(&'static str, *const (), u8)> = Vec::new();
     for spec in vm_builtin_registry().by_target(BuiltinTarget::ProtoMethod) {
         if spec.ctor_slot != slot {
+            continue;
+        }
+        let si = env.string_forge().intern(spec.name).0;
+        if env.shape_forge().lookup_position(proto.shape_id(), si).is_some() {
             continue;
         }
         bindings.push((spec.name, spec.fn_ptr, spec.nargs));
@@ -791,6 +830,16 @@ pub fn ctor_fn_for(slot: BuiltinCtorSlot) -> *const () {
         .by_target(BuiltinTarget::GlobalConstructor)
         .find(|s| s.ctor_slot == slot)
         .map_or(std::ptr::null(), |s| s.fn_ptr)
+}
+
+/// 按 (target, ctor_slot, 名称) 取 spec 的 native 函数项指针：kernel 方法表
+/// 填表用；注册表缺名直接 panic，防静默空指针。
+pub fn spec_fn_ptr(target: BuiltinTarget, slot: BuiltinCtorSlot, name: &str) -> *const () {
+    vm_builtin_registry()
+        .specs()
+        .iter()
+        .find(|s| s.target == target && s.ctor_slot == slot && s.name == name)
+        .map_or_else(|| panic!("spec_fn_ptr: 注册表无 {name:?} spec（target {target:?}）"), |s| s.fn_ptr)
 }
 
 /// 从注册表 spec 组装 kernel `ArrayMethods`：构造器静态方法按名填 `is_array`/

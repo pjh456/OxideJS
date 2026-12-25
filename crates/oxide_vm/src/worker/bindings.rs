@@ -14,9 +14,9 @@
 
 use std::cell::{Cell, RefCell};
 
-use oxide_builtins::message_value::{detach_message, parse_transfer_list};
 use oxide_kernel::message_queue::Sender;
 use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
+use oxide_runtime_api::message_value::{detach_message, parse_transfer_list};
 use oxide_runtime_api::{HostCalls, HostEventTarget, HostKernel, ListenerEntry, NativeResult, ProtoKind};
 use oxide_types::object::{JsObject, PropAttributes};
 use oxide_types::value::JsValue;
@@ -107,14 +107,16 @@ pub(crate) fn worker_thread() -> bool {
 pub(crate) fn worker_constructor(vm: &mut Vm, args: &[u8]) -> NativeResult {
     // 构造形态校验（HTML 规范只有 [[Construct]]）。
     if !vm.constructing_native {
-        return NativeResult::Err(oxide_builtins::error::create_type_error(vm, "Worker constructor requires new"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "Worker constructor requires new"));
     }
 
     // 读 url 字符串（args[1]）。
     let url_val = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
     let url = match vm.lookup_str(url_val) {
         Some(u) => u,
-        None => return NativeResult::Err(oxide_builtins::error::create_type_error(vm, "Worker url must be a string")),
+        None => {
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "Worker url must be a string"))
+        }
     };
 
     // 读 options 对象（args[2]，缺省 undefined）。
@@ -128,7 +130,7 @@ pub(crate) fn worker_constructor(vm: &mut Vm, args: &[u8]) -> NativeResult {
         let si_name = vm.perm_intern("name");
         let name_val = match vm.ordinary_get(opts_obj, si_name, options_val) {
             Ok(v) => v,
-            Err(e) => return NativeResult::Err(oxide_builtins::error::create_type_error(vm, &e)),
+            Err(e) => return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &e)),
         };
         vm.lookup_str(name_val).unwrap_or_default()
     } else {
@@ -139,7 +141,7 @@ pub(crate) fn worker_constructor(vm: &mut Vm, args: &[u8]) -> NativeResult {
     let source = match std::fs::read_to_string(&url) {
         Ok(s) => s,
         Err(e) => {
-            return NativeResult::Err(oxide_builtins::error::create_type_error(
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(
                 vm,
                 &format!("failed to read worker script: {e}"),
             ))
@@ -149,7 +151,7 @@ pub(crate) fn worker_constructor(vm: &mut Vm, args: &[u8]) -> NativeResult {
     // 派生 worker（建 WorkerHandle 并 spawn OS 线程），传 name 与 url（location）。
     let id = match vm.spawn_worker(&source, &name, &url) {
         Ok(id) => id,
-        Err(e) => return NativeResult::Err(oxide_builtins::error::create_type_error(vm, &e)),
+        Err(e) => return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &e)),
     };
 
     // 建 Worker 对象：PLAIN 对象（[[Prototype]] → Worker.prototype）。
@@ -218,17 +220,17 @@ fn worker_prototype_value(vm: &mut Vm) -> JsValue {
 /// - `workerId` 数值转 `u64`（非有限数值或负数归 0）。
 fn read_worker_id(vm: &mut Vm, this_val: JsValue) -> Result<u64, JsValue> {
     if !this_val.is_object() {
-        return Err(oxide_builtins::error::create_type_error(vm, "worker method called on non-object"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "worker method called on non-object"));
     }
     let this_obj = unsafe { &*this_val.as_js_object_ptr() };
     let si_worker_id = vm.perm_intern("workerId");
     let Some(store) = vm.get_own_property_slot(this_obj, si_worker_id) else {
-        return Err(oxide_builtins::error::create_type_error(vm, "workerId not found"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "workerId not found"));
     };
     let id_val = this_obj.get_prop_at(store);
     let n = vm
         .coerce_number_bounded(id_val)
-        .map_err(|e| oxide_builtins::error::create_type_error(vm, &e))?;
+        .map_err(|e| oxide_runtime_api::error::create_type_error(vm, &e))?;
     Ok(n.max(0.0) as u64)
 }
 
@@ -262,7 +264,7 @@ pub(crate) fn worker_post_message(vm: &mut Vm, args: &[u8]) -> NativeResult {
     };
     match vm.worker_post_message(id, mv) {
         Ok(()) => NativeResult::Ok(JsValue::undefined()),
-        Err(e) => NativeResult::Err(oxide_builtins::error::create_type_error(vm, &e)),
+        Err(e) => NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &e)),
     }
 }
 
@@ -278,7 +280,7 @@ pub(crate) fn worker_terminate(vm: &mut Vm, args: &[u8]) -> NativeResult {
     };
     match vm.worker_terminate(id) {
         Ok(()) => NativeResult::Ok(JsValue::undefined()),
-        Err(e) => NativeResult::Err(oxide_builtins::error::create_type_error(vm, &e)),
+        Err(e) => NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &e)),
     }
 }
 
@@ -344,7 +346,7 @@ pub(crate) fn import_scripts(vm: &mut Vm, args: &[u8]) -> NativeResult {
         let url = match vm.lookup_str(url_val) {
             Some(u) => u,
             None => {
-                return NativeResult::Err(oxide_builtins::error::create_type_error(
+                return NativeResult::Err(oxide_runtime_api::error::create_type_error(
                     vm,
                     "importScripts url must be a string",
                 ))
@@ -355,7 +357,7 @@ pub(crate) fn import_scripts(vm: &mut Vm, args: &[u8]) -> NativeResult {
         let source = match std::fs::read_to_string(&url) {
             Ok(s) => s,
             Err(e) => {
-                return NativeResult::Err(oxide_builtins::error::create_type_error(
+                return NativeResult::Err(oxide_runtime_api::error::create_type_error(
                     vm,
                     &format!("failed to read importScripts script: {e}"),
                 ))
@@ -370,7 +372,7 @@ pub(crate) fn import_scripts(vm: &mut Vm, args: &[u8]) -> NativeResult {
         // 编译（失败抛 SyntaxError）。
         let func = match vm.create_plain_dynamic_script(&code) {
             Ok(f) => f,
-            Err(e) => return NativeResult::Err(oxide_builtins::error::create_syntax_error(vm, &e)),
+            Err(e) => return NativeResult::Err(oxide_runtime_api::error::create_syntax_error(vm, &e)),
         };
 
         // 以 global 为 this 同步执行（运行异常原值透传）。
@@ -380,7 +382,7 @@ pub(crate) fn import_scripts(vm: &mut Vm, args: &[u8]) -> NativeResult {
             // （内部不变量违例）按文本恢复错误对象兜底。
             return NativeResult::Err(
                 vm.take_uncaught_value()
-                    .unwrap_or_else(|| oxide_builtins::error::create_from_text(vm, &e)),
+                    .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &e)),
             );
         }
     }
@@ -481,7 +483,7 @@ pub(crate) fn worker_event_handler_setter(vm: &mut Vm, args: &[u8]) -> NativeRes
         }
     }
     // 值为可调用时登记新属性监听器条目。
-    if oxide_builtins::iterator::is_callable(value) {
+    if oxide_runtime_api::iterator::is_callable(value) {
         vm.et_register(
             this_ptr,
             ListenerEntry {
@@ -521,7 +523,7 @@ pub(crate) fn message_event_constructor(vm: &mut Vm, args: &[u8]) -> NativeResul
 
     // 建真实 MessageEvent 盒（type 取 type_val 的字符串形态）。
     let type_text = vm.lookup_str(type_val).unwrap_or_default();
-    let ptr = oxide_builtins::event::create_message_event_box(vm, data_val, &type_text);
+    let ptr = oxide_runtime_api::event::create_message_event_box(vm, data_val, &type_text);
     NativeResult::Ok(JsValue::from_js_object(ptr))
 }
 
@@ -551,6 +553,6 @@ pub(crate) fn build_error_event(vm: &mut Vm, args: &[u8]) -> NativeResult {
     // 建真实 ErrorEvent 盒（type 与 message 取实参的字符串形态）。
     let type_text = vm.lookup_str(type_val).unwrap_or_default();
     let message_text = vm.lookup_str(message_val).unwrap_or_default();
-    let ptr = oxide_builtins::event::create_error_event_box(vm, &message_text, &type_text);
+    let ptr = oxide_runtime_api::event::create_error_event_box(vm, &message_text, &type_text);
     NativeResult::Ok(JsValue::from_js_object(ptr))
 }

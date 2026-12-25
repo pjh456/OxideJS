@@ -11,8 +11,8 @@
 //! `perform_promise_then` 注册同一 native（不同 reject_role 槽）的两个闭包实例，
 //! 派生的中间 promise 不可观察。
 
-use oxide_builtins::disposable_stack::{merge_dispose_error, require_dispose_capability, DisposeState};
 use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
+use oxide_runtime_api::disposable_stack::{merge_dispose_error, require_dispose_capability, DisposeState};
 use oxide_runtime_api::NativeResult;
 use oxide_types::object::{JsObject, NativeFnPtr};
 use oxide_types::value::JsValue;
@@ -140,7 +140,7 @@ fn make_dispose_continue_fn(
 fn dispose_async_continue(vm: &mut Vm, args: &[u8]) -> NativeResult {
     let callee = vm.reg(254);
     if !callee.is_object() {
-        return NativeResult::Err(oxide_builtins::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "disposeAsync continuation handler is invalid",
         ));
@@ -208,7 +208,7 @@ fn run_dispose_loop(vm: &mut Vm, callee: &JsValue, arg: JsValue, reject_role: bo
         if !stack_obj.is_async_disposable_stack_obj() {
             return;
         }
-        let cap = oxide_builtins::disposable_stack::get_capability_ptr(stack_obj);
+        let cap = oxide_runtime_api::disposable_stack::get_capability_ptr(stack_obj);
         if cap.is_null() {
             return;
         }
@@ -244,7 +244,7 @@ fn run_dispose_loop(vm: &mut Vm, callee: &JsValue, arg: JsValue, reject_role: bo
             write_prop(vm, callee_obj, NEEDS_AWAIT_PROP, JsValue::bool(needs_await));
             continue;
         }
-        match oxide_builtins::disposable_stack::call_entry_method(vm, &entry) {
+        match oxide_runtime_api::disposable_stack::call_entry_method(vm, &entry) {
             Err(err) => {
                 if entry.hint == 1 && entry.wrap_sync {
                     has_awaited = true;

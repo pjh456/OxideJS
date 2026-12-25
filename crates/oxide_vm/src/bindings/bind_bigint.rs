@@ -31,7 +31,11 @@ pub fn bind_bigint(env: BindEnv<'_>, global: &mut JsObject) {
     let already_bound = env.shape_forge().lookup_position(ctor.shape_id(), as_int_n_si).is_some();
 
     if !already_bound {
-        configure_native_constructor(ctor, oxide_builtins::bigint::bigint_constructor::<crate::vm::Vm> as *const (), 1);
+        configure_native_constructor(
+            ctor,
+            oxide_runtime_api::bigint::bigint_constructor::<crate::vm::Vm> as *const (),
+            1,
+        );
         // BigInt.length = 1，属性 { [[Writable]]: false, [[Enumerable]]: false, [[Configurable]]: true }。
         install_ctor_length(env, ctor, 1);
         // 静态方法：asIntN / asUintN（length 均为 2）。

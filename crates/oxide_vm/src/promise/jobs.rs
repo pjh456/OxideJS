@@ -39,7 +39,7 @@ impl Vm {
                 reject,
             } => {
                 // 空处理器（undefined/非可调用）→ 值直通：fulfill 调 resolve，reject 调 reject。
-                let handler_result = if oxide_builtins::iterator::is_callable(handler) {
+                let handler_result = if oxide_runtime_api::iterator::is_callable(handler) {
                     self.call_function_sync(handler, JsValue::undefined(), &[argument])
                 } else if is_fulfill {
                     Ok(argument)
@@ -55,7 +55,7 @@ impl Vm {
                         let exc = self
                             .last_uncaught_value
                             .take()
-                            .unwrap_or_else(|| oxide_builtins::error::create_from_text(self, &e));
+                            .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e));
                         let _ = self.call_function_sync(reject, JsValue::undefined(), &[exc]);
                     }
                 }
@@ -73,7 +73,7 @@ impl Vm {
                         let exc = self
                             .last_uncaught_value
                             .take()
-                            .unwrap_or_else(|| oxide_builtins::error::create_from_text(self, &e));
+                            .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e));
                         let _ = self.call_function_sync(reject, JsValue::undefined(), &[exc]);
                     }
                 }

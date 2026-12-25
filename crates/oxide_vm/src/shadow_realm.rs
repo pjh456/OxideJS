@@ -19,8 +19,8 @@
 
 use std::sync::Arc;
 
-use oxide_builtins::error;
 use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
+use oxide_runtime_api::error;
 use oxide_runtime_api::{to_integer_or_infinity, HostKernel, HostRegisters, HostSymbols, NativeResult, ProtoKind};
 use oxide_types::object::{JsObject, NativeFnPtr, PropAttributes};
 use oxide_types::private_key::WELL_KNOWN_SYMBOL_COUNT;
@@ -336,7 +336,7 @@ fn resolve_vm(vm: &mut Vm, realm_id: u64) -> &mut Vm {
 /// - 其余原始值：直返。
 fn settle_value(vm: &mut Vm, wrapper_realm_id: u64, target_realm_id: u64, value: JsValue) -> Result<JsValue, JsValue> {
     if value.is_object() {
-        if oxide_builtins::iterator::is_callable(value) {
+        if oxide_runtime_api::iterator::is_callable(value) {
             return settle_function(vm, wrapper_realm_id, target_realm_id, value);
         }
         return Err(error::create_type_error(vm, "ShadowRealm: cannot return non-primitive value"));
@@ -367,7 +367,7 @@ fn settle_function(
         let length_si = target_vm.perm_intern("length");
         // HasOwnProperty 代理感知：getOwnPropertyDescriptor trap 可抛（撤销代理
         // 或抛错 trap），抛错包 TypeError（规范：CopyNameAndLength abrupt 抛 TypeError）。
-        let has_own_length = match oxide_builtins::object::own_descriptor_of(target_vm, target_obj, length_si) {
+        let has_own_length = match oxide_runtime_api::object::own_descriptor_of(target_vm, target_obj, length_si) {
             Ok(Some(_)) => true,
             Ok(None) => false,
             Err(_) => return Err(error::create_type_error(vm, "ShadowRealm: error checking function length")),

@@ -102,6 +102,8 @@ impl Vm {
 
     /// 以最小配置创建独立 VM：新建 `KernelCore` + `KernelSession` 并初始化内置对象。
     pub fn new() -> Self {
+        // 进程级内置注册表幂等注入：先于 builtin 绑定，全部构造路径读到同一份表。
+        bindings::builtin_registry::register_builtin_specs();
         let core = KernelCore::new(KernelConfig::minimal());
         let mut session = KernelSession::new(&core);
         // realm 编号在构造时分配并固化：首个 realm 编号为 0（与旧符号编码一致）。
@@ -279,6 +281,8 @@ impl Vm {
 
     /// 复用共享 `KernelCore` 创建 VM（VM 池路径），共享 intern/shape/code 缓存。
     pub fn with_kernel_core(core: Arc<KernelCore>) -> Self {
+        // 进程级内置注册表幂等注入：先于 builtin 绑定，全部构造路径读到同一份表。
+        bindings::builtin_registry::register_builtin_specs();
         let mut session = KernelSession::new(&core);
         // realm 编号在构造时分配并固化：首个 realm 编号为 0（与旧符号编码一致）。
         // 须在 builtin 绑定之前分配：绑定按 (realm 编号, 局部下标) 编码 well-known 符号键。

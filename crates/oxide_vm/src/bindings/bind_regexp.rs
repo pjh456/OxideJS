@@ -18,7 +18,7 @@ pub fn bind_regexp(env: BindEnv<'_>, global: &mut JsObject) {
     let proto_ptr = env.world().regexp_proto.as_ptr() as *mut JsObject;
     let proto = unsafe { &mut *proto_ptr };
 
-    configure_native_constructor(ctor, oxide_builtins::regexp::regexp_constructor::<crate::vm::Vm> as *const (), 2);
+    configure_native_constructor(ctor, oxide_runtime_api::regexp::regexp_constructor::<crate::vm::Vm> as *const (), 2);
     // 静态方法 escape 装到构造器对象（wrapper 的 length/name 与槽属性由 bind_method 统一保证）。
     install_ctor_methods(env, ctor, slot);
     // 遗留静态访问器（Annex B）：input/$_ 为 get+set 对（共享 [[RegExpInput]] 槽），

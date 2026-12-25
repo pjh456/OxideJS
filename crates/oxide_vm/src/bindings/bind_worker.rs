@@ -182,17 +182,17 @@ pub fn bind_worker(env: BindEnv<'_>, global: &mut JsObject) {
             &[
                 (
                     "addEventListener",
-                    oxide_builtins::event_target::event_target_add_event_listener::<crate::vm::Vm> as *const (),
+                    oxide_runtime_api::event_target::event_target_add_event_listener::<crate::vm::Vm> as *const (),
                     3,
                 ),
                 (
                     "removeEventListener",
-                    oxide_builtins::event_target::event_target_remove_event_listener::<crate::vm::Vm> as *const (),
+                    oxide_runtime_api::event_target::event_target_remove_event_listener::<crate::vm::Vm> as *const (),
                     3,
                 ),
                 (
                     "dispatchEvent",
-                    oxide_builtins::event_target::event_target_dispatch_event::<crate::vm::Vm> as *const (),
+                    oxide_runtime_api::event_target::event_target_dispatch_event::<crate::vm::Vm> as *const (),
                     1,
                 ),
             ],

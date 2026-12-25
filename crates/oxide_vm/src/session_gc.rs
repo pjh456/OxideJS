@@ -10,7 +10,7 @@ use rustc_hash::FxBuildHasher;
 use crate::native_box_dispatch;
 use crate::vm::RootGroup;
 use crate::vm::Vm;
-use oxide_builtins::{
+use oxide_runtime_api::{
     array_buffer, broadcast_channel, data_view, disposable_stack, event, map, message_channel, module, regexp, set,
     typed_array, weak_map, weak_set,
 };

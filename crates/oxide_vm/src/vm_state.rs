@@ -13,7 +13,7 @@ use std::collections::HashMap;
 
 use crate::session_gc::SessionGc;
 use crate::vm::ForInIter;
-use oxide_builtins::iterator::BuiltinIterKind;
+use oxide_runtime_api::iterator::BuiltinIterKind;
 use oxide_runtime_api::EventTargetState;
 use oxide_types::object::{Cell as UpvalueCell, JsObject, JsString};
 use oxide_types::private_key::WELL_KNOWN_SYMBOL_COUNT;

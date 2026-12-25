@@ -17,9 +17,9 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use oxide_builtins::message_value::{rehydrate_message, MessageValue};
 use oxide_kernel::kernel::KernelCore;
 use oxide_kernel::message_queue::{channel, Receiver, Sender, Timeout};
+use oxide_runtime_api::message_value::{rehydrate_message, MessageValue};
 use oxide_runtime_api::{CompilerService, NativeResult};
 use oxide_types::object::JsObject;
 use oxide_types::value::JsValue;
@@ -403,7 +403,7 @@ impl Vm {
     fn dispatch_event_on(&mut self, target: JsValue, event: JsValue) {
         self.set_reg(0, target);
         self.set_reg(1, event);
-        let _ = oxide_builtins::event_target::event_target_dispatch_event(self, &[0, 1]);
+        let _ = oxide_runtime_api::event_target::event_target_dispatch_event(self, &[0, 1]);
     }
 
     /// 交付错误事件：建事件、经 `dispatchEvent` 交付（注册表查监听器）。

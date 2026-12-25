@@ -140,7 +140,7 @@ impl Vm {
         let ptr = self.alloc_object(JsObject::new_array(EMPTY_SHAPE_ID, array_proto, 0));
         let list = JsValue::from_js_object(ptr);
         let mut index = 0usize;
-        oxide_builtins::iterator::iterate_elements(self, errors, |_vm, elem| {
+        oxide_runtime_api::iterator::iterate_elements(self, errors, |_vm, elem| {
             // SAFETY: list 是本函数新建的存活数组对象。
             let list_obj = unsafe { &mut *list.as_js_object_ptr() };
             list_obj.set_prop_at(index, elem);
@@ -310,7 +310,7 @@ pub(super) fn promise_static_resolve(vm: &mut Vm, args: &[u8]) -> NativeResult {
     let ctor = vm.reg(if args.is_empty() { 0 } else { args[0] });
     let x = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
     if !ctor.is_object() {
-        return NativeResult::Err(oxide_builtins::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "Promise.resolve called on non-object this",
         ));
@@ -325,7 +325,7 @@ pub(super) fn promise_static_resolve(vm: &mut Vm, args: &[u8]) -> NativeResult {
                 let exc = vm
                     .last_uncaught_value
                     .take()
-                    .unwrap_or_else(|| oxide_builtins::error::create_from_text(vm, &e));
+                    .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &e));
                 return NativeResult::Err(exc);
             }
         };
@@ -344,7 +344,7 @@ pub(super) fn promise_static_resolve(vm: &mut Vm, args: &[u8]) -> NativeResult {
             let exc = vm
                 .last_uncaught_value
                 .take()
-                .unwrap_or_else(|| oxide_builtins::error::create_from_text(vm, &e));
+                .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &e));
             NativeResult::Err(exc)
         }
     }
@@ -356,7 +356,7 @@ pub(super) fn promise_static_reject(vm: &mut Vm, args: &[u8]) -> NativeResult {
     let ctor = vm.reg(if args.is_empty() { 0 } else { args[0] });
     let x = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
     if !ctor.is_object() {
-        return NativeResult::Err(oxide_builtins::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "Promise.reject called on non-object this",
         ));
@@ -371,7 +371,7 @@ pub(super) fn promise_static_reject(vm: &mut Vm, args: &[u8]) -> NativeResult {
             let exc = vm
                 .last_uncaught_value
                 .take()
-                .unwrap_or_else(|| oxide_builtins::error::create_from_text(vm, &e));
+                .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &e));
             NativeResult::Err(exc)
         }
     }
@@ -501,7 +501,7 @@ fn perform_promise_combine(
                 let exc = vm
                     .last_uncaught_value
                     .take()
-                    .unwrap_or_else(|| oxide_builtins::error::create_from_text(vm, &e));
+                    .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &e));
                 let _ = vm.call_function_sync(reject, JsValue::undefined(), &[exc]);
                 return Ok(promise);
             }
@@ -509,8 +509,8 @@ fn perform_promise_combine(
     } else {
         JsValue::undefined()
     };
-    if !oxide_builtins::iterator::is_callable(promise_resolve) {
-        let exc = oxide_builtins::error::create_type_error(vm, "resolve is not a function");
+    if !oxide_runtime_api::iterator::is_callable(promise_resolve) {
+        let exc = oxide_runtime_api::error::create_type_error(vm, "resolve is not a function");
         let _ = vm.call_function_sync(reject, JsValue::undefined(), &[exc]);
         return Ok(promise);
     }
@@ -527,7 +527,7 @@ fn perform_promise_combine(
     let record = vm.make_agg_record(values, resolve, reject);
 
     // GetIterator 失败 → 拒绝（尚无迭代器可关闭）。
-    let iterator = match oxide_builtins::iterator::make_iterator_for_value(vm, iterable) {
+    let iterator = match oxide_runtime_api::iterator::make_iterator_for_value(vm, iterable) {
         Ok(it) => it,
         Err(err) => {
             let _ = vm.call_function_sync(reject, JsValue::undefined(), &[err]);
@@ -554,7 +554,7 @@ fn perform_promise_combine(
                 .call_function_sync(next_fn, iterator, &[])
                 .map_err(|e| IterAbrupt::Close(agg_engine_error(vm, &e)))?;
             if !step.is_object() {
-                return Err(IterAbrupt::NoClose(oxide_builtins::error::create_type_error(
+                return Err(IterAbrupt::NoClose(oxide_runtime_api::error::create_type_error(
                     vm,
                     "iterator result is not an object",
                 )));
@@ -686,15 +686,15 @@ fn perform_promise_combine_keyed(
     } else {
         JsValue::undefined()
     };
-    if !oxide_builtins::iterator::is_callable(promise_resolve) {
-        let exc = oxide_builtins::error::create_type_error(vm, "resolve is not a function");
+    if !oxide_runtime_api::iterator::is_callable(promise_resolve) {
+        let exc = oxide_runtime_api::error::create_type_error(vm, "resolve is not a function");
         let _ = vm.call_function_sync(reject, JsValue::undefined(), &[exc]);
         return Ok(promise);
     }
 
     // 非对象输入：能力已建、键枚举之前，异步以新 TypeError 拒绝。
     if !promises.is_object() {
-        let exc = oxide_builtins::error::create_type_error(vm, "promises argument is not an object");
+        let exc = oxide_runtime_api::error::create_type_error(vm, "promises argument is not an object");
         let _ = vm.call_function_sync(reject, JsValue::undefined(), &[exc]);
         return Ok(promise);
     }
@@ -708,7 +708,7 @@ fn perform_promise_combine_keyed(
 
     // OwnKeys 序：整数键升序、字符串键插入序；符号键按插入序追加。代理感知：
     // 代理经 ownKeys trap（缺失落穿 target 自身键），trap 抛错异步拒绝。
-    let (all_keys, _storage) = match oxide_builtins::object::own_keys_proxy_aware(vm, promises_obj) {
+    let (all_keys, _storage) = match oxide_runtime_api::object::own_keys_proxy_aware(vm, promises_obj) {
         Ok(ks) => ks,
         Err(exc) => {
             let _ = vm.call_function_sync(reject, JsValue::undefined(), &[exc]);
@@ -720,7 +720,7 @@ fn perform_promise_combine_keyed(
     for (si, _store) in all_keys {
         // [[GetOwnProperty]](key)：代理经 getOwnPropertyDescriptor trap 路由，
         // 缺失跳过，抛错异步拒绝；可枚举性取描述符 enumerable 属性（缺省为真）。
-        let desc = match oxide_builtins::object::own_descriptor_value(vm, promises_obj, si) {
+        let desc = match oxide_runtime_api::object::own_descriptor_value(vm, promises_obj, si) {
             Ok(d) => d,
             Err(exc) => {
                 let _ = vm.call_function_sync(reject, JsValue::undefined(), &[exc]);
@@ -811,7 +811,7 @@ fn key_si_to_key_value(vm: &mut Vm, si: u32) -> JsValue {
         let (realm_id, idx) = decode_symbol_key(si);
         return JsValue::symbol_realm(realm_id, idx);
     }
-    oxide_builtins::object::key_si_to_js_value(vm, si)
+    oxide_runtime_api::object::key_si_to_js_value(vm, si)
 }
 
 /// 结算 keyed 聚合：按 keys/values 平行数组建 null 原型结果对象（键序 =
@@ -904,7 +904,7 @@ fn agg_call_resolve(vm: &mut Vm, record: JsValue, arg: JsValue) {
         let exc = vm
             .last_uncaught_value
             .take()
-            .unwrap_or_else(|| oxide_builtins::error::create_from_text(vm, &e));
+            .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &e));
         let reject = agg_record_val(vm, record, AGG_REJECT_PROP);
         let _ = vm.call_function_sync(reject, JsValue::undefined(), &[exc]);
     }
@@ -914,7 +914,7 @@ fn agg_call_resolve(vm: &mut Vm, record: JsValue, arg: JsValue) {
 fn agg_engine_error(vm: &mut Vm, err: &str) -> JsValue {
     vm.last_uncaught_value
         .take()
-        .unwrap_or_else(|| oxide_builtins::error::create_from_text(vm, err))
+        .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, err))
 }
 
 /// IteratorClose：调用迭代器的 `return()`（可调用时），忽略其抛错。
@@ -926,7 +926,7 @@ fn close_agg_iterator(vm: &mut Vm, iterator: JsValue) {
     // SAFETY: iterator 是存活对象。
     let iter_obj = unsafe { &*iterator.as_js_object_ptr() };
     if let Ok(ret) = vm.ordinary_get(iter_obj, return_si, iterator) {
-        if oxide_builtins::iterator::is_callable(ret) {
+        if oxide_runtime_api::iterator::is_callable(ret) {
             // return() 的抛错被忽略，其值不得外泄进槽覆盖在途异常。
             let saved_uncaught = vm.last_uncaught_value.take();
             let _ = vm.call_function_sync(ret, iterator, &[]);
@@ -1110,7 +1110,7 @@ fn aggregate_error_constructor(vm: &mut Vm, args: &[u8]) -> NativeResult {
                 let exc = vm
                     .last_uncaught_value
                     .take()
-                    .unwrap_or_else(|| oxide_builtins::error::create_from_text(vm, &e));
+                    .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &e));
                 return NativeResult::Err(exc);
             }
         };
@@ -1121,7 +1121,7 @@ fn aggregate_error_constructor(vm: &mut Vm, args: &[u8]) -> NativeResult {
     }
     // InstallErrorCause：options 为第三实参（args[3]），message 之后、errors 收集之前。
     let options = if args.len() > 3 { vm.reg(args[3]) } else { JsValue::undefined() };
-    if let NativeResult::Err(e) = oxide_builtins::error::install_error_cause(vm, this, options) {
+    if let NativeResult::Err(e) = oxide_runtime_api::error::install_error_cause(vm, this, options) {
         return NativeResult::Err(e);
     }
     let errors_list = match vm.aggregate_errors_to_list(errors) {
@@ -1146,7 +1146,7 @@ fn aggregate_error_constructor(vm: &mut Vm, args: &[u8]) -> NativeResult {
 pub(super) fn promise_static_try(vm: &mut Vm, args: &[u8]) -> NativeResult {
     let ctor = vm.reg(if args.is_empty() { 0 } else { args[0] });
     if !ctor.is_object() {
-        return NativeResult::Err(oxide_builtins::error::create_type_error(vm, "Promise.try called on non-object"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "Promise.try called on non-object"));
     }
     let executor = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
     let call_args: Vec<JsValue> = match args.get(2..) {
@@ -1194,7 +1194,7 @@ fn promise_try_wrapper(vm: &mut Vm, args: &[u8]) -> NativeResult {
             let exc = vm
                 .last_uncaught_value
                 .take()
-                .unwrap_or_else(|| oxide_builtins::error::create_from_text(vm, &e));
+                .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &e));
             let _ = vm.call_function_sync(reject, JsValue::undefined(), &[exc]);
         }
     }

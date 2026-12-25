@@ -14,8 +14,8 @@
 
 use std::collections::VecDeque;
 
-use oxide_builtins::iterator::{is_callable, make_iter_result};
 use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
+use oxide_runtime_api::iterator::{is_callable, make_iter_result};
 use oxide_runtime_api::{HostCalls, NativeResult};
 use oxide_types::object::{Cell, JsObject, NativeFnPtr, PropAttributes};
 use oxide_types::value::JsValue;
@@ -195,10 +195,11 @@ impl Vm {
 
         // 参数初始化抛错/异常结束：恢复调用方上下文后重新抛出。
         let exc = self.last_uncaught_value.take().unwrap_or_else(|| match result {
-            Ok(v) => {
-                oxide_builtins::error::create_from_text(self, &format!("async generator initialization failed: {v:?}"))
-            }
-            Err(e) => oxide_builtins::error::create_from_text(self, &e),
+            Ok(v) => oxide_runtime_api::error::create_from_text(
+                self,
+                &format!("async generator initialization failed: {v:?}"),
+            ),
+            Err(e) => oxide_runtime_api::error::create_from_text(self, &e),
         });
         let kind = self.thrown_error_kind(exc);
         unsafe { (*state_ptr).phase = AsyncGenPhase::Completed };
@@ -228,7 +229,7 @@ impl Vm {
         };
         if !is_gen {
             let (promise, _, _) = self.new_promise_capability();
-            let exc = oxide_builtins::error::create_type_error(
+            let exc = oxide_runtime_api::error::create_type_error(
                 self,
                 if gen_val.is_object() {
                     "AsyncGenerator methods called on incompatible receiver"
@@ -251,7 +252,7 @@ impl Vm {
                 let exc = self
                     .last_uncaught_value
                     .take()
-                    .unwrap_or_else(|| oxide_builtins::error::create_from_text(self, &e));
+                    .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e));
                 return Err(exc);
             }
         }
@@ -371,7 +372,7 @@ impl Vm {
                     let exc = self
                         .last_uncaught_value
                         .take()
-                        .unwrap_or_else(|| oxide_builtins::error::create_from_text(self, &e));
+                        .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e));
                     self.restore_async_gen_flags(prev);
                     return self.finish_async_gen_exc(state_ptr, saved, gen_val, exc);
                 }
@@ -494,7 +495,7 @@ impl Vm {
                 let exc = self
                     .last_uncaught_value
                     .take()
-                    .unwrap_or_else(|| oxide_builtins::error::create_from_text(self, &e));
+                    .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e));
                 self.finish_async_gen_exc(state_ptr, saved, gen_val, exc)
             }
         }
@@ -568,7 +569,7 @@ impl Vm {
                     if !is_callable(ret_fn) {
                         // 内层亦无 return 方法：close 为 no-op，抛 TypeError 入 body（协议违规）。
                         self.delegated_iterator = None;
-                        let exc = oxide_builtins::error::create_type_error(
+                        let exc = oxide_runtime_api::error::create_type_error(
                             self,
                             "yield* protocol violation: iterator does not have a throw method",
                         );
@@ -1014,7 +1015,7 @@ impl Vm {
 
         // 拒绝角色：拒绝值合并进合并错误。
         let completion = if is_reject {
-            oxide_builtins::disposable_stack::merge_dispose_error(self, completion, value)
+            oxide_runtime_api::disposable_stack::merge_dispose_error(self, completion, value)
         } else {
             completion
         };
@@ -1099,7 +1100,7 @@ impl Vm {
 fn async_gen_await_resume_closure(vm: &mut Vm, args: &[u8]) -> NativeResult {
     let callee = vm.reg(254);
     if !callee.is_object() {
-        return NativeResult::Err(oxide_builtins::error::create_type_error(vm, "await resume handler is invalid"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "await resume handler is invalid"));
     }
     let callee_obj = unsafe { &*callee.as_js_object_ptr() };
     let ctx_si = vm.kernel_core.perm_interner().intern(crate::async_func::ASYNC_CTX_PROP).0;
@@ -1126,7 +1127,7 @@ fn async_gen_await_resume_closure(vm: &mut Vm, args: &[u8]) -> NativeResult {
     }
     match vm.resume_async_generator(ctx) {
         Ok(()) => NativeResult::Ok(JsValue::undefined()),
-        Err(e) => NativeResult::Err(oxide_builtins::error::create_from_text(vm, &e)),
+        Err(e) => NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e)),
     }
 }
 
@@ -1136,7 +1137,7 @@ fn async_gen_await_resume_closure(vm: &mut Vm, args: &[u8]) -> NativeResult {
 fn async_gen_yield_unwrap_closure(vm: &mut Vm, args: &[u8]) -> NativeResult {
     let callee = vm.reg(254);
     if !callee.is_object() {
-        return NativeResult::Err(oxide_builtins::error::create_type_error(vm, "yield unwrap handler is invalid"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "yield unwrap handler is invalid"));
     }
     let callee_obj = unsafe { &*callee.as_js_object_ptr() };
     let ctx_si = vm.kernel_core.perm_interner().intern(crate::async_func::ASYNC_CTX_PROP).0;
@@ -1199,7 +1200,7 @@ fn async_gen_yield_unwrap_closure(vm: &mut Vm, args: &[u8]) -> NativeResult {
 fn async_gen_delegate_step_closure(vm: &mut Vm, args: &[u8]) -> NativeResult {
     let callee = vm.reg(254);
     if !callee.is_object() {
-        return NativeResult::Err(oxide_builtins::error::create_type_error(vm, "delegate step handler is invalid"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "delegate step handler is invalid"));
     }
     let callee_obj = unsafe { &*callee.as_js_object_ptr() };
     let ctx_si = vm.kernel_core.perm_interner().intern(crate::async_func::ASYNC_CTX_PROP).0;
@@ -1239,7 +1240,7 @@ fn async_gen_delegate_step_closure(vm: &mut Vm, args: &[u8]) -> NativeResult {
             let failure = if is_reject {
                 Some(value)
             } else if !value.is_object() {
-                Some(oxide_builtins::error::create_type_error(vm, "iterator result is not an object"))
+                Some(oxide_runtime_api::error::create_type_error(vm, "iterator result is not an object"))
             } else {
                 None
             };
@@ -1255,7 +1256,7 @@ fn async_gen_delegate_step_closure(vm: &mut Vm, args: &[u8]) -> NativeResult {
                     let exc = vm
                         .last_uncaught_value
                         .take()
-                        .unwrap_or_else(|| oxide_builtins::error::create_from_text(vm, &e));
+                        .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &e));
                     throw_delegate_into_body(vm, ctx, state_ptr, exc);
                     return NativeResult::Ok(JsValue::undefined());
                 }
@@ -1267,7 +1268,7 @@ fn async_gen_delegate_step_closure(vm: &mut Vm, args: &[u8]) -> NativeResult {
                     let exc = vm
                         .last_uncaught_value
                         .take()
-                        .unwrap_or_else(|| oxide_builtins::error::create_from_text(vm, &e));
+                        .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &e));
                     throw_delegate_into_body(vm, ctx, state_ptr, exc);
                     return NativeResult::Ok(JsValue::undefined());
                 }
@@ -1283,7 +1284,7 @@ fn async_gen_delegate_step_closure(vm: &mut Vm, args: &[u8]) -> NativeResult {
                 state.suspended.delegated_iterator = None;
                 match vm.resume_async_generator(ctx) {
                     Ok(()) => NativeResult::Ok(JsValue::undefined()),
-                    Err(e) => NativeResult::Err(oxide_builtins::error::create_from_text(vm, &e)),
+                    Err(e) => NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e)),
                 }
             } else {
                 // 委托未 done：交付值原样让出（规范 yield* 不对值 Await），委托持续。
@@ -1312,7 +1313,7 @@ fn async_gen_delegate_step_closure(vm: &mut Vm, args: &[u8]) -> NativeResult {
                 state.suspended.delegated_iterator = None;
                 match vm.resume_async_generator(ctx) {
                     Ok(()) => NativeResult::Ok(JsValue::undefined()),
-                    Err(e) => NativeResult::Err(oxide_builtins::error::create_from_text(vm, &e)),
+                    Err(e) => NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e)),
                 }
             } else {
                 delegate_yield_raw(vm, ctx, state_ptr, inner_value);
@@ -1326,9 +1327,9 @@ fn async_gen_delegate_step_closure(vm: &mut Vm, args: &[u8]) -> NativeResult {
             let exc = if is_reject {
                 value
             } else if !value.is_object() {
-                oxide_builtins::error::create_type_error(vm, "IteratorResult is not an object")
+                oxide_runtime_api::error::create_type_error(vm, "IteratorResult is not an object")
             } else {
-                oxide_builtins::error::create_type_error(
+                oxide_runtime_api::error::create_type_error(
                     vm,
                     "yield* protocol violation: iterator does not have a throw method",
                 )
@@ -1349,7 +1350,7 @@ fn async_gen_delegate_step_closure(vm: &mut Vm, args: &[u8]) -> NativeResult {
 fn async_gen_delegate_return_await_closure(vm: &mut Vm, args: &[u8]) -> NativeResult {
     let callee = vm.reg(254);
     if !callee.is_object() {
-        return NativeResult::Err(oxide_builtins::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "delegate return await handler is invalid",
         ));
@@ -1387,7 +1388,7 @@ fn async_gen_delegate_return_await_closure(vm: &mut Vm, args: &[u8]) -> NativeRe
     state.suspended.delegated_iterator = None;
     match vm.resume_async_generator(ctx) {
         Ok(()) => NativeResult::Ok(JsValue::undefined()),
-        Err(e) => NativeResult::Err(oxide_builtins::error::create_from_text(vm, &e)),
+        Err(e) => NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e)),
     }
 }
 
@@ -1396,7 +1397,7 @@ fn async_gen_delegate_return_await_closure(vm: &mut Vm, args: &[u8]) -> NativeRe
 fn async_gen_escape_closure(vm: &mut Vm, args: &[u8]) -> NativeResult {
     let callee = vm.reg(254);
     if !callee.is_object() {
-        return NativeResult::Err(oxide_builtins::error::create_type_error(vm, "escape close handler is invalid"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "escape close handler is invalid"));
     }
     let callee_obj = unsafe { &*callee.as_js_object_ptr() };
     let ctx_si = vm.kernel_core.perm_interner().intern(crate::async_func::ASYNC_CTX_PROP).0;
@@ -1414,7 +1415,7 @@ fn async_gen_escape_closure(vm: &mut Vm, args: &[u8]) -> NativeResult {
     let value = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
     match vm.resume_async_gen_escape(ctx, promise, is_reject, value) {
         Ok(()) => NativeResult::Ok(JsValue::undefined()),
-        Err(e) => NativeResult::Err(oxide_builtins::error::create_from_text(vm, &e)),
+        Err(e) => NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e)),
     }
 }
 
@@ -1423,7 +1424,7 @@ fn async_gen_escape_closure(vm: &mut Vm, args: &[u8]) -> NativeResult {
 fn async_gen_dispose_closure(vm: &mut Vm, args: &[u8]) -> NativeResult {
     let callee = vm.reg(254);
     if !callee.is_object() {
-        return NativeResult::Err(oxide_builtins::error::create_type_error(vm, "dispose resume handler is invalid"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "dispose resume handler is invalid"));
     }
     let callee_obj = unsafe { &*callee.as_js_object_ptr() };
     let ctx_si = vm.kernel_core.perm_interner().intern(crate::async_func::ASYNC_CTX_PROP).0;
@@ -1437,7 +1438,7 @@ fn async_gen_dispose_closure(vm: &mut Vm, args: &[u8]) -> NativeResult {
     let value = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
     match vm.resume_async_gen_dispose(ctx, promise, is_reject, value) {
         Ok(()) => NativeResult::Ok(JsValue::undefined()),
-        Err(e) => NativeResult::Err(oxide_builtins::error::create_from_text(vm, &e)),
+        Err(e) => NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e)),
     }
 }
 
@@ -1451,7 +1452,7 @@ enum DelegateResult {
 
 fn read_delegate_result(vm: &mut Vm, value: JsValue) -> DelegateResult {
     if !value.is_object() {
-        return DelegateResult::Failure(oxide_builtins::error::create_type_error(
+        return DelegateResult::Failure(oxide_runtime_api::error::create_type_error(
             vm,
             "iterator result is not an object",
         ));
@@ -1464,7 +1465,7 @@ fn read_delegate_result(vm: &mut Vm, value: JsValue) -> DelegateResult {
             let exc = vm
                 .last_uncaught_value
                 .take()
-                .unwrap_or_else(|| oxide_builtins::error::create_from_text(vm, &e));
+                .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &e));
             return DelegateResult::Failure(exc);
         }
     };
@@ -1475,7 +1476,7 @@ fn read_delegate_result(vm: &mut Vm, value: JsValue) -> DelegateResult {
             let exc = vm
                 .last_uncaught_value
                 .take()
-                .unwrap_or_else(|| oxide_builtins::error::create_from_text(vm, &e));
+                .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &e));
             return DelegateResult::Failure(exc);
         }
     };
@@ -1589,7 +1590,7 @@ pub(crate) fn async_iterator_async_dispose(vm: &mut Vm, args: &[u8]) -> NativeRe
             Ok(r) => Some(r),
             Err(_) => {
                 let exc = vm.take_uncaught_value().unwrap_or_else(|| {
-                    oxide_builtins::error::create_from_text(vm, "AsyncIterator return getter failed")
+                    oxide_runtime_api::error::create_from_text(vm, "AsyncIterator return getter failed")
                 });
                 let _ = vm.reject_promise(promise, exc);
                 return NativeResult::Ok(promise);
@@ -1611,7 +1612,7 @@ pub(crate) fn async_iterator_async_dispose(vm: &mut Vm, args: &[u8]) -> NativeRe
         Ok(r) => r,
         Err(_) => {
             let exc = vm.take_uncaught_value().unwrap_or_else(|| {
-                oxide_builtins::error::create_from_text(vm, "AsyncIterator return method call failed")
+                oxide_runtime_api::error::create_from_text(vm, "AsyncIterator return method call failed")
             });
             let _ = vm.reject_promise(promise, exc);
             return NativeResult::Ok(promise);
@@ -1647,7 +1648,7 @@ fn async_dispose_unwrap_closure(_vm: &mut Vm, _args: &[u8]) -> NativeResult {
 fn async_dispose_settle_closure(vm: &mut Vm, args: &[u8]) -> NativeResult {
     let callee = vm.reg(254);
     if !callee.is_object() {
-        return NativeResult::Err(oxide_builtins::error::create_type_error(vm, "settle handler is invalid"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "settle handler is invalid"));
     }
     let callee_obj = unsafe { &*callee.as_js_object_ptr() };
     let prom_si = vm.kernel_core.perm_interner().intern(AD_SETTLE_PROMISE_PROP).0;
@@ -1760,7 +1761,7 @@ pub(crate) fn init_async_generator_intrinsics(vm: &mut Vm) {
     let agf_reuse_key = oxide_kernel::builtin::FnWrapperKey::new(0, agf_ctor_label, 0, 0);
     // SAFETY: async_generator_function_constructor 是 NativeFn 函数项。
     let agf_ctor_fn_ptr = unsafe {
-        NativeFnPtr::from_raw(oxide_builtins::function::async_generator_function_constructor::<Vm> as *const ())
+        NativeFnPtr::from_raw(oxide_runtime_api::function::async_generator_function_constructor::<Vm> as *const ())
     };
     let (agf_ctor_ptr, agf_ctor_is_new) = match world.find_fn_wrapper(agf_reuse_key, agf_ctor_fn_ptr, 1) {
         Some(ptr) => (ptr, false),

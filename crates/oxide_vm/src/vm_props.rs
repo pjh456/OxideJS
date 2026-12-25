@@ -120,8 +120,8 @@ impl Vm {
             if obj.is_proxy_obj() {
                 let mut chain = obj;
                 loop {
-                    let target = oxide_builtins::proxy::proxy_state_ref(chain).expect("状态盒").target;
-                    let key = oxide_builtins::object::key_si_to_js_key(self, prop_name_si);
+                    let target = oxide_runtime_api::proxy::proxy_state_ref(chain).expect("状态盒").target;
+                    let key = oxide_runtime_api::object::key_si_to_js_key(self, prop_name_si);
                     match crate::proxy::call_trap(self, chain, self.perm_intern("get"), &[target, key, receiver]) {
                         Ok(Some(v)) => {
                             // 不变量检查：target 自身属性不可配置时，不可写数据属性
@@ -157,12 +157,12 @@ impl Vm {
                     return self.raise_call_error(&msg);
                 }
                 // 求值后活值在真实 ns 条目表，deferred 对象自身槽位是预注册占位。
-                let target = oxide_builtins::module::deferred_ns_read_target(obj);
-                if let Some(state) = oxide_builtins::module::module_ns_export(target, prop_name_si) {
+                let target = oxide_runtime_api::module::deferred_ns_read_target(obj);
+                if let Some(state) = oxide_runtime_api::module::module_ns_export(target, prop_name_si) {
                     return match state {
-                        oxide_builtins::module::ModuleNsQuery::Initialized(v) => Ok(v),
-                        oxide_builtins::module::ModuleNsQuery::Uninitialized => {
-                            let msg = oxide_builtins::module::NS_UNINITIALIZED_MESSAGE;
+                        oxide_runtime_api::module::ModuleNsQuery::Initialized(v) => Ok(v),
+                        oxide_runtime_api::module::ModuleNsQuery::Uninitialized => {
+                            let msg = oxide_runtime_api::module::NS_UNINITIALIZED_MESSAGE;
                             if self.native_call_depth == 0 {
                                 self.raise_error_kind("ReferenceError", msg)?;
                             } else {
@@ -210,14 +210,14 @@ impl Vm {
             // 查自身命名属性也不走原型链；非规范数字串落下方普通属性路径。
             // 链上每层同口径：原型链上的 TA 亦按 exotic 语义判定。
             if obj.is_typed_array_obj() {
-                match oxide_builtins::typed_array::ta_index_gate(self, obj, prop_name_si) {
-                    oxide_builtins::typed_array::TaIndexGate::NumericValid(index) => {
-                        return oxide_builtins::typed_array::typed_array_element_get(self, obj, index);
+                match oxide_runtime_api::typed_array::ta_index_gate(self, obj, prop_name_si) {
+                    oxide_runtime_api::typed_array::TaIndexGate::NumericValid(index) => {
+                        return oxide_runtime_api::typed_array::typed_array_element_get(self, obj, index);
                     }
-                    oxide_builtins::typed_array::TaIndexGate::NumericInvalid => {
+                    oxide_runtime_api::typed_array::TaIndexGate::NumericInvalid => {
                         return Ok(JsValue::undefined());
                     }
-                    oxide_builtins::typed_array::TaIndexGate::Ordinary => {}
+                    oxide_runtime_api::typed_array::TaIndexGate::Ordinary => {}
                 }
             }
             if let Some(pos) = self.get_own_property_slot(obj, prop_name_si) {
@@ -325,7 +325,7 @@ impl Vm {
             // 落穿 target 的自身属性，故按 target 的自身槽位判定；链上续层经
             // [[GetPrototypeOf]] 路由取下一层（代理经 trap，非代理零行为变化）。
             let effective = if proto_obj.is_proxy_obj() {
-                let target = oxide_builtins::proxy::proxy_state_ref(proto_obj).expect("状态盒").target;
+                let target = oxide_runtime_api::proxy::proxy_state_ref(proto_obj).expect("状态盒").target;
                 // SAFETY: target 由构造器校验为非空对象指针。
                 unsafe { &*target.as_js_object_ptr() }
             } else {
@@ -478,8 +478,8 @@ impl Vm {
         // trap 返回经 ToBoolean 投影：false 时 [[Set]] 返 false（严格抛错 /
         // sloppy 静默由调用方分派）；true 时检查 target 自身属性不变量。
         if obj.is_proxy_obj() {
-            let target = oxide_builtins::proxy::proxy_state_ref(obj).expect("状态盒").target;
-            let key = oxide_builtins::object::key_si_to_js_key(self, prop_name_si);
+            let target = oxide_runtime_api::proxy::proxy_state_ref(obj).expect("状态盒").target;
+            let key = oxide_runtime_api::object::key_si_to_js_key(self, prop_name_si);
             let trap_result =
                 match crate::proxy::call_trap(self, obj, self.perm_intern("set"), &[target, key, val, receiver]) {
                     Ok(r) => r,
@@ -553,33 +553,33 @@ impl Vm {
         // 0 时全数值键落此臂）；非规范数值串落下方普通属性路径。
         if obj.is_typed_array_obj() {
             let receiver_is_obj = std::ptr::eq(receiver.as_js_object_ptr(), obj as *mut JsObject);
-            match oxide_builtins::typed_array::ta_index_gate(self, obj, prop_name_si) {
-                oxide_builtins::typed_array::TaIndexGate::NumericValid(index) => {
+            match oxide_runtime_api::typed_array::ta_index_gate(self, obj, prop_name_si) {
+                oxide_runtime_api::typed_array::TaIndexGate::NumericValid(index) => {
                     if receiver_is_obj {
-                        return oxide_builtins::typed_array::typed_array_element_set(self, obj, index, val);
+                        return oxide_runtime_api::typed_array::typed_array_element_set(self, obj, index, val);
                     }
                     // 界判先于 receiver consult：越界直接返回零副作用（门
                     // 保证界内，此处为防御背板）。
-                    let live = oxide_builtins::typed_array::ta_view_length(self, obj);
+                    let live = oxide_runtime_api::typed_array::ta_view_length(self, obj);
                     if (index as usize) >= live {
                         return Ok(());
                     }
                     return self.set_to_receiver(prop_name_si, val, receiver, index as usize, builtin);
                 }
-                oxide_builtins::typed_array::TaIndexGate::NumericInvalid => {
+                oxide_runtime_api::typed_array::TaIndexGate::NumericInvalid => {
                     // 强转（副作用/抛错先触发）后按 live 复判落位；receiver
                     // 不 consult。整数键与规范越界串键携带索引：走元素写入口
                     // （强转后 live 复判——强转期 resize 可翻越界为界内）；
                     // 非规范数值串无索引可落，纯强转丢弃。
                     if receiver_is_obj {
                         if let Some(index) = self.array_index_from_property_key(prop_name_si) {
-                            return oxide_builtins::typed_array::typed_array_element_set(self, obj, index, val);
+                            return oxide_runtime_api::typed_array::typed_array_element_set(self, obj, index, val);
                         }
-                        return oxide_builtins::typed_array::typed_array_numeric_key_convert_only(self, obj, val);
+                        return oxide_runtime_api::typed_array::typed_array_numeric_key_convert_only(self, obj, val);
                     }
                     return Ok(());
                 }
-                oxide_builtins::typed_array::TaIndexGate::Ordinary => {}
+                oxide_runtime_api::typed_array::TaIndexGate::Ordinary => {}
             }
         }
         // 数组 length 赋值：走 ArraySetLength 语义（两次数值强转、可写性判定与
@@ -643,7 +643,7 @@ impl Vm {
                 // TypedArray receiver：写入路由到 receiver 的 [[Set]]（界内
                 // 元素写 / 数字无效强转后丢弃），不写基对象。
                 if receiver_obj.is_typed_array_obj() {
-                    return oxide_builtins::typed_array::typed_array_receiver_set(
+                    return oxide_runtime_api::typed_array::typed_array_receiver_set(
                         self,
                         unsafe { &mut *receiver_ptr },
                         prop_name_si,
@@ -758,7 +758,7 @@ impl Vm {
         // （数值键：界内元素写 / 数字无效强转后丢弃；非数字键：落 receiver
         // 属性），不在基对象上建影子属性。
         if !std::ptr::eq(receiver_ptr, obj as *mut JsObject) && receiver_obj.is_typed_array_obj() {
-            return oxide_builtins::typed_array::typed_array_receiver_set(
+            return oxide_runtime_api::typed_array::typed_array_receiver_set(
                 self,
                 unsafe { &mut *receiver_ptr },
                 prop_name_si,
@@ -961,7 +961,7 @@ impl Vm {
     /// 字节码上下文就地抛可捕获异常并展开。
     fn proxy_invariant_failure(&mut self, builtin: bool, msg: &str) -> Result<(), String> {
         if builtin {
-            let exc = oxide_builtins::error::create_type_error(self, msg);
+            let exc = oxide_runtime_api::error::create_type_error(self, msg);
             self.last_uncaught_value = Some(exc);
             Err(self.error_message_text("TypeError", msg))
         } else {
@@ -1063,8 +1063,10 @@ impl Vm {
     fn proxy_receiver_own_descriptor(
         &mut self, receiver_proxy: &JsObject, prop_name_si: u32,
     ) -> Result<Option<JsValue>, String> {
-        let target = oxide_builtins::proxy::proxy_state_ref(receiver_proxy).expect("状态盒").target;
-        let key = oxide_builtins::object::key_si_to_js_key(self, prop_name_si);
+        let target = oxide_runtime_api::proxy::proxy_state_ref(receiver_proxy)
+            .expect("状态盒")
+            .target;
+        let key = oxide_runtime_api::object::key_si_to_js_key(self, prop_name_si);
         let trap_result = match crate::proxy::call_trap(
             self,
             receiver_proxy,
@@ -1086,7 +1088,7 @@ impl Vm {
         }
         // 普通 target：读自身描述符（缺失返 None）；deferred namespace 求值
         // 触发失败以异常值上抛，原值入 uncaught 侧通道由调用边界原值重抛。
-        match oxide_builtins::object::own_descriptor_value(self, target_obj, prop_name_si) {
+        match oxide_runtime_api::object::own_descriptor_value(self, target_obj, prop_name_si) {
             Ok(desc) => Ok(desc),
             Err(exc) => {
                 self.last_uncaught_value = Some(exc);
@@ -1119,7 +1121,7 @@ impl Vm {
         if !obj.is_proxy_obj() {
             return Ok(obj.is_extensible());
         }
-        let target = oxide_builtins::proxy::proxy_state_ref(obj).expect("状态盒").target;
+        let target = oxide_runtime_api::proxy::proxy_state_ref(obj).expect("状态盒").target;
         match crate::proxy::call_trap(self, obj, self.perm_intern("isExtensible"), &[target]) {
             Ok(Some(r)) => Ok(oxide_runtime_api::to_boolean(r)),
             Ok(None) => {
@@ -1136,7 +1138,7 @@ impl Vm {
         let mut cur = obj;
         while cur.is_proxy_obj() {
             // SAFETY: target 由构造器校验为非空对象指针。
-            let target = oxide_builtins::proxy::proxy_state_ref(cur).expect("状态盒").target;
+            let target = oxide_runtime_api::proxy::proxy_state_ref(cur).expect("状态盒").target;
             cur = unsafe { &*target.as_js_object_ptr() };
         }
         cur
@@ -1174,8 +1176,10 @@ impl Vm {
     fn proxy_define_on_receiver(
         &mut self, receiver_proxy: &JsObject, prop_name_si: u32, val: JsValue, receiver_configurable: bool,
     ) -> Result<bool, String> {
-        let target = oxide_builtins::proxy::proxy_state_ref(receiver_proxy).expect("状态盒").target;
-        let key = oxide_builtins::object::key_si_to_js_key(self, prop_name_si);
+        let target = oxide_runtime_api::proxy::proxy_state_ref(receiver_proxy)
+            .expect("状态盒")
+            .target;
+        let key = oxide_runtime_api::object::key_si_to_js_key(self, prop_name_si);
         let desc = crate::proxy::set_partial_trap_desc(self, val);
         let trap_result = match crate::proxy::call_trap(
             self,
@@ -1212,8 +1216,10 @@ impl Vm {
     fn proxy_create_data_property(
         &mut self, receiver_proxy: &JsObject, prop_name_si: u32, val: JsValue,
     ) -> Result<bool, String> {
-        let target = oxide_builtins::proxy::proxy_state_ref(receiver_proxy).expect("状态盒").target;
-        let key = oxide_builtins::object::key_si_to_js_key(self, prop_name_si);
+        let target = oxide_runtime_api::proxy::proxy_state_ref(receiver_proxy)
+            .expect("状态盒")
+            .target;
+        let key = oxide_runtime_api::object::key_si_to_js_key(self, prop_name_si);
         let full = oxide_types::object::PropAttributes::DEFAULT_DATA;
         let desc =
             crate::proxy::define_trap_desc(self, Some((val, true)), JsValue::undefined(), JsValue::undefined(), full);
@@ -1326,11 +1332,11 @@ impl Vm {
         // 存活；此处顺序读写，写路径不移动对象。
         let receiver_obj = unsafe { &*receiver_ptr };
         if receiver_obj.is_typed_array_obj() {
-            let live = oxide_builtins::typed_array::ta_view_length(self, receiver_obj);
+            let live = oxide_runtime_api::typed_array::ta_view_length(self, receiver_obj);
             if index >= live {
                 return self.write_protection_failure(builtin, "TypedArray receiver index out of bounds");
             }
-            return oxide_builtins::typed_array::typed_array_element_set(self, receiver_obj, index as u32, val);
+            return oxide_runtime_api::typed_array::typed_array_element_set(self, receiver_obj, index as u32, val);
         }
         if let Some(pos) = self.get_own_property_slot(receiver_obj, prop_name_si) {
             if let Some(meta) = receiver_obj.prop_meta_at(pos) {
@@ -1594,9 +1600,9 @@ impl Vm {
                 && self.array_index_from_property_key(prop_name_si).is_some()
             || obj.is_typed_array_obj()
                 && matches!(
-                    oxide_builtins::typed_array::ta_index_gate(self, obj, prop_name_si),
-                    oxide_builtins::typed_array::TaIndexGate::NumericValid(_)
-                        | oxide_builtins::typed_array::TaIndexGate::NumericInvalid,
+                    oxide_runtime_api::typed_array::ta_index_gate(self, obj, prop_name_si),
+                    oxide_runtime_api::typed_array::TaIndexGate::NumericValid(_)
+                        | oxide_runtime_api::typed_array::TaIndexGate::NumericInvalid,
                 )
     }
 
@@ -1625,22 +1631,22 @@ impl Vm {
         // 统一数值键门：界内规范键写 buffer（越界静默），数字无效键强转后
         // 丢弃（detach 同臂），不进入 shape/prop 槽；非规范数值串落形状路径。
         if obj.is_typed_array_obj() {
-            match oxide_builtins::typed_array::ta_index_gate(self, obj, prop_name_si) {
-                oxide_builtins::typed_array::TaIndexGate::NumericValid(index) => {
-                    let _ = oxide_builtins::typed_array::typed_array_element_set(self, obj, index, val);
+            match oxide_runtime_api::typed_array::ta_index_gate(self, obj, prop_name_si) {
+                oxide_runtime_api::typed_array::TaIndexGate::NumericValid(index) => {
+                    let _ = oxide_runtime_api::typed_array::typed_array_element_set(self, obj, index, val);
                     return;
                 }
-                oxide_builtins::typed_array::TaIndexGate::NumericInvalid => {
+                oxide_runtime_api::typed_array::TaIndexGate::NumericInvalid => {
                     // 与 ordinary_set_inner 同臂：携带索引的键走元素写入口
                     // （强转后 live 复判），非规范数值串纯强转丢弃。
                     if let Some(index) = self.array_index_from_property_key(prop_name_si) {
-                        let _ = oxide_builtins::typed_array::typed_array_element_set(self, obj, index, val);
+                        let _ = oxide_runtime_api::typed_array::typed_array_element_set(self, obj, index, val);
                     } else {
-                        let _ = oxide_builtins::typed_array::typed_array_numeric_key_convert_only(self, obj, val);
+                        let _ = oxide_runtime_api::typed_array::typed_array_numeric_key_convert_only(self, obj, val);
                     }
                     return;
                 }
-                oxide_builtins::typed_array::TaIndexGate::Ordinary => {}
+                oxide_runtime_api::typed_array::TaIndexGate::Ordinary => {}
             }
         }
         // 数组下标键写入元素区（维护 array_prop_count），不进入 shape 链。
@@ -1714,8 +1720,8 @@ impl Vm {
         // 递归再路由）；trap 报 false 定义失败；trap 报 true 时检查 target
         // 自身属性不变量。
         if obj.is_proxy_obj() {
-            let target = oxide_builtins::proxy::proxy_state_ref(obj).expect("状态盒").target;
-            let key = oxide_builtins::object::key_si_to_js_key(self, prop_name_si);
+            let target = oxide_runtime_api::proxy::proxy_state_ref(obj).expect("状态盒").target;
+            let key = oxide_runtime_api::object::key_si_to_js_key(self, prop_name_si);
             let desc = crate::proxy::define_trap_desc(
                 self,
                 Some((val, attributes.writable())),
@@ -1752,14 +1758,14 @@ impl Vm {
         // 规范越界键（含 detach：live 长 0）拒绝定义；非规范数值串
         // （"+1"/"1.0" 等，round-trip 不成）与 symbol 键落命名属性路径。
         if obj.is_typed_array_obj() {
-            match oxide_builtins::typed_array::ta_index_gate(self, obj, prop_name_si) {
-                oxide_builtins::typed_array::TaIndexGate::NumericValid(index) => {
-                    return oxide_builtins::typed_array::typed_array_element_define(self, obj, index, val);
+            match oxide_runtime_api::typed_array::ta_index_gate(self, obj, prop_name_si) {
+                oxide_runtime_api::typed_array::TaIndexGate::NumericValid(index) => {
+                    return oxide_runtime_api::typed_array::typed_array_element_define(self, obj, index, val);
                 }
-                oxide_builtins::typed_array::TaIndexGate::NumericInvalid => {
+                oxide_runtime_api::typed_array::TaIndexGate::NumericInvalid => {
                     return Err("cannot define property: TypedArray index out of range".to_string());
                 }
-                oxide_builtins::typed_array::TaIndexGate::Ordinary => {}
+                oxide_runtime_api::typed_array::TaIndexGate::Ordinary => {}
             }
         }
         if obj.is_array() {
@@ -1872,8 +1878,8 @@ impl Vm {
         // trap 路由（trap 缺失落穿 target，报 false 定义失败，报 true 做不变量
         // 检查）。
         if obj.is_proxy_obj() {
-            let target = oxide_builtins::proxy::proxy_state_ref(obj).expect("状态盒").target;
-            let key = oxide_builtins::object::key_si_to_js_key(self, prop_name_si);
+            let target = oxide_runtime_api::proxy::proxy_state_ref(obj).expect("状态盒").target;
+            let key = oxide_runtime_api::object::key_si_to_js_key(self, prop_name_si);
             let desc = crate::proxy::define_trap_desc(self, None, get, set, attributes);
             let trap_result =
                 match crate::proxy::call_trap(self, obj, self.perm_intern("defineProperty"), &[target, key, desc]) {
@@ -1898,12 +1904,12 @@ impl Vm {
         // TA 数值索引臂：界内 / 数字无效索引不接受 accessor（false）；非规范数字
         // 串 / symbol 键落真实 accessor 属性。
         if obj.is_typed_array_obj() {
-            match oxide_builtins::typed_array::ta_index_gate(self, obj, prop_name_si) {
-                oxide_builtins::typed_array::TaIndexGate::NumericValid(_)
-                | oxide_builtins::typed_array::TaIndexGate::NumericInvalid => {
+            match oxide_runtime_api::typed_array::ta_index_gate(self, obj, prop_name_si) {
+                oxide_runtime_api::typed_array::TaIndexGate::NumericValid(_)
+                | oxide_runtime_api::typed_array::TaIndexGate::NumericInvalid => {
                     return Err("cannot define property: TypedArray index only accepts a data descriptor".to_string());
                 }
-                oxide_builtins::typed_array::TaIndexGate::Ordinary => {}
+                oxide_runtime_api::typed_array::TaIndexGate::Ordinary => {}
             }
         }
         if obj.is_array() {
@@ -2483,7 +2489,7 @@ mod tests {
         assert_eq!(obj.array_prop_count, 1, "物理区不物化");
         assert_eq!(vm.ordinary_get(obj, si, a).expect("get"), JsValue::int(9));
         assert!(vm.has_property(obj, si).expect("has_property"), "in 为 true");
-        let keys = oxide_builtins::object::walk_own_keys(&vm, obj);
+        let keys = oxide_runtime_api::object::walk_own_keys(&vm, obj);
         assert!(keys.iter().any(|(k, _)| *k == si), "枚举含大索引键");
     }
 
@@ -2608,9 +2614,9 @@ mod tests {
             .expect("set");
 
         let outcome =
-            oxide_builtins::object::delete_own_property_outcome(&mut vm, unsafe { &mut *a.as_js_object_ptr() }, si)
+            oxide_runtime_api::object::delete_own_property_outcome(&mut vm, unsafe { &mut *a.as_js_object_ptr() }, si)
                 .expect("delete");
-        assert_eq!(outcome, oxide_builtins::object::DeleteOutcome::Deleted);
+        assert_eq!(outcome, oxide_runtime_api::object::DeleteOutcome::Deleted);
         let obj = unsafe { &*a.as_js_object_ptr() };
         assert_eq!(obj.logical_len(), 2_000_001, "length 不变");
         assert!(!vm.has_property(obj, si).expect("has_property"));
@@ -2732,7 +2738,7 @@ mod tests {
         vm.set_reg(2, JsValue::undefined());
         let path_str = vm.new_string("p");
         vm.set_reg(3, path_str);
-        oxide_builtins::module::module_defer_object(vm, &[0, 1, 2, 3]).unwrap()
+        oxide_runtime_api::module::module_defer_object(vm, &[0, 1, 2, 3]).unwrap()
     }
 
     #[test]
@@ -2742,7 +2748,7 @@ mod tests {
         let ns_ptr = ns_val.as_js_object_ptr();
         // 未求值态。
         let ns = unsafe { &*ns_ptr };
-        assert!(!oxide_builtins::module::deferred_state(ns).unwrap().evaluated, "求值前应为 false");
+        assert!(!oxide_runtime_api::module::deferred_state(ns).unwrap().evaluated, "求值前应为 false");
 
         // 读属性触发求值（模块函数返回 42，非对象无妨，只求值完成）。
         let x_si = vm.kernel_core.perm_interner().intern("x").0;
@@ -2751,7 +2757,7 @@ mod tests {
 
         // 求值后 [[Evaluated]] 置真。
         let ns = unsafe { &*ns_ptr };
-        assert!(oxide_builtins::module::deferred_state(ns).unwrap().evaluated, "求值后应为 true");
+        assert!(oxide_runtime_api::module::deferred_state(ns).unwrap().evaluated, "求值后应为 true");
     }
 
     #[test]
@@ -2762,7 +2768,7 @@ mod tests {
         vm.set_reg(2, JsValue::undefined());
         let path_str = vm.new_string("p");
         vm.set_reg(3, path_str);
-        let ns_val = oxide_builtins::module::module_defer_object(&mut vm, &[0, 1, 2, 3]).unwrap();
+        let ns_val = oxide_runtime_api::module::module_defer_object(&mut vm, &[0, 1, 2, 3]).unwrap();
         let ns_ptr = ns_val.as_js_object_ptr();
 
         // 模拟「正在求值模块」：置 cyclic 守卫标记。
@@ -2786,7 +2792,7 @@ mod tests {
         vm.set_reg(2, JsValue::undefined());
         let path_str = vm.new_string("p");
         vm.set_reg(3, path_str);
-        let ns_val = oxide_builtins::module::module_defer_object(&mut vm, &[0, 1, 2, 3]).unwrap();
+        let ns_val = oxide_runtime_api::module::module_defer_object(&mut vm, &[0, 1, 2, 3]).unwrap();
         let ns_ptr = ns_val.as_js_object_ptr();
         let x_si = vm.kernel_core.perm_interner().intern("x").0;
 
@@ -2794,7 +2800,7 @@ mod tests {
         let ns = unsafe { &*ns_ptr };
         assert!(vm.ordinary_get(ns, x_si, ns_val).is_err(), "首次读应抛错");
         let ns = unsafe { &*ns_ptr };
-        let cached_err = oxide_builtins::module::deferred_state(ns)
+        let cached_err = oxide_runtime_api::module::deferred_state(ns)
             .unwrap()
             .error
             .expect("失败应缓存错误");
@@ -2824,7 +2830,7 @@ mod tests {
         // 求值未触发：[[Evaluated]] 仍为 false。
         let ns = unsafe { &*ns_ptr };
         assert!(
-            !oxide_builtins::module::deferred_state(ns).unwrap().evaluated,
+            !oxide_runtime_api::module::deferred_state(ns).unwrap().evaluated,
             "symbol-like 键不应触发求值"
         );
     }

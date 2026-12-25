@@ -1,14 +1,14 @@
 //! Proxy 状态盒的 session GC 三类接线：值边、字节核算与释放。
 //!
-//! 状态盒本体（`ProxyState`）定义在 `oxide_builtins::proxy`（构造器侧分配），
+//! 状态盒本体（`ProxyState`）定义在 `oxide_runtime_api::proxy`（构造器侧分配），
 //! 本模块只读其布局做 GC 接线；撤销函数（独立 tag）的边函数在
-//! `oxide_builtins::proxy::proxy_revoker_native_edges`。
+//! `oxide_runtime_api::proxy::proxy_revoker_native_edges`。
 //!
 //! trap 派发框架：`call_trap` 从 handler 读 trap 值并同步调用，各入口
 //! （get / set / has / defineProperty）的 is_proxy 守卫路由到本助手；逐 trap
 //! 完整语义（不变量检查、receiver 语义、target 自身属性描述符）由后续卡补全。
 
-use oxide_builtins::proxy::ProxyState;
+use oxide_runtime_api::proxy::ProxyState;
 use oxide_runtime_api::HostKernel;
 use oxide_types::object::{JsObject, PropAttributes};
 use oxide_types::value::JsValue;
@@ -17,7 +17,7 @@ use crate::vm::Vm;
 
 /// Proxy 状态盒内全部值边（GC mark 边）：target 与 handler。
 pub(crate) fn proxy_native_edges(obj: &JsObject) -> Vec<JsValue> {
-    let Some(state) = oxide_builtins::proxy::proxy_state_ref(obj) else {
+    let Some(state) = oxide_runtime_api::proxy::proxy_state_ref(obj) else {
         return Vec::new();
     };
     vec![state.target, state.handler]
@@ -71,7 +71,7 @@ pub(crate) fn drop_proxy_native(obj: &JsObject) -> u64 {
 pub(crate) fn call_trap(
     vm: &mut Vm, proxy: &JsObject, trap_name_si: u32, args: &[JsValue],
 ) -> Result<Option<JsValue>, String> {
-    let state = oxide_builtins::proxy::proxy_state_ref(proxy).expect("proxy state box must exist");
+    let state = oxide_runtime_api::proxy::proxy_state_ref(proxy).expect("proxy state box must exist");
     if state.revoked {
         return Err(vm.error_message_text("TypeError", "Proxy is revoked"));
     }
@@ -133,7 +133,7 @@ pub(crate) fn materialize_args_array(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 pub(crate) fn proxy_apply_call(
     vm: &mut Vm, proxy: &JsObject, this_value: JsValue, args: &[JsValue],
 ) -> Result<JsValue, String> {
-    let state = oxide_builtins::proxy::proxy_state_ref(proxy).expect("状态盒");
+    let state = oxide_runtime_api::proxy::proxy_state_ref(proxy).expect("状态盒");
     let target = state.target;
     let args_array = materialize_args_array(vm, args);
     match call_trap(vm, proxy, vm.perm_intern("apply"), &[target, this_value, args_array])? {
@@ -157,7 +157,7 @@ pub(crate) fn proxy_apply_call(
 pub(crate) fn proxy_construct_trap(
     vm: &mut Vm, proxy: &JsObject, args: &[JsValue], new_target: JsValue,
 ) -> Result<Option<JsValue>, String> {
-    let state = oxide_builtins::proxy::proxy_state_ref(proxy).expect("状态盒");
+    let state = oxide_runtime_api::proxy::proxy_state_ref(proxy).expect("状态盒");
     let target = state.target;
     let args_array = materialize_args_array(vm, args);
     let result = call_trap(vm, proxy, vm.perm_intern("construct"), &[target, args_array, new_target])?;
@@ -354,7 +354,7 @@ mod tests {
             .expect("get 应成功");
         assert_eq!(result, JsValue::int(42), "get trap 返回值须原样返回");
         assert!(vm.session_gc_stats().total_collections > before, "trap 调用期间应发生收集");
-        let state = oxide_builtins::proxy::proxy_state_ref(unsafe { &*proxy }).expect("状态盒");
+        let state = oxide_runtime_api::proxy::proxy_state_ref(unsafe { &*proxy }).expect("状态盒");
         assert!(
             std::ptr::eq(state.target.as_js_object_ptr(), target),
             "target 不得被 trap 调用期间的收集回收"
@@ -373,7 +373,7 @@ mod tests {
         let handler = vm.alloc_object(JsObject::new_empty(EMPTY_SHAPE_ID, JsValue::undefined()));
         let proxy = proxy_with_state(&mut vm, JsValue::from_js_object(target), JsValue::from_js_object(handler));
         {
-            let state = oxide_builtins::proxy::proxy_state_mut(unsafe { &mut *proxy }).expect("状态盒");
+            let state = oxide_runtime_api::proxy::proxy_state_mut(unsafe { &mut *proxy }).expect("状态盒");
             state.revoked = true;
         }
         let get_si = vm.perm_intern("get");
@@ -393,7 +393,7 @@ mod tests {
         vm.regs[1] = JsValue::from_js_object(target);
         vm.regs[2] = JsValue::from_js_object(handler);
         vm.constructing_native = true;
-        let result = oxide_builtins::proxy::proxy_constructor(&mut vm, &[253, 254, 1, 2]);
+        let result = oxide_runtime_api::proxy::proxy_constructor(&mut vm, &[253, 254, 1, 2]);
         let exc = match result {
             NativeResult::Err(exc) => exc,
             _ => panic!("可调用且不可扩展的 target 须抛 TypeError"),
@@ -953,10 +953,10 @@ mod tests {
     #[test]
     fn proxy_state_revoked_bit_roundtrip() {
         let mut obj = proxy_obj(plain_obj_value(), plain_obj_value());
-        let state = oxide_builtins::proxy::proxy_state_ref(&obj).expect("状态盒");
+        let state = oxide_runtime_api::proxy::proxy_state_ref(&obj).expect("状态盒");
         assert!(!state.revoked);
-        let state = oxide_builtins::proxy::proxy_state_mut(&mut obj).expect("状态盒");
+        let state = oxide_runtime_api::proxy::proxy_state_mut(&mut obj).expect("状态盒");
         state.revoked = true;
-        assert!(oxide_builtins::proxy::proxy_state_ref(&obj).expect("状态盒").revoked);
+        assert!(oxide_runtime_api::proxy::proxy_state_ref(&obj).expect("状态盒").revoked);
     }
 }

@@ -1,9 +1,10 @@
 use oxide_kernel::builtin::StringMethods;
-use oxide_runtime_api::BuiltinCtorSlot;
+use oxide_runtime_api::{BuiltinCtorSlot, BuiltinTarget};
 use oxide_types::object::JsObject;
 
 use crate::bindings::builtin_registry::{
-    install_ctor_global_name, install_ctor_length, install_proto_methods, install_proto_symbol_methods, BindEnv,
+    ctor_fn_for, install_ctor_global_name, install_ctor_length, install_proto_methods, install_proto_symbol_methods,
+    spec_fn_ptr, BindEnv,
 };
 use crate::bindings::{configure_native_constructor, kernel_env};
 
@@ -13,63 +14,71 @@ use crate::bindings::{configure_native_constructor, kernel_env};
 /// 下标) 编码，realm 编号为 0 时与旧编码逐字节一致。
 pub fn bind_string(env: BindEnv<'_>, global: &mut JsObject) {
     let string_methods = StringMethods {
-        from_char_code: oxide_builtins::string::string_from_char_code::<crate::vm::Vm> as *const (),
-        index_of: oxide_builtins::string::string_index_of::<crate::vm::Vm> as *const (),
-        includes: oxide_builtins::string::string_includes::<crate::vm::Vm> as *const (),
-        char_at: oxide_builtins::string::string_char_at::<crate::vm::Vm> as *const (),
-        char_code_at: oxide_builtins::string::string_char_code_at::<crate::vm::Vm> as *const (),
-        concat: oxide_builtins::string::string_concat::<crate::vm::Vm> as *const (),
-        slice: oxide_builtins::string::string_slice::<crate::vm::Vm> as *const (),
-        substring: oxide_builtins::string::string_substring::<crate::vm::Vm> as *const (),
-        to_upper_case: oxide_builtins::string::string_to_upper_case::<crate::vm::Vm> as *const (),
-        to_lower_case: oxide_builtins::string::string_to_lower_case::<crate::vm::Vm> as *const (),
-        to_locale_upper_case: oxide_builtins::string::string_to_locale_upper_case::<crate::vm::Vm> as *const (),
-        to_locale_lower_case: oxide_builtins::string::string_to_locale_lower_case::<crate::vm::Vm> as *const (),
-        locale_compare: oxide_builtins::string::string_locale_compare::<crate::vm::Vm> as *const (),
-        trim: oxide_builtins::string::string_trim::<crate::vm::Vm> as *const (),
-        repeat: oxide_builtins::string::string_repeat::<crate::vm::Vm> as *const (),
-        pad_start: oxide_builtins::string::string_pad_start::<crate::vm::Vm> as *const (),
-        pad_end: oxide_builtins::string::string_pad_end::<crate::vm::Vm> as *const (),
-        starts_with: oxide_builtins::string::string_starts_with::<crate::vm::Vm> as *const (),
-        ends_with: oxide_builtins::string::string_ends_with::<crate::vm::Vm> as *const (),
-        split: oxide_builtins::string::string_split::<crate::vm::Vm> as *const (),
-        replace: oxide_builtins::string::string_replace::<crate::vm::Vm> as *const (),
-        match_fn: oxide_builtins::string::string_match_fn::<crate::vm::Vm> as *const (),
-        search: oxide_builtins::string::string_search::<crate::vm::Vm> as *const (),
-        trim_start: oxide_builtins::string::string_trim_start::<crate::vm::Vm> as *const (),
-        trim_end: oxide_builtins::string::string_trim_end::<crate::vm::Vm> as *const (),
-        code_point_at: oxide_builtins::string::string_code_point_at::<crate::vm::Vm> as *const (),
-        normalize: oxide_builtins::string::string_normalize::<crate::vm::Vm> as *const (),
-        match_all: oxide_builtins::string::string_match_all::<crate::vm::Vm> as *const (),
-        replace_all: oxide_builtins::string::string_replace_all::<crate::vm::Vm> as *const (),
-        value_of: oxide_builtins::string::string_value_of::<crate::vm::Vm> as *const (),
-        substr: oxide_builtins::string::string_substr::<crate::vm::Vm> as *const (),
-        at: oxide_builtins::string::string_at::<crate::vm::Vm> as *const (),
-        last_index_of: oxide_builtins::string::string_last_index_of::<crate::vm::Vm> as *const (),
-        from_code_point: oxide_builtins::string::string_from_code_point::<crate::vm::Vm> as *const (),
-        is_well_formed: oxide_builtins::string::string_is_well_formed::<crate::vm::Vm> as *const (),
-        to_well_formed: oxide_builtins::string::string_to_well_formed::<crate::vm::Vm> as *const (),
-        from_raw: oxide_builtins::string::string_raw::<crate::vm::Vm> as *const (),
-        anchor: oxide_builtins::string::string_anchor::<crate::vm::Vm> as *const (),
-        big: oxide_builtins::string::string_big::<crate::vm::Vm> as *const (),
-        blink: oxide_builtins::string::string_blink::<crate::vm::Vm> as *const (),
-        bold: oxide_builtins::string::string_bold::<crate::vm::Vm> as *const (),
-        fixed: oxide_builtins::string::string_fixed::<crate::vm::Vm> as *const (),
-        fontcolor: oxide_builtins::string::string_fontcolor::<crate::vm::Vm> as *const (),
-        fontsize: oxide_builtins::string::string_fontsize::<crate::vm::Vm> as *const (),
-        italics: oxide_builtins::string::string_italics::<crate::vm::Vm> as *const (),
-        link: oxide_builtins::string::string_link::<crate::vm::Vm> as *const (),
-        small: oxide_builtins::string::string_small::<crate::vm::Vm> as *const (),
-        strike: oxide_builtins::string::string_strike::<crate::vm::Vm> as *const (),
-        sub: oxide_builtins::string::string_sub::<crate::vm::Vm> as *const (),
-        sup: oxide_builtins::string::string_sup::<crate::vm::Vm> as *const (),
+        from_char_code: spec_fn_ptr(BuiltinTarget::CtorMethod, BuiltinCtorSlot::StringConstructor, "fromCharCode"),
+        index_of: spec_fn_ptr(BuiltinTarget::ProtoMethod, BuiltinCtorSlot::StringConstructor, "indexOf"),
+        includes: spec_fn_ptr(BuiltinTarget::ProtoMethod, BuiltinCtorSlot::StringConstructor, "includes"),
+        char_at: spec_fn_ptr(BuiltinTarget::ProtoMethod, BuiltinCtorSlot::StringConstructor, "charAt"),
+        char_code_at: spec_fn_ptr(BuiltinTarget::ProtoMethod, BuiltinCtorSlot::StringConstructor, "charCodeAt"),
+        concat: spec_fn_ptr(BuiltinTarget::ProtoMethod, BuiltinCtorSlot::StringConstructor, "concat"),
+        slice: spec_fn_ptr(BuiltinTarget::ProtoMethod, BuiltinCtorSlot::StringConstructor, "slice"),
+        substring: spec_fn_ptr(BuiltinTarget::ProtoMethod, BuiltinCtorSlot::StringConstructor, "substring"),
+        to_upper_case: spec_fn_ptr(BuiltinTarget::ProtoMethod, BuiltinCtorSlot::StringConstructor, "toUpperCase"),
+        to_lower_case: spec_fn_ptr(BuiltinTarget::ProtoMethod, BuiltinCtorSlot::StringConstructor, "toLowerCase"),
+        to_locale_upper_case: spec_fn_ptr(
+            BuiltinTarget::ProtoMethod,
+            BuiltinCtorSlot::StringConstructor,
+            "toLocaleUpperCase",
+        ),
+        to_locale_lower_case: spec_fn_ptr(
+            BuiltinTarget::ProtoMethod,
+            BuiltinCtorSlot::StringConstructor,
+            "toLocaleLowerCase",
+        ),
+        locale_compare: spec_fn_ptr(BuiltinTarget::ProtoMethod, BuiltinCtorSlot::StringConstructor, "localeCompare"),
+        trim: spec_fn_ptr(BuiltinTarget::ProtoMethod, BuiltinCtorSlot::StringConstructor, "trim"),
+        repeat: spec_fn_ptr(BuiltinTarget::ProtoMethod, BuiltinCtorSlot::StringConstructor, "repeat"),
+        pad_start: spec_fn_ptr(BuiltinTarget::ProtoMethod, BuiltinCtorSlot::StringConstructor, "padStart"),
+        pad_end: spec_fn_ptr(BuiltinTarget::ProtoMethod, BuiltinCtorSlot::StringConstructor, "padEnd"),
+        starts_with: spec_fn_ptr(BuiltinTarget::ProtoMethod, BuiltinCtorSlot::StringConstructor, "startsWith"),
+        ends_with: spec_fn_ptr(BuiltinTarget::ProtoMethod, BuiltinCtorSlot::StringConstructor, "endsWith"),
+        split: spec_fn_ptr(BuiltinTarget::ProtoMethod, BuiltinCtorSlot::StringConstructor, "split"),
+        replace: spec_fn_ptr(BuiltinTarget::ProtoMethod, BuiltinCtorSlot::StringConstructor, "replace"),
+        match_fn: spec_fn_ptr(BuiltinTarget::ProtoMethod, BuiltinCtorSlot::StringConstructor, "match"),
+        search: spec_fn_ptr(BuiltinTarget::ProtoMethod, BuiltinCtorSlot::StringConstructor, "search"),
+        trim_start: spec_fn_ptr(BuiltinTarget::ProtoMethod, BuiltinCtorSlot::StringConstructor, "trimStart"),
+        trim_end: spec_fn_ptr(BuiltinTarget::ProtoMethod, BuiltinCtorSlot::StringConstructor, "trimEnd"),
+        code_point_at: spec_fn_ptr(BuiltinTarget::ProtoMethod, BuiltinCtorSlot::StringConstructor, "codePointAt"),
+        normalize: spec_fn_ptr(BuiltinTarget::ProtoMethod, BuiltinCtorSlot::StringConstructor, "normalize"),
+        match_all: spec_fn_ptr(BuiltinTarget::ProtoMethod, BuiltinCtorSlot::StringConstructor, "matchAll"),
+        replace_all: spec_fn_ptr(BuiltinTarget::ProtoMethod, BuiltinCtorSlot::StringConstructor, "replaceAll"),
+        value_of: spec_fn_ptr(BuiltinTarget::ProtoMethod, BuiltinCtorSlot::StringConstructor, "valueOf"),
+        substr: spec_fn_ptr(BuiltinTarget::ProtoMethod, BuiltinCtorSlot::StringConstructor, "substr"),
+        at: spec_fn_ptr(BuiltinTarget::ProtoMethod, BuiltinCtorSlot::StringConstructor, "at"),
+        last_index_of: spec_fn_ptr(BuiltinTarget::ProtoMethod, BuiltinCtorSlot::StringConstructor, "lastIndexOf"),
+        from_code_point: spec_fn_ptr(BuiltinTarget::CtorMethod, BuiltinCtorSlot::StringConstructor, "fromCodePoint"),
+        is_well_formed: spec_fn_ptr(BuiltinTarget::ProtoMethod, BuiltinCtorSlot::StringConstructor, "isWellFormed"),
+        to_well_formed: spec_fn_ptr(BuiltinTarget::ProtoMethod, BuiltinCtorSlot::StringConstructor, "toWellFormed"),
+        from_raw: spec_fn_ptr(BuiltinTarget::CtorMethod, BuiltinCtorSlot::StringConstructor, "raw"),
+        anchor: spec_fn_ptr(BuiltinTarget::ProtoMethod, BuiltinCtorSlot::StringConstructor, "anchor"),
+        big: spec_fn_ptr(BuiltinTarget::ProtoMethod, BuiltinCtorSlot::StringConstructor, "big"),
+        blink: spec_fn_ptr(BuiltinTarget::ProtoMethod, BuiltinCtorSlot::StringConstructor, "blink"),
+        bold: spec_fn_ptr(BuiltinTarget::ProtoMethod, BuiltinCtorSlot::StringConstructor, "bold"),
+        fixed: spec_fn_ptr(BuiltinTarget::ProtoMethod, BuiltinCtorSlot::StringConstructor, "fixed"),
+        fontcolor: spec_fn_ptr(BuiltinTarget::ProtoMethod, BuiltinCtorSlot::StringConstructor, "fontcolor"),
+        fontsize: spec_fn_ptr(BuiltinTarget::ProtoMethod, BuiltinCtorSlot::StringConstructor, "fontsize"),
+        italics: spec_fn_ptr(BuiltinTarget::ProtoMethod, BuiltinCtorSlot::StringConstructor, "italics"),
+        link: spec_fn_ptr(BuiltinTarget::ProtoMethod, BuiltinCtorSlot::StringConstructor, "link"),
+        small: spec_fn_ptr(BuiltinTarget::ProtoMethod, BuiltinCtorSlot::StringConstructor, "small"),
+        strike: spec_fn_ptr(BuiltinTarget::ProtoMethod, BuiltinCtorSlot::StringConstructor, "strike"),
+        sub: spec_fn_ptr(BuiltinTarget::ProtoMethod, BuiltinCtorSlot::StringConstructor, "sub"),
+        sup: spec_fn_ptr(BuiltinTarget::ProtoMethod, BuiltinCtorSlot::StringConstructor, "sup"),
     };
     oxide_kernel::builtin::BuiltinWorld::bind_string_methods(kernel_env(env), &string_methods);
 
     let slot = BuiltinCtorSlot::StringConstructor;
     let ctor_ptr = env.world().string_constructor.as_ptr() as *mut JsObject;
     let ctor = unsafe { &mut *ctor_ptr };
-    configure_native_constructor(ctor, oxide_builtins::string::string_constructor::<crate::vm::Vm> as *const (), 1);
+    configure_native_constructor(ctor, ctor_fn_for(BuiltinCtorSlot::StringConstructor), 1);
     // String.length = 1，描述符 { writable:false, enumerable:false, configurable:true }。
     install_ctor_length(env, ctor, 1);
 

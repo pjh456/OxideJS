@@ -45,7 +45,7 @@ impl Vm {
         // 构造 C(executor)；结果须为对象。
         let promise = self.construct_ctor(ctor, &[executor])?;
         if !promise.is_object() {
-            return Err(oxide_builtins::error::create_type_error(
+            return Err(oxide_runtime_api::error::create_type_error(
                 self,
                 "Promise constructor returned a non-object",
             ));
@@ -60,8 +60,8 @@ impl Vm {
             let j = self.resolve_property(exec_obj, rej_si).unwrap_or(JsValue::undefined());
             (r, j)
         };
-        if !oxide_builtins::iterator::is_callable(resolve) || !oxide_builtins::iterator::is_callable(reject) {
-            return Err(oxide_builtins::error::create_type_error(
+        if !oxide_runtime_api::iterator::is_callable(resolve) || !oxide_runtime_api::iterator::is_callable(reject) {
+            return Err(oxide_runtime_api::error::create_type_error(
                 self,
                 "Promise resolve and reject functions must be callable",
             ));
@@ -175,7 +175,7 @@ impl Vm {
                     let exc = self
                         .last_uncaught_value
                         .take()
-                        .unwrap_or_else(|| oxide_builtins::error::create_from_text(self, &e));
+                        .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e));
                     return Err(exc);
                 }
             };
@@ -188,7 +188,7 @@ impl Vm {
             let exc = self
                 .last_uncaught_value
                 .take()
-                .unwrap_or_else(|| oxide_builtins::error::create_from_text(self, &e));
+                .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e));
             return Err(exc);
         }
         Ok(promise)
@@ -205,7 +205,7 @@ impl Vm {
         // 本函数自身不检查：委托闭包调用它时须放行（委托才是真正结算路径）；
         // 二次结算由 fulfill/reject 的 state != Pending 守卫兜底。
         if oxide_runtime_api::same_value(x, promise) {
-            let err = oxide_builtins::error::create_type_error(self, "Chaining cycle detected for promise");
+            let err = oxide_runtime_api::error::create_type_error(self, "Chaining cycle detected for promise");
             return self.reject_promise(promise, err);
         }
         if x.is_object() {
@@ -218,11 +218,11 @@ impl Vm {
                     let exc = self
                         .last_uncaught_value
                         .take()
-                        .unwrap_or_else(|| oxide_builtins::error::create_from_text(self, &e));
+                        .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e));
                     return self.reject_promise(promise, exc);
                 }
             };
-            if oxide_builtins::iterator::is_callable(then) {
+            if oxide_runtime_api::iterator::is_callable(then) {
                 // thenable 委托期间本 promise 仍未 settle，但 already_resolved 已置位，
                 // 后续 executor 的 resolve/reject 均 no-op。委托用独立结算代理闭包
                 // （绕过 alreadyResolved——委托才是真正结算路径），仍受 state != Pending 守卫。
@@ -310,7 +310,7 @@ impl Vm {
                     let exc = self
                         .last_uncaught_value
                         .take()
-                        .unwrap_or_else(|| oxide_builtins::error::create_from_text(self, &e));
+                        .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e));
                     return Err(exc);
                 }
             };
@@ -324,7 +324,7 @@ impl Vm {
             let exc = self
                 .last_uncaught_value
                 .take()
-                .unwrap_or_else(|| oxide_builtins::error::create_from_text(self, &e));
+                .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e));
             return Err(exc);
         }
         Ok(promise)
@@ -336,7 +336,7 @@ impl Vm {
 /// 委托闭包（thenable 的 resolve）绕过该检查直接结算。
 fn promise_resolve_closure(vm: &mut Vm, args: &[u8]) -> NativeResult {
     let Some(promise) = vm.promise_from_callee() else {
-        return NativeResult::Err(oxide_builtins::error::create_type_error(vm, "resolve function is invalid"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "resolve function is invalid"));
     };
     let delegated = vm.callee_delegated_flag();
     let x = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
@@ -354,7 +354,7 @@ fn promise_resolve_closure(vm: &mut Vm, args: &[u8]) -> NativeResult {
         let exc = vm
             .last_uncaught_value
             .take()
-            .unwrap_or_else(|| oxide_builtins::error::create_from_text(vm, &e));
+            .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &e));
         let _ = vm.reject_promise(promise, exc);
     }
     NativeResult::Ok(JsValue::undefined())
@@ -363,7 +363,7 @@ fn promise_resolve_closure(vm: &mut Vm, args: &[u8]) -> NativeResult {
 /// reject 闭包：`reject(x)` 直接以 x 拒绝目标 promise。
 fn promise_reject_closure(vm: &mut Vm, args: &[u8]) -> NativeResult {
     let Some(promise) = vm.promise_from_callee() else {
-        return NativeResult::Err(oxide_builtins::error::create_type_error(vm, "reject function is invalid"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "reject function is invalid"));
     };
     let delegated = vm.callee_delegated_flag();
     let reason = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
@@ -385,7 +385,7 @@ fn promise_reject_closure(vm: &mut Vm, args: &[u8]) -> NativeResult {
 fn capability_executor(vm: &mut Vm, args: &[u8]) -> NativeResult {
     let callee = vm.reg(254);
     if !callee.is_object() {
-        return NativeResult::Err(oxide_builtins::error::create_type_error(vm, "executor is invalid"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "executor is invalid"));
     }
     // SAFETY: `callee` 来自 reg(254) 且 `is_object` 守卫保证指针非空存活；只读 CAP_* 判定，不跨 GC/reset。
     let obj = unsafe { &*callee.as_js_object_ptr() };
@@ -394,7 +394,7 @@ fn capability_executor(vm: &mut Vm, args: &[u8]) -> NativeResult {
     let held = vm.resolve_property(obj, res_si).is_some_and(|v| !v.is_undefined())
         || vm.resolve_property(obj, rej_si).is_some_and(|v| !v.is_undefined());
     if held {
-        return NativeResult::Err(oxide_builtins::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "Promise capability executor has already been called",
         ));

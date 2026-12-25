@@ -316,7 +316,7 @@ fn generator_resume_reloads_builtin_mirror_slots_from_global_a_side() {
     };
     // 直改 A 侧：Math 全局属性在生成器恢复前已被替换，快照槽须指向旧值。
     let old_math = run_source(&mut vm, "Math");
-    let marker = oxide_builtins::error::create_error(&mut vm, "mirror-slot-marker");
+    let marker = oxide_runtime_api::error::create_error(&mut vm, "mirror-slot-marker");
     let global_ptr = vm.realm.session.borrow().global_object.as_ptr();
     let global = unsafe { &mut *(global_ptr as *mut JsObject) };
     bindings::bind_global_value(&vm.kernel_core, global, "Math", marker);

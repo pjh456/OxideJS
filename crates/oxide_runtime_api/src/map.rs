@@ -28,7 +28,7 @@ macro_rules! native_try {
 /// 在末尾被访问。
 ///
 /// 不变式：`index` 与 `slots` 活槽一一对应，remove/clear 同步除名。
-pub(crate) struct MapInner {
+pub struct MapInner {
     slots: Vec<Option<(SetKey, JsValue)>>,
     index: HashMap<SetKey, usize>,
 }
@@ -57,7 +57,7 @@ impl MapInner {
     }
 
     /// 活条目按插入序迭代（空槽不产边、不入枚举）。
-    pub(crate) fn iter(&self) -> impl Iterator<Item = (SetKey, JsValue)> + '_ {
+    pub fn iter(&self) -> impl Iterator<Item = (SetKey, JsValue)> + '_ {
         self.slots.iter().filter_map(|slot| *slot)
     }
 

@@ -81,7 +81,7 @@ impl Hash for SetKey {
     }
 }
 
-pub(crate) type SetInner = indexmap::IndexSet<SetKey>;
+pub type SetInner = indexmap::IndexSet<SetKey>;
 
 /// 取出 Set 对象 native-data 槽中存储的 `IndexSet` 指针。
 ///

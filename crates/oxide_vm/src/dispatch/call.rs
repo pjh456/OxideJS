@@ -2,9 +2,9 @@ use crate::native::NativeFn;
 use crate::vm::{native_fn_ptr_to_fn, ConstructArgs, FrameArgs, FrameContinuation, Vm};
 use crate::vm_support::FunctionFlags;
 use crate::{vm_debug, vm_trace};
-use oxide_builtins::iterator::make_iterator_for_value;
-use oxide_builtins::{builtins_debug, builtins_trace};
 use oxide_bytecode::opcode;
+use oxide_runtime_api::iterator::make_iterator_for_value;
+use oxide_runtime_api::{runtime_api_debug, runtime_api_trace};
 use oxide_runtime_api::{to_boolean, EvalCallForm, HostProperties, NativeResult};
 use oxide_types::object::{Cell, JsObject, PropAttributes};
 use oxide_types::value::JsValue;
@@ -14,7 +14,7 @@ use oxide_types::value::JsValue;
 #[inline(always)]
 fn eval_marker_ptr() -> oxide_types::object::NativeFnPtr {
     // SAFETY: 函数项指针无捕获、非空，转成 NativeFnPtr 满足 Safety 不变量。
-    unsafe { oxide_types::object::NativeFnPtr::from_raw(oxide_builtins::eval::eval::<Vm> as *const ()) }
+    unsafe { oxide_types::object::NativeFnPtr::from_raw(crate::eval::eval::<Vm> as *const ()) }
 }
 
 impl Vm {
@@ -64,20 +64,14 @@ impl Vm {
         let (args_buf, len) = Self::build_native_args(first_arg_reg, user_arg_count, this_reg);
         // 下标表去掉 receiver 位：len >= 1 恒成立（receiver 恒在 buf[0]）。
         let args_slice = if len >= 1 { &args_buf[1..len] } else { &args_buf[..0] };
-        builtins_debug!("direct_eval_call depth={} args={}", self.native_call_depth, user_arg_count);
+        runtime_api_debug!("direct_eval_call depth={} args={}", self.native_call_depth, user_arg_count);
 
         let saved_this = self.regs[254];
         self.regs[254] = callee;
         self.constructing_native = false;
         self.native_call_depth += 1;
-        let result = oxide_builtins::eval::eval_with_form(
-            self,
-            EvalCallForm::Direct,
-            args_slice,
-            caller_env,
-            with_chain,
-            caller_this,
-        );
+        let result =
+            crate::eval::eval_with_form(self, EvalCallForm::Direct, args_slice, caller_env, with_chain, caller_this);
         self.native_call_depth -= 1;
         self.regs[254] = saved_this;
         self.write_native_result(result)
@@ -88,7 +82,7 @@ impl Vm {
     fn write_native_result(&mut self, result: NativeResult) -> Result<(), String> {
         match result {
             NativeResult::Ok(val) => {
-                builtins_trace!("native_call ok depth={}", self.native_call_depth);
+                runtime_api_trace!("native_call ok depth={}", self.native_call_depth);
                 self.regs[0] = val;
                 Ok(())
             }
@@ -134,7 +128,7 @@ impl Vm {
                                 let exc = self
                                     .last_uncaught_value
                                     .take()
-                                    .unwrap_or_else(|| oxide_builtins::error::create_from_text(self, &e));
+                                    .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e));
                                 let kind = self.thrown_error_kind(exc);
                                 self.exception_value = Some(exc);
                                 self.pending_error_kind = Some(kind);
@@ -239,7 +233,7 @@ impl Vm {
         }
         let (args_buf, len) = Self::build_native_args(first_arg_reg, arg_count, this_reg);
         let args_slice = &args_buf[..len];
-        builtins_debug!("native_call depth={} args={}", self.native_call_depth, arg_count);
+        runtime_api_debug!("native_call depth={} args={}", self.native_call_depth, arg_count);
 
         // SAFETY: native_fn 经 set_native_fn 以合法 NativeFn 指针设置；
         // native_fn_ptr_to_fn 是 NativeFnPtr → NativeFn 的唯一强制转换点。
@@ -260,7 +254,7 @@ impl Vm {
         self.regs[254] = saved_this;
         match result {
             NativeResult::Ok(val) => {
-                builtins_trace!("native_call ok depth={}", self.native_call_depth);
+                runtime_api_trace!("native_call ok depth={}", self.native_call_depth);
                 self.regs[0] = val;
                 Ok(())
             }
@@ -306,7 +300,7 @@ impl Vm {
                                 let exc = self
                                     .last_uncaught_value
                                     .take()
-                                    .unwrap_or_else(|| oxide_builtins::error::create_from_text(self, &e));
+                                    .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e));
                                 let kind = self.thrown_error_kind(exc);
                                 self.exception_value = Some(exc);
                                 self.pending_error_kind = Some(kind);
@@ -945,7 +939,7 @@ impl Vm {
                     let exc = self
                         .last_uncaught_value
                         .take()
-                        .unwrap_or_else(|| oxide_builtins::error::create_error(self, "super() call failed"));
+                        .unwrap_or_else(|| oxide_runtime_api::error::create_error(self, "super() call failed"));
                     self.exception_value = Some(exc);
                     self.pending_error_kind = Some(self.thrown_error_kind(exc));
                     match self.unwind() {
@@ -1207,7 +1201,7 @@ impl Vm {
         let exc = self
             .last_uncaught_value
             .take()
-            .unwrap_or_else(|| oxide_builtins::error::create_kind_error(self, fallback_kind, &msg));
+            .unwrap_or_else(|| oxide_runtime_api::error::create_kind_error(self, fallback_kind, &msg));
         self.close_for_of_iterator(iterator, true)?;
         self.exception_value = Some(exc);
         self.pending_error_kind = Some(self.thrown_error_kind(exc));
@@ -1265,7 +1259,7 @@ impl Vm {
                                 let exc = self
                                     .last_uncaught_value
                                     .take()
-                                    .unwrap_or_else(|| oxide_builtins::error::create_error(self, "call failed"));
+                                    .unwrap_or_else(|| oxide_runtime_api::error::create_error(self, "call failed"));
                                 self.exception_value = Some(exc);
                                 self.pending_error_kind = Some(self.thrown_error_kind(exc));
                                 return self.unwind().map(|_| true);
@@ -1458,7 +1452,7 @@ impl Vm {
                     let exc = self
                         .last_uncaught_value
                         .take()
-                        .unwrap_or_else(|| oxide_builtins::error::create_error(self, "super() call failed"));
+                        .unwrap_or_else(|| oxide_runtime_api::error::create_error(self, "super() call failed"));
                     self.exception_value = Some(exc);
                     self.pending_error_kind = Some(self.thrown_error_kind(exc));
                     self.unwind().map(|_| true)?;

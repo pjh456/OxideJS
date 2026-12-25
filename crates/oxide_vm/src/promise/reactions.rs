@@ -39,17 +39,17 @@ impl Vm {
         capability: (JsValue, JsValue, JsValue),
     ) -> Result<JsValue, JsValue> {
         if !self.is_promise_value(this_val) {
-            return Err(oxide_builtins::error::create_type_error(
+            return Err(oxide_runtime_api::error::create_type_error(
                 self,
                 "Method Promise.prototype.then called on incompatible receiver",
             ));
         }
-        let on_fulfilled = if oxide_builtins::iterator::is_callable(on_fulfilled) {
+        let on_fulfilled = if oxide_runtime_api::iterator::is_callable(on_fulfilled) {
             on_fulfilled
         } else {
             JsValue::undefined()
         };
-        let on_rejected = if oxide_builtins::iterator::is_callable(on_rejected) {
+        let on_rejected = if oxide_runtime_api::iterator::is_callable(on_rejected) {
             on_rejected
         } else {
             JsValue::undefined()
@@ -108,7 +108,7 @@ impl Vm {
         &mut self, this_val: JsValue, on_fulfilled: JsValue, on_rejected: JsValue,
     ) -> Result<JsValue, JsValue> {
         if !self.is_promise_value(this_val) {
-            return Err(oxide_builtins::error::create_type_error(
+            return Err(oxide_runtime_api::error::create_type_error(
                 self,
                 "Method Promise.prototype.then called on incompatible receiver",
             ));
@@ -140,7 +140,7 @@ impl Vm {
                 let exc = self
                     .last_uncaught_value
                     .take()
-                    .unwrap_or_else(|| oxide_builtins::error::create_from_text(self, &e));
+                    .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e));
                 return Err(exc);
             }
         };
@@ -148,7 +148,7 @@ impl Vm {
             return Ok(JsValue::from_js_object(self.realm.promise_constructor.borrow().as_ptr() as *mut JsObject));
         }
         if !ctor.is_object() {
-            return Err(oxide_builtins::error::create_type_error(
+            return Err(oxide_runtime_api::error::create_type_error(
                 self,
                 "The .constructor property is not an object",
             ));
@@ -162,7 +162,7 @@ impl Vm {
                 let exc = self
                     .last_uncaught_value
                     .take()
-                    .unwrap_or_else(|| oxide_builtins::error::create_from_text(self, &e));
+                    .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e));
                 return Err(exc);
             }
         };
@@ -170,7 +170,10 @@ impl Vm {
             return Ok(ctor);
         }
         if !is_constructor_value(s) {
-            return Err(oxide_builtins::error::create_type_error(self, "Species constructor is not a constructor"));
+            return Err(oxide_runtime_api::error::create_type_error(
+                self,
+                "Species constructor is not a constructor",
+            ));
         }
         Ok(s)
     }
@@ -223,7 +226,7 @@ pub(super) fn promise_finally(vm: &mut Vm, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     let on_finally = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
     if !this_val.is_object() {
-        return NativeResult::Err(oxide_builtins::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "Method Promise.prototype.finally called on incompatible receiver",
         ));
@@ -232,7 +235,7 @@ pub(super) fn promise_finally(vm: &mut Vm, args: &[u8]) -> NativeResult {
         Ok(c) => c,
         Err(err) => return NativeResult::Err(err),
     };
-    let (then_finally, catch_finally) = if oxide_builtins::iterator::is_callable(on_finally) {
+    let (then_finally, catch_finally) = if oxide_runtime_api::iterator::is_callable(on_finally) {
         (
             vm.make_finally_handler(on_finally, ctor, false),
             vm.make_finally_handler(on_finally, ctor, true),
@@ -256,7 +259,7 @@ impl Vm {
         } else {
             match oxide_runtime_api::to_object(this_val, self) {
                 Ok(o) => o,
-                Err(e) => return Err(oxide_builtins::error::create_type_error(self, &e)),
+                Err(e) => return Err(oxide_runtime_api::error::create_type_error(self, &e)),
             }
         };
         // SAFETY: get_receiver 两分支均为对象（is_object 原值或 to_object 返回对象），指针非空且存活；此处只读 then 属性。
@@ -267,19 +270,19 @@ impl Vm {
                 let exc = self
                     .last_uncaught_value
                     .take()
-                    .unwrap_or_else(|| oxide_builtins::error::create_from_text(self, &e));
+                    .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e));
                 return Err(exc);
             }
         };
-        if !oxide_builtins::iterator::is_callable(then) {
-            return Err(oxide_builtins::error::create_type_error(self, "then is not a function"));
+        if !oxide_runtime_api::iterator::is_callable(then) {
+            return Err(oxide_runtime_api::error::create_type_error(self, "then is not a function"));
         }
         match self.call_function_sync(then, this_val, args) {
             Ok(v) => Ok(v),
             Err(e) => Err(self
                 .last_uncaught_value
                 .take()
-                .unwrap_or_else(|| oxide_builtins::error::create_from_text(self, &e))),
+                .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e))),
         }
     }
 
@@ -351,7 +354,7 @@ impl Vm {
 fn promise_finally_handler(vm: &mut Vm, args: &[u8]) -> NativeResult {
     let callee = vm.reg(254);
     if !callee.is_object() {
-        return NativeResult::Err(oxide_builtins::error::create_type_error(vm, "finally handler is invalid"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "finally handler is invalid"));
     }
     // SAFETY: callee 来自 reg(254) 且 is_object 守卫保证指针非空存活；此处只读 ON_FINALLY/FINALLY_CTOR/FINALLY_REJECT 属性，不跨 GC/reset。
     let callee_obj = unsafe { &*callee.as_js_object_ptr() };
@@ -373,7 +376,7 @@ fn promise_finally_handler(vm: &mut Vm, args: &[u8]) -> NativeResult {
             let exc = vm
                 .last_uncaught_value
                 .take()
-                .unwrap_or_else(|| oxide_builtins::error::create_from_text(vm, &e));
+                .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &e));
             return NativeResult::Err(exc);
         }
     };
@@ -394,7 +397,7 @@ fn promise_finally_handler(vm: &mut Vm, args: &[u8]) -> NativeResult {
 fn finally_thunk(vm: &mut Vm, _args: &[u8]) -> NativeResult {
     let callee = vm.reg(254);
     if !callee.is_object() {
-        return NativeResult::Err(oxide_builtins::error::create_type_error(vm, "finally thunk is invalid"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "finally thunk is invalid"));
     }
     // SAFETY: callee 来自 reg(254) 且 is_object 守卫保证指针非空存活；此处只读携带值/角色属性，不跨 GC/reset。
     let callee_obj = unsafe { &*callee.as_js_object_ptr() };

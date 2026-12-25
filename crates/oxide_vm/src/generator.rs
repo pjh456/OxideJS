@@ -6,8 +6,8 @@
 //! 循环中继续执行到下一个 `YIELD` 或 `RETURN`。`YIELD` 通过
 //! `Vm::generator_suspended` 信号让内嵌 dispatch 返回，恢复方据此快照挂起状态。
 
-use oxide_builtins::iterator::{is_callable, make_iter_result};
 use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
+use oxide_runtime_api::iterator::{is_callable, make_iter_result};
 use oxide_runtime_api::{to_boolean, NativeResult};
 use oxide_types::object::{Cell, JsObject, NativeFnPtr};
 use oxide_types::value::JsValue;
@@ -185,8 +185,10 @@ impl Vm {
 
         // 参数初始化抛错/异常结束：恢复调用方上下文后重新抛出。
         let exc = self.last_uncaught_value.take().unwrap_or_else(|| match result {
-            Ok(v) => oxide_builtins::error::create_from_text(self, &format!("generator initialization failed: {v:?}")),
-            Err(e) => oxide_builtins::error::create_from_text(self, &e),
+            Ok(v) => {
+                oxide_runtime_api::error::create_from_text(self, &format!("generator initialization failed: {v:?}"))
+            }
+            Err(e) => oxide_runtime_api::error::create_from_text(self, &e),
         });
         let kind = self.thrown_error_kind(exc);
         unsafe { (*state_ptr).phase = GeneratorPhase::Completed };
@@ -216,13 +218,13 @@ impl Vm {
         &mut self, gen_val: JsValue, mode: GeneratorResumeMode,
     ) -> Result<GeneratorStep, String> {
         if !gen_val.is_object() {
-            let err = oxide_builtins::error::create_type_error(self, "Generator methods called on non-object");
+            let err = oxide_runtime_api::error::create_type_error(self, "Generator methods called on non-object");
             return Ok(GeneratorStep::Thrown { value: err });
         }
         let obj = unsafe { &*gen_val.as_js_object_ptr() };
         if !obj.is_generator_obj() {
             let err =
-                oxide_builtins::error::create_type_error(self, "Generator methods called on incompatible receiver");
+                oxide_runtime_api::error::create_type_error(self, "Generator methods called on incompatible receiver");
             return Ok(GeneratorStep::Thrown { value: err });
         }
         let state_ptr = self.generator_state_ptr(gen_val);
@@ -237,7 +239,7 @@ impl Vm {
             };
         }
         if unsafe { (*state_ptr).phase } == GeneratorPhase::Running {
-            let err = oxide_builtins::error::create_type_error(self, "Generator is already running");
+            let err = oxide_runtime_api::error::create_type_error(self, "Generator is already running");
             return Ok(GeneratorStep::Thrown { value: err });
         }
 
@@ -296,7 +298,7 @@ impl Vm {
                         let exc = self
                             .last_uncaught_value
                             .take()
-                            .unwrap_or_else(|| oxide_builtins::error::create_from_text(self, &e));
+                            .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e));
                         self.restore_inline_state(saved);
                         self.native_call_depth -= 1;
                         let state = unsafe { &mut *state_ptr };
@@ -409,7 +411,7 @@ impl Vm {
                 let exc = self
                     .last_uncaught_value
                     .take()
-                    .unwrap_or_else(|| oxide_builtins::error::create_from_text(self, &e));
+                    .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e));
                 let state = unsafe { &mut *state_ptr };
                 state.phase = GeneratorPhase::Completed;
                 state.result = JsValue::undefined();
@@ -437,7 +439,7 @@ impl Vm {
             return self.dispatch_yield_star_async(rd);
         }
         let inner = self.regs[rd];
-        let iterator = match oxide_builtins::iterator::make_iterator_for_value_without_return(self, inner) {
+        let iterator = match oxide_runtime_api::iterator::make_iterator_for_value_without_return(self, inner) {
             Ok(it) => it,
             Err(exc) => {
                 self.last_uncaught_value = Some(exc);
@@ -675,7 +677,7 @@ impl Vm {
         let exc = self
             .last_uncaught_value
             .take()
-            .unwrap_or_else(|| oxide_builtins::error::create_type_error(self, &msg));
+            .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(self, &msg));
         self.exception_value = Some(exc);
         self.pending_error_kind = Some(self.thrown_error_kind(exc));
         match self.unwind() {
@@ -690,7 +692,7 @@ impl Vm {
         let exc = self
             .last_uncaught_value
             .take()
-            .unwrap_or_else(|| oxide_builtins::error::create_type_error(self, &msg));
+            .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(self, &msg));
         self.exception_value = Some(exc);
         self.pending_error_kind = Some(self.thrown_error_kind(exc));
         match self.unwind() {
@@ -789,7 +791,7 @@ fn generator_step_result(vm: &mut Vm, step: Result<GeneratorStep, String>) -> Na
             NativeResult::Ok(make_iter_result(vm, value, done))
         }
         Ok(GeneratorStep::Thrown { value }) => NativeResult::Err(value),
-        Err(e) => NativeResult::Err(oxide_builtins::error::create_type_error(vm, &e)),
+        Err(e) => NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &e)),
     }
 }
 
@@ -852,8 +854,9 @@ pub(crate) fn init_generator_intrinsics(vm: &mut Vm) {
     let gf_ctor_label = sf.intern("GeneratorFunctionCtor").0;
     let gf_reuse_key = oxide_kernel::builtin::FnWrapperKey::new(0, gf_ctor_label, 0, 0);
     // SAFETY: generator_function_constructor 是 NativeFn 函数项。
-    let gf_ctor_fn_ptr =
-        unsafe { NativeFnPtr::from_raw(oxide_builtins::function::generator_function_constructor::<Vm> as *const ()) };
+    let gf_ctor_fn_ptr = unsafe {
+        NativeFnPtr::from_raw(oxide_runtime_api::function::generator_function_constructor::<Vm> as *const ())
+    };
     let (gf_ctor_ptr, gf_ctor_is_new) = match world.find_fn_wrapper(gf_reuse_key, gf_ctor_fn_ptr, 1) {
         Some(ptr) => (ptr, false),
         None => {

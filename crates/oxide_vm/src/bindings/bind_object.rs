@@ -1,9 +1,9 @@
 use oxide_kernel::builtin::ObjectMethods;
 
-use oxide_runtime_api::BuiltinCtorSlot;
+use oxide_runtime_api::{BuiltinCtorSlot, BuiltinTarget};
 use oxide_types::object::JsObject;
 
-use crate::bindings::builtin_registry::{install_core_ctor_slot, install_object_proto_specs};
+use crate::bindings::builtin_registry::{install_core_ctor_slot, install_object_proto_specs, spec_fn_ptr};
 use crate::bindings::{kernel_env, BindEnv};
 
 /// 把 Object 构造器与原型方法绑定到 global：原型方法表与构造器经进程级
@@ -11,34 +11,63 @@ use crate::bindings::{kernel_env, BindEnv};
 /// 绑定环境。
 pub fn bind_object(env: BindEnv<'_>, global: &mut JsObject) {
     let methods = ObjectMethods {
-        keys: oxide_builtins::object::object_keys::<crate::vm::Vm> as *const (),
-        create: oxide_builtins::object::object_create::<crate::vm::Vm> as *const (),
-        assign: oxide_builtins::object::object_assign::<crate::vm::Vm> as *const (),
-        is: oxide_builtins::object::object_is::<crate::vm::Vm> as *const (),
-        define_property: oxide_builtins::object::object_define_property::<crate::vm::Vm> as *const (),
-        get_own_property_descriptor: oxide_builtins::object::object_get_own_property_descriptor::<crate::vm::Vm>
-            as *const (),
-        get_own_property_descriptors: oxide_builtins::object::object_get_own_property_descriptors::<crate::vm::Vm>
-            as *const (),
-        freeze: oxide_builtins::object::object_freeze::<crate::vm::Vm> as *const (),
-        seal: oxide_builtins::object::object_seal::<crate::vm::Vm> as *const (),
-        prevent_extensions: oxide_builtins::object::object_prevent_extensions::<crate::vm::Vm> as *const (),
-        is_frozen: oxide_builtins::object::object_is_frozen::<crate::vm::Vm> as *const (),
-        is_sealed: oxide_builtins::object::object_is_sealed::<crate::vm::Vm> as *const (),
-        is_extensible: oxide_builtins::object::object_is_extensible::<crate::vm::Vm> as *const (),
-        get_own_property_names: oxide_builtins::object::object_get_own_property_names::<crate::vm::Vm> as *const (),
-        get_own_property_symbols: oxide_builtins::object::object_get_own_property_symbols::<crate::vm::Vm> as *const (),
-        define_properties: oxide_builtins::object::object_define_properties::<crate::vm::Vm> as *const (),
-        from_entries: oxide_builtins::object::object_from_entries::<crate::vm::Vm> as *const (),
-        get_prototype_of: oxide_builtins::object::object_get_prototype_of::<crate::vm::Vm> as *const (),
-        set_prototype_of: oxide_builtins::object::object_set_prototype_of::<crate::vm::Vm> as *const (),
-        has_own: oxide_builtins::object::object_has_own::<crate::vm::Vm> as *const (),
-        entries: oxide_builtins::object::object_entries::<crate::vm::Vm> as *const (),
-        values: oxide_builtins::object::object_values::<crate::vm::Vm> as *const (),
-        has_own_property: oxide_builtins::object::object_proto_has_own_property::<crate::vm::Vm> as *const (),
-        property_is_enumerable: oxide_builtins::object::object_proto_property_is_enumerable::<crate::vm::Vm>
-            as *const (),
-        group_by: oxide_builtins::object::object_group_by::<crate::vm::Vm> as *const (),
+        keys: spec_fn_ptr(BuiltinTarget::CtorMethod, BuiltinCtorSlot::ObjectConstructor, "keys"),
+        create: spec_fn_ptr(BuiltinTarget::CtorMethod, BuiltinCtorSlot::ObjectConstructor, "create"),
+        assign: spec_fn_ptr(BuiltinTarget::CtorMethod, BuiltinCtorSlot::ObjectConstructor, "assign"),
+        is: spec_fn_ptr(BuiltinTarget::CtorMethod, BuiltinCtorSlot::ObjectConstructor, "is"),
+        define_property: spec_fn_ptr(BuiltinTarget::CtorMethod, BuiltinCtorSlot::ObjectConstructor, "defineProperty"),
+        get_own_property_descriptor: spec_fn_ptr(
+            BuiltinTarget::CtorMethod,
+            BuiltinCtorSlot::ObjectConstructor,
+            "getOwnPropertyDescriptor",
+        ),
+        get_own_property_descriptors: spec_fn_ptr(
+            BuiltinTarget::CtorMethod,
+            BuiltinCtorSlot::ObjectConstructor,
+            "getOwnPropertyDescriptors",
+        ),
+        freeze: spec_fn_ptr(BuiltinTarget::CtorMethod, BuiltinCtorSlot::ObjectConstructor, "freeze"),
+        seal: spec_fn_ptr(BuiltinTarget::CtorMethod, BuiltinCtorSlot::ObjectConstructor, "seal"),
+        prevent_extensions: spec_fn_ptr(
+            BuiltinTarget::CtorMethod,
+            BuiltinCtorSlot::ObjectConstructor,
+            "preventExtensions",
+        ),
+        is_frozen: spec_fn_ptr(BuiltinTarget::CtorMethod, BuiltinCtorSlot::ObjectConstructor, "isFrozen"),
+        is_sealed: spec_fn_ptr(BuiltinTarget::CtorMethod, BuiltinCtorSlot::ObjectConstructor, "isSealed"),
+        is_extensible: spec_fn_ptr(BuiltinTarget::CtorMethod, BuiltinCtorSlot::ObjectConstructor, "isExtensible"),
+        get_own_property_names: spec_fn_ptr(
+            BuiltinTarget::CtorMethod,
+            BuiltinCtorSlot::ObjectConstructor,
+            "getOwnPropertyNames",
+        ),
+        get_own_property_symbols: spec_fn_ptr(
+            BuiltinTarget::CtorMethod,
+            BuiltinCtorSlot::ObjectConstructor,
+            "getOwnPropertySymbols",
+        ),
+        define_properties: spec_fn_ptr(
+            BuiltinTarget::CtorMethod,
+            BuiltinCtorSlot::ObjectConstructor,
+            "defineProperties",
+        ),
+        from_entries: spec_fn_ptr(BuiltinTarget::CtorMethod, BuiltinCtorSlot::ObjectConstructor, "fromEntries"),
+        get_prototype_of: spec_fn_ptr(BuiltinTarget::CtorMethod, BuiltinCtorSlot::ObjectConstructor, "getPrototypeOf"),
+        set_prototype_of: spec_fn_ptr(BuiltinTarget::CtorMethod, BuiltinCtorSlot::ObjectConstructor, "setPrototypeOf"),
+        has_own: spec_fn_ptr(BuiltinTarget::CtorMethod, BuiltinCtorSlot::ObjectConstructor, "hasOwn"),
+        entries: spec_fn_ptr(BuiltinTarget::CtorMethod, BuiltinCtorSlot::ObjectConstructor, "entries"),
+        values: spec_fn_ptr(BuiltinTarget::CtorMethod, BuiltinCtorSlot::ObjectConstructor, "values"),
+        has_own_property: spec_fn_ptr(
+            BuiltinTarget::ObjectProtoMethod,
+            BuiltinCtorSlot::ObjectConstructor,
+            "hasOwnProperty",
+        ),
+        property_is_enumerable: spec_fn_ptr(
+            BuiltinTarget::ObjectProtoMethod,
+            BuiltinCtorSlot::ObjectConstructor,
+            "propertyIsEnumerable",
+        ),
+        group_by: spec_fn_ptr(BuiltinTarget::CtorMethod, BuiltinCtorSlot::ObjectConstructor, "groupBy"),
     };
     oxide_kernel::builtin::BuiltinWorld::bind_object_methods(kernel_env(env), &methods);
 

@@ -134,7 +134,7 @@ pub fn bind_weak_set(core: &Arc<KernelCore>, session: &mut KernelSession, global
         global,
         "WeakSet",
         ctor_ptr,
-        oxide_builtins::weak_set::weak_set_constructor::<crate::vm::Vm>,
+        oxide_runtime_api::weak_set::weak_set_constructor::<crate::vm::Vm>,
         0,
         hash: true
     );
@@ -220,7 +220,7 @@ pub fn bind_weak_map(core: &Arc<KernelCore>, session: &mut KernelSession, global
         global,
         "WeakMap",
         ctor_ptr,
-        oxide_builtins::weak_map::weak_map_constructor::<crate::vm::Vm>,
+        oxide_runtime_api::weak_map::weak_map_constructor::<crate::vm::Vm>,
         0,
         hash: true
     );

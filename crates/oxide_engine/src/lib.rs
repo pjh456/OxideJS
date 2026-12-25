@@ -43,8 +43,15 @@ impl Engine {
     /// - 初始化日志系统（`KernelCore::new` 内完成，幂等）。
     /// - 同步预热 `min_pool_size` 个 Vm。
     pub fn new(config: KernelConfig) -> Self {
-        // 进程级内置注册表注入：全部 session 创建路径读到同一份 spec 表。
-        oxide_vm::bindings::builtin_registry::register_builtin_specs();
+        // 进程级内置注册表注入：builtins spec 表追加 VM 本地集（模块求值辅助、
+        // ShadowRealm、Worker、eval 等）后经 runtime_api 静态钩子注册一次。
+        if oxide_runtime_api::builtin_registry().is_none() {
+            let mut specs = oxide_builtins::builtin_specs::build_builtin_specs::<Vm>().into_specs();
+            specs.extend(oxide_vm::bindings::builtin_registry::vm_local_builtin_specs());
+            let registry: &'static oxide_runtime_api::BuiltinRegistry =
+                Box::leak(Box::new(oxide_runtime_api::BuiltinRegistry::new(specs)));
+            oxide_runtime_api::register_builtin_registry(registry);
+        }
         let kernel = KernelCore::new(config);
         let pool = VmPool::new(
             Arc::clone(&kernel),

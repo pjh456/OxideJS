@@ -187,7 +187,7 @@ impl Vm {
                 let exc = self
                     .last_uncaught_value
                     .take()
-                    .unwrap_or_else(|| oxide_builtins::error::create_from_text(self, &e));
+                    .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e));
                 self.finish_async(state_ptr, Err(exc))?;
                 self.restore_inline_state(saved);
                 Ok(())
@@ -270,7 +270,7 @@ impl Vm {
                 let exc = self
                     .last_uncaught_value
                     .take()
-                    .unwrap_or_else(|| oxide_builtins::error::create_from_text(self, &e));
+                    .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e));
                 self.finish_async(state_ptr, Err(exc))?;
                 self.restore_inline_state(saved);
                 Ok(())
@@ -547,7 +547,7 @@ impl Vm {
                     let exc = self
                         .last_uncaught_value
                         .take()
-                        .unwrap_or_else(|| oxide_builtins::error::create_from_text(self, &e));
+                        .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e));
                     self.finish_async(state_ptr, Err(exc))?;
                 }
             }
@@ -582,7 +582,7 @@ impl Vm {
                         let exc = self
                             .last_uncaught_value
                             .take()
-                            .unwrap_or_else(|| oxide_builtins::error::create_from_text(self, &e));
+                            .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e));
                         self.finish_async(state_ptr, Err(exc))?;
                     }
                 }
@@ -613,7 +613,7 @@ impl Vm {
                 let exc = self
                     .last_uncaught_value
                     .take()
-                    .unwrap_or_else(|| oxide_builtins::error::create_from_text(self, &e));
+                    .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e));
                 self.finish_async(state_ptr, Err(exc))?;
             }
         }
@@ -692,7 +692,7 @@ impl Vm {
 
         // 拒绝角色：拒绝值合并进合并错误。
         let completion = if is_reject {
-            oxide_builtins::disposable_stack::merge_dispose_error(self, completion, value)
+            oxide_runtime_api::disposable_stack::merge_dispose_error(self, completion, value)
         } else {
             completion
         };
@@ -776,7 +776,7 @@ impl Vm {
 fn async_await_resume_closure(vm: &mut Vm, args: &[u8]) -> NativeResult {
     let callee = vm.reg(254);
     if !callee.is_object() {
-        return NativeResult::Err(oxide_builtins::error::create_type_error(vm, "await resume handler is invalid"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "await resume handler is invalid"));
     }
     let callee_obj = unsafe { &*callee.as_js_object_ptr() };
     let ctx_si = vm.kernel_core.perm_interner().intern(ASYNC_CTX_PROP).0;
@@ -791,7 +791,7 @@ fn async_await_resume_closure(vm: &mut Vm, args: &[u8]) -> NativeResult {
     };
     match vm.resume_async(ctx, mode) {
         Ok(()) => NativeResult::Ok(JsValue::undefined()),
-        Err(e) => NativeResult::Err(oxide_builtins::error::create_from_text(vm, &e)),
+        Err(e) => NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e)),
     }
 }
 
@@ -800,7 +800,7 @@ fn async_await_resume_closure(vm: &mut Vm, args: &[u8]) -> NativeResult {
 fn async_escape_close_closure(vm: &mut Vm, args: &[u8]) -> NativeResult {
     let callee = vm.reg(254);
     if !callee.is_object() {
-        return NativeResult::Err(oxide_builtins::error::create_type_error(vm, "escape close handler is invalid"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "escape close handler is invalid"));
     }
     let callee_obj = unsafe { &*callee.as_js_object_ptr() };
     let ctx_si = vm.kernel_core.perm_interner().intern(ASYNC_CTX_PROP).0;
@@ -812,7 +812,7 @@ fn async_escape_close_closure(vm: &mut Vm, args: &[u8]) -> NativeResult {
     let value = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
     match vm.resume_async_escape(ctx, promise, is_reject, value) {
         Ok(()) => NativeResult::Ok(JsValue::undefined()),
-        Err(e) => NativeResult::Err(oxide_builtins::error::create_from_text(vm, &e)),
+        Err(e) => NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e)),
     }
 }
 
@@ -821,7 +821,7 @@ fn async_escape_close_closure(vm: &mut Vm, args: &[u8]) -> NativeResult {
 fn async_dispose_resume_closure(vm: &mut Vm, args: &[u8]) -> NativeResult {
     let callee = vm.reg(254);
     if !callee.is_object() {
-        return NativeResult::Err(oxide_builtins::error::create_type_error(vm, "dispose resume handler is invalid"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "dispose resume handler is invalid"));
     }
     let callee_obj = unsafe { &*callee.as_js_object_ptr() };
     let ctx_si = vm.kernel_core.perm_interner().intern(ASYNC_CTX_PROP).0;
@@ -833,7 +833,7 @@ fn async_dispose_resume_closure(vm: &mut Vm, args: &[u8]) -> NativeResult {
     let value = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
     match vm.resume_async_dispose(ctx, promise, is_reject, value) {
         Ok(()) => NativeResult::Ok(JsValue::undefined()),
-        Err(e) => NativeResult::Err(oxide_builtins::error::create_from_text(vm, &e)),
+        Err(e) => NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e)),
     }
 }
 
@@ -853,7 +853,7 @@ pub(crate) fn init_async_intrinsics(vm: &mut Vm) {
     let af_reuse_key = oxide_kernel::builtin::FnWrapperKey::new(0, af_ctor_label, 0, 0);
     // SAFETY: async_function_constructor 是 NativeFn 函数项。
     let af_ctor_fn_ptr =
-        unsafe { NativeFnPtr::from_raw(oxide_builtins::function::async_function_constructor::<Vm> as *const ()) };
+        unsafe { NativeFnPtr::from_raw(oxide_runtime_api::function::async_function_constructor::<Vm> as *const ()) };
     let (af_ctor_ptr, af_ctor_is_new) =
         match vm
             .realm

@@ -1,10 +1,10 @@
 use oxide_kernel::builtin::{FnWrapperKey, FunctionMethods};
 use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
-use oxide_runtime_api::BuiltinCtorSlot;
+use oxide_runtime_api::{BuiltinCtorSlot, BuiltinTarget};
 use oxide_types::object::{JsObject, NativeFnPtr, PropAttributes};
 use oxide_types::value::JsValue;
 
-use super::builtin_registry::{install_core_ctor_slot, install_function_proto_specs};
+use super::builtin_registry::{install_core_ctor_slot, install_function_proto_specs, spec_fn_ptr};
 use super::{kernel_env, BindEnv};
 
 /// 把 Function 构造器与原型方法绑定到 global。
@@ -13,11 +13,15 @@ use super::{kernel_env, BindEnv};
 /// 局部下标) 编码，realm 编号为 0 时与旧编码逐字节一致。
 pub fn bind_function(env: BindEnv<'_>, global: &mut JsObject) {
     let function_methods = FunctionMethods {
-        call: oxide_builtins::function::function_call::<crate::vm::Vm> as *const (),
-        apply: oxide_builtins::function::function_apply::<crate::vm::Vm> as *const (),
-        bind: oxide_builtins::function::function_bind::<crate::vm::Vm> as *const (),
-        to_string: oxide_builtins::function::function_to_string::<crate::vm::Vm> as *const (),
-        has_instance: oxide_builtins::function::function_symbol_has_instance::<crate::vm::Vm> as *const (),
+        call: spec_fn_ptr(BuiltinTarget::FunctionProtoMethod, BuiltinCtorSlot::FunctionConstructor, "call"),
+        apply: spec_fn_ptr(BuiltinTarget::FunctionProtoMethod, BuiltinCtorSlot::FunctionConstructor, "apply"),
+        bind: spec_fn_ptr(BuiltinTarget::FunctionProtoMethod, BuiltinCtorSlot::FunctionConstructor, "bind"),
+        to_string: spec_fn_ptr(BuiltinTarget::FunctionProtoMethod, BuiltinCtorSlot::FunctionConstructor, "toString"),
+        has_instance: spec_fn_ptr(
+            BuiltinTarget::FunctionProtoMethod,
+            BuiltinCtorSlot::FunctionConstructor,
+            "[Symbol.hasInstance]",
+        ),
     };
     oxide_kernel::builtin::BuiltinWorld::bind_function_methods(kernel_env(env), &function_methods, env.realm_id);
 
@@ -80,7 +84,7 @@ fn bind_function_proto_restricted(env: BindEnv<'_>, proto: &mut JsObject) {
     // 访问器共用（选择性重建复用：同键旧对象迁移，不新建，跨形态恒等）。
     // SAFETY: thrower 函数项指针转为 *const ()。
     let thrower_fn_ptr =
-        unsafe { NativeFnPtr::from_raw(oxide_builtins::function::throw_type_error::<crate::vm::Vm> as *const ()) };
+        unsafe { NativeFnPtr::from_raw(oxide_runtime_api::function::throw_type_error::<crate::vm::Vm> as *const ()) };
     let reuse_key = FnWrapperKey::new(family, si_label, si_caller, si_name);
     let thrower_ptr = match world.find_fn_wrapper(reuse_key, thrower_fn_ptr, 0) {
         Some(ptr) => ptr,

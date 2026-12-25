@@ -19,7 +19,7 @@ use oxide_runtime_api::{EvalCallForm, NativeResult, VmHost};
 use oxide_types::object::JsObject;
 use oxide_types::value::JsValue;
 
-use crate::error;
+use oxide_runtime_api::error;
 
 /// `eval(x)`：非字符串实参原样返回；字符串按脚本模式编译执行。
 ///

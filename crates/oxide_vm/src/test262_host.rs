@@ -16,7 +16,7 @@ use crate::vm::Vm;
 
 /// `$262` 未实现方法统一抛错：消息带 `not supported`，runner 据此按能力缺失跳过。
 fn not_supported(vm: &mut Vm, feature: &str) -> NativeResult {
-    NativeResult::Err(oxide_builtins::error::create_type_error(vm, &format!("{feature} is not supported")))
+    NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &format!("{feature} is not supported")))
 }
 
 /// `$262.evalScript(code)`：在当前 realm 编译执行一段普通脚本并返回其完成值。
@@ -39,7 +39,7 @@ pub fn eval_script(vm: &mut Vm, args: &[u8]) -> NativeResult {
     }
     let units = match to_units_full(vm.reg(args[1]), vm) {
         Ok(u) => u,
-        Err(e) => return NativeResult::Err(oxide_builtins::error::create_from_text(vm, &e)),
+        Err(e) => return NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e)),
     };
     // 动态路径源契约：源码域转义形态传源（见 `create_dynamic_function`）。
     let code = oxide_kernel::string_forge::source_escape(&units);
@@ -48,10 +48,10 @@ pub fn eval_script(vm: &mut Vm, args: &[u8]) -> NativeResult {
             let global = JsValue::from_js_object(vm.realm.session.borrow().global_object().as_ptr() as *mut JsObject);
             match vm.call_function_sync(func, global, &[]) {
                 Ok(val) => NativeResult::Ok(val),
-                Err(e) => NativeResult::Err(oxide_builtins::error::create_from_text(vm, &e)),
+                Err(e) => NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e)),
             }
         }
-        Err(e) => NativeResult::Err(oxide_builtins::error::create_from_text(vm, &format!("SyntaxError: {e}"))),
+        Err(e) => NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &format!("SyntaxError: {e}"))),
     }
 }
 
@@ -59,7 +59,7 @@ pub fn eval_script(vm: &mut Vm, args: &[u8]) -> NativeResult {
 /// 返回 undefined。
 pub fn detach_array_buffer(vm: &mut Vm, args: &[u8]) -> NativeResult {
     let this_val = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
-    oxide_builtins::array_buffer::detach_array_buffer_native::<Vm>(vm, this_val)
+    oxide_runtime_api::array_buffer::detach_array_buffer_native::<Vm>(vm, this_val)
 }
 
 /// `$262.createRealm()`：跨 realm 未支持，抛能力缺失错误。
@@ -127,7 +127,7 @@ fn build_abstract_module_source_ctor(env: BindEnv<'_>) -> *mut JsObject {
     ctor.set_function(true);
     ctor.type_tag = JsObject::OBJ_TYPE_CONSTRUCTOR;
     ctor.set_native_fn(Some(unsafe {
-        NativeFnPtr::from_raw(oxide_builtins::module::abstract_module_source_ctor::<crate::vm::Vm> as *const ())
+        NativeFnPtr::from_raw(oxide_runtime_api::module::abstract_module_source_ctor::<crate::vm::Vm> as *const ())
     }));
     ctor.set_native_arg_count(0);
 
@@ -165,7 +165,7 @@ fn build_abstract_module_source_ctor(env: BindEnv<'_>) -> *mut JsObject {
         proto_ref,
         tag_key,
         "get [Symbol.toStringTag]",
-        oxide_builtins::module::abstract_module_source_to_string_tag::<crate::vm::Vm> as *const (),
+        oxide_runtime_api::module::abstract_module_source_to_string_tag::<crate::vm::Vm> as *const (),
     );
 
     world.track_leaked_object(ctor_ptr);

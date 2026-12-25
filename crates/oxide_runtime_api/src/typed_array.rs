@@ -14,7 +14,7 @@ use crate::array_buffer::{
 use oxide_runtime_api::{HostKernel, HostValues, NativeResult, ProtoKind, VmHost};
 
 #[derive(Clone, Copy)]
-pub(crate) struct TypedArrayData {
+pub struct TypedArrayData {
     pub kind: TypedArrayKind,
     pub buffer: JsValue,
     pub byte_offset: usize,

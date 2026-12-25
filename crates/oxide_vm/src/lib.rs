@@ -16,6 +16,8 @@ mod atomics;
 /// 内置对象绑定模块：向 session 的 global 对象安装 Object/Array/... 及各原型。
 pub mod bindings;
 mod dispatch;
+/// eval 全局函数 VM 本地实现（动态编译执行脚本/表达式；直接调用形态由 dispatch 收口）。
+mod eval;
 mod generator;
 mod ic_helper;
 /// 通用消息队列：`std::sync::mpsc` 的薄封装，提供命名发送端/接收端类型与统一入口

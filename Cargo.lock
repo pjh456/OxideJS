@@ -1288,11 +1288,13 @@ dependencies = [
 name = "oxide_engine"
 version = "0.21.86"
 dependencies = [
+ "oxide_builtins",
  "oxide_bytecode",
  "oxide_compiler",
  "oxide_emit",
  "oxide_kernel",
  "oxide_parser",
+ "oxide_runtime_api",
  "oxide_types",
  "oxide_vm",
 ]
@@ -1391,13 +1393,20 @@ dependencies = [
 name = "oxide_runtime_api"
 version = "0.21.86"
 dependencies = [
+ "chrono",
+ "fast-float",
+ "indexmap",
  "num-bigint",
+ "num-integer",
  "num-traits",
  "oxide_bytecode",
  "oxide_kernel",
  "oxide_log",
  "oxide_types",
+ "regex",
+ "regress",
  "ryu",
+ "unicode-normalization",
 ]
 
 [[package]]

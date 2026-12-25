@@ -9,9 +9,9 @@ use std::sync::Arc;
 
 use super::*;
 use crate::vm::{CallFrame, FrameContinuation, RootGroup};
-use oxide_builtins::{array_buffer, data_view, disposable_stack, map, module, set, typed_array};
 use oxide_emit::module::{ModuleKind, ModuleSourceLoader, ResolvedModule};
 use oxide_runtime_api::NativeResult;
+use oxide_runtime_api::{array_buffer, data_view, disposable_stack, map, module, set, typed_array};
 
 fn plain_object(vm: &mut Vm) -> *mut JsObject {
     let proto_ptr = vm.realm.session.borrow().builtin_world().object_proto.as_ptr() as *mut JsObject;
@@ -455,7 +455,7 @@ fn session_gc_traces_set_object_key() {
 fn weak_map_object(vm: &mut Vm) -> *mut JsObject {
     let mut obj = JsObject::new_empty(oxide_kernel::shape_forge::EMPTY_SHAPE_ID, JsValue::undefined());
     obj.type_tag = JsObject::OBJ_TYPE_WEAK_MAP;
-    obj.set_native_data(oxide_builtins::weak_map::weak_map_alloc_box());
+    obj.set_native_data(oxide_runtime_api::weak_map::weak_map_alloc_box());
     vm.alloc_object(obj)
 }
 
@@ -468,7 +468,7 @@ fn weak_map_entry_survives_promotion_with_live_key() {
     let value = plain_object(&mut vm);
     let wm = weak_map_object(&mut vm);
     unsafe {
-        oxide_builtins::weak_map::weak_map_insert(
+        oxide_runtime_api::weak_map::weak_map_insert(
             &mut *wm,
             JsValue::from_js_object(key),
             JsValue::from_js_object(value),
@@ -483,16 +483,20 @@ fn weak_map_entry_survives_promotion_with_live_key() {
     vm.regs[1] = JsValue::from_js_object(key);
     // 值的强根取表内读回（读回即原件）。
     let value_root =
-        oxide_builtins::weak_map::weak_map_probe_get(unsafe { &*wm_session }, JsValue::from_js_object(key));
+        oxide_runtime_api::weak_map::weak_map_probe_get(unsafe { &*wm_session }, JsValue::from_js_object(key));
     vm.regs[2] = value_root;
     let mut gc = std::mem::take(&mut vm.realm.gc.borrow_mut().session_gc);
     gc.collect(&mut vm);
     vm.realm.gc.borrow_mut().session_gc = gc;
 
     let live_wm = unsafe { &*vm.regs[0].as_js_object_ptr() };
-    assert_eq!(oxide_builtins::weak_map::weak_map_entry_count(live_wm), 1, "强可达键的条目须在收集后存活");
+    assert_eq!(
+        oxide_runtime_api::weak_map::weak_map_entry_count(live_wm),
+        1,
+        "强可达键的条目须在收集后存活"
+    );
     // 原地 sweep 不搬移对象：键与值边原地保留，按原键读回同一对象。
-    let stored = oxide_builtins::weak_map::weak_map_probe_get(live_wm, vm.regs[1]);
+    let stored = oxide_runtime_api::weak_map::weak_map_probe_get(live_wm, vm.regs[1]);
     assert_eq!(stored, vm.regs[2], "值须按原键读回同一对象");
     assert!(std::ptr::eq(stored.as_js_object_ptr(), value), "值边原地不变");
 }
@@ -506,7 +510,7 @@ fn weak_map_entry_dropped_when_key_unrooted() {
     // 键仅由表内弱边引用：无强根。
     let key = plain_object(&mut vm);
     unsafe {
-        oxide_builtins::weak_map::weak_map_insert(
+        oxide_runtime_api::weak_map::weak_map_insert(
             &mut *wm,
             JsValue::from_js_object(key),
             JsValue::from_js_object(value),
@@ -523,7 +527,7 @@ fn weak_map_entry_dropped_when_key_unrooted() {
     vm.realm.gc.borrow_mut().session_gc = gc;
 
     let live_wm = unsafe { &*vm.regs[0].as_js_object_ptr() };
-    assert_eq!(oxide_builtins::weak_map::weak_map_entry_count(live_wm), 0, "死键条目须在收集时丢弃");
+    assert_eq!(oxide_runtime_api::weak_map::weak_map_entry_count(live_wm), 0, "死键条目须在收集时丢弃");
 }
 
 /// 值边为强边：值对象唯一引用仅来自值边时仍入存活集，原地保留原址。
@@ -534,7 +538,7 @@ fn weak_map_value_edge_keeps_value_alive() {
     let value = plain_object(&mut vm);
     let wm = weak_map_object(&mut vm);
     unsafe {
-        oxide_builtins::weak_map::weak_map_insert(
+        oxide_runtime_api::weak_map::weak_map_insert(
             &mut *wm,
             JsValue::from_js_object(key),
             JsValue::from_js_object(value),
@@ -556,7 +560,7 @@ fn weak_map_value_edge_keeps_value_alive() {
 
     let live_wm = unsafe { &*vm.regs[0].as_js_object_ptr() };
     // 原地 sweep 不搬移对象：键与值边原地保留，按原键读回同一对象。
-    let stored = oxide_builtins::weak_map::weak_map_probe_get(live_wm, vm.regs[1]);
+    let stored = oxide_runtime_api::weak_map::weak_map_probe_get(live_wm, vm.regs[1]);
     assert!(stored.is_object(), "唯一经值边引用的值须存活");
     assert!(std::ptr::eq(stored.as_js_object_ptr(), value_session), "值边原地不变");
     assert!(vm.is_session_ptr(stored.as_js_object_ptr()));
@@ -578,12 +582,12 @@ fn weak_map_dead_key_freed_by_in_run_sweep() {
     let p_key =
         JsValue::from_js_object(vm.realm.session.borrow().builtin_world().object_proto.as_ptr() as *mut JsObject);
     unsafe {
-        oxide_builtins::weak_map::weak_map_insert(
+        oxide_runtime_api::weak_map::weak_map_insert(
             &mut *wm,
             JsValue::from_js_object(key),
             JsValue::from_js_object(value),
         );
-        oxide_builtins::weak_map::weak_map_insert(&mut *wm, p_key, JsValue::int(7));
+        oxide_runtime_api::weak_map::weak_map_insert(&mut *wm, p_key, JsValue::int(7));
     }
     vm.regs[0] = JsValue::from_js_object(wm);
     vm.regs[2] = JsValue::from_js_object(value);
@@ -593,12 +597,12 @@ fn weak_map_dead_key_freed_by_in_run_sweep() {
     assert!(!vm.realm.gc.borrow().session_object_ptrs.contains(&key), "死键对象须出表");
     let live_wm = unsafe { &*vm.regs[0].as_js_object_ptr() };
     assert_eq!(
-        oxide_builtins::weak_map::weak_map_entry_count(live_wm),
+        oxide_runtime_api::weak_map::weak_map_entry_count(live_wm),
         1,
         "死键条目须丢弃，仅 P 键条目保留"
     );
     assert_eq!(
-        oxide_builtins::weak_map::weak_map_probe_get(live_wm, p_key),
+        oxide_runtime_api::weak_map::weak_map_probe_get(live_wm, p_key),
         JsValue::int(7),
         "P 键条目须按原键读回"
     );
@@ -613,7 +617,7 @@ fn weak_map_live_key_survives_in_run_sweep() {
     let value = plain_object(&mut vm);
     let wm = weak_map_object(&mut vm);
     unsafe {
-        oxide_builtins::weak_map::weak_map_insert(
+        oxide_runtime_api::weak_map::weak_map_insert(
             &mut *wm,
             JsValue::from_js_object(key),
             JsValue::from_js_object(value),
@@ -627,11 +631,11 @@ fn weak_map_live_key_survives_in_run_sweep() {
     let live_wm = unsafe { &*vm.regs[0].as_js_object_ptr() };
     assert!(live_wm.is_session_epoch(), "in-run 收集后弱表应为 session 对象");
     assert_eq!(
-        oxide_builtins::weak_map::weak_map_entry_count(live_wm),
+        oxide_runtime_api::weak_map::weak_map_entry_count(live_wm),
         1,
         "强可达键的条目须在 in-run 定夺后存活"
     );
-    let stored = oxide_builtins::weak_map::weak_map_probe_get(live_wm, vm.regs[1]);
+    let stored = oxide_runtime_api::weak_map::weak_map_probe_get(live_wm, vm.regs[1]);
     assert_eq!(stored, vm.regs[2], "值须按原键读回同一对象");
     assert!(vm.is_session_ptr(stored.as_js_object_ptr()), "值边须为 session 对象");
 }
@@ -640,7 +644,7 @@ fn weak_map_live_key_survives_in_run_sweep() {
 fn weak_set_object(vm: &mut Vm) -> *mut JsObject {
     let mut obj = JsObject::new_empty(oxide_kernel::shape_forge::EMPTY_SHAPE_ID, JsValue::undefined());
     obj.type_tag = JsObject::OBJ_TYPE_WEAK_SET;
-    obj.set_native_data(oxide_builtins::weak_set::weak_set_alloc_box());
+    obj.set_native_data(oxide_runtime_api::weak_set::weak_set_alloc_box());
     vm.alloc_object(obj)
 }
 
@@ -651,7 +655,7 @@ fn weak_set_entry_survives_promotion_with_live_key() {
     let key = plain_object(&mut vm);
     let ws = weak_set_object(&mut vm);
     unsafe {
-        oxide_builtins::weak_set::weak_set_insert(&mut *ws, JsValue::from_js_object(key));
+        oxide_runtime_api::weak_set::weak_set_insert(&mut *ws, JsValue::from_js_object(key));
     }
     vm.regs[0] = JsValue::from_js_object(ws);
     vm.regs[1] = JsValue::from_js_object(key);
@@ -664,9 +668,16 @@ fn weak_set_entry_survives_promotion_with_live_key() {
     vm.realm.gc.borrow_mut().session_gc = gc;
 
     let live_ws = unsafe { &*vm.regs[0].as_js_object_ptr() };
-    assert_eq!(oxide_builtins::weak_set::weak_set_entry_count(live_ws), 1, "强可达键的条目须在收集后存活");
+    assert_eq!(
+        oxide_runtime_api::weak_set::weak_set_entry_count(live_ws),
+        1,
+        "强可达键的条目须在收集后存活"
+    );
     // 原地 sweep 不搬移对象：键边原地保留，按原键读回成员性。
-    assert!(oxide_builtins::weak_set::weak_set_probe_has(live_ws, vm.regs[1]), "键须按原键读回成员性");
+    assert!(
+        oxide_runtime_api::weak_set::weak_set_probe_has(live_ws, vm.regs[1]),
+        "键须按原键读回成员性"
+    );
 }
 
 /// 弱键强不可达 = 死键：收集按 mark 位定夺丢条目，表不留死键残影。
@@ -677,7 +688,7 @@ fn weak_set_entry_dropped_when_key_unrooted() {
     // 键仅由表内弱边引用：无强根。
     let key = plain_object(&mut vm);
     unsafe {
-        oxide_builtins::weak_set::weak_set_insert(&mut *ws, JsValue::from_js_object(key));
+        oxide_runtime_api::weak_set::weak_set_insert(&mut *ws, JsValue::from_js_object(key));
     }
     vm.regs[0] = JsValue::from_js_object(ws);
     let ws_session = ws;
@@ -688,7 +699,7 @@ fn weak_set_entry_dropped_when_key_unrooted() {
     vm.realm.gc.borrow_mut().session_gc = gc;
 
     let live_ws = unsafe { &*vm.regs[0].as_js_object_ptr() };
-    assert_eq!(oxide_builtins::weak_set::weak_set_entry_count(live_ws), 0, "死键条目须在收集时丢弃");
+    assert_eq!(oxide_runtime_api::weak_set::weak_set_entry_count(live_ws), 0, "死键条目须在收集时丢弃");
 }
 
 /// in-run 原地 sweep·死键面：无强根的 session 键在原地 sweep 按 mark 位判死，
@@ -703,8 +714,8 @@ fn weak_set_dead_key_freed_by_in_run_sweep() {
     let p_key =
         JsValue::from_js_object(vm.realm.session.borrow().builtin_world().object_proto.as_ptr() as *mut JsObject);
     unsafe {
-        oxide_builtins::weak_set::weak_set_insert(&mut *ws, JsValue::from_js_object(key));
-        oxide_builtins::weak_set::weak_set_insert(&mut *ws, p_key);
+        oxide_runtime_api::weak_set::weak_set_insert(&mut *ws, JsValue::from_js_object(key));
+        oxide_runtime_api::weak_set::weak_set_insert(&mut *ws, p_key);
     }
     vm.regs[0] = JsValue::from_js_object(ws);
     vm.maybe_collect_in_run();
@@ -713,11 +724,11 @@ fn weak_set_dead_key_freed_by_in_run_sweep() {
     assert!(!vm.realm.gc.borrow().session_object_ptrs.contains(&key), "死键对象须出表");
     let live_ws = unsafe { &*vm.regs[0].as_js_object_ptr() };
     assert_eq!(
-        oxide_builtins::weak_set::weak_set_entry_count(live_ws),
+        oxide_runtime_api::weak_set::weak_set_entry_count(live_ws),
         1,
         "死键条目须丢弃，仅 P 键条目保留"
     );
-    assert!(oxide_builtins::weak_set::weak_set_probe_has(live_ws, p_key), "P 键条目须按原键读回");
+    assert!(oxide_runtime_api::weak_set::weak_set_probe_has(live_ws, p_key), "P 键条目须按原键读回");
 }
 
 /// in-run 原地 sweep·活键面：强可达 session 键原地保活（不搬移），条目键
@@ -728,7 +739,7 @@ fn weak_set_live_key_survives_in_run_sweep() {
     let key = plain_object(&mut vm);
     let ws = weak_set_object(&mut vm);
     unsafe {
-        oxide_builtins::weak_set::weak_set_insert(&mut *ws, JsValue::from_js_object(key));
+        oxide_runtime_api::weak_set::weak_set_insert(&mut *ws, JsValue::from_js_object(key));
     }
     vm.regs[0] = JsValue::from_js_object(ws);
     vm.regs[1] = JsValue::from_js_object(key);
@@ -737,11 +748,14 @@ fn weak_set_live_key_survives_in_run_sweep() {
     let live_ws = unsafe { &*vm.regs[0].as_js_object_ptr() };
     assert!(live_ws.is_session_epoch(), "in-run 收集后弱表应为 session 对象");
     assert_eq!(
-        oxide_builtins::weak_set::weak_set_entry_count(live_ws),
+        oxide_runtime_api::weak_set::weak_set_entry_count(live_ws),
         1,
         "强可达键的条目须在 in-run 定夺后存活"
     );
-    assert!(oxide_builtins::weak_set::weak_set_probe_has(live_ws, vm.regs[1]), "键须按原键读回成员性");
+    assert!(
+        oxide_runtime_api::weak_set::weak_set_probe_has(live_ws, vm.regs[1]),
+        "键须按原键读回成员性"
+    );
 }
 
 /// 盒持唯一引用的 session 串与 BigInt 经 Map native 边进入存活集：

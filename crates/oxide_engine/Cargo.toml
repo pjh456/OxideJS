@@ -14,6 +14,8 @@ oxide_compiler = { path = "../oxide_compiler" }
 oxide_kernel = { path = "../oxide_kernel" }
 oxide_vm = { path = "../oxide_vm" }
 oxide_types = { path = "../oxide_types" }
+oxide_runtime_api = { path = "../oxide_runtime_api" }
+oxide_builtins = { path = "../oxide_builtins" }
 
 [lints]
 workspace = true

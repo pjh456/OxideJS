@@ -1,4 +1,4 @@
-//! 内置对象绑定：把 `oxide_builtins` 中的 native 实现安装到每个 session 的
+//! 内置对象绑定：把 `oxide_runtime_api` 中的 native 实现安装到每个 session 的
 //! builtin 构造器/原型及 global object 上。绑定在 session 创建（`init_kernel_builtins`）
 //! 与 dirty reset（`rebind_dirty_builtins`）两个时机执行。
 
@@ -547,8 +547,8 @@ fn bind_iterator_protos(env: BindEnv<'_>) {
             si_constructor,
             "get constructor",
             "set constructor",
-            oxide_builtins::iterator::iterator_constructor_getter::<crate::vm::Vm> as *const (),
-            oxide_builtins::iterator::iterator_constructor_setter::<crate::vm::Vm> as *const (),
+            oxide_runtime_api::iterator::iterator_constructor_getter::<crate::vm::Vm> as *const (),
+            oxide_runtime_api::iterator::iterator_constructor_setter::<crate::vm::Vm> as *const (),
         );
     }
     let sym_to_string_tag = oxide_types::private_key::encode_symbol_key(
@@ -566,8 +566,8 @@ fn bind_iterator_protos(env: BindEnv<'_>) {
             sym_to_string_tag,
             "get [Symbol.toStringTag]",
             "set [Symbol.toStringTag]",
-            oxide_builtins::iterator::iterator_to_string_tag_getter::<crate::vm::Vm> as *const (),
-            oxide_builtins::iterator::iterator_to_string_tag_setter::<crate::vm::Vm> as *const (),
+            oxide_runtime_api::iterator::iterator_to_string_tag_getter::<crate::vm::Vm> as *const (),
+            oxide_runtime_api::iterator::iterator_to_string_tag_setter::<crate::vm::Vm> as *const (),
         );
     }
 
@@ -671,13 +671,17 @@ fn bind_iterator_protos(env: BindEnv<'_>) {
             env,
             helper_proto,
             &[
-                ("next", oxide_builtins::iterator::iterator_helper_next::<crate::vm::Vm> as *const (), 0),
+                ("next", oxide_runtime_api::iterator::iterator_helper_next::<crate::vm::Vm> as *const (), 0),
                 (
                     "return",
-                    oxide_builtins::iterator::iterator_helper_return::<crate::vm::Vm> as *const (),
+                    oxide_runtime_api::iterator::iterator_helper_return::<crate::vm::Vm> as *const (),
                     0,
                 ),
-                ("throw", oxide_builtins::iterator::iterator_helper_throw::<crate::vm::Vm> as *const (), 1),
+                (
+                    "throw",
+                    oxide_runtime_api::iterator::iterator_helper_throw::<crate::vm::Vm> as *const (),
+                    1,
+                ),
             ],
         );
     }
@@ -696,22 +700,22 @@ fn bind_iterator_protos(env: BindEnv<'_>) {
     bind_iterator_proto_next(
         env,
         world.array_iterator_proto.as_ptr() as *mut JsObject,
-        oxide_builtins::array::array_iterator_next::<crate::vm::Vm> as *const (),
+        oxide_runtime_api::array::array_iterator_next::<crate::vm::Vm> as *const (),
     );
     bind_iterator_proto_next(
         env,
         world.map_iterator_proto.as_ptr() as *mut JsObject,
-        oxide_builtins::iterator::map_set_iterator_next::<crate::vm::Vm> as *const (),
+        oxide_runtime_api::iterator::map_set_iterator_next::<crate::vm::Vm> as *const (),
     );
     bind_iterator_proto_next(
         env,
         world.set_iterator_proto.as_ptr() as *mut JsObject,
-        oxide_builtins::iterator::map_set_iterator_next::<crate::vm::Vm> as *const (),
+        oxide_runtime_api::iterator::map_set_iterator_next::<crate::vm::Vm> as *const (),
     );
     bind_iterator_proto_next(
         env,
         world.regexp_string_iterator_proto.as_ptr() as *mut JsObject,
-        oxide_builtins::string::string_match_all_next::<crate::vm::Vm> as *const (),
+        oxide_runtime_api::string::string_match_all_next::<crate::vm::Vm> as *const (),
     );
 }
 
@@ -825,15 +829,23 @@ fn bind_stub_globals(env: BindEnv<'_>, global: &mut JsObject) {
     // 索引 3 = WeakMap 真构造器、索引 4 = Proxy 真构造器（bind_stubs / bind_weak /
     // bind_proxy 按此序留存 stub_objects），global 重建时原位重绑。
     for (index, (name, native_fn, arg_count)) in [
-        ("WeakRef", oxide_builtins::stubs::weakref_stub::<crate::vm::Vm> as *const (), 1),
+        ("WeakRef", oxide_runtime_api::stubs::weakref_stub::<crate::vm::Vm> as *const (), 1),
         (
             "FinalizationRegistry",
-            oxide_builtins::stubs::finalization_registry_stub::<crate::vm::Vm> as *const (),
+            oxide_runtime_api::stubs::finalization_registry_stub::<crate::vm::Vm> as *const (),
             1,
         ),
-        ("WeakSet", oxide_builtins::weak_set::weak_set_constructor::<crate::vm::Vm> as *const (), 0),
-        ("WeakMap", oxide_builtins::weak_map::weak_map_constructor::<crate::vm::Vm> as *const (), 0),
-        ("Proxy", oxide_builtins::proxy::proxy_constructor::<crate::vm::Vm> as *const (), 2),
+        (
+            "WeakSet",
+            oxide_runtime_api::weak_set::weak_set_constructor::<crate::vm::Vm> as *const (),
+            0,
+        ),
+        (
+            "WeakMap",
+            oxide_runtime_api::weak_map::weak_map_constructor::<crate::vm::Vm> as *const (),
+            0,
+        ),
+        ("Proxy", oxide_runtime_api::proxy::proxy_constructor::<crate::vm::Vm> as *const (), 2),
     ]
     .into_iter()
     .enumerate()
@@ -866,7 +878,11 @@ fn bind_proxy(core: &Arc<KernelCore>, session: &mut KernelSession, global: &mut 
     // （描述符 { f,f,t }，length 先于 name 以保 own 属性序）。
     let mut ctor = JsObject::new_empty(EMPTY_SHAPE_ID, JsValue::from_js_object(function_proto_ptr));
     ctor.set_function(true);
-    configure_native_constructor(&mut ctor, oxide_builtins::proxy::proxy_constructor::<crate::vm::Vm> as *const (), 2);
+    configure_native_constructor(
+        &mut ctor,
+        oxide_runtime_api::proxy::proxy_constructor::<crate::vm::Vm> as *const (),
+        2,
+    );
     let length_shape = core.shape_forge().make_shape(ctor.shape_id(), si_length);
     ctor.set_shape_id(length_shape);
     ctor.ensure_hash_props().push(JsValue::int(2));
@@ -886,7 +902,7 @@ fn bind_proxy(core: &Arc<KernelCore>, session: &mut KernelSession, global: &mut 
     revocable.set_function(true);
     // SAFETY: proxy_revocable 是合法 NativeFn 函数项。
     revocable.set_native_fn(Some(unsafe {
-        NativeFnPtr::from_raw(oxide_builtins::proxy::proxy_revocable::<crate::vm::Vm> as *const ())
+        NativeFnPtr::from_raw(oxide_runtime_api::proxy::proxy_revocable::<crate::vm::Vm> as *const ())
     }));
     revocable.set_native_arg_count(2);
     let rev_length_shape = core.shape_forge().make_shape(revocable.shape_id(), si_length);
@@ -933,77 +949,77 @@ pub fn bind_global_builtin_slots(
 
     configure_existing_ctor(
         &world.object_constructor,
-        oxide_builtins::object::object_constructor::<crate::vm::Vm> as *const (),
+        oxide_runtime_api::object::object_constructor::<crate::vm::Vm> as *const (),
         1,
     );
     configure_existing_ctor(
         &world.array_constructor,
-        oxide_builtins::array::array_constructor::<crate::vm::Vm> as *const (),
+        oxide_runtime_api::array::array_constructor::<crate::vm::Vm> as *const (),
         1,
     );
     configure_existing_ctor(
         &world.array_buffer_constructor,
-        oxide_builtins::array_buffer::array_buffer_constructor::<crate::vm::Vm> as *const (),
+        oxide_runtime_api::array_buffer::array_buffer_constructor::<crate::vm::Vm> as *const (),
         1,
     );
     configure_existing_ctor(
         &world.shared_array_buffer_constructor,
-        oxide_builtins::array_buffer::shared_array_buffer_constructor::<crate::vm::Vm> as *const (),
+        oxide_runtime_api::array_buffer::shared_array_buffer_constructor::<crate::vm::Vm> as *const (),
         1,
     );
     configure_existing_ctor(
         &world.data_view_constructor,
-        oxide_builtins::data_view::data_view_constructor::<crate::vm::Vm> as *const (),
+        oxide_runtime_api::data_view::data_view_constructor::<crate::vm::Vm> as *const (),
         1,
     );
     configure_existing_ctor(
         &world.error_constructor,
-        oxide_builtins::error::error_constructor::<crate::vm::Vm> as *const (),
+        oxide_runtime_api::error::error_constructor::<crate::vm::Vm> as *const (),
         1,
     );
     configure_existing_ctor(
         &world.number_constructor,
-        oxide_builtins::number::number_constructor::<crate::vm::Vm> as *const (),
+        oxide_runtime_api::number::number_constructor::<crate::vm::Vm> as *const (),
         1,
     );
     configure_existing_ctor(
         &world.date_constructor,
-        oxide_builtins::date::date_constructor::<crate::vm::Vm> as *const (),
+        oxide_runtime_api::date::date_constructor::<crate::vm::Vm> as *const (),
         7,
     );
     configure_existing_ctor(
         &world.set_constructor,
-        oxide_builtins::set::set_constructor::<crate::vm::Vm> as *const (),
+        oxide_runtime_api::set::set_constructor::<crate::vm::Vm> as *const (),
         1,
     );
     configure_existing_ctor(
         &world.map_constructor,
-        oxide_builtins::map::map_constructor::<crate::vm::Vm> as *const (),
+        oxide_runtime_api::map::map_constructor::<crate::vm::Vm> as *const (),
         1,
     );
     configure_existing_ctor(
         &world.boolean_constructor,
-        oxide_builtins::boolean::boolean_constructor::<crate::vm::Vm> as *const (),
+        oxide_runtime_api::boolean::boolean_constructor::<crate::vm::Vm> as *const (),
         1,
     );
     configure_existing_ctor(
         &world.regexp_constructor,
-        oxide_builtins::regexp::regexp_constructor::<crate::vm::Vm> as *const (),
+        oxide_runtime_api::regexp::regexp_constructor::<crate::vm::Vm> as *const (),
         2,
     );
     configure_existing_ctor(
         &world.symbol_constructor,
-        oxide_builtins::symbol::symbol_constructor::<crate::vm::Vm> as *const (),
+        oxide_runtime_api::symbol::symbol_constructor::<crate::vm::Vm> as *const (),
         1,
     );
     configure_existing_ctor(
         &world.message_channel_constructor,
-        oxide_builtins::message_channel::message_channel_constructor::<crate::vm::Vm> as *const (),
+        oxide_runtime_api::message_channel::message_channel_constructor::<crate::vm::Vm> as *const (),
         0,
     );
     configure_existing_ctor(
         &world.broadcast_channel_constructor,
-        oxide_builtins::broadcast_channel::broadcast_channel_constructor::<crate::vm::Vm> as *const (),
+        oxide_runtime_api::broadcast_channel::broadcast_channel_constructor::<crate::vm::Vm> as *const (),
         1,
     );
 
@@ -1050,57 +1066,57 @@ pub fn bind_global_builtin_slots(
         (
             "Int8Array",
             &world.int8array_constructor,
-            oxide_builtins::typed_array::int8array_constructor::<crate::vm::Vm> as *const (),
+            oxide_runtime_api::typed_array::int8array_constructor::<crate::vm::Vm> as *const (),
         ),
         (
             "Uint8Array",
             &world.uint8array_constructor,
-            oxide_builtins::typed_array::uint8array_constructor::<crate::vm::Vm> as *const (),
+            oxide_runtime_api::typed_array::uint8array_constructor::<crate::vm::Vm> as *const (),
         ),
         (
             "Uint8ClampedArray",
             &world.uint8clampedarray_constructor,
-            oxide_builtins::typed_array::uint8clampedarray_constructor::<crate::vm::Vm> as *const (),
+            oxide_runtime_api::typed_array::uint8clampedarray_constructor::<crate::vm::Vm> as *const (),
         ),
         (
             "Int16Array",
             &world.int16array_constructor,
-            oxide_builtins::typed_array::int16array_constructor::<crate::vm::Vm> as *const (),
+            oxide_runtime_api::typed_array::int16array_constructor::<crate::vm::Vm> as *const (),
         ),
         (
             "Uint16Array",
             &world.uint16array_constructor,
-            oxide_builtins::typed_array::uint16array_constructor::<crate::vm::Vm> as *const (),
+            oxide_runtime_api::typed_array::uint16array_constructor::<crate::vm::Vm> as *const (),
         ),
         (
             "Int32Array",
             &world.int32array_constructor,
-            oxide_builtins::typed_array::int32array_constructor::<crate::vm::Vm> as *const (),
+            oxide_runtime_api::typed_array::int32array_constructor::<crate::vm::Vm> as *const (),
         ),
         (
             "Uint32Array",
             &world.uint32array_constructor,
-            oxide_builtins::typed_array::uint32array_constructor::<crate::vm::Vm> as *const (),
+            oxide_runtime_api::typed_array::uint32array_constructor::<crate::vm::Vm> as *const (),
         ),
         (
             "Float32Array",
             &world.float32array_constructor,
-            oxide_builtins::typed_array::float32array_constructor::<crate::vm::Vm> as *const (),
+            oxide_runtime_api::typed_array::float32array_constructor::<crate::vm::Vm> as *const (),
         ),
         (
             "Float64Array",
             &world.float64array_constructor,
-            oxide_builtins::typed_array::float64array_constructor::<crate::vm::Vm> as *const (),
+            oxide_runtime_api::typed_array::float64array_constructor::<crate::vm::Vm> as *const (),
         ),
         (
             "BigInt64Array",
             &world.bigint64array_constructor,
-            oxide_builtins::typed_array::bigint64array_constructor::<crate::vm::Vm> as *const (),
+            oxide_runtime_api::typed_array::bigint64array_constructor::<crate::vm::Vm> as *const (),
         ),
         (
             "BigUint64Array",
             &world.biguint64array_constructor,
-            oxide_builtins::typed_array::biguint64array_constructor::<crate::vm::Vm> as *const (),
+            oxide_runtime_api::typed_array::biguint64array_constructor::<crate::vm::Vm> as *const (),
         ),
     ] {
         configure_existing_ctor(ctor, native_fn, 3);

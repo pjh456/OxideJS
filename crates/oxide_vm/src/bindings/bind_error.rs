@@ -1,8 +1,10 @@
 use oxide_kernel::builtin::ErrorMethods;
-use oxide_runtime_api::BuiltinCtorSlot;
+use oxide_runtime_api::{BuiltinCtorSlot, BuiltinTarget};
 use oxide_types::object::JsObject;
 
-use super::builtin_registry::{install_core_ctor_slot, install_error_proto_specs, install_error_subtype_ctor_specs};
+use super::builtin_registry::{
+    ctor_fn_for, install_core_ctor_slot, install_error_proto_specs, install_error_subtype_ctor_specs, spec_fn_ptr,
+};
 use super::{kernel_env, BindEnv};
 
 /// 把 Error 及各子类型（TypeError/ReferenceError/...）构造器与原型方法绑定到 global。
@@ -10,17 +12,17 @@ use super::{kernel_env, BindEnv};
 /// 构造器与 toSource 遗留扩展均幂等安装，原型 stack 访问器仍走 getset 绑定器。
 pub fn bind_error(env: BindEnv<'_>, global: &mut JsObject) {
     let error_methods = ErrorMethods {
-        error: oxide_builtins::error::error_constructor::<crate::vm::Vm> as *const (),
-        type_error: oxide_builtins::error::type_error_constructor::<crate::vm::Vm> as *const (),
-        reference_error: oxide_builtins::error::reference_error_constructor::<crate::vm::Vm> as *const (),
-        range_error: oxide_builtins::error::range_error_constructor::<crate::vm::Vm> as *const (),
-        syntax_error: oxide_builtins::error::syntax_error_constructor::<crate::vm::Vm> as *const (),
-        uri_error: oxide_builtins::error::uri_error_constructor::<crate::vm::Vm> as *const (),
-        eval_error: oxide_builtins::error::eval_error_constructor::<crate::vm::Vm> as *const (),
-        suppressed_error: oxide_builtins::error::suppressed_error_constructor::<crate::vm::Vm> as *const (),
-        to_string: oxide_builtins::error::error_to_string::<crate::vm::Vm> as *const (),
-        is_error: oxide_builtins::error::error_is_error::<crate::vm::Vm> as *const (),
-        to_json: oxide_builtins::error::error_to_json::<crate::vm::Vm> as *const (),
+        error: ctor_fn_for(BuiltinCtorSlot::ErrorConstructor),
+        type_error: ctor_fn_for(BuiltinCtorSlot::TypeErrorConstructor),
+        reference_error: ctor_fn_for(BuiltinCtorSlot::ReferenceErrorConstructor),
+        range_error: ctor_fn_for(BuiltinCtorSlot::RangeErrorConstructor),
+        syntax_error: ctor_fn_for(BuiltinCtorSlot::SyntaxErrorConstructor),
+        uri_error: ctor_fn_for(BuiltinCtorSlot::URIErrorConstructor),
+        eval_error: ctor_fn_for(BuiltinCtorSlot::EvalErrorConstructor),
+        suppressed_error: ctor_fn_for(BuiltinCtorSlot::SuppressedErrorConstructor),
+        to_string: spec_fn_ptr(BuiltinTarget::ErrorProtoMethod, BuiltinCtorSlot::ErrorConstructor, "toString"),
+        is_error: spec_fn_ptr(BuiltinTarget::CtorMethod, BuiltinCtorSlot::ErrorConstructor, "isError"),
+        to_json: spec_fn_ptr(BuiltinTarget::ErrorProtoMethod, BuiltinCtorSlot::ErrorConstructor, "toJSON"),
     };
     oxide_kernel::builtin::BuiltinWorld::bind_error_methods(kernel_env(env), &error_methods);
 
@@ -38,8 +40,8 @@ pub fn bind_error(env: BindEnv<'_>, global: &mut JsObject) {
             si_stack,
             "get stack",
             "set stack",
-            oxide_builtins::error::error_stack_getter::<crate::vm::Vm> as *const (),
-            oxide_builtins::error::error_stack_setter::<crate::vm::Vm> as *const (),
+            oxide_runtime_api::error::error_stack_getter::<crate::vm::Vm> as *const (),
+            oxide_runtime_api::error::error_stack_setter::<crate::vm::Vm> as *const (),
         );
     }
 

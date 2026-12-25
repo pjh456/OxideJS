@@ -67,7 +67,7 @@ impl Vm {
     ) -> Result<JsValue, JsValue> {
         // IsConstructor 校验：arrow / 非构造 native / 普通值拒绝。
         if !is_constructor_value(ctor) {
-            return Err(oxide_builtins::error::create_type_error(self, "constructor is not a constructor"));
+            return Err(oxide_runtime_api::error::create_type_error(self, "constructor is not a constructor"));
         }
         // SAFETY: `is_constructor_value` 已含对象校验，指针非空且指向存活对象；
         // 此处只读 native_fn() 判定分支，不跨 GC/reset。
@@ -81,14 +81,14 @@ impl Vm {
             match crate::proxy::proxy_construct_trap(self, ctor_obj, args, new_target) {
                 Ok(Some(v)) => return Ok(v),
                 Ok(None) => {
-                    let target = oxide_builtins::proxy::proxy_state_ref(ctor_obj).expect("状态盒").target;
+                    let target = oxide_runtime_api::proxy::proxy_state_ref(ctor_obj).expect("状态盒").target;
                     return self.construct_with(target, new_target, args);
                 }
                 Err(e) => {
                     return Err(self
                         .last_uncaught_value
                         .take()
-                        .unwrap_or_else(|| oxide_builtins::error::create_from_text(self, &e)));
+                        .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e)));
                 }
             }
         }
@@ -101,11 +101,11 @@ impl Vm {
             let mut combined = args.to_vec();
             while cur_obj.type_tag == JsObject::OBJ_TYPE_BOUND {
                 // 纯读无 GC 点：状态对象布局 [target, thisArg, ...boundArgs]。
-                let state = oxide_builtins::function::bound_state_values(cur_obj);
+                let state = oxide_runtime_api::function::bound_state_values(cur_obj);
                 let target = state.first().copied().unwrap_or(JsValue::undefined());
                 if !target.is_object() {
                     // 非对象的最内层 target 不可构造。
-                    return Err(oxide_builtins::error::create_type_error(self, "object is not a constructor"));
+                    return Err(oxide_runtime_api::error::create_type_error(self, "object is not a constructor"));
                 }
                 for v in state.iter().skip(2) {
                     combined.insert(0, *v);
@@ -119,7 +119,7 @@ impl Vm {
                 cur_obj = unsafe { &*cur.as_js_object_ptr() };
             }
             if !is_constructor_value(cur) {
-                return Err(oxide_builtins::error::create_type_error(self, "object is not a constructor"));
+                return Err(oxide_runtime_api::error::create_type_error(self, "object is not a constructor"));
             }
             return self.construct_with(cur, nt, &combined);
         }
@@ -157,7 +157,7 @@ impl Vm {
                 Err(e) => Err(self
                     .last_uncaught_value
                     .take()
-                    .unwrap_or_else(|| oxide_builtins::error::create_from_text(self, &e))),
+                    .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e))),
             };
         }
         self.call_constructor_bytecode_inline(ctor, ctor_obj, nt_obj, new_target, args)
@@ -202,7 +202,7 @@ impl Vm {
                     return Err(self
                         .last_uncaught_value
                         .take()
-                        .unwrap_or_else(|| oxide_builtins::error::create_from_text(self, &err)));
+                        .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &err)));
                 }
             }
         };
@@ -224,11 +224,11 @@ impl Vm {
         let callee_module = match self.callee_module(ctor_obj) {
             Some(m) => m,
             None => {
-                return Err(oxide_builtins::error::create_type_error(self, "constructor is not a constructor"));
+                return Err(oxide_runtime_api::error::create_type_error(self, "constructor is not a constructor"));
             }
         };
         if callee_module.is_generator || callee_module.is_async {
-            return Err(oxide_builtins::error::create_type_error(self, "constructor is not a constructor"));
+            return Err(oxide_runtime_api::error::create_type_error(self, "constructor is not a constructor"));
         }
         // 先拷出寄存器数，释放对代际表的借用后再进入可变借用区。
         let callee_reg_count = callee_module.n_registers;
@@ -262,7 +262,7 @@ impl Vm {
             Err(e) => Err(self
                 .last_uncaught_value
                 .take()
-                .unwrap_or_else(|| oxide_builtins::error::create_from_text(self, &e))),
+                .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e))),
         }
     }
 
@@ -376,7 +376,7 @@ impl Vm {
                 oxide_types::private_key::WELL_KNOWN_SYMBOL_SPECIES,
             ),
             "get [Symbol.species]",
-            oxide_builtins::array::array_species_get::<crate::vm::Vm> as *const (),
+            oxide_runtime_api::array::array_species_get::<crate::vm::Vm> as *const (),
         );
 
         // 绑定 global：槽已存在则更新（full_reset 未重建 global 时旧槽指向已弃 ctor）。
@@ -414,11 +414,14 @@ fn promise_constructor(vm: &mut Vm, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     // NewTarget 缺失 = 非构造形态：构造入口置位、普通调用入口清零，据此拒绝。
     if !vm.constructing_native {
-        return NativeResult::Err(oxide_builtins::error::create_type_error(vm, "Promise must be called with new"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "Promise must be called with new"));
     }
     let executor = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
-    if !oxide_builtins::iterator::is_callable(executor) {
-        return NativeResult::Err(oxide_builtins::error::create_type_error(vm, "Promise executor is not a function"));
+    if !oxide_runtime_api::iterator::is_callable(executor) {
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "Promise executor is not a function",
+        ));
     }
     // GetPrototypeFromConstructor：异常原值上抛；非对象结果回落内建原型。
     let promise_proto_val = JsValue::from_js_object(vm.realm.promise_proto.borrow().as_ptr() as *mut JsObject);
@@ -435,7 +438,7 @@ fn promise_constructor(vm: &mut Vm, args: &[u8]) -> NativeResult {
                 return NativeResult::Err(
                     vm.last_uncaught_value
                         .take()
-                        .unwrap_or_else(|| oxide_builtins::error::create_from_text(vm, &err)),
+                        .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &err)),
                 );
             }
         }
@@ -447,7 +450,7 @@ fn promise_constructor(vm: &mut Vm, args: &[u8]) -> NativeResult {
     // SAFETY: this 为构造帧分配的存活对象；此处写 type_tag 后即新建状态盒，无别名。
     let obj = unsafe { &mut *this_val.as_js_object_ptr() };
     if let Err(msg) = obj.set_proto(proto) {
-        return NativeResult::Err(oxide_builtins::error::create_type_error(vm, msg));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, msg));
     }
     obj.type_tag = JsObject::OBJ_TYPE_PROMISE;
     let resolve = vm.make_resolve_reject_fn(this_val, false, false);
@@ -468,7 +471,7 @@ fn promise_constructor(vm: &mut Vm, args: &[u8]) -> NativeResult {
             let exc = vm
                 .last_uncaught_value
                 .take()
-                .unwrap_or_else(|| oxide_builtins::error::create_from_text(vm, &e));
+                .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &e));
             let _ = vm.reject_promise(this_val, exc);
             NativeResult::Ok(this_val)
         }
