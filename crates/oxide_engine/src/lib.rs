@@ -123,16 +123,14 @@ impl Engine {
     pub fn eval(&self, source: &str) -> Result<JsValue, String> {
         let module = self.compile(source)?;
         let mut guard = self.pool.spawn();
-        #[cfg(feature = "host")]
-        guard.vm_mut().set_host_worker_slot(oxide_host::host_worker_slot());
+        set_host_worker_slot(guard.vm_mut());
         guard.vm_mut().run(&module)
     }
 
     /// 池借出 Vm（RAII `VmGuard`，drop 归还池）。
     pub fn spawn(&self) -> VmGuard {
         let mut guard = self.pool.spawn();
-        #[cfg(feature = "host")]
-        guard.vm_mut().set_host_worker_slot(oxide_host::host_worker_slot());
+        set_host_worker_slot(guard.vm_mut());
         guard
     }
 
@@ -142,8 +140,7 @@ impl Engine {
     pub fn new_vm(&self) -> Vm {
         let mut vm = Vm::with_kernel_core(Arc::clone(&self.kernel));
         vm.set_compiler_service(Arc::new(DefaultCompilerService));
-        #[cfg(feature = "host")]
-        vm.set_host_worker_slot(oxide_host::host_worker_slot());
+        set_host_worker_slot(&mut vm);
         vm
     }
 
@@ -157,6 +154,16 @@ impl Engine {
         &self.pool
     }
 }
+
+/// 注入宿主 worker 入口表：host 特性开时注入 `oxide_host` 的 worker 实现；
+/// 关时空操作（mut 借用恒成立，无 host 特性编译不产生 unused mut）。
+#[cfg(feature = "host")]
+fn set_host_worker_slot(vm: &mut Vm) {
+    vm.set_host_worker_slot(oxide_host::host_worker_slot());
+}
+
+#[cfg(not(feature = "host"))]
+fn set_host_worker_slot(_vm: &mut Vm) {}
 
 /// 磁盘依赖加载器：绝对说明符（`/` 开头）去掉前导斜杠后直取路径，相对说明符
 /// 按 `base_dir`（调用方模块父目录，由 emit 层传入）拼接；导入属性 `type` 映射
