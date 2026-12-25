@@ -4,6 +4,7 @@ use oxide_runtime_api::{to_string, NativeResult, ProtoKind, VmHost};
 use oxide_types::object::JsObject;
 use oxide_types::value::JsValue;
 
+use super::adapter;
 use super::common::native_try;
 use super::{
     calendar_annotation, days_from_civil, days_in_month_iso, duration_like_values, ensure_plain_month_day,
@@ -290,7 +291,7 @@ pub(crate) fn validate_month_day_time_suffix(input: &str) -> Result<(), String> 
     let subsecond = match fraction {
         Some(digits) if !digits.is_empty() && digits.len() <= 9 && digits.bytes().all(|byte| byte.is_ascii_digit()) => {
             let mut padded = digits.to_owned();
-            padded.extend(std::iter::repeat('0').take(9 - digits.len()));
+            padded.extend(std::iter::repeat_n('0', 9 - digits.len()));
             padded.parse::<u32>().map_err(|_| "invalid ISO fraction".to_string())?
         }
         Some(_) => return Err("invalid ISO fraction".into()),
@@ -781,20 +782,31 @@ fn plain_month_day_apply_duration<H: VmHost>(vm: &mut H, args: &[u8], sign: i64)
             "month-day cannot add years, weeks, days, or time units",
         ));
     }
-    // BalanceISOYearMonth：月折算绝对月数后平衡（days 恒 0，日不参与）。
-    let months = sign * values[1] as i64;
-    let absolute = ref_year * 12 + month - 1 + months;
-    let year = absolute.div_euclid(12);
-    let month = absolute.rem_euclid(12) + 1;
-    // RegulateISODate：constrain 钳日到目标年月长，reject 非法即抛。
-    let day = if constrain {
-        day.min(days_in_month_iso(year as i32, month as u32) as i64)
+    // 月差经 temporal PlainDate 加法：constrain 钳日到目标年月长，reject 非法即抛。
+    let pd = native_try!(adapter::map_temporal(
+        vm,
+        adapter::plain_date((i128::from(ref_year), i128::from(month), i128::from(day)), "iso8601"),
+        "invalid ISO date"
+    ));
+    let duration = native_try!(adapter::map_temporal(vm, adapter::duration_from_slots(&values), "invalid ISO date"));
+    let overflow = if constrain {
+        temporal::options::Overflow::Constrain
     } else {
-        if !valid_iso_date(year as i32, month as u32, day as u32) {
-            return NativeResult::Err(crate::error::create_range_error(vm, "invalid ISO date"));
-        }
-        day
+        temporal::options::Overflow::Reject
     };
+    let result = if sign > 0 {
+        pd.add(&duration, Some(overflow))
+    } else {
+        pd.subtract(&duration, Some(overflow))
+    };
+    let result = native_try!(adapter::map_temporal(
+        vm,
+        result,
+        if constrain { "month-day is out of range" } else { "invalid ISO date" }
+    ));
+    let year = i64::from(result.year());
+    let month = i64::from(result.month());
+    let day = i64::from(result.day());
     // ISODateWithinLimits（day 级）：-100_000_001..=100_000_000。
     let day_count = days_from_civil(i128::from(year), i128::from(month), i128::from(day));
     if !(-100_000_001..=100_000_000).contains(&day_count) {

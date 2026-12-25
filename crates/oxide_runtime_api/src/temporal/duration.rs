@@ -5,6 +5,7 @@ use oxide_runtime_api::{to_number, to_number_full, to_string, NativeResult, Prot
 use oxide_types::object::JsObject;
 use oxide_types::value::JsValue;
 
+use super::adapter;
 use super::common::native_try;
 use super::common::{
     canonical_time_zone, civil_from_days, days_from_civil, ensure_duration, get_calendar_id, get_double_prop,
@@ -14,9 +15,8 @@ use super::common::{
     zoned_date_time_plain_parts, DateTimeParts,
 };
 use super::difference::{
-    add_date_duration, add_days_iso, balance_instant_difference, compare_iso_date, date_duration_sign, date_until_iso,
-    nudge_iso_difference, nudge_window, plain_date_time_unit_index, round_instant_difference, DifferenceSettings,
-    InternalDuration, IsoDateTime, DAY_NS, MAX_ISO_DAY,
+    add_date_duration, balance_instant_difference, compare_iso_date, plain_date_time_unit_index, DifferenceSettings,
+    InternalDuration, DAY_NS, MAX_ISO_DAY,
 };
 use super::time_zone::zone_offset_seconds;
 use super::zoned_date_time::{
@@ -741,97 +741,37 @@ pub fn duration_total<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         return NativeResult::Ok(JsValue::float(total));
     }
 
-    const UNIT_NS: [i128; 6] = [3_600_000_000_000, 60_000_000_000, 1_000_000_000, 1_000_000, 1_000, 1];
-    if unit_index <= 2 || (unit_index == 3 && has_calendar_units) {
-        // 日历单位：需要 relativeTo，用纪元纳秒窗口计算分数总量。
-        let Some(point) = relative_date else {
-            return NativeResult::Err(crate::error::create_range_error(
-                vm,
-                &format!("a starting point is required for {} total", unit_raw),
-            ));
-        };
-        let rel_date = native_try!(relative_point_wall_date(vm, &point));
-        let Some(time_ns_base) = duration_time_nanoseconds(&values) else {
-            return NativeResult::Err(crate::error::create_range_error(vm, "duration is out of range"));
-        };
-        // days 并入时间（24 小时/天），整日回填到日期分量。
-        // duration_time_nanoseconds 已包含 days 分量（24 小时/天），直接取整日。
-        let time_ns_total = time_ns_base;
-        let delta_days = time_ns_total / DAY_NS;
-        let target_time = time_ns_total % DAY_NS;
-        let mut date_parts = [0.0; 10];
-        date_parts[0] = values[0];
-        date_parts[1] = values[1];
-        date_parts[2] = values[2];
-        date_parts[3] = delta_days as f64;
-        let target_date = add_date_duration(rel_date, &date_parts);
-
-        // DifferenceISODateTime：date1=relativeTo（午夜）、date2=target。
-        let date1 = rel_date;
-        let mut date2 = target_date;
-        let mut time_ns = target_time;
-        let time_sign = if time_ns > 0 {
-            1_i128
-        } else if time_ns < 0 {
-            -1_i128
-        } else {
-            0
-        };
-        let date_sign = compare_iso_date(date1, date2);
-        if date_sign != 0 && date_sign == time_sign {
-            date2 = add_days_iso(date2, time_sign);
-            time_ns -= time_sign * DAY_NS;
+    let duration = native_try!(adapter::map_temporal(
+        vm,
+        adapter::duration_from_slots(&values),
+        "duration is out of range"
+    ));
+    let unit = native_try!(
+        adapter::unit_from_index(unit_index).ok_or_else(|| crate::error::create_range_error(vm, "invalid unit"))
+    );
+    let provider = temporal::provider::NeverProvider::default();
+    let needs_calendar = unit_index <= 2 || (unit_index == 3 && has_calendar_units);
+    let relative = if needs_calendar {
+        match &relative_date {
+            Some(RelativePoint::Wall { date, .. }) => Some(temporal::options::RelativeTo::PlainDate(native_try!(
+                adapter::map_temporal(vm, adapter::plain_date(*date, "iso8601"), "duration is out of range")
+            ))),
+            _ => {
+                return NativeResult::Err(crate::error::create_range_error(
+                    vm,
+                    &format!("a starting point is required for {} total", unit_raw),
+                ))
+            }
         }
-        let date_values = date_until_iso(date1, date2, unit_index);
-        let sign = {
-            let ds = date_duration_sign(&date_values);
-            if ds != 0 {
-                ds
-            } else if time_ns > 0 {
-                1
-            } else if time_ns < 0 {
-                -1
-            } else {
-                1
-            }
-        };
-        let origin_epoch = days_from_civil(date1.0, date1.1, date1.2) * DAY_NS;
-        let dest_epoch = days_from_civil(target_date.0, target_date.1, target_date.2) * DAY_NS + target_time;
-        let (r1, _, start_dur, end_dur) = nudge_window(sign, &date_values, date1, 1, unit_index, false);
-        let epoch_of = |dur: &[f64; 10]| -> Option<i128> {
-            if date_duration_sign(dur) == 0 {
-                return Some(origin_epoch);
-            }
-            let date = add_date_duration(date1, dur);
-            let days = days_from_civil(date.0, date.1, date.2);
-            if days.abs() > MAX_ISO_DAY {
-                return None;
-            }
-            Some(days * DAY_NS)
-        };
-        let Some(start_epoch) = epoch_of(&start_dur) else {
-            return NativeResult::Err(crate::error::create_range_error(vm, "duration is out of range"));
-        };
-        let Some(end_epoch) = epoch_of(&end_dur) else {
-            return NativeResult::Err(crate::error::create_range_error(vm, "duration is out of range"));
-        };
-        let numerator = dest_epoch - start_epoch;
-        let denominator = end_epoch - start_epoch;
-        if denominator == 0 {
-            return NativeResult::Err(crate::error::create_range_error(vm, "duration is out of range"));
-        }
-        let total = (denominator as f64 * r1 as f64 + numerator as f64 * sign as f64) / denominator as f64;
-        return NativeResult::Ok(JsValue::float(total));
-    }
-
-    // 均匀长度单位（day..nanosecond）：直接按纳秒汇总。
-    let Some(time_ns_base) = duration_time_nanoseconds(&values) else {
-        return NativeResult::Err(crate::error::create_range_error(vm, "duration is out of range"));
+    } else {
+        None
     };
-    // duration_time_nanoseconds 已包含 days 分量。
-    let total_ns = time_ns_base;
-    let scale = if unit_index == 3 { DAY_NS } else { UNIT_NS[unit_index - 4] };
-    NativeResult::Ok(JsValue::float(total_ns as f64 / scale as f64))
+    let total = native_try!(adapter::map_temporal(
+        vm,
+        duration.total_with_provider(unit, relative, &provider),
+        "duration is out of range"
+    ));
+    NativeResult::Ok(JsValue::float(total.as_inner()))
 }
 
 /// `Temporal.Duration.prototype.toString()` 的 ISO 8601 表示。
@@ -933,58 +873,12 @@ fn add_duration_values<H: VmHost>(vm: &mut H, receiver: &[f64; 10], other: &[f64
     if receiver[..3].iter().any(|value| *value != 0.0) || other[..3].iter().any(|value| *value != 0.0) {
         return Err(crate::error::create_range_error(vm, "cannot add durations with calendar units"));
     }
-    // 最大单位取 receiver 与参数中最大的非零时间单位（days=3 最大，ns=9 最小）。
-    let mut largest = 9_usize;
-    for index in 3..10 {
-        if receiver[index] != 0.0 || other[index] != 0.0 {
-            largest = index;
-            break;
-        }
-    }
-    if largest == 9 && receiver[9] + other[9] == 0.0 {
-        return Ok([0.0; 10]);
-    }
-    // 分量按精确整数求和（f64 分量是精确整数；超过 2^53 的和需在 i128 上保持精确，规范按数学值计算）。
-    let mut total_ns = 0_i128;
-    const SUM_SCALES: [i128; 7] =
-        [86_400_000_000_000, 3_600_000_000_000, 60_000_000_000, 1_000_000_000, 1_000_000, 1_000, 1];
-    for (index, scale) in (3..10).zip(SUM_SCALES) {
-        let Some(a) = duration_component_integer(receiver[index]) else {
-            return Err(crate::error::create_range_error(vm, "invalid duration"));
-        };
-        let Some(b) = duration_component_integer(other[index]) else {
-            return Err(crate::error::create_range_error(vm, "invalid duration"));
-        };
-        let Some(component) = a.checked_add(b).and_then(|value| value.checked_mul(scale)) else {
-            return Err(crate::error::create_range_error(vm, "duration is out of range"));
-        };
-        let Some(updated) = total_ns.checked_add(component) else {
-            return Err(crate::error::create_range_error(vm, "duration is out of range"));
-        };
-        total_ns = updated;
-    }
-    // 从总纳秒向下按截断除法分解，进位到 largest 为止（largest 单位可无界）。
-    let mut values = [0.0; 10];
-    let mut rem = total_ns;
-    let mut unit = 9_usize;
-    loop {
-        if unit == largest {
-            values[unit] = rem as f64;
-            break;
-        }
-        let base = match unit {
-            7..=9 => 1_000,
-            6 | 5 => 60,
-            _ => 24,
-        };
-        values[unit] = (rem % base) as f64;
-        rem /= base;
-        unit -= 1;
-    }
-    // 范围校验：判据作用在存储分量（平衡后 𝔽 舍入结果）的纳秒加权和上，而非输入
-    // 精确和——内部槽位按 float64 可表示整数存储，转换可有损，舍入后分量可能越界；
-    // 加权和同时覆盖逐分量检查的盲区（总和落在 [2^53 s, 2^53 s + 86400 s) 而各分量
-    // 均低于上限的缝隙带）。
+    // 分量按精确整数求和，temporal 平衡到最大非零时间单位（𝔽 舍入后存 f64 槽）。
+    let a = adapter::map_temporal(vm, adapter::duration_from_slots(receiver), "invalid duration")?;
+    let b = adapter::map_temporal(vm, adapter::duration_from_slots(other), "invalid duration")?;
+    let sum = adapter::map_temporal(vm, a.add(&b), "duration is out of range")?;
+    let values = adapter::duration_to_slots(&sum);
+    // 范围校验作用在存储分量的纳秒加权和上，覆盖逐分量检查的盲区。
     const MAX_TIME_NANOSECONDS: i128 = (1_i128 << 53) * 1_000_000_000;
     let Some(stored_ns) = duration_time_nanoseconds(&values) else {
         return Err(crate::error::create_range_error(vm, "invalid duration"));
@@ -1380,45 +1274,27 @@ pub fn duration_round<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         return make_duration(vm, result);
     }
     if !needs_relative {
-        // 纯时间路径：按 24 小时/天将 days..nanoseconds 汇总为纳秒，按 smallest 舍入后平衡到 largest。
-        let Some(time_ns) = duration_time_nanoseconds(&values) else {
-            return NativeResult::Err(crate::error::create_range_error(vm, "duration is out of range"));
-        };
-        const UNIT_NS: [i128; 7] =
-            [86_400_000_000_000, 3_600_000_000_000, 60_000_000_000, 1_000_000_000, 1_000_000, 1_000, 1];
-        let quantum = if smallest_index == 3 {
-            increment * UNIT_NS[0]
-        } else {
-            increment * UNIT_NS[smallest_index - 3]
-        };
-        let Some(rounded) = round_instant_difference(time_ns, quantum, mode) else {
-            return NativeResult::Err(crate::error::create_range_error(vm, "duration is out of range"));
-        };
-        let mut result = [0.0; 10];
-        if smallest_index == 3 {
-            result[3] = (rounded / UNIT_NS[0]) as f64;
-        } else {
-            // 与 duration_add 相同的同号模分解：从 ns 向 largest 进位。
-            let mut rem = rounded;
-            let mut unit = 9_usize;
-            loop {
-                if unit == largest {
-                    result[unit] = rem as f64;
-                    break;
-                }
-                let base = match unit {
-                    7..=9 => 1_000,
-                    6 | 5 => 60,
-                    _ => 24,
-                };
-                result[unit] = (rem % base) as f64;
-                rem /= base;
-                unit -= 1;
-            }
-        }
-        // 范围校验：判据作用在存储分量（平衡后 𝔽 舍入结果）的纳秒加权和上，与
-        // add/subtract 同式；加权和覆盖逐分量检查的盲区（总和落在 [2^53 s, 2^53 s +
-        // 86400 s) 而各分量均低于上限的缝隙带）。
+        // 纯时间路径：temporal 按 smallest 舍入后平衡到 largest。
+        let duration = native_try!(adapter::map_temporal(
+            vm,
+            adapter::duration_from_slots(&values),
+            "duration is out of range"
+        ));
+        let smallest = native_try!(adapter::unit_from_index(smallest_index)
+            .ok_or_else(|| crate::error::create_range_error(vm, "invalid smallestUnit")));
+        let largest_unit = native_try!(adapter::unit_from_index(largest)
+            .ok_or_else(|| crate::error::create_range_error(vm, "invalid largestUnit")));
+        let rounded = native_try!(adapter::map_temporal(
+            vm,
+            duration.round_with_provider(
+                adapter::rounding_options(Some(largest_unit), smallest, increment, mode),
+                None,
+                &temporal::provider::NeverProvider::default(),
+            ),
+            "duration is out of range"
+        ));
+        let result = adapter::duration_to_slots(&rounded);
+        // 范围校验：判据作用在存储分量的纳秒加权和上，覆盖逐分量检查的盲区。
         const MAX_TIME_NANOSECONDS: i128 = (1_i128 << 53) * 1_000_000_000;
         let Some(stored_ns) = duration_time_nanoseconds(&result) else {
             return NativeResult::Err(crate::error::create_range_error(vm, "invalid duration"));
@@ -1429,7 +1305,7 @@ pub fn duration_round<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         return make_duration(vm, result);
     }
 
-    // 日历路径：需要 relativeTo，把 duration 应用后按 nudge_iso_difference 舍入平衡。
+    // 日历路径：需要 relativeTo，temporal 相对墙钟日期舍入平衡。
     let Some(point) = relative_date else {
         return NativeResult::Err(crate::error::create_range_error(
             vm,
@@ -1437,33 +1313,31 @@ pub fn duration_round<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         ));
     };
     let rel = native_try!(relative_point_wall_date(vm, &point));
-    let Some(time_ns_total) = duration_time_nanoseconds(&values) else {
-        return NativeResult::Err(crate::error::create_range_error(vm, "duration is out of range"));
-    };
-    let delta_days = time_ns_total / DAY_NS;
-    let target_time = time_ns_total % DAY_NS;
-    let mut date_parts = [0.0; 10];
-    date_parts[0] = values[0];
-    date_parts[1] = values[1];
-    date_parts[2] = values[2];
-    date_parts[3] = delta_days as f64;
-    let end = add_date_duration(rel, &date_parts);
-    let settings = DifferenceSettings {
-        largest_index: largest,
-        smallest_index,
-        increment,
-        mode,
-    };
-    let start = IsoDateTime { date: rel, time_ns: 0 };
-    let end_dt = IsoDateTime {
-        date: end,
-        time_ns: target_time,
-    };
-    let result = match nudge_iso_difference(vm, start, end_dt, settings, false, 9) {
-        Ok(values) => values,
-        Err(error) => return NativeResult::Err(error),
-    };
-    make_duration(vm, result)
+    let relative = temporal::options::RelativeTo::PlainDate(native_try!(adapter::map_temporal(
+        vm,
+        adapter::plain_date(rel, "iso8601"),
+        "duration is out of range"
+    )));
+    let duration = native_try!(adapter::map_temporal(
+        vm,
+        adapter::duration_from_slots(&values),
+        "duration is out of range"
+    ));
+    let smallest = native_try!(adapter::unit_from_index(smallest_index)
+        .ok_or_else(|| crate::error::create_range_error(vm, "invalid smallestUnit")));
+    let largest_unit =
+        native_try!(adapter::unit_from_index(largest)
+            .ok_or_else(|| crate::error::create_range_error(vm, "invalid largestUnit")));
+    let rounded = native_try!(adapter::map_temporal(
+        vm,
+        duration.round_with_provider(
+            adapter::rounding_options(Some(largest_unit), smallest, increment, mode),
+            Some(relative),
+            &temporal::provider::NeverProvider::default(),
+        ),
+        "duration is out of range"
+    ));
+    make_duration(vm, adapter::duration_to_slots(&rounded))
 }
 
 macro_rules! duration_getter {

@@ -129,7 +129,7 @@ pub(super) fn run(f: &mut IRFunction, map: &AllocMap) {
             *pos = old_to_new.get(old).copied();
         }
     }
-    debug_assert!(f.label_pos.iter().all(|p| p.map_or(true, |np| np <= f.insts.len())));
+    debug_assert!(f.label_pos.iter().all(|p| p.is_none_or(|np| np <= f.insts.len())));
 }
 
 /// 重写单条指令：槽位映射 + 调用点参数连续性 MOV 补位。返回 (重写后指令, 参数 MOV 列表)。

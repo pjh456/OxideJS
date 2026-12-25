@@ -250,7 +250,7 @@ pub fn decode_hex(
     }
     let mut written = 0usize;
     let mut read = 0usize;
-    for (i, pair) in units.chunks_exact(2).enumerate() {
+    for (i, pair) in units.as_chunks::<2>().0.iter().enumerate() {
         let hi = hex_value(pair[0]).ok_or(DecodeError)?;
         let lo = hex_value(pair[1]).ok_or(DecodeError)?;
         if let Some(m) = max_len {

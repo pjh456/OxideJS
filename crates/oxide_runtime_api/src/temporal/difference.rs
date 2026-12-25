@@ -755,203 +755,94 @@ pub(crate) fn parse_year_month_difference_settings<H: VmHost>(
     })
 }
 
-/// 差值核心：internal = end - start，按设置取整；since 用 NegateRoundingMode
-/// 的舍入模式并在最后整体取反（不调换两端，调换会改变 0.5 边界所在的年长）。
-/// no_rounding = 单位索引空间中"最细单位"的索引：该单位且 increment=1 时
-/// 舍入为恒等变换，跳过 nudge（边界处避免窗口端点的无效范围抛错）。
+/// 差值核心：internal = end - start，按设置取整，走 temporal 差值入口。
+/// since 由 temporal 内部做 NegateRoundingMode 与整体取反（两端不调换）。
 pub(crate) fn difference_core<H: VmHost>(
-    vm: &mut H, start: IsoDateTime, end: IsoDateTime, settings: DifferenceSettings, since: bool, no_rounding: usize,
+    vm: &mut H, start: IsoDateTime, end: IsoDateTime, settings: DifferenceSettings, since: bool, kind: DiffKind,
 ) -> NativeResult {
-    let values = match nudge_iso_difference(vm, start, end, settings, since, no_rounding) {
+    let values = match nudge_iso_difference(vm, start, end, settings, since, kind) {
         Ok(values) => values,
         Err(error) => return NativeResult::Err(error),
     };
     make_duration(vm, values)
 }
 
-/// 对 `end - start` 的 ISO 日期时间差按设置取整并平衡到最大单位。
+/// 差值入口类型：决定走 temporal 的哪条差值路径。
+#[derive(Clone, Copy)]
+pub(crate) enum DiffKind {
+    /// PlainDate 差值（date-only 单位）。
+    Date,
+    /// PlainDateTime / ZonedDateTime 墙钟差值。
+    DateTime,
+    /// PlainYearMonth 差值（year/month 单位）。
+    YearMonth,
+    /// PlainTime 差值（时间单位，纪元纳秒）。
+    Time,
+}
+
+/// 对 `end - start` 的差值按设置取整并平衡到最大单位，走 temporal 差值入口。
 ///
 /// # 步骤
-/// 1. 日期差按 largestUnit 分解（时间单位时 days 并入时间）。
-/// 2. 不要求舍入（smallest=nanosecond 且 increment=1）时直接按最大单位拆回。
-/// 3. smallestUnit 为 day 或时间单位时按均匀纳秒取整（NudgeToDayOrTime），
-///    为 year/month/week 时按纪元纳秒窗口取整（NudgeToCalendarUnit）。
-/// 4. since 用 NegateRoundingMode 舍入并在最后整体取反。
+/// 1. oxide 差值设置转 temporal DifferenceSettings（单位索引已归一）。
+/// 2. 按 DiffKind 构造 temporal 类型，since 直接走 temporal 的 since 入口。
+/// 3. 结果 Duration 转回十个 f64 槽。
 ///
 /// # 边界与前提
-/// - Duration.round 的日历单位路径与本函数共用：round 把 duration 应用 relativeTo 后
-///   以同样的 start/end 差输入本函数，输出即 balance 后的舍入结果。
-/// - 时间分量为带符号 i128；start/end 日与时间各自独立，符号由差值推导。
+/// - Duration.round 的日历单位路径与本函数共用：round 把 duration 应用
+///   relativeTo 后以同样的 start/end 差输入本函数，输出即平衡后的舍入结果。
+/// - YearMonth 的参考日取 IsoDateTime 的 day 分量（调用方传 1）。
 pub(crate) fn nudge_iso_difference<H: VmHost>(
-    vm: &mut H, start: IsoDateTime, end: IsoDateTime, settings: DifferenceSettings, since: bool, no_rounding: usize,
+    vm: &mut H, start: IsoDateTime, end: IsoDateTime, settings: DifferenceSettings, since: bool, kind: DiffKind,
 ) -> Result<[f64; 10], JsValue> {
-    let DifferenceSettings {
-        largest_index,
-        smallest_index,
-        increment,
-        mut mode,
-    } = settings;
-    if since {
-        mode = match mode {
-            InstantRoundingMode::Ceil => InstantRoundingMode::Floor,
-            InstantRoundingMode::Floor => InstantRoundingMode::Ceil,
-            InstantRoundingMode::HalfCeil => InstantRoundingMode::HalfFloor,
-            InstantRoundingMode::HalfFloor => InstantRoundingMode::HalfCeil,
-            other => other,
-        };
-    }
-    const UNIT_NS: [i128; 6] = [3_600_000_000_000, 60_000_000_000, 1_000_000_000, 1_000_000, 1_000, 1];
-    const DAY_NS: i128 = 86_400_000_000_000;
-
-    // 规范语义：internal = other - receiver；since 用 NegateRoundingMode 的舍入模式，最后整体取反。
-    // 不调换两端（调换会改变 0.5 边界所在的年长，破坏对称性）。
-    let origin_epoch = days_from_civil(start.date.0, start.date.1, start.date.2) * DAY_NS + start.time_ns;
-    let dest_epoch = days_from_civil(end.date.0, end.date.1, end.date.2) * DAY_NS + end.time_ns;
-
-    let date1 = start.date;
-    let time1_ns = start.time_ns;
-    // plain 面纪元换算闭包：墙钟（日 × 24h + 时间），行为与旧内联算法逐字节一致。
-    let epoch_of_date = |date: (i128, i128, i128)| -> Result<i128, ()> {
-        Ok(days_from_civil(date.0, date.1, date.2) * DAY_NS + time1_ns)
-    };
-    let mut date2 = end.date;
-    let mut time_ns = end.time_ns - time1_ns;
-    let time_sign = if time_ns > 0 {
-        1_i128
-    } else if time_ns < 0 {
-        -1_i128
-    } else {
-        0
-    };
-    let date_sign = compare_iso_date(date1, date2);
-    // 日期差与时间差符号一致时，从日期差借一天给时间差，使时间落回一天内。
-    if date_sign != 0 && date_sign == time_sign {
-        date2 = add_days_iso(date2, time_sign);
-        time_ns -= time_sign * DAY_NS;
-    }
-
-    // 日期部分：largestUnit 为时间单位时按 day 分解，再把 days 并入时间。
-    let date_largest = largest_index.min(3);
-    let mut date_values = date_until_iso(date1, date2, date_largest);
-    let mut date_days = date_values[3] as i128;
-    if largest_index >= 4 {
-        time_ns += date_days * DAY_NS;
-        date_values[3] = 0.0;
-        date_days = 0;
-    }
-
-    let sign = {
-        let date_sign = date_duration_sign(&date_values);
-        if date_sign != 0 {
-            date_sign
-        } else if time_ns > 0 {
-            1
-        } else if time_ns < 0 {
-            -1
-        } else {
-            1
-        }
-    };
-
-    let mut values = if smallest_index == no_rounding && increment == 1 {
-        // 不要求舍入：时间按最大单位拆回。
-        let mut values = date_values;
-        if largest_index >= 4 {
-            let Some(time_values) = balance_instant_difference(time_ns, largest_index - 4) else {
-                return Err(crate::error::create_range_error(vm, "difference is out of range"));
-            };
-            values[4..10].copy_from_slice(&time_values[4..10]);
-        } else {
-            let day_part = time_ns / DAY_NS;
-            let rem = time_ns % DAY_NS;
-            values[3] += day_part as f64;
-            let time_values = plain_time_components_signed(rem);
-            for i in 0..6 {
-                values[4 + i] = time_values[i] as f64;
+    let ts = super::adapter::difference_settings(&settings, super::adapter::unit_from_index);
+    let result = (|| -> temporal::TemporalResult<temporal::Duration> {
+        match kind {
+            DiffKind::Date => {
+                let a = super::adapter::plain_date(start.date, "iso8601")?;
+                let b = super::adapter::plain_date(end.date, "iso8601")?;
+                if since {
+                    a.since(&b, ts)
+                } else {
+                    a.until(&b, ts)
+                }
+            }
+            DiffKind::DateTime => {
+                let a = super::adapter::plain_date_time(start.date, start.time_ns, "iso8601")?;
+                let b = super::adapter::plain_date_time(end.date, end.time_ns, "iso8601")?;
+                if since {
+                    a.since(&b, ts)
+                } else {
+                    a.until(&b, ts)
+                }
+            }
+            DiffKind::YearMonth => {
+                let a = super::adapter::plain_year_month(
+                    start.date.0 as i32,
+                    start.date.1 as u8,
+                    start.date.2 as u8,
+                    "iso8601",
+                )?;
+                let b =
+                    super::adapter::plain_year_month(end.date.0 as i32, end.date.1 as u8, end.date.2 as u8, "iso8601")?;
+                if since {
+                    a.since(&b, ts)
+                } else {
+                    a.until(&b, ts)
+                }
+            }
+            DiffKind::Time => {
+                let a = super::adapter::instant(start.time_ns)?;
+                let b = super::adapter::instant(end.time_ns)?;
+                // PlainTime 差值用全局单位索引（0=year … 9=nanosecond）。
+                let ts = super::adapter::difference_settings(&settings, super::adapter::unit_from_index);
+                if since {
+                    a.since(&b, ts)
+                } else {
+                    a.until(&b, ts)
+                }
             }
         }
-        values
-    } else if smallest_index >= 3 {
-        // 把天与时间合并成总纳秒后按单位取整；day 可折算为固定的 24 小时纳秒，
-        // 因此与时间单位走同一条路径（NudgeToDayOrTime 语义）。
-        let total_ns = time_ns + date_days * DAY_NS;
-        let quantum = if smallest_index == 3 {
-            DAY_NS * increment
-        } else {
-            UNIT_NS[smallest_index - 4] * increment
-        };
-        let Some(rounded_ns) = round_instant_difference(total_ns, quantum, mode) else {
-            return Err(crate::error::create_range_error(vm, "difference is out of range"));
-        };
-        let whole_days = rounded_ns / DAY_NS;
-        let rem = rounded_ns % DAY_NS;
-        let old_whole = total_ns / DAY_NS;
-        let did_expand_days = (whole_days - old_whole).signum() == total_ns.signum();
-        let mut values = date_values;
-        if largest_index >= 4 {
-            let Some(time_values) = balance_instant_difference(rounded_ns, largest_index - 4) else {
-                return Err(crate::error::create_range_error(vm, "difference is out of range"));
-            };
-            values[4..10].copy_from_slice(&time_values[4..10]);
-        } else {
-            values[3] = whole_days as f64;
-            let time_values = plain_time_components_signed(rem);
-            for i in 0..6 {
-                values[4 + i] = time_values[i] as f64;
-            }
-        }
-        if did_expand_days {
-            let nudged = dest_epoch + (rounded_ns - total_ns);
-            match bubble_relative_duration(sign, values, nudged, date1, largest_index, 3, &epoch_of_date) {
-                Ok(bubbled) => values = bubbled,
-                Err(()) => return Err(crate::error::create_range_error(vm, "difference is out of range")),
-            }
-        }
-        values
-    } else {
-        // year/month/week 长度随日历变化，无法折算成固定纳秒：改用纪元纳秒窗口
-        // 取整，按目标时刻落在候选窗口内的相对位置决定取整方向（NudgeToCalendarUnit 语义）。
-        let outcome = match nudge_to_calendar_unit(
-            sign,
-            &date_values,
-            origin_epoch,
-            dest_epoch,
-            date1,
-            RoundingSpec {
-                increment,
-                unit: smallest_index,
-                mode,
-            },
-            &epoch_of_date,
-        ) {
-            Ok(result) => result,
-            Err(()) => return Err(crate::error::create_range_error(vm, "difference is out of range")),
-        };
-        let mut values = outcome.duration;
-        let nudged_epoch = outcome.nudged_epoch;
-        let did_expand = outcome.did_expand;
-        if did_expand && smallest_index != 2 {
-            match bubble_relative_duration(
-                sign,
-                values,
-                nudged_epoch,
-                date1,
-                largest_index,
-                smallest_index,
-                &epoch_of_date,
-            ) {
-                Ok(bubbled) => values = bubbled,
-                Err(()) => return Err(crate::error::create_range_error(vm, "difference is out of range")),
-            }
-        }
-        values
-    };
-    if since {
-        for value in &mut values {
-            if *value != 0.0 {
-                *value = -*value;
-            }
-        }
-    }
-    Ok(values)
+    })();
+    let duration = result.map_err(|_| crate::error::create_range_error(vm, "difference is out of range"))?;
+    Ok(super::adapter::duration_to_slots(&duration))
 }

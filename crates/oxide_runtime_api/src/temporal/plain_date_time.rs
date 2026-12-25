@@ -5,21 +5,22 @@ use oxide_runtime_api::{to_number, to_string, NativeResult, ProtoKind, VmHost};
 use oxide_types::object::JsObject;
 use oxide_types::value::JsValue;
 
+use super::adapter;
 use super::common::native_try;
 use super::zoned_date_time::{
     disambiguate_possible_epoch_nanoseconds, get_possible_epoch_nanoseconds, map_add_zoned_error,
 };
 use super::{
-    civil_from_days, days_from_civil, days_in_month, days_in_month_iso, difference_core, duration_component_integer,
-    duration_like_values, ensure_plain_date_time, format_iso_year, get_calendar_id, get_double_prop,
-    initialize_temporal_receiver, instant_rounding_mode, is_ctor_call, is_leap_year_iso, make_plain_date,
-    make_plain_date_time, make_plain_time, make_zoned_date_time, parse_difference_settings,
-    parse_fractional_second_digits, parse_round_options, parse_temporal_string_impl, plain_date_time_object_parts,
-    plain_time_components, plain_time_like_ns, receiver_obj, reject_partial_object_with_calendar_or_time_zone,
-    resolve_date_time_parts, round_instant_ns, temporal_calendar_id, temporal_calendar_id_strict,
-    temporal_number_component, temporal_option_number, temporal_option_string, temporal_option_value,
-    temporal_overflow, to_temporal_time_zone_identifier, valid_iso_date, valid_plain_date_time_range, valid_plain_time,
-    zoned_date_time_plain_parts, DateTimeParts, FractionalSecondDigitsInput, IsoDateTime,
+    civil_from_days, days_from_civil, days_in_month_iso, difference_core, duration_like_values, ensure_plain_date_time,
+    format_iso_year, get_calendar_id, get_double_prop, initialize_temporal_receiver, instant_rounding_mode,
+    is_ctor_call, is_leap_year_iso, make_plain_date, make_plain_date_time, make_plain_time, make_zoned_date_time,
+    parse_difference_settings, parse_fractional_second_digits, parse_round_options, parse_temporal_string_impl,
+    plain_date_time_object_parts, plain_time_components, plain_time_like_ns, receiver_obj,
+    reject_partial_object_with_calendar_or_time_zone, resolve_date_time_parts, round_instant_ns, temporal_calendar_id,
+    temporal_calendar_id_strict, temporal_number_component, temporal_option_number, temporal_option_string,
+    temporal_option_value, temporal_overflow, to_temporal_time_zone_identifier, valid_iso_date,
+    valid_plain_date_time_range, valid_plain_time, zoned_date_time_plain_parts, DateTimeParts, DiffKind,
+    FractionalSecondDigitsInput, IsoDateTime,
 };
 // ───────────────────── PlainDateTime 基础方法 ─────────────────────
 
@@ -802,44 +803,39 @@ fn plain_date_time_apply_duration<H: VmHost>(vm: &mut H, args: &[u8], sign: i64)
         Ok(constrain) => constrain,
         Err(error) => return NativeResult::Err(error),
     };
-    const DAY_NS: i128 = 86_400_000_000_000;
-    // 时间字段（hours 起）单独换算纳秒；days 由日期部分处理，避免重复计入。
-    let [_, _, _, _, h, min, s, ms, us, ns] = values;
-    let time_delta = duration_component_integer(h).unwrap_or(0) * 3_600_000_000_000
-        + duration_component_integer(min).unwrap_or(0) * 60_000_000_000
-        + duration_component_integer(s).unwrap_or(0) * 1_000_000_000
-        + duration_component_integer(ms).unwrap_or(0) * 1_000_000
-        + duration_component_integer(us).unwrap_or(0) * 1_000
-        + duration_component_integer(ns).unwrap_or(0);
-    let total_ns = time_ns as i128 + time_delta * sign as i128;
-    let extra_days = total_ns.div_euclid(DAY_NS);
-    let new_time_ns = total_ns.rem_euclid(DAY_NS);
-
-    let [y, m, w, d, ..] = values;
-    let months =
-        (duration_component_integer(y).unwrap_or(0) * 12 + duration_component_integer(m).unwrap_or(0)) * sign as i128;
-    let total_month = i128::from(year) * 12 + i128::from(month) - 1 + months;
-    let ny = total_month.div_euclid(12);
-    let nm = total_month.rem_euclid(12) + 1;
-    let Some(max_day) = days_in_month(ny, nm) else {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid date"));
-    };
-    let day = i128::from(day);
-    let new_day = if day > max_day {
-        if !constrain {
-            return NativeResult::Err(crate::error::create_range_error(vm, "day out of range"));
-        }
-        max_day
+    let calendar = get_calendar_id(obj, 4);
+    let dt = native_try!(adapter::map_temporal(
+        vm,
+        adapter::plain_date_time((i128::from(year), i128::from(month), i128::from(day)), time_ns as i128, "iso8601"),
+        "invalid date-time"
+    ));
+    let duration = native_try!(adapter::map_temporal(vm, adapter::duration_from_slots(&values), "invalid duration"));
+    let overflow = if constrain {
+        temporal::options::Overflow::Constrain
     } else {
-        day
+        temporal::options::Overflow::Reject
     };
-    let day_delta = duration_component_integer(w).unwrap_or(0) * 7 + duration_component_integer(d).unwrap_or(0);
-    let total_days = days_from_civil(ny, nm, new_day) + extra_days + day_delta * sign as i128;
-    let (yy, mm, dd) = civil_from_days(total_days);
+    let result = if sign > 0 {
+        dt.add(&duration, Some(overflow))
+    } else {
+        dt.subtract(&duration, Some(overflow))
+    };
+    let result = native_try!(adapter::map_temporal(
+        vm,
+        result,
+        if constrain { "invalid date-time" } else { "day out of range" }
+    ));
+    let new_time_ns = i128::from(result.hour()) * 3_600_000_000_000
+        + i128::from(result.minute()) * 60_000_000_000
+        + i128::from(result.second()) * 1_000_000_000
+        + i128::from(result.millisecond()) * 1_000_000
+        + i128::from(result.microsecond()) * 1_000
+        + i128::from(result.nanosecond());
+    let (yy, mm, dd) = (result.year() as i128, result.month() as i128, result.day() as i128);
     if !valid_plain_date_time_range(yy as i32, mm as u32, dd as u32, new_time_ns as f64) {
         return NativeResult::Err(crate::error::create_range_error(vm, "invalid date-time"));
     }
-    make_plain_date_time(vm, yy as i32, mm as u32, dd as u32, new_time_ns as f64, &get_calendar_id(obj, 4))
+    make_plain_date_time(vm, yy as i32, mm as u32, dd as u32, new_time_ns as f64, &calendar)
 }
 
 /// 计算差值并舍入。until 返回 other 减 receiver，since 返回反向。
@@ -870,7 +866,7 @@ fn plain_date_time_difference<H: VmHost>(vm: &mut H, args: &[u8], since: bool) -
         },
         settings,
         since,
-        9,
+        DiffKind::DateTime,
     )
 }
 
@@ -953,33 +949,25 @@ pub fn plain_date_time_round<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult
     if !increment_valid {
         return NativeResult::Err(crate::error::create_range_error(vm, "rounding increment must divide a day"));
     }
-    let (year, month, day, time_ns) = if unit_ns == DAY_NS {
-        // day：整日纳秒（日数 × 24h + 时间槽）舍入，日期进位回填，时间槽清零。
-        let days = days_from_civil(i128::from(year), i128::from(month), i128::from(day));
-        let Some(total_ns) = days.checked_mul(DAY_NS).and_then(|value| value.checked_add(time_ns)) else {
-            return NativeResult::Err(crate::error::create_range_error(vm, "invalid date-time"));
-        };
-        let Some(rounded_ns) = round_instant_ns(total_ns, DAY_NS * increment, mode) else {
-            return NativeResult::Err(crate::error::create_range_error(vm, "invalid date-time"));
-        };
-        let (year, month, day) = civil_from_days(rounded_ns.div_euclid(DAY_NS));
-        (year as i32, month as u32, day as u32, rounded_ns.rem_euclid(DAY_NS))
-    } else {
-        // 时间单位：时间槽舍入，≥24h 进位到日（至多一天）。
-        let Some(quantum_ns) = unit_ns.checked_mul(increment) else {
-            return NativeResult::Err(crate::error::create_range_error(vm, "invalid rounding increment"));
-        };
-        let Some(rounded_ns) = round_instant_ns(time_ns, quantum_ns, mode) else {
-            return NativeResult::Err(crate::error::create_range_error(vm, "invalid time"));
-        };
-        if rounded_ns >= DAY_NS {
-            let days = days_from_civil(i128::from(year), i128::from(month), i128::from(day)) + 1;
-            let (year, month, day) = civil_from_days(days);
-            (year as i32, month as u32, day as u32, rounded_ns - DAY_NS)
-        } else {
-            (year, month, day, rounded_ns)
-        }
-    };
+    let unit = native_try!(adapter::unit_from_value(&unit_value)
+        .ok_or_else(|| crate::error::create_range_error(vm, "invalid smallest unit")));
+    let dt = native_try!(adapter::map_temporal(
+        vm,
+        adapter::plain_date_time((i128::from(year), i128::from(month), i128::from(day)), time_ns, &calendar),
+        "invalid date-time"
+    ));
+    let rounded = native_try!(adapter::map_temporal(
+        vm,
+        dt.round(adapter::rounding_options(None, unit, increment, mode)),
+        if unit_ns == DAY_NS { "invalid date-time" } else { "invalid time" }
+    ));
+    let (year, month, day) = (rounded.year(), rounded.month() as u32, rounded.day() as u32);
+    let time_ns = i128::from(rounded.hour()) * 3_600_000_000_000
+        + i128::from(rounded.minute()) * 60_000_000_000
+        + i128::from(rounded.second()) * 1_000_000_000
+        + i128::from(rounded.millisecond()) * 1_000_000
+        + i128::from(rounded.microsecond()) * 1_000
+        + i128::from(rounded.nanosecond());
     if !valid_iso_date(year, month, day) || !valid_plain_date_time_range(year, month, day, time_ns as f64) {
         return NativeResult::Err(crate::error::create_range_error(vm, "invalid date-time"));
     }

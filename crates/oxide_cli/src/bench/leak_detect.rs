@@ -232,7 +232,7 @@ pub fn run_mem_vm_creation_leak(kernel: &Arc<KernelCore>) -> ExitCode {
                 return ExitCode::FAILURE;
             }
         }
-        if i % SAMPLE_EVERY == 0 {
+        if i.is_multiple_of(SAMPLE_EVERY) {
             if let Some(kb) = read_vmrss_kb() {
                 let v = kb as f64;
                 series.push((i, v));
@@ -437,7 +437,7 @@ pub fn run_mem_closure_dead_leak(kernel: &Arc<KernelCore>) -> ExitCode {
             }
             vm.collect_session_gc();
             let i = window * ROUNDS_PER_WINDOW + round;
-            if i % SAMPLE_EVERY == 0 {
+            if i.is_multiple_of(SAMPLE_EVERY) {
                 if let Some(kb) = read_vmrss_kb() {
                     let v = kb as f64;
                     series.push((i, v));

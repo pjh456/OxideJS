@@ -149,7 +149,7 @@ fn regression_delete_dynamic_property_returns_true() {
 
 #[test]
 fn regression_large_expression_no_register_overflow() {
-    let expr = std::iter::repeat("1").take(40).collect::<Vec<_>>().join(" + ");
+    let expr = std::iter::repeat_n("1", 40).collect::<Vec<_>>().join(" + ");
     let source = format!("function f() {{ return {expr}; }} f()");
     assert_eq!(eval(&source), "40");
 }

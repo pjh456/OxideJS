@@ -1,3 +1,4 @@
+mod adapter;
 mod calendar;
 mod common;
 mod difference;

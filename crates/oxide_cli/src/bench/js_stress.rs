@@ -28,7 +28,7 @@ pub fn run_js_stress_bench(config: &BenchConfig, kernel: &Arc<KernelCore>, pool:
                     && config
                         .filter
                         .as_ref()
-                        .map_or(true, |f| e.file_name().to_string_lossy().contains(f.as_str()))
+                        .is_none_or(|f| e.file_name().to_string_lossy().contains(f.as_str()))
             })
             .map(|e| e.path())
             .collect(),

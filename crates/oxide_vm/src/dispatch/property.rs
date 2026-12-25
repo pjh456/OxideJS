@@ -362,7 +362,7 @@ impl Vm {
             return Ok(());
         }
         let addr = obj_ptr as usize;
-        if addr < 0x10000 || addr % std::mem::align_of::<JsObject>() != 0 {
+        if addr < 0x10000 || !addr.is_multiple_of(std::mem::align_of::<JsObject>()) {
             self.raise_type_error("IC_GET_PROP on non-object")?;
             return Ok(());
         }

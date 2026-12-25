@@ -18,7 +18,7 @@ use super::common::{
 };
 use super::difference::{
     add_days_iso, bubble_relative_duration, compare_iso_date, date_duration_sign, date_until_iso, difference_core,
-    internal_duration_sign, nudge_to_calendar_unit, parse_difference_settings, round_instant_difference,
+    internal_duration_sign, nudge_to_calendar_unit, parse_difference_settings, round_instant_difference, DiffKind,
     DifferenceSettings, InternalDuration, IsoDateTime, RoundingSpec, DAY_NS, MAX_ISO_DAY, TIME_UNIT_NS,
 };
 use super::instant::{
@@ -1375,7 +1375,7 @@ fn zoned_date_time_difference<H: VmHost>(vm: &mut H, args: &[u8], since: bool) -
         },
         settings,
         since,
-        9,
+        DiffKind::DateTime,
     )
 }
 

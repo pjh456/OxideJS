@@ -247,7 +247,7 @@ impl Vm {
         }
         let ptr = (val.to_bits() & PTR_MASK) as *mut JsObject;
         let addr = ptr as usize;
-        if ptr.is_null() || addr < 0x10000 || addr % std::mem::align_of::<JsObject>() != 0 {
+        if ptr.is_null() || addr < 0x10000 || !addr.is_multiple_of(std::mem::align_of::<JsObject>()) {
             self.raise_type_error(error_msg)?;
             return Ok(None);
         }

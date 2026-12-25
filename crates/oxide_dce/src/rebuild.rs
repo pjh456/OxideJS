@@ -25,7 +25,7 @@ pub(super) fn pass_c_sweep(f: &mut IRFunction, keep: &[bool]) {
     }
     // 防御性校验：存活 label 新下标不越界（空尾块映射 new insts.len() 合法透传）
     let new_len = f.insts.len();
-    debug_assert!(f.label_pos.iter().all(|p| p.map_or(true, |np| np <= new_len)));
+    debug_assert!(f.label_pos.iter().all(|p| p.is_none_or(|np| np <= new_len)));
 }
 
 #[cfg(test)]

@@ -4,6 +4,7 @@ use oxide_runtime_api::{to_string, NativeResult, ProtoKind, VmHost};
 use oxide_types::object::JsObject;
 use oxide_types::value::JsValue;
 
+use super::adapter;
 use super::calendar::{
     hebrew_absolute_month, hebrew_days_in_month, hebrew_is_leap, hebrew_month_code, hebrew_months_in_year,
     hebrew_number_from_ordinal, hebrew_ordinal_from_month_code, hebrew_ordinal_from_number, hebrew_to_iso,
@@ -18,7 +19,7 @@ use super::{
     parse_year_month_difference_settings, read_iso2, receiver_obj, reject_partial_object_with_calendar_or_time_zone,
     round_instant_ns, temporal_constructor_calendar_id, temporal_number_component, temporal_option_string,
     temporal_option_value, temporal_overflow, temporal_to_show_calendar, validate_month_day_annotation_suffix,
-    validate_month_day_time_suffix, IsoDateTime, ShowCalendar, MAX_ISO_DAY,
+    validate_month_day_time_suffix, DiffKind, IsoDateTime, ShowCalendar, MAX_ISO_DAY,
 };
 
 /// 读 PlainYearMonth 的 年/月/日历 三元组（槽 0/1/3），含 receiver 校验。
@@ -807,8 +808,24 @@ fn plain_year_month_apply_duration<H: VmHost>(vm: &mut H, args: &[u8], sign: i64
         let (iso_y, iso_m, iso_d) = hebrew_to_iso(ry, rm as u32, 1);
         (iso_y as i64, iso_m as i64, iso_d)
     } else {
-        let absolute = year * 12 + month - 1 + sign * (years * 12 + months);
-        (absolute.div_euclid(12), absolute.rem_euclid(12) + 1, 1)
+        // temporal 年月加法保参考日；oxide 语义结果参考日恒 1，重建时钉死。
+        let pym = native_try!(adapter::map_temporal(
+            vm,
+            adapter::plain_year_month(year as i32, month as u8, get_double_prop(obj, 2) as u8, "iso8601"),
+            "year-month is out of range"
+        ));
+        let duration = native_try!(adapter::map_temporal(
+            vm,
+            adapter::duration_from_slots(&values),
+            "year-month is out of range"
+        ));
+        let result = if sign > 0 {
+            pym.add(&duration, temporal::options::Overflow::Constrain)
+        } else {
+            pym.subtract(&duration, temporal::options::Overflow::Constrain)
+        };
+        let result = native_try!(adapter::map_temporal(vm, result, "year-month is out of range"));
+        (i64::from(result.year()), i64::from(result.month()), 1)
     };
     if !iso_year_month_day1_within_limits(result_year, result_month) {
         return NativeResult::Err(crate::error::create_range_error(vm, "year-month is out of range"));
@@ -1194,6 +1211,6 @@ fn plain_year_month_difference<H: VmHost>(vm: &mut H, args: &[u8], since: bool) 
         },
         settings,
         since,
-        1,
+        DiffKind::YearMonth,
     )
 }

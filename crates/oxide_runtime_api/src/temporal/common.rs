@@ -1233,7 +1233,7 @@ pub(crate) fn parse_temporal_string_impl(
     let subsecond = match fraction {
         Some(digits) if !digits.is_empty() && digits.len() <= 9 && digits.bytes().all(|byte| byte.is_ascii_digit()) => {
             let mut padded = digits.to_owned();
-            padded.extend(std::iter::repeat('0').take(9 - digits.len()));
+            padded.extend(std::iter::repeat_n('0', 9 - digits.len()));
             padded.parse::<u32>().map_err(|_| "invalid ISO fraction".to_string())?
         }
         Some(_) => return Err("invalid ISO fraction".into()),

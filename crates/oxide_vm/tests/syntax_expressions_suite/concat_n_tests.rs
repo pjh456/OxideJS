@@ -159,7 +159,7 @@ fn concat_n_emit_registers_bounded_for_long_chain() {
     // 超长纯链部分摊平：CONCAT_N 摊平上限保证单点同时存活寄存器 ≤15，纯表达式
     // 链的寄存器复用属性保持（编译不因摊平而耗尽寄存器）。
     let allocator = oxide_parser::Allocator::default();
-    let source = std::iter::repeat("1").take(40).collect::<Vec<_>>().join(" + ");
+    let source = std::iter::repeat_n("1", 40).collect::<Vec<_>>().join(" + ");
     let program = oxide_parser::parse(&allocator, &source).expect("parse ok");
     let module = Compiler::new().compile(&program).expect("compile ok");
     assert!(module.n_registers < 16, "long chain registers {}, expected < 16", module.n_registers);

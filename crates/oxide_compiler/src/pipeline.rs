@@ -44,7 +44,7 @@ impl AnalysisCache {
 
     /// 当前 IR 的 CFG：版本变化时重建并写回缓存。
     fn ensure_cfg(&mut self, ir: &IRFunction) -> &Cfg {
-        if self.cfg.as_ref().map_or(true, |(v, _)| *v != self.version) {
+        if self.cfg.as_ref().is_none_or(|(v, _)| *v != self.version) {
             self.cfg = Some((self.version, oxide_cfg::build_cfg(ir)));
             self.cfg_builds += 1;
         }
@@ -53,7 +53,7 @@ impl AnalysisCache {
 
     /// 当前 IR 的 liveness：版本变化时重建（消费同版本 CFG），版本一致命中缓存。
     fn live(&mut self, ir: &IRFunction) -> &LiveInfo {
-        if self.live.as_ref().map_or(true, |(v, _)| *v != self.version) {
+        if self.live.as_ref().is_none_or(|(v, _)| *v != self.version) {
             let cfg = self.ensure_cfg(ir);
             let live = oxide_liveness::liveness(ir, cfg);
             self.live = Some((self.version, live));

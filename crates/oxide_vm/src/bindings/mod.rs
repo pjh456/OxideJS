@@ -1206,7 +1206,7 @@ pub fn rebind_dirty_builtins(
         realm_id,
     };
 
-    if dirty.map_or(true, |d| d.object) {
+    if dirty.is_none_or(|d| d.object) {
         bind_object::bind_object(env, global);
         // object 家族重建连带重建 6 个迭代器原型与两资源栈原型（其链到新
         // Object.prototype），须同步安装原型方法并让保留的 global 构造器指向新原型。
@@ -1217,70 +1217,70 @@ pub fn rebind_dirty_builtins(
         bind_async_disposable_stack::bind_async_disposable_stack_protos(env);
         bind_async_disposable_stack::sync_async_disposable_stack_ctor(env, global);
     }
-    if dirty.map_or(true, |d| d.array) {
+    if dirty.is_none_or(|d| d.array) {
         bind_array::bind_array(env, global);
     }
-    if dirty.map_or(true, |d| d.array_buffer) {
+    if dirty.is_none_or(|d| d.array_buffer) {
         bind_array_buffer::bind_array_buffer(env, global);
     }
-    if dirty.map_or(true, |d| d.shared_array_buffer) {
+    if dirty.is_none_or(|d| d.shared_array_buffer) {
         bind_shared_array_buffer::bind_shared_array_buffer(env, global);
     }
-    if dirty.map_or(true, |d| d.data_view) {
+    if dirty.is_none_or(|d| d.data_view) {
         bind_data_view::bind_data_view(env, global);
     }
-    if dirty.map_or(true, |d| d.typed_array_family) {
+    if dirty.is_none_or(|d| d.typed_array_family) {
         bind_typed_array::bind_typed_array(env, global);
     }
-    if dirty.map_or(true, |d| d.error_family) {
+    if dirty.is_none_or(|d| d.error_family) {
         bind_error::bind_error(env, global);
     }
-    if dirty.map_or(true, |d| d.string) {
+    if dirty.is_none_or(|d| d.string) {
         bind_string::bind_string(env, global);
     }
-    if dirty.map_or(true, |d| d.number) {
+    if dirty.is_none_or(|d| d.number) {
         bind_number::bind_number(env, global);
     }
-    if dirty.map_or(true, |d| d.math) {
+    if dirty.is_none_or(|d| d.math) {
         bind_math::bind_math(env, global);
     }
-    if dirty.map_or(true, |d| d.atomics) {
+    if dirty.is_none_or(|d| d.atomics) {
         bind_atomics::bind_atomics(env, global);
     }
-    if dirty.map_or(true, |d| d.json) {
+    if dirty.is_none_or(|d| d.json) {
         bind_json::bind_json(env, global);
     }
-    if dirty.map_or(true, |d| d.date) {
+    if dirty.is_none_or(|d| d.date) {
         bind_date::bind_date(env, global);
     }
-    if dirty.map_or(true, |d| d.set) {
+    if dirty.is_none_or(|d| d.set) {
         bind_set::bind_set(env, global);
     }
-    if dirty.map_or(true, |d| d.map) {
+    if dirty.is_none_or(|d| d.map) {
         bind_map::bind_map(env, global);
     }
-    if dirty.map_or(true, |d| d.boolean) {
+    if dirty.is_none_or(|d| d.boolean) {
         bind_boolean::bind_boolean(env, global);
     }
-    if dirty.map_or(true, |d| d.function) {
+    if dirty.is_none_or(|d| d.function) {
         bind_function::bind_function(env, global);
     }
-    if dirty.map_or(true, |d| d.regexp) {
+    if dirty.is_none_or(|d| d.regexp) {
         bind_regexp::bind_regexp(env, global);
     }
-    if dirty.map_or(true, |d| d.symbol_family) {
+    if dirty.is_none_or(|d| d.symbol_family) {
         bind_symbol::bind_symbol(env, global);
     }
-    if dirty.map_or(true, |d| d.temporal) {
+    if dirty.is_none_or(|d| d.temporal) {
         bind_temporal::bind_temporal(env, global);
     }
-    if dirty.map_or(true, |d| d.intl) {
+    if dirty.is_none_or(|d| d.intl) {
         bind_intl::bind_intl(env, global);
     }
     // 独占函数（bind_stubs / bind_weak_set / bind_weak_map）需要 session 的可变
     // 借用，与 env 的共享借用冲突；env 的最后一次使用在上面的 temporal 分支，
     // 独占调用之后重建 env 供后续分支使用。
-    if dirty.map_or(true, |d| d.stubs) {
+    if dirty.is_none_or(|d| d.stubs) {
         bind_stubs::bind_stubs(core, session, global, realm_id);
         // WeakSet 真构造器面与 stub 族同脏位：原型对象经 leaked 登记表迁移，
         // 重绑时全局槽原位更新，不占 BuiltinWorld 槽。
@@ -1297,19 +1297,19 @@ pub fn rebind_dirty_builtins(
         session: &*session,
         realm_id,
     };
-    if dirty.map_or(true, |d| d.stubs) {
+    if dirty.is_none_or(|d| d.stubs) {
         bind_bigint::bind_bigint(env, global);
     }
-    if dirty.map_or(true, |d| d.message_channel) {
+    if dirty.is_none_or(|d| d.message_channel) {
         bind_message_channel::bind_message_channel(env, global);
     }
-    if dirty.map_or(true, |d| d.broadcast_channel) {
+    if dirty.is_none_or(|d| d.broadcast_channel) {
         bind_broadcast_channel::bind_broadcast_channel(env, global);
     }
-    if dirty.map_or(true, |d| d.event) {
+    if dirty.is_none_or(|d| d.event) {
         bind_event::bind_event(env, global);
     }
-    if dirty.map_or(true, |d| d.console) {
+    if dirty.is_none_or(|d| d.console) {
         bind_console::bind_console(env, global);
     }
     // ShadowRealm 构造器同为 Box 分配对象（不占脏位），无条件重绑，幂等。

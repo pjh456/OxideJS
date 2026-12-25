@@ -7,15 +7,16 @@ use oxide_runtime_api::{to_number, to_string, NativeResult, ProtoKind, VmHost};
 use oxide_types::object::JsObject;
 use oxide_types::value::JsValue;
 
+use super::adapter;
 use super::common::native_try;
 use super::time_zone::zone_offset_seconds;
 use super::{
-    balance_instant_difference, canonical_time_zone, civil_from_days, days_from_civil, days_in_month,
-    duration_like_values, duration_time_nanoseconds, ensure_instant, format_iso_year, format_offset_seconds_text,
-    get_instant_epoch_ns, initialize_temporal_receiver, is_ctor_call, make_duration, make_instant, make_plain_date,
-    make_plain_date_time, make_plain_month_day, make_plain_time, make_plain_year_month, make_zoned_date_time,
-    native_engine_error, parse_digits, parse_fractional_second_digits, parse_round_options, parse_time_zone_string,
-    receiver_obj, round_instant_difference, temporal_option_number, temporal_option_string, temporal_option_value,
+    canonical_time_zone, civil_from_days, days_from_civil, days_in_month, duration_like_values,
+    duration_time_nanoseconds, ensure_instant, format_iso_year, format_offset_seconds_text, get_instant_epoch_ns,
+    initialize_temporal_receiver, is_ctor_call, make_duration, make_instant, make_plain_date, make_plain_date_time,
+    make_plain_month_day, make_plain_time, make_plain_year_month, make_zoned_date_time, native_engine_error,
+    parse_digits, parse_fractional_second_digits, parse_round_options, parse_time_zone_string, receiver_obj,
+    temporal_option_number, temporal_option_string, temporal_option_value, DifferenceSettings,
     FractionalSecondDigitsInput, MAX_INSTANT_NS,
 };
 
@@ -520,16 +521,15 @@ fn instant_add_duration<H: VmHost>(vm: &mut H, args: &[u8], direction: i128) -> 
             "Instant arithmetic does not support date units",
         ));
     }
-    let Some(delta_ns) = duration_time_nanoseconds(&values) else {
+    if duration_time_nanoseconds(&values).is_none() {
         return NativeResult::Err(crate::error::create_range_error(vm, "invalid duration"));
-    };
-    let Some(result_ns) = delta_ns.checked_mul(direction).and_then(|delta| epoch_ns.checked_add(delta)) else {
-        return NativeResult::Err(crate::error::create_range_error(vm, "Instant outside supported range"));
-    };
-    if result_ns.unsigned_abs() > MAX_INSTANT_NS as u128 {
-        return NativeResult::Err(crate::error::create_range_error(vm, "Instant outside supported range"));
     }
-    make_instant(vm, result_ns)
+    let duration = native_try!(adapter::map_temporal(vm, adapter::duration_from_slots(&values), "invalid duration"));
+    let instant = native_try!(adapter::map_temporal(vm, adapter::instant(epoch_ns), "Instant outside supported range"));
+    let result = if direction > 0 { instant.add(&duration) } else { instant.subtract(&duration) };
+    let result =
+        native_try!(result.map_err(|_| crate::error::create_range_error(vm, "Instant outside supported range")));
+    make_instant(vm, result.as_i128())
 }
 
 /// `Temporal.Instant.prototype.add(durationLike)`：精确增加仅含时间单位的时长。
@@ -629,23 +629,20 @@ pub fn instant_round<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let Some(unit_value) = unit_value else {
         return NativeResult::Err(crate::error::create_range_error(vm, "smallestUnit is required"));
     };
-    let Some((unit_ns, units_per_day)) = instant_round_unit(&unit_value) else {
+    let Some((_, units_per_day)) = instant_round_unit(&unit_value) else {
         return NativeResult::Err(crate::error::create_range_error(vm, "invalid smallest unit"));
     };
     // 整除校验用每更高一级单位数量（Instant 语义：增量须整除一天）。
     if units_per_day % increment != 0 {
         return NativeResult::Err(crate::error::create_range_error(vm, "rounding increment must divide a day"));
     }
-    let Some(quantum_ns) = unit_ns.checked_mul(increment) else {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid rounding increment"));
-    };
-    let Some(rounded_ns) = round_instant_ns(epoch_ns, quantum_ns, mode) else {
-        return NativeResult::Err(crate::error::create_range_error(vm, "Instant outside supported range"));
-    };
-    if rounded_ns.unsigned_abs() > MAX_INSTANT_NS as u128 {
-        return NativeResult::Err(crate::error::create_range_error(vm, "Instant outside supported range"));
-    }
-    make_instant(vm, rounded_ns)
+    let unit = native_try!(adapter::unit_from_value(&unit_value)
+        .ok_or_else(|| crate::error::create_range_error(vm, "invalid smallest unit")));
+    let instant = native_try!(adapter::map_temporal(vm, adapter::instant(epoch_ns), "Instant outside supported range"));
+    let rounded = native_try!(instant
+        .round(adapter::rounding_options(None, unit, increment, mode))
+        .map_err(|_| crate::error::create_range_error(vm, "Instant outside supported range")));
+    make_instant(vm, rounded.as_i128())
 }
 
 fn instant_difference_unit(value: &str) -> Option<(usize, i128, i128)> {
@@ -711,7 +708,7 @@ fn instant_difference<H: VmHost>(vm: &mut H, args: &[u8], since: bool) -> Native
         (largest, increment, mode, smallest)
     };
 
-    let Some((smallest_index, smallest_ns, increment_limit)) = instant_difference_unit(&smallest_value) else {
+    let Some((smallest_index, _, increment_limit)) = instant_difference_unit(&smallest_value) else {
         return NativeResult::Err(crate::error::create_range_error(vm, "invalid smallest unit"));
     };
     let largest_index = match largest_value {
@@ -739,16 +736,19 @@ fn instant_difference<H: VmHost>(vm: &mut H, args: &[u8], since: bool) -> Native
         return NativeResult::Err(crate::error::create_range_error(vm, "smallest unit exceeds largest unit"));
     }
 
-    let delta = if since { epoch_ns - other_ns } else { other_ns - epoch_ns };
-    let Some(quantum_ns) = smallest_ns.checked_mul(increment) else {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid rounding increment"));
+    let settings = DifferenceSettings {
+        largest_index,
+        smallest_index,
+        increment,
+        mode,
     };
-    let Some(rounded_ns) = round_instant_difference(delta, quantum_ns, mode) else {
-        return NativeResult::Err(crate::error::create_range_error(vm, "Instant difference is out of range"));
-    };
-    let Some(values) = balance_instant_difference(rounded_ns, largest_index) else {
-        return NativeResult::Err(crate::error::create_range_error(vm, "Instant difference is out of range"));
-    };
+    let a = native_try!(adapter::map_temporal(vm, adapter::instant(epoch_ns), "Instant outside supported range"));
+    let b = native_try!(adapter::map_temporal(vm, adapter::instant(other_ns), "Instant outside supported range"));
+    let ts = adapter::difference_settings(&settings, adapter::instant_unit_from_index);
+    let duration = if since { a.since(&b, ts) } else { a.until(&b, ts) };
+    let duration =
+        native_try!(duration.map_err(|_| crate::error::create_range_error(vm, "Instant difference is out of range")));
+    let values = adapter::duration_to_slots(&duration);
     make_duration(vm, values)
 }
 

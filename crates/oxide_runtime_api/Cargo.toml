@@ -20,6 +20,7 @@ indexmap.workspace = true
 regex.workspace = true
 regress.workspace = true
 chrono.workspace = true
+temporal.workspace = true
 unicode-normalization.workspace = true
 
 [lints]

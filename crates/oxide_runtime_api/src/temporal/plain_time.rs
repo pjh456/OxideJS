@@ -4,14 +4,15 @@ use oxide_runtime_api::{to_number, to_string, NativeResult, ProtoKind, VmHost};
 use oxide_types::object::JsObject;
 use oxide_types::value::JsValue;
 
+use super::adapter;
 use super::common::native_try;
 use super::{
-    difference_core, duration_component_integer, duration_like_values, ensure_plain_time, get_double_prop,
-    initialize_temporal_receiver, instant_rounding_mode, instant_string_without_annotations, is_ctor_call,
-    make_plain_time, parse_any_offset_seconds, parse_difference_settings, parse_fractional_second_digits,
-    parse_iso_date, parse_round_options, receiver_obj, reject_partial_object_with_calendar_or_time_zone,
-    round_instant_ns, temporal_number_component, temporal_option_number, temporal_option_string, temporal_option_value,
-    temporal_overflow, valid_offset_fraction, zoned_date_time_plain_parts, FractionalSecondDigitsInput, IsoDateTime,
+    difference_core, duration_like_values, ensure_plain_time, get_double_prop, initialize_temporal_receiver,
+    instant_rounding_mode, instant_string_without_annotations, is_ctor_call, make_plain_time, parse_any_offset_seconds,
+    parse_difference_settings, parse_fractional_second_digits, parse_iso_date, parse_round_options, receiver_obj,
+    reject_partial_object_with_calendar_or_time_zone, round_instant_ns, temporal_number_component,
+    temporal_option_number, temporal_option_string, temporal_option_value, temporal_overflow, valid_offset_fraction,
+    zoned_date_time_plain_parts, DiffKind, FractionalSecondDigitsInput, IsoDateTime,
 };
 
 /// 时间串的日期歧义判定：形如 YYYY-MM / MMDD / YYYYMM / MM-DD 且作为日期合法 → 歧义。
@@ -74,7 +75,7 @@ fn parse_plain_clock(clock: &str) -> Option<f64> {
                 return None;
             }
             let mut padded = digits.to_string();
-            padded.extend(std::iter::repeat('0').take(9 - digits.len()));
+            padded.extend(std::iter::repeat_n('0', 9 - digits.len()));
             padded.parse::<u32>().ok()?
         }
         None => 0,
@@ -713,7 +714,7 @@ fn plain_time_difference<H: VmHost>(vm: &mut H, args: &[u8], since: bool) -> Nat
         },
         settings,
         since,
-        9,
+        DiffKind::Time,
     )
 }
 
@@ -758,18 +759,12 @@ fn plain_time_apply_duration<H: VmHost>(vm: &mut H, args: &[u8], sign: i64) -> N
     if let Err(error) = temporal_overflow(vm, args) {
         return NativeResult::Err(error);
     }
-    const DAY_NS: i128 = 86_400_000_000_000;
-    // 时间字段（hours 起）单独换算纳秒；日期字段 days 及以上对 PlainTime 无意义直接忽略。
-    let [_, _, _, _, h, min, s, ms, us, ns] = values;
-    let time_delta = duration_component_integer(h).unwrap_or(0) * 3_600_000_000_000
-        + duration_component_integer(min).unwrap_or(0) * 60_000_000_000
-        + duration_component_integer(s).unwrap_or(0) * 1_000_000_000
-        + duration_component_integer(ms).unwrap_or(0) * 1_000_000
-        + duration_component_integer(us).unwrap_or(0) * 1_000
-        + duration_component_integer(ns).unwrap_or(0);
-    // 时间溢出跨午夜：rem_euclid 保持 0-24 域。
-    let new_time_ns = (time_ns + time_delta * sign as i128).rem_euclid(DAY_NS);
-    make_plain_time(vm, new_time_ns as f64)
+    // 日期字段（y/m/w/d）对 PlainTime 无意义，temporal 直接忽略；溢出跨午夜取模回 0-24 域。
+    let time = native_try!(adapter::map_temporal(vm, adapter::plain_time(time_ns), "invalid time"));
+    let duration = native_try!(adapter::map_temporal(vm, adapter::duration_from_slots(&values), "invalid duration"));
+    let result = if sign > 0 { time.add(&duration) } else { time.subtract(&duration) };
+    let result = native_try!(adapter::map_temporal(vm, result, "invalid time"));
+    make_plain_time(vm, result.epoch_ns_for_utc().0 as f64)
 }
 
 /// `Temporal.PlainTime.prototype.add(durationLike, options)`。
@@ -825,7 +820,7 @@ pub fn plain_time_round<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let Some(unit_value) = unit_value else {
         return NativeResult::Err(crate::error::create_range_error(vm, "smallestUnit is required"));
     };
-    let Some((unit_ns, max_increment)) = plain_time_round_unit(&unit_value) else {
+    let Some((_, max_increment)) = plain_time_round_unit(&unit_value) else {
         return NativeResult::Err(crate::error::create_range_error(vm, "invalid smallest unit"));
     };
     // 真因子校验：增量须严格小于最大增量且能整除（MaximumTemporalDurationRoundingIncrement
@@ -833,13 +828,13 @@ pub fn plain_time_round<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     if increment >= max_increment || max_increment % increment != 0 {
         return NativeResult::Err(crate::error::create_range_error(vm, "rounding increment must divide a day"));
     }
-    let Some(quantum_ns) = unit_ns.checked_mul(increment) else {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid rounding increment"));
-    };
-    let Some(rounded_ns) = round_instant_ns(time_ns, quantum_ns, mode) else {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid time"));
-    };
-    const DAY_NS: i128 = 86_400_000_000_000;
-    let time_ns = rounded_ns.rem_euclid(DAY_NS);
-    make_plain_time(vm, time_ns as f64)
+    let unit = native_try!(adapter::unit_from_value(&unit_value)
+        .ok_or_else(|| crate::error::create_range_error(vm, "invalid smallest unit")));
+    let time = native_try!(adapter::map_temporal(vm, adapter::plain_time(time_ns), "invalid time"));
+    let rounded = native_try!(adapter::map_temporal(
+        vm,
+        time.round(adapter::rounding_options(None, unit, increment, mode)),
+        "invalid time"
+    ));
+    make_plain_time(vm, rounded.epoch_ns_for_utc().0 as f64)
 }

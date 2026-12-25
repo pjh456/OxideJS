@@ -5,6 +5,7 @@ use oxide_runtime_api::{to_string, NativeResult, ProtoKind, VmHost};
 use oxide_types::object::JsObject;
 use oxide_types::value::JsValue;
 
+use super::adapter;
 use super::calendar::{
     hebrew_days_in_month, hebrew_is_leap, hebrew_month_code, hebrew_months_in_year, hebrew_number_from_ordinal,
     hebrew_ordinal_from_month_code, hebrew_ordinal_from_number, hebrew_to_iso, hebrew_year_length, iso_to_hebrew,
@@ -20,7 +21,7 @@ use super::common::{
     temporal_overflow, temporal_to_show_calendar, to_temporal_time_zone_identifier, zoned_date_time_plain_parts,
     DateTimeParts, ShowCalendar,
 };
-use super::difference::{difference_core, parse_difference_settings, IsoDateTime};
+use super::difference::{difference_core, parse_difference_settings, DiffKind, IsoDateTime};
 use super::duration::duration_like_values;
 use super::zoned_date_time::{
     disambiguate_possible_epoch_nanoseconds, get_possible_epoch_nanoseconds, get_start_of_day_epoch_ns,
@@ -989,37 +990,18 @@ fn date_apply_duration<H: VmHost>(vm: &mut H, args: &[u8], sign: i64) -> NativeR
         Ok(values) => values,
         Err(error) => return NativeResult::Err(error),
     };
-    let [y, m, w, d, h, min, s, ms, us, ns] = values;
-    let mut result = date;
-    let total_months = ((y * 12.0 + m) * sign as f64) as i64;
-    if total_months != 0 {
-        if let Some(nd) = add_signed_months(result, total_months) {
-            result = nd;
-        } else {
-            return NativeResult::Err(crate::error::create_range_error(vm, "date out of range"));
-        }
-    }
-    let time_days = (h / 24.0
-        + min / 1_440.0
-        + s / 86_400.0
-        + ms / 86_400_000.0
-        + us / 86_400_000_000.0
-        + ns / 86_400_000_000_000.0)
-        .trunc();
-    let total_days = ((w * 7.0 + d + time_days) * sign as f64) as i64;
-    if total_days != 0 {
-        let next = if total_days >= 0 {
-            result.checked_add_days(Days::new(total_days as u64))
-        } else {
-            result.checked_sub_days(Days::new(total_days.unsigned_abs()))
-        };
-        if let Some(nd) = next {
-            result = nd;
-        } else {
-            return NativeResult::Err(crate::error::create_range_error(vm, "date out of range"));
-        }
-    }
-    make_plain_date(vm, result.year(), result.month(), result.day(), &get_calendar_id(obj, 3))
+    // 月推进按 constrain 钳日，周/日/时间分量折算天数后推进，越界抛 RangeError。
+    let calendar = get_calendar_id(obj, 3);
+    let ymd = (i128::from(date.year()), i128::from(date.month()), i128::from(date.day()));
+    let pd = native_try!(adapter::map_temporal(vm, adapter::plain_date(ymd, "iso8601"), "date out of range"));
+    let duration = native_try!(adapter::map_temporal(vm, adapter::duration_from_slots(&values), "date out of range"));
+    let result = if sign > 0 {
+        pd.add(&duration, Some(temporal::options::Overflow::Constrain))
+    } else {
+        pd.subtract(&duration, Some(temporal::options::Overflow::Constrain))
+    };
+    let result = native_try!(adapter::map_temporal(vm, result, "date out of range"));
+    make_plain_date(vm, result.year(), result.month() as u32, result.day() as u32, &calendar)
 }
 
 /// `Temporal.PlainDate.prototype.add(durationLike)`。
@@ -1121,15 +1103,6 @@ pub fn plain_date_round<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     make_plain_date(vm, year, month, day, &calendar)
 }
 
-fn add_signed_months(date: NaiveDate, months: i64) -> Option<NaiveDate> {
-    let total = date.year() as i64 * 12 + date.month0() as i64 + months;
-    let year = total.div_euclid(12);
-    let month = total.rem_euclid(12) as u32 + 1;
-    let year = i32::try_from(year).ok()?;
-    let day = date.day().min(days_in_month_iso(year, month));
-    NaiveDate::from_ymd_opt(year, month, day)
-}
-
 /// `Temporal.PlainDate.prototype.until(other, options)`：date-only 单位
 /// （year/month/week/day）差值 + 舍入语义。
 pub fn plain_date_until<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
@@ -1159,7 +1132,7 @@ pub fn plain_date_until<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         },
         settings,
         false,
-        9,
+        DiffKind::Date,
     )
 }
 
@@ -1191,6 +1164,6 @@ pub fn plain_date_since<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         },
         settings,
         true,
-        9,
+        DiffKind::Date,
     )
 }

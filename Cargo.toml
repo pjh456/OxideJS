@@ -29,7 +29,7 @@ members = [
 version = "0.21.86"
 edition = "2021"
 license-file = "LICENSE"
-rust-version = "1.80"
+rust-version = "1.95"
 
 [workspace.dependencies]
 oxc_parser = "0.134.0"
@@ -55,6 +55,8 @@ proptest = "1"
 rustc-hash = "2"
 fast-float = "0.2"
 ryu = "1"
+# 时区数据与系统时钟由 chrono/tzdb 与 HostHooks 提供，temporal 只取核心算术。
+temporal = { version = "1.0", default-features = false, features = ["std"] }
 memchr = "2"
 regex = "1"
 regress = { version = "0.11", features = ["utf16"] }
