@@ -582,4 +582,55 @@ mod tests {
             assert_eq!(out, "42", "第 {round} 轮 eval 与 Function 应可用");
         }
     }
+
+    /// 无依赖加载器：单模块测试无 import，resolve 不应被触达。
+    struct NoopLoader;
+    impl oxide_emit::module::ModuleSourceLoader for NoopLoader {
+        fn resolve(
+            &mut self, _base_dir: &str, specifier: &str, _attributes: &[(&str, &str)],
+        ) -> Result<oxide_emit::module::ResolvedModule, String> {
+            Err(format!("NoopLoader 无 {specifier}"))
+        }
+    }
+
+    /// 把 ES module 源码编译成可执行模块（与 test262 runner 同口径：parse_module +
+    /// compile_module，单模块无依赖）。
+    fn compile_module_src(src: &str) -> Arc<CompiledModule> {
+        let allocator = oxide_parser::Allocator::default();
+        let program = oxide_parser::parse_module(&allocator, src).expect("模块应解析通过");
+        let mut loader = NoopLoader;
+        Arc::new(
+            Compiler::new()
+                .compile_module(&program, "./entry.js", &mut loader)
+                .expect("模块应编译通过"),
+        )
+    }
+
+    /// 借池 Vm 在 global 脏重建后仍保留 `__module*` 模块求值辅助：第一轮脚本写全局
+    /// 触发 dirty.global（归还时 global 被替换为空对象），第二轮 ES module 体经
+    /// `__moduleObject` 建命名空间对象。若 full_reset 重建 global 后漏绑 `__module*`，
+    /// 这里的 CALL_NATIVE 会拿到 undefined（"CALL_NATIVE target is not an object"）。
+    #[test]
+    fn test_pool_reuse_module_helpers_survive_global_rebuild() {
+        let kernel = test_kernel();
+        let pool = VmPool::new(kernel, test_compiler(), 1, None);
+
+        // 第一轮：写全局，归还时 global 走脏替换路径。
+        let first = run_script(&pool, "globalThis.__mprobe = 1; 'ok'");
+        assert_eq!(first, "ok");
+
+        // 第二轮：借出同一 Vm 跑顶层 await-using 模块（test262 回归用例同形）。
+        let module = compile_module_src("await using __z = { [Symbol.asyncDispose]() {} }; globalThis.__mran = 7;");
+        let mut guard = pool.spawn();
+        let vm = guard.vm_mut();
+        let result = if module.is_async { vm.run_tla(&module) } else { vm.run(&module) };
+        result.expect("借池 VM 跑模块应成功，__module* 辅助须在 global 重建后可用");
+        // 同一次借出内探测：globalThis.__mran 应由模块 body 写入（drop 后 full_reset 会清）。
+        let probe = compile_script("String(globalThis.__mran)");
+        let out = vm.run(&probe).expect("探测脚本应执行");
+        let text = vm.lookup_str(out).unwrap_or_default();
+        drop(guard);
+
+        assert_eq!(text, "7", "模块 body 应在借池 VM 上执行完成");
+    }
 }

@@ -1336,6 +1336,12 @@ pub fn bind_global_builtin_slots(
     bind_stub_globals(env, global);
     bind_bigint::bind_bigint(env, global);
     bind_global_functions(env, global);
+    // global 被脏替换后是一个空对象：`bind_global_functions` 只覆盖 parseInt/
+    // isNaN/eval 等普通全局函数，`__module*` 模块求值辅助（`__moduleObject`、
+    // `__moduleSeal`、`__moduleWaitAll` 等）只在 `bind_global` 表里。漏掉这一步会让
+    // 借池 VM 在 global 脏重建后丢失模块辅助，后续模块测试的 CALL_NATIVE 拿到
+    // undefined（vm_dispatch_ctrl 的 "CALL_NATIVE target is not an object"）。
+    bind_global::bind_global(env, global);
     crate::test262_host::bind_test262_host(env, global);
     let global_this = JsValue::from_js_object(global as *mut JsObject);
     bind_existing_global(core, global, "globalThis", global_this);
