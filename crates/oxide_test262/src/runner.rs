@@ -219,14 +219,19 @@ fn run_test_inner(
     run_and_judge(path, meta, engine, &modules, is_async, no_skip, &start)
 }
 
-/// 在独立 Vm 上顺序执行各模块并判定。独立 Vm 不经池；动态编译服务由 `new_vm`
-/// 同口径注入（语料含 eval / Function 动态编译面）。任一模块失败即停，不跑后续模块。
+/// 从池借出 Vm 顺序执行各模块并判定。动态编译服务与池内 Vm 同口径注入
+/// （语料含 eval / Function 动态编译面）。任一模块失败即停，不跑后续模块。
 /// 完成值取最后一个模块的结果（script 臂即测试体模块）。
+///
+/// # 注意事项
+/// - VmGuard drop 时归还池：干净 Vm 执行 full_reset 后复用；普通 JS 失败不算脏。
+///   panic 展开期 drop 的 Vm 按脏丢弃，避免在损坏 Vm 上 full_reset 二次 panic。
 fn run_and_judge(
     path: &Path, meta: &TestMeta, engine: &Engine, modules: &[Arc<oxide_bytecode::CompiledModule>], is_async: bool,
     no_skip: bool, start: &std::time::Instant,
 ) -> TestResult {
-    let mut vm = engine.new_vm();
+    let mut guard = engine.spawn();
+    let vm = guard.vm_mut();
     // 监督者注入现场文件路径时开启 VM 的 last-pc 定频写（未注入时零开销）。
     if let Some(watch) = pc_watch_path() {
         vm.set_pc_watch(Some(watch.clone()));
@@ -247,7 +252,7 @@ fn run_and_judge(
     let dur = start.elapsed().as_millis() as u64;
 
     if is_async {
-        return judge_async_result(path, run_result, &mut vm, meta, dur, no_skip);
+        return judge_async_result(path, run_result, vm, meta, dur, no_skip);
     }
 
     match run_result {
