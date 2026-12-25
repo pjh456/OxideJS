@@ -42,6 +42,18 @@ pub enum BuiltinTarget {
     CtorSymbolGetter,
     /// global 单例对象槽位（Math/JSON，槽位由 ctor_slot 指明）。
     GlobalValue,
+    /// Array.prototype 上的命名方法（含 toString/toSource；kernel 表外的补装项）。
+    ArrayProtoMethod,
+    /// Map.prototype 上的命名方法。
+    MapProtoMethod,
+    /// Set.prototype 上的命名方法。
+    SetProtoMethod,
+    /// WeakSet.prototype 上的命名方法（站点标签 = 族名，走 bind_labeled_method）。
+    WeakSetProtoMethod,
+    /// WeakMap.prototype 上的命名方法（站点标签 = 族名，走 bind_labeled_method）。
+    WeakMapProtoMethod,
+    /// Iterator 构造器上的静态方法（from/zip/zipKeyed/concat）。
+    IteratorStaticMethod,
 }
 
 /// 核心构造器槽位（`BuiltinTarget::GlobalConstructor` 的安装来源）。
@@ -91,6 +103,18 @@ pub enum BuiltinCtorSlot {
     MathObject,
     /// `BuiltinWorld::json_object`（单例，无原型面）。
     JsonObject,
+    /// `BuiltinWorld::array_constructor` / `array_proto`。
+    ArrayConstructor,
+    /// `BuiltinWorld::map_constructor` / `map_proto`。
+    MapConstructor,
+    /// `BuiltinWorld::set_constructor` / `set_proto`。
+    SetConstructor,
+    /// WeakSet 构造器（Box 自建，P 留存 stub_objects，不占 world 字段槽）。
+    WeakSetConstructor,
+    /// WeakMap 构造器（Box 自建，P 留存 stub_objects，不占 world 字段槽）。
+    WeakMapConstructor,
+    /// Iterator 构造器（Box 自建，prototype 指向 %IteratorPrototype%）。
+    IteratorConstructor,
 }
 
 /// 常量数据属性的取值（`BuiltinTarget::CtorConst` 专用）。
@@ -127,6 +151,12 @@ pub struct BuiltinSpec {
     pub fn_ptr2: *const (),
     /// well-known 符号 id（仅符号系目标；`CtorSymbolGetter`/`ProtoSymbolMethod`）。
     pub symbol_id: u32,
+    /// 别名源属性名（空串 = 无别名）：安装点把 `alias_name` 名下已绑函数对象
+    /// 复制到本 spec 键（字符串键别名）或符号键（`symbol_id` 指明）。
+    pub alias_name: &'static str,
+    /// 站点标签（weak 族专用）：方法 wrapper 复用键带族名标签，防跨家族同名
+    /// 方法槽撞键；空串 = 无标签。
+    pub site_label: &'static str,
 }
 
 // SAFETY: fn_ptr 指向不可变代码段，函数项生命周期覆盖进程；注册表经静态
@@ -147,6 +177,8 @@ impl BuiltinSpec {
             fn_ptr,
             fn_ptr2: std::ptr::null(),
             symbol_id: 0,
+            alias_name: "",
+            site_label: "",
         }
     }
     /// 核心构造器 spec（global 槽 + 构造器面）；`native_nargs` 为 native 形参
@@ -164,6 +196,8 @@ impl BuiltinSpec {
             fn_ptr,
             fn_ptr2: std::ptr::null(),
             symbol_id: 0,
+            alias_name: "",
+            site_label: "",
         }
     }
     /// Object 原型命名方法 spec。
@@ -178,6 +212,8 @@ impl BuiltinSpec {
             fn_ptr,
             fn_ptr2: std::ptr::null(),
             symbol_id: 0,
+            alias_name: "",
+            site_label: "",
         }
     }
     /// Function 原型命名方法 spec。
@@ -192,6 +228,8 @@ impl BuiltinSpec {
             fn_ptr,
             fn_ptr2: std::ptr::null(),
             symbol_id: 0,
+            alias_name: "",
+            site_label: "",
         }
     }
     /// Error 原型命名方法 spec。
@@ -206,6 +244,8 @@ impl BuiltinSpec {
             fn_ptr,
             fn_ptr2: std::ptr::null(),
             symbol_id: 0,
+            alias_name: "",
+            site_label: "",
         }
     }
     /// Reflect 单例方法 spec。
@@ -220,6 +260,8 @@ impl BuiltinSpec {
             fn_ptr,
             fn_ptr2: std::ptr::null(),
             symbol_id: 0,
+            alias_name: "",
+            site_label: "",
         }
     }
     /// console 方法 spec。
@@ -234,6 +276,8 @@ impl BuiltinSpec {
             fn_ptr,
             fn_ptr2: std::ptr::null(),
             symbol_id: 0,
+            alias_name: "",
+            site_label: "",
         }
     }
     /// ShadowRealm 原型命名方法 spec。
@@ -248,6 +292,8 @@ impl BuiltinSpec {
             fn_ptr,
             fn_ptr2: std::ptr::null(),
             symbol_id: 0,
+            alias_name: "",
+            site_label: "",
         }
     }
     /// 构造器/单例对象命名方法 spec（ctor_slot 指明域）。
@@ -262,6 +308,8 @@ impl BuiltinSpec {
             fn_ptr,
             fn_ptr2: std::ptr::null(),
             symbol_id: 0,
+            alias_name: "",
+            site_label: "",
         }
     }
     /// 原型命名方法 spec（ctor_slot 指明域）。
@@ -276,6 +324,8 @@ impl BuiltinSpec {
             fn_ptr,
             fn_ptr2: std::ptr::null(),
             symbol_id: 0,
+            alias_name: "",
+            site_label: "",
         }
     }
     /// 构造器/单例常量数据属性 spec（描述符 {f,f,f} 由安装器统一设置）。
@@ -290,6 +340,8 @@ impl BuiltinSpec {
             fn_ptr: std::ptr::null(),
             fn_ptr2: std::ptr::null(),
             symbol_id: 0,
+            alias_name: "",
+            site_label: "",
         }
     }
     /// 原型 well-known 符号方法 spec（`name` 为 `[Symbol.x]` 式标签）。
@@ -306,6 +358,8 @@ impl BuiltinSpec {
             fn_ptr,
             fn_ptr2: std::ptr::null(),
             symbol_id,
+            alias_name: "",
+            site_label: "",
         }
     }
     /// 原型字符串键访问器 getter spec。
@@ -320,6 +374,8 @@ impl BuiltinSpec {
             fn_ptr,
             fn_ptr2: std::ptr::null(),
             symbol_id: 0,
+            alias_name: "",
+            site_label: "",
         }
     }
     /// 构造器字符串键访问器 getter spec。
@@ -334,6 +390,8 @@ impl BuiltinSpec {
             fn_ptr,
             fn_ptr2: std::ptr::null(),
             symbol_id: 0,
+            alias_name: "",
+            site_label: "",
         }
     }
     /// 构造器字符串键 get+set 访问器对 spec。
@@ -350,6 +408,8 @@ impl BuiltinSpec {
             fn_ptr: getter,
             fn_ptr2: setter,
             symbol_id: 0,
+            alias_name: "",
+            site_label: "",
         }
     }
     /// 构造器 well-known 符号访问器 getter spec（`name` 为 `get [Symbol.x]` 式标签）。
@@ -366,6 +426,8 @@ impl BuiltinSpec {
             fn_ptr,
             fn_ptr2: std::ptr::null(),
             symbol_id,
+            alias_name: "",
+            site_label: "",
         }
     }
     /// global 单例对象槽位 spec（Math/JSON；fn_ptr 不用）。
@@ -380,7 +442,114 @@ impl BuiltinSpec {
             fn_ptr: std::ptr::null(),
             fn_ptr2: std::ptr::null(),
             symbol_id: 0,
+            alias_name: "",
+            site_label: "",
         }
+    }
+    /// Array.prototype 命名方法 spec（ctor_slot = ArrayConstructor）。
+    pub const fn array_proto_method(name: &'static str, nargs: u8, fn_ptr: *const ()) -> Self {
+        BuiltinSpec {
+            name,
+            target: BuiltinTarget::ArrayProtoMethod,
+            ctor_slot: BuiltinCtorSlot::ArrayConstructor,
+            nargs,
+            native_nargs: nargs,
+            const_value: BuiltinConstValue::None,
+            fn_ptr,
+            fn_ptr2: std::ptr::null(),
+            symbol_id: 0,
+            alias_name: "",
+            site_label: "",
+        }
+    }
+    /// Map.prototype 命名方法 spec（ctor_slot = MapConstructor）。
+    pub const fn map_proto_method(name: &'static str, nargs: u8, fn_ptr: *const ()) -> Self {
+        BuiltinSpec {
+            name,
+            target: BuiltinTarget::MapProtoMethod,
+            ctor_slot: BuiltinCtorSlot::MapConstructor,
+            nargs,
+            native_nargs: nargs,
+            const_value: BuiltinConstValue::None,
+            fn_ptr,
+            fn_ptr2: std::ptr::null(),
+            symbol_id: 0,
+            alias_name: "",
+            site_label: "",
+        }
+    }
+    /// Set.prototype 命名方法 spec（ctor_slot = SetConstructor）。
+    pub const fn set_proto_method(name: &'static str, nargs: u8, fn_ptr: *const ()) -> Self {
+        BuiltinSpec {
+            name,
+            target: BuiltinTarget::SetProtoMethod,
+            ctor_slot: BuiltinCtorSlot::SetConstructor,
+            nargs,
+            native_nargs: nargs,
+            const_value: BuiltinConstValue::None,
+            fn_ptr,
+            fn_ptr2: std::ptr::null(),
+            symbol_id: 0,
+            alias_name: "",
+            site_label: "",
+        }
+    }
+    /// WeakSet.prototype 命名方法 spec（site_label 为族名标签）。
+    pub const fn weak_set_proto_method(
+        name: &'static str, site_label: &'static str, nargs: u8, fn_ptr: *const (),
+    ) -> Self {
+        BuiltinSpec {
+            name,
+            target: BuiltinTarget::WeakSetProtoMethod,
+            ctor_slot: BuiltinCtorSlot::WeakSetConstructor,
+            nargs,
+            native_nargs: nargs,
+            const_value: BuiltinConstValue::None,
+            fn_ptr,
+            fn_ptr2: std::ptr::null(),
+            symbol_id: 0,
+            alias_name: "",
+            site_label,
+        }
+    }
+    /// WeakMap.prototype 命名方法 spec（site_label 为族名标签）。
+    pub const fn weak_map_proto_method(
+        name: &'static str, site_label: &'static str, nargs: u8, fn_ptr: *const (),
+    ) -> Self {
+        BuiltinSpec {
+            name,
+            target: BuiltinTarget::WeakMapProtoMethod,
+            ctor_slot: BuiltinCtorSlot::WeakMapConstructor,
+            nargs,
+            native_nargs: nargs,
+            const_value: BuiltinConstValue::None,
+            fn_ptr,
+            fn_ptr2: std::ptr::null(),
+            symbol_id: 0,
+            alias_name: "",
+            site_label,
+        }
+    }
+    /// Iterator 构造器静态方法 spec（ctor_slot = IteratorConstructor）。
+    pub const fn iterator_static_method(name: &'static str, nargs: u8, fn_ptr: *const ()) -> Self {
+        BuiltinSpec {
+            name,
+            target: BuiltinTarget::IteratorStaticMethod,
+            ctor_slot: BuiltinCtorSlot::IteratorConstructor,
+            nargs,
+            native_nargs: nargs,
+            const_value: BuiltinConstValue::None,
+            fn_ptr,
+            fn_ptr2: std::ptr::null(),
+            symbol_id: 0,
+            alias_name: "",
+            site_label: "",
+        }
+    }
+    /// 覆盖别名源属性名（链式）：安装点把该名字下已绑函数对象复制到本 spec 键。
+    pub const fn with_alias(mut self, alias_name: &'static str) -> Self {
+        self.alias_name = alias_name;
+        self
     }
 }
 

@@ -1,20 +1,22 @@
-//! Weak 族绑定：WeakSet 构造器 + 原型三方法（add/has/delete）与
-//! WeakMap 构造器 + 原型四方法（set/get/has/delete）安装。
+//! Weak 族绑定：WeakSet 构造器 + 原型方法与 WeakMap 构造器 + 原型方法安装。
 //!
-//! 弱族不占 BuiltinWorld 槽：构造器经 `P` 留存 `stub_objects`（global
-//! 重建路径原位重绑，WeakSet 索引 2、WeakMap 索引 3，紧随 stub 族
-//! WeakRef/FinalizationRegistry 两条目），原型对象经
-//! `Box::into_raw` 登记 world 释放登记表（属性装完再登记，登记点世代即
-//! 洁净基线），恒存活至 session 收尾统一释放；选择性重建经
-//! `inherit_leaked_objects` 迁移登记表、`retire_replaced` 重指原型链，
-//! 重绑时全局槽原位更新不追加。
+//! 方法表、构造器 native 函数项与族名标签来自进程级注册表（WeakSetProtoMethod /
+//! WeakMapProtoMethod / GlobalConstructor）。弱族不占 BuiltinWorld 槽：构造器经
+//! `P` 留存 `stub_objects`（global 重建路径原位重绑，WeakSet 索引 2、WeakMap 索引
+//! 3，紧随 stub 族 WeakRef/FinalizationRegistry 两条目），原型对象经 `Box::into_raw`
+//! 登记 world 释放登记表（属性装完再登记，登记点世代即洁净基线），恒存活至 session
+//! 收尾统一释放；选择性重建经 `inherit_leaked_objects` 迁移登记表、`retire_replaced`
+//! 重指原型链，重绑时全局槽原位更新不追加。
 
 use std::sync::Arc;
 
 use crate::bind_constructor;
+use crate::bindings::builtin_registry::vm_builtin_registry;
 use crate::bindings::{configure_native_constructor, BindEnv};
+use oxide_kernel::builtin::BuiltinWorld;
 use oxide_kernel::kernel::{KernelCore, KernelSession};
 use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
+use oxide_runtime_api::{BuiltinCtorSlot, BuiltinTarget};
 use oxide_types::mem::P;
 use oxide_types::object::{JsObject, PropAttributes};
 use oxide_types::value::JsValue;
@@ -23,14 +25,14 @@ use oxide_types::value::JsValue;
 /// 全部落 family-0，无标签时 WeakMap 与后续弱族同名方法槽（has/delete）
 /// 在 FnWrapperKey 复用键上撞键，重绑会迁移到错误家族的 wrapper。
 fn bind_labeled_method(
-    world: &oxide_kernel::builtin::BuiltinWorld, proto: &mut JsObject, core: &Arc<KernelCore>, label: u32, name: &str,
-    func: *const (), nargs: u8,
+    world: &BuiltinWorld, proto: &mut JsObject, core: &Arc<KernelCore>, label: u32, name: &str, func: *const (),
+    nargs: u8,
 ) {
     let shape_forge = core.shape_forge().as_ref();
     let string_forge = core.perm_interner().as_ref();
     // SAFETY: func 是转成 *const () 的 NativeFn 函数项指针。
     let fn_ptr = unsafe { oxide_types::object::NativeFnPtr::from_raw(func) };
-    let _ = oxide_kernel::builtin::BuiltinWorld::bind_method_labeled_static(
+    let _ = BuiltinWorld::bind_method_labeled_static(
         oxide_kernel::builtin::BindEnv {
             world,
             shape_forge,
@@ -44,7 +46,15 @@ fn bind_labeled_method(
     );
 }
 
-/// 把 WeakSet 构造器与原型三方法绑定到 global。
+/// 取某弱槽位 global 构造器 spec 的 (name, fn_ptr, nargs)。
+fn weak_ctor_spec(slot: BuiltinCtorSlot) -> (&'static str, *const (), u8) {
+    vm_builtin_registry()
+        .by_target(BuiltinTarget::GlobalConstructor)
+        .find(|s| s.ctor_slot == slot)
+        .map_or(("", std::ptr::null(), 0), |s| (s.name, s.fn_ptr, s.nargs))
+}
+
+/// 把 WeakSet 构造器与原型方法绑定到 global（方法表来自注册表）。
 ///
 /// # 副作用
 /// - 构造器经 `P` 留存 `stub_objects`（索引 2，紧随 stub 族两条目）；
@@ -63,21 +73,17 @@ pub fn bind_weak_set(core: &Arc<KernelCore>, session: &mut KernelSession, global
     let function_proto_ptr = world.function_proto.as_ptr() as *mut JsObject;
     let label = core.perm_interner().intern("WeakSet").0;
     let si_name = core.perm_interner().intern("name").0;
+    let (name, ctor_fn, nargs) = weak_ctor_spec(BuiltinCtorSlot::WeakSetConstructor);
 
     // 构造器对象：Function 原型链 + native 函数项；name 由本函数安装
     // （bind_constructor! 只补 length），描述符 { f,f,t }。
     let mut ctor = JsObject::new_empty(EMPTY_SHAPE_ID, JsValue::from_js_object(function_proto_ptr));
     ctor.set_function(true);
-    configure_native_constructor(
-        &mut ctor,
-        oxide_builtins::weak_set::weak_set_constructor::<crate::vm::Vm> as *const (),
-        0,
-    );
+    configure_native_constructor(&mut ctor, ctor_fn, nargs);
     let name_shape = core.shape_forge().make_shape(ctor.shape_id(), si_name);
     ctor.set_shape_id(name_shape);
-    ctor.ensure_hash_props().push(JsValue::perm_string(
-        core.perm_interner().string_ptr(core.perm_interner().intern("WeakSet").0),
-    ));
+    ctor.ensure_hash_props()
+        .push(JsValue::perm_string(core.perm_interner().string_ptr(core.perm_interner().intern(name).0)));
     let name_pos = ctor.hash_props_vec().map_or(0, |v| v.len() as u32).saturating_sub(1);
     ctor.set_data_meta(name_pos, PropAttributes::new(false, false, true));
 
@@ -85,7 +91,7 @@ pub fn bind_weak_set(core: &Arc<KernelCore>, session: &mut KernelSession, global
     let ctor_ptr = stub.as_ptr() as *mut JsObject;
 
     // 原型对象：constructor 回指（{ w,f,t }）+ @@toStringTag（{ f,f,t }），
-    // 三方法 { w,f,t } 经站点标签绑定；属性装完再登记释放登记表。
+    // 方法 { w,f,t } 经站点标签绑定；属性装完再登记释放登记表。
     let mut proto = JsObject::new_empty(EMPTY_SHAPE_ID, JsValue::from_js_object(object_proto_ptr));
     let si_constructor = core.perm_interner().intern("constructor").0;
     let ctor_shape = core.shape_forge().make_shape(proto.shape_id(), si_constructor);
@@ -99,74 +105,14 @@ pub fn bind_weak_set(core: &Arc<KernelCore>, session: &mut KernelSession, global
     );
     let tag_shape = core.shape_forge().make_shape(proto.shape_id(), tag_key);
     proto.set_shape_id(tag_shape);
-    proto.ensure_hash_props().push(JsValue::perm_string(
-        core.perm_interner().string_ptr(core.perm_interner().intern("WeakSet").0),
-    ));
+    proto
+        .ensure_hash_props()
+        .push(JsValue::perm_string(core.perm_interner().string_ptr(core.perm_interner().intern(name).0)));
     let tag_pos = proto.hash_props_vec().map_or(0, |v| v.len() as u32).saturating_sub(1);
     proto.set_data_meta(tag_pos, PropAttributes::new(false, false, true));
-    bind_labeled_method(
-        world,
-        &mut proto,
-        core,
-        label,
-        "add",
-        oxide_builtins::weak_set::weak_set_add::<crate::vm::Vm> as *const (),
-        1,
-    );
-    bind_labeled_method(
-        world,
-        &mut proto,
-        core,
-        label,
-        "has",
-        oxide_builtins::weak_set::weak_set_has::<crate::vm::Vm> as *const (),
-        1,
-    );
-    bind_labeled_method(
-        world,
-        &mut proto,
-        core,
-        label,
-        "delete",
-        oxide_builtins::weak_set::weak_set_delete::<crate::vm::Vm> as *const (),
-        1,
-    );
-    bind_labeled_method(
-        world,
-        &mut proto,
-        core,
-        label,
-        "getOrInsert",
-        oxide_builtins::weak_set::weak_set_get_or_insert::<crate::vm::Vm> as *const (),
-        2,
-    );
-    bind_labeled_method(
-        world,
-        &mut proto,
-        core,
-        label,
-        "entries",
-        oxide_builtins::weak_set::weak_set_entries::<crate::vm::Vm> as *const (),
-        0,
-    );
-    bind_labeled_method(
-        world,
-        &mut proto,
-        core,
-        label,
-        "keys",
-        oxide_builtins::weak_set::weak_set_keys::<crate::vm::Vm> as *const (),
-        0,
-    );
-    bind_labeled_method(
-        world,
-        &mut proto,
-        core,
-        label,
-        "values",
-        oxide_builtins::weak_set::weak_set_values::<crate::vm::Vm> as *const (),
-        0,
-    );
+    for spec in vm_builtin_registry().by_target(BuiltinTarget::WeakSetProtoMethod) {
+        bind_labeled_method(world, &mut proto, core, label, spec.name, spec.fn_ptr, spec.nargs);
+    }
     let proto_ptr = Box::into_raw(Box::new(proto));
     world.track_leaked_object(proto_ptr);
 
@@ -194,7 +140,7 @@ pub fn bind_weak_set(core: &Arc<KernelCore>, session: &mut KernelSession, global
     );
 }
 
-/// 把 WeakMap 构造器与原型四方法绑定到 global。
+/// 把 WeakMap 构造器与原型方法绑定到 global（方法表来自注册表）。
 ///
 /// # 副作用
 /// - 构造器经 `P` 留存 `stub_objects`（索引 3，紧随 WeakSet 真构造器）；
@@ -213,21 +159,17 @@ pub fn bind_weak_map(core: &Arc<KernelCore>, session: &mut KernelSession, global
     let function_proto_ptr = world.function_proto.as_ptr() as *mut JsObject;
     let label = core.perm_interner().intern("WeakMap").0;
     let si_name = core.perm_interner().intern("name").0;
+    let (name, ctor_fn, nargs) = weak_ctor_spec(BuiltinCtorSlot::WeakMapConstructor);
 
     // 构造器对象：Function 原型链 + native 函数项；name 由本函数安装
     // （bind_constructor! 只补 length），描述符 { f,f,t }。
     let mut ctor = JsObject::new_empty(EMPTY_SHAPE_ID, JsValue::from_js_object(function_proto_ptr));
     ctor.set_function(true);
-    configure_native_constructor(
-        &mut ctor,
-        oxide_builtins::weak_map::weak_map_constructor::<crate::vm::Vm> as *const (),
-        0,
-    );
+    configure_native_constructor(&mut ctor, ctor_fn, nargs);
     let name_shape = core.shape_forge().make_shape(ctor.shape_id(), si_name);
     ctor.set_shape_id(name_shape);
-    ctor.ensure_hash_props().push(JsValue::perm_string(
-        core.perm_interner().string_ptr(core.perm_interner().intern("WeakMap").0),
-    ));
+    ctor.ensure_hash_props()
+        .push(JsValue::perm_string(core.perm_interner().string_ptr(core.perm_interner().intern(name).0)));
     let name_pos = ctor.hash_props_vec().map_or(0, |v| v.len() as u32).saturating_sub(1);
     ctor.set_data_meta(name_pos, PropAttributes::new(false, false, true));
 
@@ -235,7 +177,7 @@ pub fn bind_weak_map(core: &Arc<KernelCore>, session: &mut KernelSession, global
     let ctor_ptr = stub.as_ptr() as *mut JsObject;
 
     // 原型对象：constructor 回指（{ w,f,t }）+ @@toStringTag（{ f,f,t }），
-    // 四方法 { w,f,t } 经站点标签绑定；属性装完再登记释放登记表。
+    // 方法 { w,f,t } 经站点标签绑定；属性装完再登记释放登记表。
     let mut proto = JsObject::new_empty(EMPTY_SHAPE_ID, JsValue::from_js_object(object_proto_ptr));
     let si_constructor = core.perm_interner().intern("constructor").0;
     let ctor_shape = core.shape_forge().make_shape(proto.shape_id(), si_constructor);
@@ -249,92 +191,14 @@ pub fn bind_weak_map(core: &Arc<KernelCore>, session: &mut KernelSession, global
     );
     let tag_shape = core.shape_forge().make_shape(proto.shape_id(), tag_key);
     proto.set_shape_id(tag_shape);
-    proto.ensure_hash_props().push(JsValue::perm_string(
-        core.perm_interner().string_ptr(core.perm_interner().intern("WeakMap").0),
-    ));
+    proto
+        .ensure_hash_props()
+        .push(JsValue::perm_string(core.perm_interner().string_ptr(core.perm_interner().intern(name).0)));
     let tag_pos = proto.hash_props_vec().map_or(0, |v| v.len() as u32).saturating_sub(1);
     proto.set_data_meta(tag_pos, PropAttributes::new(false, false, true));
-    bind_labeled_method(
-        world,
-        &mut proto,
-        core,
-        label,
-        "set",
-        oxide_builtins::weak_map::weak_map_set::<crate::vm::Vm> as *const (),
-        2,
-    );
-    bind_labeled_method(
-        world,
-        &mut proto,
-        core,
-        label,
-        "get",
-        oxide_builtins::weak_map::weak_map_get::<crate::vm::Vm> as *const (),
-        1,
-    );
-    bind_labeled_method(
-        world,
-        &mut proto,
-        core,
-        label,
-        "has",
-        oxide_builtins::weak_map::weak_map_has::<crate::vm::Vm> as *const (),
-        1,
-    );
-    bind_labeled_method(
-        world,
-        &mut proto,
-        core,
-        label,
-        "delete",
-        oxide_builtins::weak_map::weak_map_delete::<crate::vm::Vm> as *const (),
-        1,
-    );
-    bind_labeled_method(
-        world,
-        &mut proto,
-        core,
-        label,
-        "getOrInsert",
-        oxide_builtins::weak_map::weak_map_get_or_insert::<crate::vm::Vm> as *const (),
-        2,
-    );
-    bind_labeled_method(
-        world,
-        &mut proto,
-        core,
-        label,
-        "getOrInsertComputed",
-        oxide_builtins::weak_map::weak_map_get_or_insert_computed::<crate::vm::Vm> as *const (),
-        2,
-    );
-    bind_labeled_method(
-        world,
-        &mut proto,
-        core,
-        label,
-        "entries",
-        oxide_builtins::weak_map::weak_map_entries::<crate::vm::Vm> as *const (),
-        0,
-    );
-    bind_labeled_method(
-        world,
-        &mut proto,
-        core,
-        label,
-        "keys",
-        oxide_builtins::weak_map::weak_map_keys::<crate::vm::Vm> as *const (),
-        0,
-    );
-    bind_labeled_method(
-        world,
-        &mut proto,
-        core,
-        label,
-        "values",
-        oxide_builtins::weak_map::weak_map_values::<crate::vm::Vm> as *const (),
-        0,
-    );
+    for spec in vm_builtin_registry().by_target(BuiltinTarget::WeakMapProtoMethod) {
+        bind_labeled_method(world, &mut proto, core, label, spec.name, spec.fn_ptr, spec.nargs);
+    }
     let proto_ptr = Box::into_raw(Box::new(proto));
     world.track_leaked_object(proto_ptr);
 

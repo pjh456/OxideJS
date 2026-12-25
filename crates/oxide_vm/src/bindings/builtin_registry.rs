@@ -19,7 +19,8 @@ use oxide_types::value::JsValue;
 pub use crate::bindings::BindEnv;
 use crate::bindings::{
     apply_binding_table, bind_accessor_getset, bind_accessor_getter, bind_accessor_getter_key, bind_global_value,
-    bind_well_known_method, configure_native_constructor,
+    bind_iterator_ctor_identity, bind_iterator_function_prototype, bind_method_alias, bind_well_known_method,
+    bind_well_known_method_alias, configure_native_constructor, kernel_env,
 };
 use crate::vm::Vm;
 
@@ -122,6 +123,9 @@ pub fn install_core_ctor_slot(env: BindEnv<'_>, global: &mut JsObject, slot: Bui
             BuiltinCtorSlot::ObjectConstructor => world.object_constructor.as_ptr() as *mut JsObject,
             BuiltinCtorSlot::FunctionConstructor => world.function_constructor.as_ptr() as *mut JsObject,
             BuiltinCtorSlot::ErrorConstructor => world.error_constructor.as_ptr() as *mut JsObject,
+            BuiltinCtorSlot::ArrayConstructor => world.array_constructor.as_ptr() as *mut JsObject,
+            BuiltinCtorSlot::MapConstructor => world.map_constructor.as_ptr() as *mut JsObject,
+            BuiltinCtorSlot::SetConstructor => world.set_constructor.as_ptr() as *mut JsObject,
             _ => continue,
         };
         let si = env.string_forge().intern(spec.name).0;
@@ -462,4 +466,269 @@ pub fn install_global_functions_by_name(env: BindEnv<'_>, global: &mut JsObject,
         bindings.push((spec.name, spec.fn_ptr, spec.nargs));
     }
     apply_binding_table(env, global, &bindings);
+}
+
+/// 按 (target, ctor_slot) 收集 `(name, fn_ptr, nargs)` 安装表（表序即注册表序）。
+fn table_for(target: BuiltinTarget, slot: BuiltinCtorSlot) -> Vec<(&'static str, *const (), u8)> {
+    vm_builtin_registry()
+        .by_target(target)
+        .filter(|s| s.ctor_slot == slot)
+        .map(|s| (s.name, s.fn_ptr, s.nargs))
+        .collect()
+}
+
+/// 取某槽位 global 构造器 spec 的 native 函数项指针（无则 null）。
+fn ctor_fn_for(slot: BuiltinCtorSlot) -> *const () {
+    vm_builtin_registry()
+        .by_target(BuiltinTarget::GlobalConstructor)
+        .find(|s| s.ctor_slot == slot)
+        .map_or(std::ptr::null(), |s| s.fn_ptr)
+}
+
+/// 从注册表 spec 组装 kernel `ArrayMethods`：构造器静态方法按名填 `is_array`/
+/// `from`/`of`，原型方法按名填其余 36 字段；`toString`/`toSource` 不进表。
+fn array_methods_from_specs() -> oxide_kernel::builtin::ArrayMethods {
+    use oxide_kernel::builtin::ArrayMethods;
+    let mut m = ArrayMethods {
+        is_array: std::ptr::null(),
+        from: std::ptr::null(),
+        of: std::ptr::null(),
+        push: std::ptr::null(),
+        pop: std::ptr::null(),
+        slice: std::ptr::null(),
+        splice: std::ptr::null(),
+        concat: std::ptr::null(),
+        join: std::ptr::null(),
+        index_of: std::ptr::null(),
+        includes: std::ptr::null(),
+        reverse: std::ptr::null(),
+        for_each: std::ptr::null(),
+        map: std::ptr::null(),
+        filter: std::ptr::null(),
+        reduce: std::ptr::null(),
+        find: std::ptr::null(),
+        some: std::ptr::null(),
+        every: std::ptr::null(),
+        flat: std::ptr::null(),
+        flat_map: std::ptr::null(),
+        shift: std::ptr::null(),
+        unshift: std::ptr::null(),
+        fill: std::ptr::null(),
+        copy_within: std::ptr::null(),
+        at: std::ptr::null(),
+        last_index_of: std::ptr::null(),
+        find_index: std::ptr::null(),
+        find_last: std::ptr::null(),
+        reduce_right: std::ptr::null(),
+        sort: std::ptr::null(),
+        values: std::ptr::null(),
+        entries: std::ptr::null(),
+        keys: std::ptr::null(),
+        find_last_index: std::ptr::null(),
+        to_sorted: std::ptr::null(),
+        to_reversed: std::ptr::null(),
+        to_spliced: std::ptr::null(),
+        with_method: std::ptr::null(),
+    };
+    for spec in vm_builtin_registry().specs() {
+        match (spec.target, spec.name) {
+            (BuiltinTarget::CtorMethod, "isArray") if spec.ctor_slot == BuiltinCtorSlot::ArrayConstructor => {
+                m.is_array = spec.fn_ptr
+            }
+            (BuiltinTarget::CtorMethod, "from") if spec.ctor_slot == BuiltinCtorSlot::ArrayConstructor => {
+                m.from = spec.fn_ptr
+            }
+            (BuiltinTarget::CtorMethod, "of") if spec.ctor_slot == BuiltinCtorSlot::ArrayConstructor => {
+                m.of = spec.fn_ptr
+            }
+            (BuiltinTarget::ArrayProtoMethod, "push") => m.push = spec.fn_ptr,
+            (BuiltinTarget::ArrayProtoMethod, "pop") => m.pop = spec.fn_ptr,
+            (BuiltinTarget::ArrayProtoMethod, "slice") => m.slice = spec.fn_ptr,
+            (BuiltinTarget::ArrayProtoMethod, "splice") => m.splice = spec.fn_ptr,
+            (BuiltinTarget::ArrayProtoMethod, "concat") => m.concat = spec.fn_ptr,
+            (BuiltinTarget::ArrayProtoMethod, "join") => m.join = spec.fn_ptr,
+            (BuiltinTarget::ArrayProtoMethod, "indexOf") => m.index_of = spec.fn_ptr,
+            (BuiltinTarget::ArrayProtoMethod, "includes") => m.includes = spec.fn_ptr,
+            (BuiltinTarget::ArrayProtoMethod, "reverse") => m.reverse = spec.fn_ptr,
+            (BuiltinTarget::ArrayProtoMethod, "forEach") => m.for_each = spec.fn_ptr,
+            (BuiltinTarget::ArrayProtoMethod, "map") => m.map = spec.fn_ptr,
+            (BuiltinTarget::ArrayProtoMethod, "filter") => m.filter = spec.fn_ptr,
+            (BuiltinTarget::ArrayProtoMethod, "reduce") => m.reduce = spec.fn_ptr,
+            (BuiltinTarget::ArrayProtoMethod, "find") => m.find = spec.fn_ptr,
+            (BuiltinTarget::ArrayProtoMethod, "some") => m.some = spec.fn_ptr,
+            (BuiltinTarget::ArrayProtoMethod, "every") => m.every = spec.fn_ptr,
+            (BuiltinTarget::ArrayProtoMethod, "flat") => m.flat = spec.fn_ptr,
+            (BuiltinTarget::ArrayProtoMethod, "flatMap") => m.flat_map = spec.fn_ptr,
+            (BuiltinTarget::ArrayProtoMethod, "shift") => m.shift = spec.fn_ptr,
+            (BuiltinTarget::ArrayProtoMethod, "unshift") => m.unshift = spec.fn_ptr,
+            (BuiltinTarget::ArrayProtoMethod, "fill") => m.fill = spec.fn_ptr,
+            (BuiltinTarget::ArrayProtoMethod, "copyWithin") => m.copy_within = spec.fn_ptr,
+            (BuiltinTarget::ArrayProtoMethod, "at") => m.at = spec.fn_ptr,
+            (BuiltinTarget::ArrayProtoMethod, "lastIndexOf") => m.last_index_of = spec.fn_ptr,
+            (BuiltinTarget::ArrayProtoMethod, "findIndex") => m.find_index = spec.fn_ptr,
+            (BuiltinTarget::ArrayProtoMethod, "findLast") => m.find_last = spec.fn_ptr,
+            (BuiltinTarget::ArrayProtoMethod, "reduceRight") => m.reduce_right = spec.fn_ptr,
+            (BuiltinTarget::ArrayProtoMethod, "sort") => m.sort = spec.fn_ptr,
+            (BuiltinTarget::ArrayProtoMethod, "values") => m.values = spec.fn_ptr,
+            (BuiltinTarget::ArrayProtoMethod, "entries") => m.entries = spec.fn_ptr,
+            (BuiltinTarget::ArrayProtoMethod, "keys") => m.keys = spec.fn_ptr,
+            (BuiltinTarget::ArrayProtoMethod, "findLastIndex") => m.find_last_index = spec.fn_ptr,
+            (BuiltinTarget::ArrayProtoMethod, "toSorted") => m.to_sorted = spec.fn_ptr,
+            (BuiltinTarget::ArrayProtoMethod, "toReversed") => m.to_reversed = spec.fn_ptr,
+            (BuiltinTarget::ArrayProtoMethod, "toSpliced") => m.to_spliced = spec.fn_ptr,
+            (BuiltinTarget::ArrayProtoMethod, "with") => m.with_method = spec.fn_ptr,
+            _ => {}
+        }
+    }
+    m
+}
+
+/// Array 构造器、原型方法、@@iterator 别名、global 槽与 species 访问器安装。
+///
+/// kernel `bind_array_methods` 路径保留（36 原型方法 + 3 静态方法 + @@iterator）；
+/// toString/toSource 补装后把 toString 描述符改可写；global 槽经
+/// `install_core_ctor_slot`（length 1）。
+pub fn install_array(env: BindEnv<'_>, global: &mut JsObject) {
+    let slot = BuiltinCtorSlot::ArrayConstructor;
+    let world = env.world();
+    let ctor_ptr = world.array_constructor.as_ptr() as *mut JsObject;
+    let proto_ptr = world.array_proto.as_ptr() as *mut JsObject;
+    let proto = unsafe { &mut *proto_ptr };
+
+    let methods = array_methods_from_specs();
+    oxide_kernel::builtin::BuiltinWorld::bind_array_methods(kernel_env(env), &methods, env.realm_id);
+
+    // toString/toSource 补装（kernel 表外）。
+    let mut bindings: Vec<(&'static str, *const (), u8)> = Vec::new();
+    for spec in vm_builtin_registry().by_target(BuiltinTarget::ArrayProtoMethod) {
+        if matches!(spec.name, "toString" | "toSource") {
+            bindings.push((spec.name, spec.fn_ptr, spec.nargs));
+        }
+    }
+    apply_binding_table(env, proto, &bindings);
+    // 内置原型方法不可枚举：toString 改可写描述符 {w:true, f:false, t:true}。
+    let si = env.string_forge().intern("toString").0;
+    if let Some(pos) = env.shape_forge().lookup_position(proto.shape_id(), si) {
+        proto.set_data_meta(pos, PropAttributes::new(true, false, true));
+    }
+    // Array.prototype[@@iterator] 与 values 共享同一函数对象（kernel 已绑，原位更新）。
+    bind_well_known_method_alias(env.core, proto, "values", 0, env.realm_id);
+    // global 槽 + 构造器面（length 1）。
+    install_core_ctor_slot(env, global, slot);
+    // Array[Symbol.species] 访问器（getter 返回 receiver）。
+    install_ctor_accessors(env, unsafe { &mut *ctor_ptr }, slot);
+}
+
+/// Map 构造器、原型方法、@@iterator 别名、size、species、groupBy 与 global 槽安装。
+///
+/// 最终 length 0：`configure_native_constructor(…, 1)` 先行，`install_core_ctor_slot`
+/// 以 global 构造器 spec（nargs 0）收尾覆盖。
+pub fn install_map(env: BindEnv<'_>, global: &mut JsObject) {
+    let slot = BuiltinCtorSlot::MapConstructor;
+    let world = env.world();
+    let ctor_ptr = world.map_constructor.as_ptr() as *mut JsObject;
+    let ctor = unsafe { &mut *ctor_ptr };
+    let proto_ptr = world.map_proto.as_ptr() as *mut JsObject;
+    let proto = unsafe { &mut *proto_ptr };
+
+    configure_native_constructor(ctor, ctor_fn_for(slot), 1);
+    apply_binding_table(env, proto, &table_for(BuiltinTarget::MapProtoMethod, slot));
+    // Map 的 @@iterator 是 entries 的同一函数对象。
+    bind_well_known_method_alias(env.core, proto, "entries", 0, env.realm_id);
+    // size 访问器 getter。
+    let size_fn = vm_builtin_registry()
+        .by_target(BuiltinTarget::ProtoAccessorGetter)
+        .find(|s| s.ctor_slot == slot)
+        .map_or(std::ptr::null(), |s| s.fn_ptr);
+    bind_accessor_getter(env, proto, "size", size_fn);
+    // Map[Symbol.species] 访问器（复用 array_species_get）。
+    let species_fn = vm_builtin_registry()
+        .by_target(BuiltinTarget::CtorSymbolGetter)
+        .find(|s| s.ctor_slot == slot)
+        .map_or(std::ptr::null(), |s| s.fn_ptr);
+    bind_accessor_getter_key(
+        env,
+        ctor,
+        encode_symbol_key(env.realm_id, oxide_types::private_key::WELL_KNOWN_SYMBOL_SPECIES),
+        "get [Symbol.species]",
+        species_fn,
+    );
+    // Map.groupBy 静态方法。
+    apply_binding_table(env, ctor, &table_for(BuiltinTarget::CtorMethod, slot));
+    // global 槽 + 构造器面（length 0）。
+    install_core_ctor_slot(env, global, slot);
+}
+
+/// Set 构造器、原型方法、keys/@@iterator 别名、size、species 与 global 槽安装。
+///
+/// 最终 length 0：同 Map，`install_core_ctor_slot` 以 nargs 0 收尾。
+pub fn install_set(env: BindEnv<'_>, global: &mut JsObject) {
+    let slot = BuiltinCtorSlot::SetConstructor;
+    let world = env.world();
+    let ctor_ptr = world.set_constructor.as_ptr() as *mut JsObject;
+    let ctor = unsafe { &mut *ctor_ptr };
+    let proto_ptr = world.set_proto.as_ptr() as *mut JsObject;
+    let proto = unsafe { &mut *proto_ptr };
+
+    configure_native_constructor(ctor, ctor_fn_for(slot), 1);
+    apply_binding_table(env, proto, &table_for(BuiltinTarget::SetProtoMethod, slot));
+    // keys 与 @@iterator 均复制 values 的函数对象。
+    bind_method_alias(env.core, proto, "values", "keys");
+    bind_well_known_method_alias(env.core, proto, "values", 0, env.realm_id);
+    // size 访问器 getter。
+    let size_fn = vm_builtin_registry()
+        .by_target(BuiltinTarget::ProtoAccessorGetter)
+        .find(|s| s.ctor_slot == slot)
+        .map_or(std::ptr::null(), |s| s.fn_ptr);
+    bind_accessor_getter(env, proto, "size", size_fn);
+    // Set[Symbol.species] 访问器（复用 array_species_get）。
+    let species_fn = vm_builtin_registry()
+        .by_target(BuiltinTarget::CtorSymbolGetter)
+        .find(|s| s.ctor_slot == slot)
+        .map_or(std::ptr::null(), |s| s.fn_ptr);
+    bind_accessor_getter_key(
+        env,
+        ctor,
+        encode_symbol_key(env.realm_id, oxide_types::private_key::WELL_KNOWN_SYMBOL_SPECIES),
+        "get [Symbol.species]",
+        species_fn,
+    );
+    // global 槽 + 构造器面（length 0）。
+    install_core_ctor_slot(env, global, slot);
+}
+
+/// Iterator 构造器（Box 自建）与静态方法安装：`bind_iterator`（初始化）与
+/// `bind_iterator_global`（dirty reset）共用，防两处漂移。
+pub fn install_iterator_ctor(env: BindEnv<'_>, global: &mut JsObject) {
+    use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
+    let function_proto = env.world().function_proto.as_ptr() as *mut JsObject;
+    let mut iterator = Box::new(JsObject::new_empty(EMPTY_SHAPE_ID, JsValue::from_js_object(function_proto)));
+    iterator.set_function(true);
+    configure_native_constructor(&mut iterator, ctor_fn_for(BuiltinCtorSlot::IteratorConstructor), 0);
+    bind_iterator_ctor_identity(env.core, &mut iterator);
+    bind_iterator_function_prototype(env, &mut iterator);
+    apply_binding_table(
+        env,
+        &mut iterator,
+        &table_for(BuiltinTarget::IteratorStaticMethod, BuiltinCtorSlot::IteratorConstructor),
+    );
+    let iterator_ptr = Box::into_raw(iterator);
+    env.world().track_leaked_object(iterator_ptr);
+    bind_global_value(env.core, global, "Iterator", JsValue::from_js_object(iterator_ptr));
+}
+
+/// 取 %IteratorPrototype% 某命名方法的注册表函数项指针（无则 null）。
+pub fn iterator_proto_method_fn(name: &str) -> *const () {
+    vm_builtin_registry()
+        .by_target(BuiltinTarget::ProtoMethod)
+        .find(|s| s.ctor_slot == BuiltinCtorSlot::IteratorConstructor && s.name == name)
+        .map_or(std::ptr::null(), |s| s.fn_ptr)
+}
+
+/// 取 %IteratorPrototype% 某 well-known 符号方法的注册表函数项指针（无则 null）。
+pub fn iterator_proto_symbol_fn(well_known_id: u32) -> *const () {
+    vm_builtin_registry()
+        .by_target(BuiltinTarget::ProtoSymbolMethod)
+        .find(|s| s.ctor_slot == BuiltinCtorSlot::IteratorConstructor && s.symbol_id == well_known_id)
+        .map_or(std::ptr::null(), |s| s.fn_ptr)
 }

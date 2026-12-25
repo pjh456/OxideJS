@@ -527,7 +527,7 @@ fn bind_iterator_protos(env: BindEnv<'_>) {
             iter_proto,
             0,
             "iterator",
-            oxide_builtins::iterator::iterator_symbol_iterator::<crate::vm::Vm> as *const (),
+            crate::bindings::builtin_registry::iterator_proto_symbol_fn(0),
             0,
         );
     }
@@ -580,7 +580,7 @@ fn bind_iterator_protos(env: BindEnv<'_>) {
             iter_proto,
             dispose_id,
             "[Symbol.dispose]",
-            oxide_builtins::iterator::iterator_dispose::<crate::vm::Vm> as *const (),
+            crate::bindings::builtin_registry::iterator_proto_symbol_fn(dispose_id),
             0,
         );
     }
@@ -590,16 +590,17 @@ fn bind_iterator_protos(env: BindEnv<'_>) {
     // length：前 5 个为 1，toArray 为 0（规范 length/name 描述符由 bind_method 设置）。
     let si_for_each = core.perm_interner().intern("forEach").0;
     if core.shape_forge().lookup_position(iter_proto.shape_id(), si_for_each).is_none() {
+        let ipf = crate::bindings::builtin_registry::iterator_proto_method_fn;
         apply_binding_table(
             env,
             iter_proto,
             &[
-                ("forEach", oxide_builtins::iterator::iterator_for_each::<crate::vm::Vm> as *const (), 1),
-                ("every", oxide_builtins::iterator::iterator_every::<crate::vm::Vm> as *const (), 1),
-                ("some", oxide_builtins::iterator::iterator_some::<crate::vm::Vm> as *const (), 1),
-                ("find", oxide_builtins::iterator::iterator_find::<crate::vm::Vm> as *const (), 1),
-                ("reduce", oxide_builtins::iterator::iterator_reduce::<crate::vm::Vm> as *const (), 1),
-                ("toArray", oxide_builtins::iterator::iterator_to_array::<crate::vm::Vm> as *const (), 0),
+                ("forEach", ipf("forEach"), 1),
+                ("every", ipf("every"), 1),
+                ("some", ipf("some"), 1),
+                ("find", ipf("find"), 1),
+                ("reduce", ipf("reduce"), 1),
+                ("toArray", ipf("toArray"), 0),
             ],
         );
     }
@@ -608,15 +609,16 @@ fn bind_iterator_protos(env: BindEnv<'_>) {
     // %IteratorHelperPrototype%）：map/filter/take/drop/flatMap，length 均为 1。
     let si_map = core.perm_interner().intern("map").0;
     if core.shape_forge().lookup_position(iter_proto.shape_id(), si_map).is_none() {
+        let ipf = crate::bindings::builtin_registry::iterator_proto_method_fn;
         apply_binding_table(
             env,
             iter_proto,
             &[
-                ("map", oxide_builtins::iterator::iterator_map::<crate::vm::Vm> as *const (), 1),
-                ("filter", oxide_builtins::iterator::iterator_filter::<crate::vm::Vm> as *const (), 1),
-                ("take", oxide_builtins::iterator::iterator_take::<crate::vm::Vm> as *const (), 1),
-                ("drop", oxide_builtins::iterator::iterator_drop::<crate::vm::Vm> as *const (), 1),
-                ("flatMap", oxide_builtins::iterator::iterator_flat_map::<crate::vm::Vm> as *const (), 1),
+                ("map", ipf("map"), 1),
+                ("filter", ipf("filter"), 1),
+                ("take", ipf("take"), 1),
+                ("drop", ipf("drop"), 1),
+                ("flatMap", ipf("flatMap"), 1),
             ],
         );
     }
@@ -810,29 +812,9 @@ fn bind_global_functions(env: BindEnv<'_>, global: &mut JsObject) {
 }
 
 fn bind_iterator_global(env: BindEnv<'_>, global: &mut JsObject) {
-    let function_proto = env.world().function_proto.as_ptr() as *mut JsObject;
-    let mut iterator = Box::new(JsObject::new_empty(EMPTY_SHAPE_ID, JsValue::from_js_object(function_proto)));
-    iterator.set_function(true);
-    configure_native_constructor(
-        &mut iterator,
-        oxide_builtins::iterator::iterator_constructor::<crate::vm::Vm> as *const (),
-        0,
-    );
-    bind_iterator_ctor_identity(env.core, &mut iterator);
-    bind_iterator_function_prototype(env, &mut iterator);
-    apply_binding_table(
-        env,
-        &mut iterator,
-        &[
-            ("from", oxide_builtins::iterator::iterator_from::<crate::vm::Vm> as *const (), 1),
-            ("zip", oxide_builtins::iterator::iterator_zip::<crate::vm::Vm> as *const (), 1),
-            ("zipKeyed", oxide_builtins::iterator::iterator_zip_keyed::<crate::vm::Vm> as *const (), 1),
-            ("concat", oxide_builtins::iterator::iterator_concat::<crate::vm::Vm> as *const (), 0),
-        ],
-    );
-    let iterator_ptr = Box::into_raw(iterator);
-    env.world().track_leaked_object(iterator_ptr);
-    bind_existing_global(env.core, global, "Iterator", JsValue::from_js_object(iterator_ptr));
+    // 与初始化路径共用 install_iterator_ctor：构造器 Box 自建、identity、静态
+    // 方法表与 global 槽一次装配，防两处漂移。
+    crate::bindings::builtin_registry::install_iterator_ctor(env, global);
     // 迭代器原型方法（%IteratorPrototype% 的 @@iterator 与各集合原型 next）由
     // `bind_iterator_protos` 在 object 家族重建时统一安装，这里不重复绑定，
     // 避免保留原型经 dirty reset 时属性槽膨胀。

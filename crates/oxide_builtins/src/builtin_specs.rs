@@ -510,5 +510,280 @@ pub fn build_builtin_specs<V: VmHost>() -> BuiltinRegistry {
     ] {
         specs.push(BuiltinSpec::proto_method(name, BuiltinCtorSlot::BigIntConstructor, nargs, fn_ptr));
     }
+    // Array 构造器静态方法、原型方法（kernel bind_array_methods 表序）与
+    // toString/toSource 补装项；@@iterator 与 values 共享函数对象由 kernel 路径处理。
+    specs.push(BuiltinSpec::global_constructor(
+        "Array",
+        BuiltinCtorSlot::ArrayConstructor,
+        1,
+        1,
+        crate::array::array_constructor::<V> as *const (),
+    ));
+    for (name, fn_ptr, nargs) in [
+        ("isArray", crate::array::array_is_array::<V> as *const (), 1),
+        ("from", crate::array::array_from::<V> as *const (), 1),
+        ("of", crate::array::array_of::<V> as *const (), 0),
+    ] {
+        specs.push(BuiltinSpec::ctor_method(name, BuiltinCtorSlot::ArrayConstructor, nargs, fn_ptr));
+    }
+    for (name, fn_ptr, nargs) in [
+        ("push", crate::array::array_push::<V> as *const (), 1),
+        ("pop", crate::array::array_pop::<V> as *const (), 0),
+        ("slice", crate::array::array_slice::<V> as *const (), 2),
+        ("splice", crate::array::array_splice::<V> as *const (), 2),
+        ("concat", crate::array::array_concat::<V> as *const (), 1),
+        ("join", crate::array::array_join::<V> as *const (), 1),
+        ("indexOf", crate::array::array_index_of::<V> as *const (), 1),
+        ("includes", crate::array::array_includes::<V> as *const (), 1),
+        ("reverse", crate::array::array_reverse::<V> as *const (), 0),
+        ("forEach", crate::array::array_for_each::<V> as *const (), 1),
+        ("map", crate::array::array_map::<V> as *const (), 1),
+        ("filter", crate::array::array_filter::<V> as *const (), 1),
+        ("reduce", crate::array::array_reduce::<V> as *const (), 1),
+        ("find", crate::array::array_find::<V> as *const (), 1),
+        ("some", crate::array::array_some::<V> as *const (), 1),
+        ("every", crate::array::array_every::<V> as *const (), 1),
+        ("flat", crate::array::array_flat::<V> as *const (), 0),
+        ("flatMap", crate::array::array_flat_map::<V> as *const (), 1),
+        ("shift", crate::array::array_shift::<V> as *const (), 0),
+        ("unshift", crate::array::array_unshift::<V> as *const (), 1),
+        ("fill", crate::array::array_fill::<V> as *const (), 1),
+        ("copyWithin", crate::array::array_copy_within::<V> as *const (), 2),
+        ("at", crate::array::array_at::<V> as *const (), 1),
+        ("lastIndexOf", crate::array::array_last_index_of::<V> as *const (), 1),
+        ("findIndex", crate::array::array_find_index::<V> as *const (), 1),
+        ("findLast", crate::array::array_find_last::<V> as *const (), 1),
+        ("reduceRight", crate::array::array_reduce_right::<V> as *const (), 1),
+        ("sort", crate::array::array_sort::<V> as *const (), 0),
+        ("values", crate::array::array_values::<V> as *const (), 0),
+        ("entries", crate::array::array_entries::<V> as *const (), 0),
+        ("keys", crate::array::array_keys::<V> as *const (), 0),
+        ("findLastIndex", crate::array::array_find_last_index::<V> as *const (), 1),
+        ("toSorted", crate::array::array_to_sorted::<V> as *const (), 1),
+        ("toReversed", crate::array::array_to_reversed::<V> as *const (), 0),
+        ("toSpliced", crate::array::array_to_spliced::<V> as *const (), 2),
+        ("with", crate::array::array_with::<V> as *const (), 2),
+        ("toString", crate::array::array_to_string::<V> as *const (), 0),
+        ("toSource", crate::to_source::to_source_array::<V> as *const (), 0),
+    ] {
+        specs.push(BuiltinSpec::array_proto_method(name, nargs, fn_ptr));
+    }
+    // Array[Symbol.species] 访问器：getter 返回 receiver。
+    specs.push(BuiltinSpec::ctor_symbol_getter(
+        "get [Symbol.species]",
+        BuiltinCtorSlot::ArrayConstructor,
+        oxide_types::private_key::WELL_KNOWN_SYMBOL_SPECIES,
+        crate::array::array_species_get::<V> as *const (),
+    ));
+    // Map 构造器（最终 length 0）、原型方法、groupBy、@@iterator 别名、size 与 species。
+    specs.push(BuiltinSpec::global_constructor(
+        "Map",
+        BuiltinCtorSlot::MapConstructor,
+        0,
+        0,
+        crate::map::map_constructor::<V> as *const (),
+    ));
+    specs.push(BuiltinSpec::ctor_method(
+        "groupBy",
+        BuiltinCtorSlot::MapConstructor,
+        2,
+        crate::map::map_group_by::<V> as *const (),
+    ));
+    for (name, fn_ptr, nargs) in [
+        ("set", crate::map::map_set::<V> as *const (), 2),
+        ("get", crate::map::map_get::<V> as *const (), 1),
+        ("getOrInsert", crate::map::map_get_or_insert::<V> as *const (), 2),
+        ("getOrInsertComputed", crate::map::map_get_or_insert_computed::<V> as *const (), 2),
+        ("has", crate::map::map_has::<V> as *const (), 1),
+        ("delete", crate::map::map_delete::<V> as *const (), 1),
+        ("clear", crate::map::map_clear::<V> as *const (), 0),
+        ("forEach", crate::map::map_for_each::<V> as *const (), 1),
+        ("entries", crate::map::map_entries::<V> as *const (), 0),
+        ("values", crate::map::map_values::<V> as *const (), 0),
+        ("keys", crate::map::map_keys::<V> as *const (), 0),
+    ] {
+        specs.push(BuiltinSpec::map_proto_method(name, nargs, fn_ptr));
+    }
+    // Map.prototype[@@iterator] 与 entries 共享函数对象。
+    specs.push(
+        BuiltinSpec::proto_symbol_method(
+            "[Symbol.iterator]",
+            BuiltinCtorSlot::MapConstructor,
+            oxide_types::private_key::WELL_KNOWN_SYMBOL_ITERATOR,
+            0,
+            crate::map::map_entries::<V> as *const (),
+        )
+        .with_alias("entries"),
+    );
+    specs.push(BuiltinSpec::proto_accessor_getter(
+        "size",
+        BuiltinCtorSlot::MapConstructor,
+        crate::map::map_size::<V> as *const (),
+    ));
+    specs.push(BuiltinSpec::ctor_symbol_getter(
+        "get [Symbol.species]",
+        BuiltinCtorSlot::MapConstructor,
+        oxide_types::private_key::WELL_KNOWN_SYMBOL_SPECIES,
+        crate::array::array_species_get::<V> as *const (),
+    ));
+    // Set 构造器（最终 length 0）、原型方法、keys 与 @@iterator 别名（均复制 values）、
+    // size 与 species。
+    specs.push(BuiltinSpec::global_constructor(
+        "Set",
+        BuiltinCtorSlot::SetConstructor,
+        0,
+        0,
+        crate::set::set_constructor::<V> as *const (),
+    ));
+    for (name, fn_ptr, nargs) in [
+        ("add", crate::set::set_add::<V> as *const (), 1),
+        ("has", crate::set::set_has::<V> as *const (), 1),
+        ("delete", crate::set::set_delete::<V> as *const (), 1),
+        ("clear", crate::set::set_clear::<V> as *const (), 0),
+        ("forEach", crate::set::set_for_each::<V> as *const (), 1),
+        ("entries", crate::set::set_entries::<V> as *const (), 0),
+        ("values", crate::set::set_values::<V> as *const (), 0),
+        ("union", crate::set::set_union::<V> as *const (), 1),
+        ("intersection", crate::set::set_intersection::<V> as *const (), 1),
+        ("difference", crate::set::set_difference::<V> as *const (), 1),
+        ("symmetricDifference", crate::set::set_symmetric_difference::<V> as *const (), 1),
+        ("isSubsetOf", crate::set::set_is_subset_of::<V> as *const (), 1),
+        ("isSupersetOf", crate::set::set_is_superset_of::<V> as *const (), 1),
+        ("isDisjointFrom", crate::set::set_is_disjoint_from::<V> as *const (), 1),
+        ("keys", crate::set::set_values::<V> as *const (), 0),
+    ] {
+        specs.push(BuiltinSpec::set_proto_method(name, nargs, fn_ptr).with_alias(if name == "keys" {
+            "values"
+        } else {
+            ""
+        }));
+    }
+    // Set.prototype[@@iterator] 与 values 共享函数对象。
+    specs.push(
+        BuiltinSpec::proto_symbol_method(
+            "[Symbol.iterator]",
+            BuiltinCtorSlot::SetConstructor,
+            oxide_types::private_key::WELL_KNOWN_SYMBOL_ITERATOR,
+            0,
+            crate::set::set_values::<V> as *const (),
+        )
+        .with_alias("values"),
+    );
+    specs.push(BuiltinSpec::proto_accessor_getter(
+        "size",
+        BuiltinCtorSlot::SetConstructor,
+        crate::set::set_size::<V> as *const (),
+    ));
+    specs.push(BuiltinSpec::ctor_symbol_getter(
+        "get [Symbol.species]",
+        BuiltinCtorSlot::SetConstructor,
+        oxide_types::private_key::WELL_KNOWN_SYMBOL_SPECIES,
+        crate::array::array_species_get::<V> as *const (),
+    ));
+    // WeakSet 构造器（Box 自建，P 留存 stub_objects）与原型方法（站点标签 = 族名）。
+    specs.push(BuiltinSpec::global_constructor(
+        "WeakSet",
+        BuiltinCtorSlot::WeakSetConstructor,
+        0,
+        0,
+        crate::weak_set::weak_set_constructor::<V> as *const (),
+    ));
+    for (name, nargs) in [
+        ("add", 1),
+        ("has", 1),
+        ("delete", 1),
+        ("getOrInsert", 2),
+        ("entries", 0),
+        ("keys", 0),
+        ("values", 0),
+    ] {
+        let fn_ptr = match name {
+            "add" => crate::weak_set::weak_set_add::<V> as *const (),
+            "has" => crate::weak_set::weak_set_has::<V> as *const (),
+            "delete" => crate::weak_set::weak_set_delete::<V> as *const (),
+            "getOrInsert" => crate::weak_set::weak_set_get_or_insert::<V> as *const (),
+            "entries" => crate::weak_set::weak_set_entries::<V> as *const (),
+            "keys" => crate::weak_set::weak_set_keys::<V> as *const (),
+            _ => crate::weak_set::weak_set_values::<V> as *const (),
+        };
+        specs.push(BuiltinSpec::weak_set_proto_method(name, "WeakSet", nargs, fn_ptr));
+    }
+    // WeakMap 构造器（Box 自建，P 留存 stub_objects）与原型方法（站点标签 = 族名）。
+    specs.push(BuiltinSpec::global_constructor(
+        "WeakMap",
+        BuiltinCtorSlot::WeakMapConstructor,
+        0,
+        0,
+        crate::weak_map::weak_map_constructor::<V> as *const (),
+    ));
+    for (name, nargs) in [
+        ("set", 2),
+        ("get", 1),
+        ("has", 1),
+        ("delete", 1),
+        ("getOrInsert", 2),
+        ("getOrInsertComputed", 2),
+        ("entries", 0),
+        ("keys", 0),
+        ("values", 0),
+    ] {
+        let fn_ptr = match name {
+            "set" => crate::weak_map::weak_map_set::<V> as *const (),
+            "get" => crate::weak_map::weak_map_get::<V> as *const (),
+            "has" => crate::weak_map::weak_map_has::<V> as *const (),
+            "delete" => crate::weak_map::weak_map_delete::<V> as *const (),
+            "getOrInsert" => crate::weak_map::weak_map_get_or_insert::<V> as *const (),
+            "getOrInsertComputed" => crate::weak_map::weak_map_get_or_insert_computed::<V> as *const (),
+            "entries" => crate::weak_map::weak_map_entries::<V> as *const (),
+            "keys" => crate::weak_map::weak_map_keys::<V> as *const (),
+            _ => crate::weak_map::weak_map_values::<V> as *const (),
+        };
+        specs.push(BuiltinSpec::weak_map_proto_method(name, "WeakMap", nargs, fn_ptr));
+    }
+    // Iterator 构造器（Box 自建）、静态方法与 %IteratorPrototype% 原型方法。
+    specs.push(BuiltinSpec::global_constructor(
+        "Iterator",
+        BuiltinCtorSlot::IteratorConstructor,
+        0,
+        0,
+        crate::iterator::iterator_constructor::<V> as *const (),
+    ));
+    for (name, fn_ptr, nargs) in [
+        ("from", crate::iterator::iterator_from::<V> as *const (), 1),
+        ("zip", crate::iterator::iterator_zip::<V> as *const (), 1),
+        ("zipKeyed", crate::iterator::iterator_zip_keyed::<V> as *const (), 1),
+        ("concat", crate::iterator::iterator_concat::<V> as *const (), 0),
+    ] {
+        specs.push(BuiltinSpec::iterator_static_method(name, nargs, fn_ptr));
+    }
+    for (name, fn_ptr, nargs) in [
+        ("forEach", crate::iterator::iterator_for_each::<V> as *const (), 1),
+        ("every", crate::iterator::iterator_every::<V> as *const (), 1),
+        ("some", crate::iterator::iterator_some::<V> as *const (), 1),
+        ("find", crate::iterator::iterator_find::<V> as *const (), 1),
+        ("reduce", crate::iterator::iterator_reduce::<V> as *const (), 1),
+        ("toArray", crate::iterator::iterator_to_array::<V> as *const (), 0),
+        ("map", crate::iterator::iterator_map::<V> as *const (), 1),
+        ("filter", crate::iterator::iterator_filter::<V> as *const (), 1),
+        ("take", crate::iterator::iterator_take::<V> as *const (), 1),
+        ("drop", crate::iterator::iterator_drop::<V> as *const (), 1),
+        ("flatMap", crate::iterator::iterator_flat_map::<V> as *const (), 1),
+    ] {
+        specs.push(BuiltinSpec::proto_method(name, BuiltinCtorSlot::IteratorConstructor, nargs, fn_ptr));
+    }
+    specs.push(BuiltinSpec::proto_symbol_method(
+        "[Symbol.iterator]",
+        BuiltinCtorSlot::IteratorConstructor,
+        oxide_types::private_key::WELL_KNOWN_SYMBOL_ITERATOR,
+        0,
+        crate::iterator::iterator_symbol_iterator::<V> as *const (),
+    ));
+    specs.push(BuiltinSpec::proto_symbol_method(
+        "[Symbol.dispose]",
+        BuiltinCtorSlot::IteratorConstructor,
+        oxide_types::private_key::WELL_KNOWN_SYMBOL_DISPOSE,
+        0,
+        crate::iterator::iterator_dispose::<V> as *const (),
+    ));
     BuiltinRegistry::new(specs)
 }
