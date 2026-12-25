@@ -335,9 +335,12 @@ impl PermInterner {
     /// 纯查询：键已 intern 时返回其稳定 id，未 intern 返回 None。
     ///
     /// 不插入新条目（区别于会插入的 `intern`，只读语义，供诊断查询）。
+    /// 与 intern 快路径同一锁序：先把候选 id 拷出分片并放掉分片读引用，
+    /// 再取短 entries 读锁，避免与 intern 慢路径的持 entries 写锁等分片
+    /// 写锁互相卡死。
     pub fn lookup_id(&self, s: &str) -> Option<u32> {
         let hash = hash64(s);
-        let candidates = self.hash_map.get(&hash)?;
+        let candidates: Vec<u32> = self.hash_map.get(&hash).map(|shard| shard.iter().copied().collect())?;
         let entries = self.entries.read().unwrap();
         candidates.iter().find(|&&id| entries[id as usize].data == s).copied()
     }

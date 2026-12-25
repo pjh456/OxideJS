@@ -5,7 +5,8 @@
 //! 每线程每轮执行不同脚本并断言返回值，覆盖多轮循环借用的结果稳定性。
 //! 并发编译用例走 eval 同款入口：parse 后经共享 CodeForge 的
 //! `get_or_insert_with` 编译，覆盖同键预热命中、冷并发同键、异源并发、
-//! 容量 1 淘汰与 PermInterner 并发 intern。
+//! 容量 1 淘汰与 PermInterner 并发 intern。lookup_id×intern 慢路径
+//! 用例覆盖两路径并发不死锁且查询 id 与 intern id 一致。
 //! session 隔离用例每轮两次借还：第一次写线程专属全局、原型属性与轮次
 //! 标记并冻结、密封、关闭 Object.prototype 可扩展性，第二次断言归还触发的
 //! selective_reset 清掉全部写入、邻线程 session 的全局互不可见。
@@ -425,5 +426,76 @@ fn test_shared_kernel_concurrent_panic_discard_isolation() {
     let pools: Vec<Arc<VmPool>> = results.into_iter().map(|(pool, _, _, _, _)| pool).collect();
     drop(pools);
     assert_eq!(kernel.active_vms(), 0, "drop 各池后 active_vms 应归零");
+    drop(kernel);
+}
+
+/// lookup_id×intern 慢路径并发死锁探针。两条 lookup 线程循环纯查询同一个
+/// 已 intern 的键，两条 intern 线程循环首插大量唯一串（每次走慢路径：持
+/// entries 写锁再取分片写锁）。lookup_id 持分片读引用等 entries 读锁，
+/// intern 慢路径持 entries 写锁等同一分片写锁，形成 AB-BA 环。修复前紧
+/// 循环下数秒内卡 futex；修复后 lookup_id 先拷候选 id 放分片引用再取
+/// entries 读锁，两路并发不死锁。join 后断言 lookup 恒返回 probe id，
+/// 各唯一串 id 互异且与 lookup 查询一致。
+#[test]
+fn test_shared_kernel_concurrent_lookup_id_vs_intern_slow() {
+    let kernel = KernelCore::new(KernelConfig::minimal());
+    const PROBE_KEY: &str = "probe_lookup_key";
+    const LOOKUP_ROUNDS: u64 = 2_000_000;
+    const SLOW_ROUNDS: u64 = 300_000;
+    let probe_id = kernel.perm_interner().intern(PROBE_KEY).0;
+
+    let mut lookup_handles = Vec::new();
+    for _ in 0..2 {
+        let kernel = Arc::clone(&kernel);
+        lookup_handles.push(thread::spawn(move || {
+            let interner = kernel.perm_interner();
+            let mut hits = 0u64;
+            for _ in 0..LOOKUP_ROUNDS {
+                if interner.lookup_id(PROBE_KEY) == Some(probe_id) {
+                    hits += 1;
+                }
+            }
+            hits
+        }));
+    }
+    let mut slow_handles = Vec::new();
+    for lane in 0..2 {
+        let kernel = Arc::clone(&kernel);
+        slow_handles.push(thread::spawn(move || {
+            let interner = kernel.perm_interner();
+            let mut ids = Vec::with_capacity(SLOW_ROUNDS as usize);
+            for i in 0..SLOW_ROUNDS {
+                ids.push(interner.intern(&format!("probe_slow_{lane}_{i}")).0);
+            }
+            ids
+        }));
+    }
+
+    let lookup_hits: Vec<u64> = lookup_handles
+        .into_iter()
+        .map(|h| h.join().expect("lookup 线程 panic"))
+        .collect();
+    let slow_ids: Vec<Vec<u32>> = slow_handles.into_iter().map(|h| h.join().expect("intern 线程 panic")).collect();
+
+    for hits in &lookup_hits {
+        assert_eq!(*hits, LOOKUP_ROUNDS, "lookup_id 每轮都应命中预 intern 的 id");
+    }
+    let mut seen = std::collections::HashSet::new();
+    for ids in &slow_ids {
+        assert_eq!(ids.len(), SLOW_ROUNDS as usize, "每条 intern 线程应首插满额唯一串");
+        for &id in ids {
+            assert!(seen.insert(id), "各唯一串 id 必须互异");
+        }
+    }
+    let interner = kernel.perm_interner();
+    for (lane, ids) in slow_ids.iter().enumerate() {
+        for (i, &id) in ids.iter().enumerate() {
+            assert_eq!(
+                interner.lookup_id(&format!("probe_slow_{lane}_{i}")),
+                Some(id),
+                "lookup_id 查询唯一串必须返回 intern 的 id"
+            );
+        }
+    }
     drop(kernel);
 }
