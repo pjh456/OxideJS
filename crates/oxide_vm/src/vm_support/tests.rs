@@ -1316,3 +1316,24 @@ fn max_steps_none_falls_back_to_kernel_config() {
     let err = result.unwrap_err();
     assert!(err.contains("step limit"), "错误文本应含 step limit：{err}");
 }
+
+/// 重复 full_reset：注册表幂等安装，global 函数槽、Object 构造器槽与 Object
+/// 原型方法槽均不翻倍。
+#[test]
+fn repeated_full_reset_no_duplicate_builtin_props() {
+    let mut vm = Vm::new();
+    vm.full_reset();
+    vm.full_reset();
+    let result = run_source(
+        &mut vm,
+        r#"
+        var names = Object.getOwnPropertyNames(Object.prototype);
+        var proto_dups = names.filter(function (k) { return k === 'toString'; }).length;
+        var globals = Object.getOwnPropertyNames(globalThis);
+        var fn_dups = globals.filter(function (k) { return k === 'parseInt'; }).length;
+        var ctor_dups = globals.filter(function (k) { return k === 'Object'; }).length;
+        proto_dups === 1 && fn_dups === 1 && ctor_dups === 1;
+        "#,
+    );
+    assert_eq!(result, JsValue::bool(true));
+}

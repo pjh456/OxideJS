@@ -73,6 +73,8 @@ pub mod bind_typed_array;
 pub mod bind_weak;
 /// Worker 构造器绑定（Box 分配，不占 BuiltinWorld P 字段）。
 pub mod bind_worker;
+/// 内置 spec 单一安装路径与进程级注册表兜底。
+pub mod builtin_registry;
 
 use std::sync::Arc;
 
@@ -861,37 +863,8 @@ fn bind_error_subtype_global(
 }
 
 fn bind_global_functions(env: BindEnv<'_>, global: &mut JsObject) {
-    apply_binding_table(
-        env,
-        global,
-        &[
-            // parseInt 形式参数为 (string, radix)，length 按规范取 2。
-            ("parseInt", oxide_builtins::number::number_parse_int::<crate::vm::Vm> as *const (), 2),
-            ("parseFloat", oxide_builtins::number::number_parse_float::<crate::vm::Vm> as *const (), 1),
-            ("isNaN", oxide_builtins::global::global_is_nan::<crate::vm::Vm> as *const (), 1),
-            ("isFinite", oxide_builtins::global::global_is_finite::<crate::vm::Vm> as *const (), 1),
-            ("escape", oxide_builtins::global::js_escape::<crate::vm::Vm> as *const (), 1),
-            ("unescape", oxide_builtins::global::js_unescape::<crate::vm::Vm> as *const (), 1),
-            ("encodeURI", oxide_builtins::global::encode_uri::<crate::vm::Vm> as *const (), 1),
-            ("decodeURI", oxide_builtins::global::decode_uri::<crate::vm::Vm> as *const (), 1),
-            (
-                "encodeURIComponent",
-                oxide_builtins::global::encode_uri_component::<crate::vm::Vm> as *const (),
-                1,
-            ),
-            (
-                "decodeURIComponent",
-                oxide_builtins::global::decode_uri_component::<crate::vm::Vm> as *const (),
-                1,
-            ),
-            ("eval", oxide_builtins::eval::eval::<crate::vm::Vm> as *const (), 1),
-            (
-                "structuredClone",
-                oxide_builtins::structured_clone::structured_clone_entry::<crate::vm::Vm> as *const (),
-                1,
-            ),
-        ],
-    );
+    // 单一安装路径：进程级注册表的 global 函数 spec 幂等安装。
+    crate::bindings::builtin_registry::install_global_function_specs(env, global);
 }
 
 fn bind_reflect_global(env: BindEnv<'_>, global: &mut JsObject) {
@@ -1336,14 +1309,9 @@ pub fn bind_global_builtin_slots(
     bind_stub_globals(env, global);
     bind_bigint::bind_bigint(env, global);
     bind_global_functions(env, global);
-    // global 被脏替换后是一个空对象：`bind_global_functions` 只覆盖 parseInt/
-    // isNaN/eval/escape/URI/structuredClone 等普通全局函数，`__module*` 模块求值
-    // 辅助（`__moduleObject`、`__moduleSeal`、`__moduleWaitAll` 等）只在 `bind_global`
-    // 表里。漏掉这一步会让借池 VM 在 global 脏重建后丢失模块辅助，后续模块测试的
-    // CALL_NATIVE 拿到 undefined（vm_dispatch_ctrl 的 "CALL_NATIVE target is not an
-    // object"）。脏重建只补 `__module*` 子集：escape/URI/eval/structuredClone 这 8 个
-    // 名字已由上面的 `bind_global_functions` 绑定，整表重绑会让它们在 global 上各
-    // push 两次（`Object.keys(globalThis)` 重复、`delete`/描述符校验失败）。
+    // global 脏替换后是一个空对象：注册表 spec 按名幂等，`bind_global_functions`
+    // 已装全表（含 `__module*`），此处的模块辅助重绑只作兜底，重复经过不产生
+    // 双份属性。
     bind_global::bind_global_module_helpers(env, global);
     // global 脏替换后 console 与 Event 族全局名丢失：console 只在 rebind_dirty_builtins
     // 的 console 分支、Event/MessageEvent/ErrorEvent/CustomEvent 只在 event 分支绑定，

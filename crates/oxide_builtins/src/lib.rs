@@ -20,6 +20,8 @@ pub mod bigint;
 pub mod boolean;
 /// BroadcastChannel 载荷盒（mpsc 发送/接收对与通道名，GC size/drop 两自由函数）。
 pub mod broadcast_channel;
+/// 内置声明式 spec 汇总（global 函数表与 Object 构造器/原型表）。
+pub mod builtin_specs;
 /// builtins 层日志宏（`builtins_error`/`builtins_info` 等），target 为 `oxide::builtins`。
 pub mod builtins_log;
 /// Console 全局对象实现（log/warn/error/info/debug/trace 方法）。

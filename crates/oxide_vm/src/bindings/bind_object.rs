@@ -1,10 +1,13 @@
 use oxide_kernel::builtin::ObjectMethods;
-use oxide_types::object::{JsObject, PropAttributes};
 
-use crate::bind_constructor;
-use crate::bindings::{apply_binding_table, kernel_env, BindEnv};
+use oxide_types::object::JsObject;
 
-/// 把 Object 构造器与原型方法绑定到 global。
+use crate::bindings::builtin_registry::{install_core_ctor_specs, install_object_proto_specs};
+use crate::bindings::{kernel_env, BindEnv};
+
+/// 把 Object 构造器与原型方法绑定到 global：原型方法表与构造器经进程级
+/// 注册表幂等安装（名槽已存在跳过 / 原位更新），Object 静态方法仍走 kernel
+/// 绑定环境。
 pub fn bind_object(env: BindEnv<'_>, global: &mut JsObject) {
     let methods = ObjectMethods {
         keys: oxide_builtins::object::object_keys::<crate::vm::Vm> as *const (),
@@ -40,74 +43,6 @@ pub fn bind_object(env: BindEnv<'_>, global: &mut JsObject) {
 
     let object_proto_ptr = env.world().object_proto.as_ptr() as *mut JsObject;
     let object_proto = unsafe { &mut *object_proto_ptr };
-    apply_binding_table(
-        env,
-        object_proto,
-        &[
-            (
-                "toString",
-                oxide_builtins::object::object_proto_to_string::<crate::vm::Vm> as *const (),
-                0,
-            ),
-            ("valueOf", oxide_builtins::object::object_proto_value_of::<crate::vm::Vm> as *const (), 0),
-            (
-                "isPrototypeOf",
-                oxide_builtins::object::object_proto_is_prototype_of::<crate::vm::Vm> as *const (),
-                1,
-            ),
-            (
-                "toLocaleString",
-                oxide_builtins::object::object_proto_to_locale_string::<crate::vm::Vm> as *const (),
-                0,
-            ),
-            (
-                "__defineGetter__",
-                oxide_builtins::object::object_proto_define_getter::<crate::vm::Vm> as *const (),
-                2,
-            ),
-            (
-                "__defineSetter__",
-                oxide_builtins::object::object_proto_define_setter::<crate::vm::Vm> as *const (),
-                2,
-            ),
-            (
-                "__lookupGetter__",
-                oxide_builtins::object::object_proto_lookup_getter::<crate::vm::Vm> as *const (),
-                1,
-            ),
-            (
-                "__lookupSetter__",
-                oxide_builtins::object::object_proto_lookup_setter::<crate::vm::Vm> as *const (),
-                1,
-            ),
-            ("toSource", oxide_builtins::to_source::to_source_object::<crate::vm::Vm> as *const (), 0),
-        ],
-    );
-    // 内置原型方法不可枚举（否则会泄漏进 for-in）。
-    for name in [
-        "toString",
-        "valueOf",
-        "isPrototypeOf",
-        "toLocaleString",
-        "__defineGetter__",
-        "__defineSetter__",
-        "__lookupGetter__",
-        "__lookupSetter__",
-        "toSource",
-    ] {
-        let si = env.string_forge().intern(name).0;
-        if let Some(pos) = env.shape_forge().lookup_position(object_proto.shape_id(), si) {
-            object_proto.set_data_meta(pos, PropAttributes::new(true, false, true));
-        }
-    }
-
-    let ctor_ptr = env.world().object_constructor.as_ptr() as *mut JsObject;
-    bind_constructor!(
-        env,
-        global,
-        "Object",
-        ctor_ptr,
-        oxide_builtins::object::object_constructor::<crate::vm::Vm>,
-        1
-    );
+    install_object_proto_specs(env, object_proto);
+    install_core_ctor_specs(env, global);
 }

@@ -10,6 +10,8 @@
 //! trait 面向泛型而非对象安全：单态化 `H = Vm` 使每个 `host.*()` 调用内联，
 //! 相对 builtins 直接位于 `oxide_vm` 内部没有运行时开销。
 
+/// 内置绑定声明式注册表（`BuiltinSpec` / `BuiltinRegistry` 与静态注入钩子）。
+pub mod builtin_registry;
 /// ECMAScript 强转函数族。
 mod coercion;
 /// 动态编译服务接口（`Vm` 经它解耦对编译器的直接依赖）。
@@ -22,6 +24,9 @@ mod host;
 mod native_result;
 mod runtime_api_log;
 
+pub use builtin_registry::{
+    builtin_registry, register_builtin_registry, BuiltinCtorSlot, BuiltinRegistry, BuiltinSpec, BuiltinTarget,
+};
 pub use coercion::{
     abstract_eq, abstract_eq_primitives, bigint_data, bigint_to_f64, bigint_to_string, format_error_message,
     js_number_to_string, materialize_string_box, push_to_string, push_units_to, relational_compare, same_value,

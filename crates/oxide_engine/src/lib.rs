@@ -43,6 +43,8 @@ impl Engine {
     /// - 初始化日志系统（`KernelCore::new` 内完成，幂等）。
     /// - 同步预热 `min_pool_size` 个 Vm。
     pub fn new(config: KernelConfig) -> Self {
+        // 进程级内置注册表注入：全部 session 创建路径读到同一份 spec 表。
+        oxide_vm::bindings::builtin_registry::register_builtin_specs();
         let kernel = KernelCore::new(config);
         let pool = VmPool::new(
             Arc::clone(&kernel),
