@@ -373,8 +373,8 @@ impl Emitter {
         // with 环境时把快照唤醒为活 with 条目并接 upvalue，不在此处直接种入。
         // 只在闭包编译位置位于 with 体内时才追加快照：父帧 with_stack 为空时
         // 不拷贝，快照保持空，唤醒点据此绝不唤醒（显式不变量）。
-        if !parent_ctx.with_stack.is_empty() {
-            ctx.with_env_snapshot = parent_ctx.with_stack.clone();
+        if !parent_ctx.control_flow.with_stack.is_empty() {
+            ctx.control_flow.with_env_snapshot = parent_ctx.control_flow.with_stack.clone();
         }
         // 顶层已声明 var 名集随作用域继承：嵌套函数裸读/写顶层 var 直连全局对象
         // （经继承的 scope-0 绑定 + 作用域索引判定，不被局部同名遮蔽误判）。
@@ -948,7 +948,7 @@ impl Emitter {
             // 随闭包延长（规范保留整个环境对象，无法静态判定自由标识符引用）。
             // 父条目是本帧 cell 时取其 cell 索引；父条目自身是继承层（upvalue）
             // 时按 brand 链同形态透传 parent_uv_idx，曾孙逐层位置拷贝。
-            for (env_id, src, cell_idx, _) in &parent_ctx.with_stack {
+            for (env_id, src, cell_idx, _) in &parent_ctx.control_flow.with_stack {
                 let name = format!("@@with_{env_id}");
                 if !ctx.bindings.own_bindings.contains(&name)
                     && !ctx.current_upvalue_captures.iter().any(|u| u.name == name)
@@ -981,7 +981,7 @@ impl Emitter {
             } else {
                 None
             };
-            for (env_id, src, _, depth) in &ctx.with_env_snapshot {
+            for (env_id, src, _, depth) in &ctx.control_flow.with_env_snapshot {
                 let name = format!("@@with_{env_id}");
                 let pos = ctx
                     .current_upvalue_captures
@@ -992,10 +992,11 @@ impl Emitter {
                     (Some(er), WithSrc::Frame { reg }) if *reg == er => 0,
                     _ => *depth,
                 };
-                ctx.with_stack
+                ctx.control_flow
+                    .with_stack
                     .push((*env_id, WithSrc::Upvalue { pos: pos as u8 }, 0, wake_depth));
             }
-            ctx.with_env_snapshot.clear();
+            ctx.control_flow.with_env_snapshot.clear();
             // eval 可见继承名注入：继承进本帧作用域 0、本帧体内某个直接 eval 点
             // 可见（不在该点声明集内）、且父帧绑定持 cell（或父帧 upvalue 链已
             // 持有）的名字追加为 upvalue 捕获，追加形态照 extra_upvalue_names：

@@ -333,8 +333,6 @@ impl DeclCtx {
 }
 
 /// 控制流状态：完成值帧栈、打开中的 try handler 栈、with 作用域栈与子帧继承快照。
-/// 字段在 1019.5.2.3 从 `CompileCtx` 平铺字段整体搬入。
-#[allow(dead_code)]
 pub(crate) struct ControlFlowCtx {
     /// 完成值帧栈（见 `CompletionFrame`）：每个活动语句列表独立累积、if 支臂 /
     /// with 体压边界帧、循环 / switch / 非迭代标签压出口目标帧；break/continue
@@ -357,11 +355,11 @@ pub(crate) struct ControlFlowCtx {
     pub(crate) with_env_snapshot: Vec<(u32, WithSrc, u8, usize)>,
 }
 
-/// 常量池状态：常量序列、去重索引与溢出标志。字段在 1019.5.2.3 从 `CompileCtx`
-/// 平铺字段整体搬入；`const_overflow` 置位时编译管线跳过优化链。
-#[allow(dead_code)]
+/// 常量池状态：常量序列、去重索引与溢出标志。`const_overflow` 置位时
+/// 编译管线跳过优化链。
+#[derive(Default)]
 pub(crate) struct ConstCtx {
     pub(crate) constants: Vec<Constant>,
-    constant_map: HashMap<ConstantKey, u16>,
+    pub(crate) constant_map: HashMap<ConstantKey, u16>,
     pub(crate) const_overflow: bool,
 }

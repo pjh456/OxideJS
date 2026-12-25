@@ -535,13 +535,13 @@ impl Emitter {
         // 它决定 eval 帧环境层/链层压栈序。继承层（Upvalue 或物化深度 0）不挂
         // （缺省假，环境层最内）。
         let env_end = if ctx.is_eval_script_with_env {
-            ctx.with_stack.len().saturating_sub(1)
+            ctx.control_flow.with_stack.len().saturating_sub(1)
         } else {
-            ctx.with_stack.len()
+            ctx.control_flow.with_stack.len()
         };
         let chain_inner = env_end > 0
-            && matches!(ctx.with_stack[env_end - 1].1, WithSrc::Frame { .. })
-            && ctx.with_stack[env_end - 1].3 >= 1;
+            && matches!(ctx.control_flow.with_stack[env_end - 1].1, WithSrc::Frame { .. })
+            && ctx.control_flow.with_stack[env_end - 1].3 >= 1;
         // 链内形态拆分物化：块级绑定（作用域下标 > own_scope_floor）入块对象，帧级
         // 绑定留在环境对象。链数组按 [环境对象, with 链层, 块对象] 排布：块对象最
         // 内，块级词法绑定先于 with 对象命中，与 node 的块环境在 with 对象之内
@@ -904,12 +904,12 @@ impl Emitter {
         // （最后压入）。嵌套打包跳过环境层，链层按栈序（最外在前）全取。
         let (start, end) = if ctx.is_eval_script_with_env {
             if ctx.eval_env_outermost {
-                (1usize, ctx.with_stack.len())
+                (1usize, ctx.control_flow.with_stack.len())
             } else {
-                (0usize, ctx.with_stack.len().saturating_sub(1))
+                (0usize, ctx.control_flow.with_stack.len().saturating_sub(1))
             }
         } else {
-            (0usize, ctx.with_stack.len())
+            (0usize, ctx.control_flow.with_stack.len())
         };
         let count = end - start;
         // 链内包裹：环境对象占 0 号槽（最外），块对象占末槽（最内），with 链层居中。
@@ -1031,8 +1031,8 @@ impl Emitter {
         // Upvalue）；链内形态无独立环境层，非链内形态的最内层环境层（Frame 深度
         // >= 1）从扫描范围排除。
         let env_layer_present = !ctx.eval_env_outermost;
-        let scan_end = ctx.with_stack.len().saturating_sub(usize::from(env_layer_present));
-        let e1_own_with = ctx.with_stack[..scan_end]
+        let scan_end = ctx.control_flow.with_stack.len().saturating_sub(usize::from(env_layer_present));
+        let e1_own_with = ctx.control_flow.with_stack[..scan_end]
             .iter()
             .any(|(_, src, _, depth)| matches!(src, WithSrc::Frame { .. }) && *depth >= 1);
         // 链内形态块级拆分：E1 块级绑定（作用域下标 > own_scope_floor，eval 脚本帧

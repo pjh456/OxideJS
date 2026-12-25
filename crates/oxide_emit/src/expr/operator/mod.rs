@@ -172,7 +172,7 @@ impl Emitter {
                 // with 体内自由标识符：引用先按 HasBinding 解析，对象有该属性且未被
                 // `Symbol.unscopables` 阻塞则删除对象属性（返回删除结果），否则回退
                 // 外层绑定，按其可删除性定值。
-                if !ctx.with_stack.is_empty() && !ctx.is_with_internal_binding(name) {
+                if !ctx.control_flow.with_stack.is_empty() && !ctx.is_with_internal_binding(name) {
                     let (key_reg, has_reg, obj_reg) = self.emit_with_has(name, ctx);
                     let fallback_label = ctx.next_label_id();
                     let del_label = ctx.next_label_id();
@@ -454,7 +454,7 @@ impl Emitter {
         }
         if let Expression::Identifier(ident) = arg_expr {
             let name = ident.name.as_str();
-            let in_with_dynamic = !ctx.with_stack.is_empty() && !ctx.is_with_internal_binding(name);
+            let in_with_dynamic = !ctx.control_flow.with_stack.is_empty() && !ctx.is_with_internal_binding(name);
             let binding = ctx.scopes.symbols.lookup_any_binding(name);
             // 捕获集按名保留块级绑定，但块退出后名字已不可解析：此时不再视为
             // captured（typeof 对未解析引用求值 "undefined"，不得 CELL_GET 误读
@@ -607,7 +607,7 @@ impl Emitter {
                 let name = id.name.as_str();
                 // with 体内自由标识符的自增/自减：对象有属性且未被 `Symbol.unscopables`
                 // 阻塞则读写对象，否则回退外层。
-                if !ctx.with_stack.is_empty() && !ctx.is_with_internal_binding(name) {
+                if !ctx.control_flow.with_stack.is_empty() && !ctx.is_with_internal_binding(name) {
                     let (key_reg, has_reg, obj_reg) = self.emit_with_has(name, ctx);
                     let fallback_label = ctx.next_label_id();
                     let end_label = ctx.next_label_id();

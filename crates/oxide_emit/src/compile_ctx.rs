@@ -1,7 +1,8 @@
 //! `CompileCtx` 中心状态族：单函数编译上下文与其常量池键、类字段缓冲。
 //!
-//! 执行流字段（insts/registers/constants/labels）平铺在 `CompileCtx` 上，标识符
-//! 绑定与闭包捕获分别下沉到 `SymbolTable` / `captured_bindings`。`assemble_ir`
+//! 执行流字段（insts/registers/labels）平铺在 `CompileCtx` 上，常量池下沉
+//! `ConstCtx`，标识符绑定与闭包捕获分别下沉到 `SymbolTable` / `captured_bindings`。
+//! `assemble_ir`
 //! 组装产出分域组合的 `IRFunction`，由 `oxide_ir::lower` 降为 bytecode。
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -14,8 +15,8 @@ use oxide_ir::IRFunction;
 
 use crate::capture::{collect_binding_pattern_names, collect_for_left_decl_names};
 use crate::emit_ctx::{
-    BindingCtx, CompletionCarry, CompletionFrame, DeclCtx, LabelCtx, LabelScope, LoopEntry, LoopKind, ScopeCtx,
-    SwitchEntry,
+    BindingCtx, CompletionCarry, CompletionFrame, ConstCtx, ControlFlowCtx, DeclCtx, LabelCtx, LabelScope, LoopEntry,
+    LoopKind, ScopeCtx, SwitchEntry,
 };
 use crate::program::{BUILTIN_GLOBALS, NON_WRITABLE_GLOBAL_BUILTINS};
 use crate::symbol_table::{ScopeKind, SymbolTable};
@@ -37,14 +38,15 @@ pub(crate) enum WithSrc {
 }
 
 /// 单函数编译上下文：执行流 + 作用域 + 闭包捕获的聚合状态。
-/// 指令、常量池、寄存器分配平铺于此，作用域/绑定见 `ScopeCtx`，跳转见 `LabelCtx`，
-/// 绑定组（own_bindings/captured_bindings 等 13 字段）见 `bindings: BindingCtx`，
-/// 经 Deref 保留旧字段名访问；声明组（块函数门控、词法循环头、全局层名集等
-/// 13 字段）见 `decl: DeclCtx`。
+/// 指令与寄存器分配平铺于此，常量池见 `consts: ConstCtx`，作用域见 `ScopeCtx`，
+/// 跳转见 `LabelCtx`，绑定组（own_bindings/captured_bindings 等 13 字段）见
+/// `bindings: BindingCtx`，声明组（块函数门控、词法循环头、全局层名集等 13 字段）
+/// 见 `decl: DeclCtx`，控制流组（完成值帧栈、try handler 栈、with 栈与继承快照）
+/// 见 `control_flow: ControlFlowCtx`。
 pub struct CompileCtx {
     pub(crate) insts: Vec<Inst>,
-    pub(crate) constants: Vec<Constant>,
-    constant_map: HashMap<ConstantKey, u16>,
+    /// 常量池组：常量序列、去重索引与溢出标志。
+    pub(crate) consts: ConstCtx,
     pub(crate) next_reg: u32,
     pub(crate) max_regs: u32,
     pub(crate) reserved_reg_start: u32,
@@ -158,26 +160,8 @@ pub struct CompileCtx {
     /// 形参列表是否 simple（全部无初始值标识符且无 rest）：arguments 对象
     /// callee 形态（数据属性 vs 受限访问器）按 strict ‖ !simple 分流。
     pub(crate) has_simple_params: bool,
-    pub(crate) const_overflow: bool,
-    /// with 语句作用域栈：元素为 (环境标识, 对象来源, 环境 cell 索引, 打开时的作用域深度)。
-    /// 非空时 with 体内的自由标识符需动态解析（先查对象属性，回退外层）。
-    /// 环境标识是编译树全局计数器，子帧继承条目与子自身新开层不撞名。
-    /// 对象来源 Frame 时 cell 索引指向本帧 own cell 表物化的 with 对象（MAKE_CELL 写入），
-    /// 子函数闭包捕获时经 upvalue 指同一 cell；Upvalue 时对象经 upvalue 取现值。
-    pub(crate) with_stack: Vec<(u32, WithSrc, u8, usize)>,
-    /// 子函数继承的 with 作用域栈休眠快照：编译子函数体时把父栈原样拷入，
-    /// 子侧自身 with_stack 保持为空，故本层动态门看不到 with、行为不翻转。
-    /// 闭包捕获接线时把快照唤醒为活 with 条目（对象来源换 upvalue 槽位）并消费。
-    pub(crate) with_env_snapshot: Vec<(u32, WithSrc, u8, usize)>,
-    /// 打开中（尚未 emit 对应 END）的 try handler 栈，自底向上镜像运行时
-    /// try_stack 组成。每项标记是否为纯 catch handler（TRY_BEGIN，由 TRY_END
-    /// 弹出）：return 逃出 try 域时据此弹出栈顶连续纯 catch，防 handler 泄漏。
-    pub(crate) open_try_handlers: Vec<bool>,
-    /// 完成值帧栈（见 `CompletionFrame`）：每个活动语句列表独立累积、if 支臂 /
-    /// with 体压边界帧、循环 / switch / 非迭代标签压出口目标帧；break/continue
-    /// 发射跳转前据此解析携值。压弹须在所有非 Err 路径配对（Err 直接终止本次
-    /// 编译、ctx 丢弃，不做 RAII）。
-    pub(crate) completion_frames: Vec<CompletionFrame>,
+    /// 控制流组：完成值帧栈、打开中 try handler 栈、with 作用域栈与子帧继承快照。
+    pub(crate) control_flow: ControlFlowCtx,
     /// 模块编译上下文：当前模块命名空间对象寄存器（`__moduleObject` 返回值）。
     pub(crate) module_ns_reg: Option<u32>,
     /// 写穿反演表：本模块源绑定槽寄存器 → 引用它的导出名集合。仅自导入 ns 的
@@ -226,22 +210,6 @@ pub struct CompileCtx {
     pub(crate) next_with_env_id: u32,
 }
 
-/// 绑定组旧字段名兼容：`ctx.bindings.own_bindings` 等直接落到 `ctx.bindings` 同名字段。
-/// 调用点迁移完成后仍可依赖；1019.5.2.3 删旧字段时一并评估去留。
-impl std::ops::Deref for CompileCtx {
-    type Target = BindingCtx;
-
-    fn deref(&self) -> &Self::Target {
-        &self.bindings
-    }
-}
-
-impl std::ops::DerefMut for CompileCtx {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.bindings
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum ConstantKey {
     Number(u64),
@@ -257,8 +225,11 @@ impl CompileCtx {
     pub(crate) fn new() -> Self {
         Self {
             insts: Vec::new(),
-            constants: Vec::new(),
-            constant_map: HashMap::new(),
+            consts: ConstCtx {
+                constants: Vec::new(),
+                constant_map: HashMap::new(),
+                const_overflow: false,
+            },
             next_reg: 1,
             max_regs: 1,
             reserved_reg_start: 1,
@@ -316,11 +287,12 @@ impl CompileCtx {
             decl: DeclCtx::new(),
             function_length: 0,
             has_simple_params: false,
-            const_overflow: false,
-            with_stack: Vec::new(),
-            with_env_snapshot: Vec::new(),
-            open_try_handlers: Vec::new(),
-            completion_frames: Vec::new(),
+            control_flow: ControlFlowCtx {
+                completion_frames: Vec::new(),
+                open_try_handlers: Vec::new(),
+                with_stack: Vec::new(),
+                with_env_snapshot: Vec::new(),
+            },
             module_ns_reg: None,
             module_local_export_regs: HashMap::new(),
             module_dep_ns_regs: HashMap::new(),
@@ -372,26 +344,26 @@ impl CompileCtx {
 
     pub(crate) fn add_constant(&mut self, c: Constant) -> u16 {
         if let Some(key) = ConstantKey::from_constant(&c) {
-            if let Some(&idx) = self.constant_map.get(&key) {
+            if let Some(&idx) = self.consts.constant_map.get(&key) {
                 return idx;
             }
 
-            if self.constants.len() >= u16::MAX as usize {
-                self.const_overflow = true;
+            if self.consts.constants.len() >= u16::MAX as usize {
+                self.consts.const_overflow = true;
                 return u16::MAX;
             }
-            let idx = self.constants.len() as u16;
-            self.constants.push(c);
-            self.constant_map.insert(key, idx);
+            let idx = self.consts.constants.len() as u16;
+            self.consts.constants.push(c);
+            self.consts.constant_map.insert(key, idx);
             return idx;
         }
 
-        let idx = self.constants.len();
+        let idx = self.consts.constants.len();
         if idx >= u16::MAX as usize {
-            self.const_overflow = true;
+            self.consts.const_overflow = true;
             return u16::MAX;
         }
-        self.constants.push(c);
+        self.consts.constants.push(c);
         idx as u16
     }
 
@@ -690,17 +662,21 @@ impl CompileCtx {
     /// 压一个语句列表累积帧：列表内每条非空语句经 `set_completion_last` 记
     /// 最后非空值寄存器（空语句不覆写，规范 `UpdateEmpty` 的「非空才覆写」）。
     pub(crate) fn push_completion_list(&mut self) {
-        self.completion_frames.push(CompletionFrame::List { last: None });
+        self.control_flow.completion_frames.push(CompletionFrame::List { last: None });
     }
 
     pub(crate) fn pop_completion_list(&mut self) {
-        debug_assert!(matches!(self.completion_frames.last(), Some(CompletionFrame::List { .. })));
-        self.completion_frames.pop();
+        debug_assert!(matches!(self.control_flow.completion_frames.last(), Some(CompletionFrame::List { .. })));
+        self.control_flow.completion_frames.pop();
     }
 
     /// 记栈顶列表帧的最后非空语句寄存器（调用点须刚压过列表帧）。
     pub(crate) fn set_completion_last(&mut self, reg: u32) {
-        if let CompletionFrame::List { last } = self.completion_frames.last_mut().expect("完成值帧栈顶为语句列表帧")
+        if let CompletionFrame::List { last } = self
+            .control_flow
+            .completion_frames
+            .last_mut()
+            .expect("完成值帧栈顶为语句列表帧")
         {
             *last = Some(reg);
         }
@@ -711,7 +687,7 @@ impl CompileCtx {
     /// 语义，物化 undefined）；出口目标帧取该帧寄存器（循环/switch 出口已携累积值）。
     /// 无列表帧则 None，调用方物化 undefined。
     pub(crate) fn completion_list_last(&self) -> Option<u32> {
-        for frame in self.completion_frames.iter().rev() {
+        for frame in self.control_flow.completion_frames.iter().rev() {
             match frame {
                 CompletionFrame::List { last: Some(r) } => return Some(*r),
                 CompletionFrame::List { last: None } => {}
@@ -725,22 +701,22 @@ impl CompileCtx {
     /// 压一个边界帧（`UpdateEmpty(_, undefined)` 站点：if 支臂 / with 体）：
     /// break/continue 携值解析撞它物化 undefined。
     pub(crate) fn push_completion_boundary(&mut self) {
-        self.completion_frames.push(CompletionFrame::Boundary);
+        self.control_flow.completion_frames.push(CompletionFrame::Boundary);
     }
 
     pub(crate) fn pop_completion_boundary(&mut self) {
-        debug_assert!(matches!(self.completion_frames.last(), Some(CompletionFrame::Boundary)));
-        self.completion_frames.pop();
+        debug_assert!(matches!(self.control_flow.completion_frames.last(), Some(CompletionFrame::Boundary)));
+        self.control_flow.completion_frames.pop();
     }
 
     /// 压一个出口目标帧：break/continue 携值写入该寄存器，空携值保持其原值。
     pub(crate) fn push_completion_target(&mut self, v_reg: u32) {
-        self.completion_frames.push(CompletionFrame::Target { v_reg });
+        self.control_flow.completion_frames.push(CompletionFrame::Target { v_reg });
     }
 
     pub(crate) fn pop_completion_target(&mut self) {
-        debug_assert!(matches!(self.completion_frames.last(), Some(CompletionFrame::Target { .. })));
-        self.completion_frames.pop();
+        debug_assert!(matches!(self.control_flow.completion_frames.last(), Some(CompletionFrame::Target { .. })));
+        self.control_flow.completion_frames.pop();
     }
 
     /// 解析 break/continue 的携值：自栈顶向目标帧走，首个非空列表帧取
@@ -749,7 +725,7 @@ impl CompileCtx {
     /// 规范 `UpdateEmpty(break, iterationResult)` 等义），为内层非目标帧
     /// （labeled break 穿内层循环）取 `Value(该帧寄存器)`。
     pub(crate) fn resolve_completion_carry(&self, target_v_reg: u32) -> CompletionCarry {
-        for frame in self.completion_frames.iter().rev() {
+        for frame in self.control_flow.completion_frames.iter().rev() {
             match frame {
                 CompletionFrame::List { last: Some(r) } => return CompletionCarry::Value(*r),
                 CompletionFrame::List { last: None } => {}
@@ -793,25 +769,30 @@ impl CompileCtx {
 
     /// 记录一个纯 catch handler 打开（对应 emit try_begin 后的运行时 TRY_BEGIN）。
     pub(crate) fn push_open_catch_handler(&mut self) {
-        self.open_try_handlers.push(true);
+        self.control_flow.open_try_handlers.push(true);
     }
 
     /// 记录一个 finally handler 打开（对应 emit try_finally_begin 后的运行时
     /// TRY_FINALLY_BEGIN）。
     pub(crate) fn push_open_finally_handler(&mut self) {
-        self.open_try_handlers.push(false);
+        self.control_flow.open_try_handlers.push(false);
     }
 
     /// 弹出最近打开的 handler（对应 emit 的 TRY_END / TRY_FINALLY_END）。
     pub(crate) fn pop_open_try_handler(&mut self) {
-        self.open_try_handlers.pop();
+        self.control_flow.open_try_handlers.pop();
     }
 
     /// 栈顶连续打开的纯 catch handler 数（遇 finally handler 即停）。
     /// return 逃出本函数时，这些 handler 可由 TRY_END 直接从栈顶弹出；
     /// finally 之下的 catch 无法经 TRY_END 弹出，交给运行时统一清理。
     pub(crate) fn top_open_catch_handlers(&self) -> usize {
-        self.open_try_handlers.iter().rev().take_while(|&&is_catch| is_catch).count()
+        self.control_flow
+            .open_try_handlers
+            .iter()
+            .rev()
+            .take_while(|&&is_catch| is_catch)
+            .count()
     }
 
     pub(crate) fn push_label_scope(
@@ -1045,7 +1026,9 @@ impl CompileCtx {
     pub(crate) fn push_with(&mut self, obj_reg: u32, cell_idx: u8, depth: usize) {
         let env_id = self.next_with_env_id;
         self.next_with_env_id = self.next_with_env_id.saturating_add(1);
-        self.with_stack.push((env_id, WithSrc::Frame { reg: obj_reg }, cell_idx, depth));
+        self.control_flow
+            .with_stack
+            .push((env_id, WithSrc::Frame { reg: obj_reg }, cell_idx, depth));
     }
 
     /// 以最外层（下标 0）压入 with 层：eval 声明 overlay 专用。overlay 建模调用方
@@ -1055,13 +1038,14 @@ impl CompileCtx {
     pub(crate) fn push_with_bottom(&mut self, obj_reg: u32, cell_idx: u8, depth: usize) {
         let env_id = self.next_with_env_id;
         self.next_with_env_id = self.next_with_env_id.saturating_add(1);
-        self.with_stack
+        self.control_flow
+            .with_stack
             .insert(0, (env_id, WithSrc::Frame { reg: obj_reg }, cell_idx, depth));
     }
 
     /// 离开 with 语句体。
     pub(crate) fn pop_with(&mut self) {
-        self.with_stack.pop();
+        self.control_flow.with_stack.pop();
     }
 
     /// 指定名字是否在 with 语句体**内**（with 打开之后的块作用域）声明。
@@ -1073,7 +1057,7 @@ impl CompileCtx {
     ///    Upvalue 层在来源帧空间内比较父帧下标与深度。
     /// 3) 既非自声明也非继承名（内置镜像槽或隐式全局登记）：一律动态。
     pub(crate) fn is_with_internal_binding(&self, name: &str) -> bool {
-        let Some(&(_, src, _, depth)) = self.with_stack.last() else {
+        let Some(&(_, src, _, depth)) = self.control_flow.with_stack.last() else {
             return false;
         };
         // 1) 本帧自声明：继承拷贝与镜像槽在作用域 0，被 own_scope_floor 排除。
@@ -1177,11 +1161,12 @@ impl CompileCtx {
         for (name, idx) in &self.bindings.captured_bindings {
             cell_names[*idx as usize] = name.clone();
         }
+        let consts = std::mem::take(&mut self.consts);
         IRFunction {
             insts: std::mem::take(&mut self.insts),
             label_pos: std::mem::take(&mut self.labels.label_pos),
             label_count: self.labels.label_counter,
-            constants: std::mem::take(&mut self.constants),
+            constants: consts.constants,
             param_layout,
             builtin_reg_map: std::mem::take(&mut self.scopes.builtin_reg_map),
             upvalue_captures,
@@ -1201,7 +1186,7 @@ impl CompileCtx {
             function_length: self.function_length,
             has_simple_params: self.has_simple_params,
             is_top_level: parent_ctx.is_none(),
-            const_overflow: self.const_overflow,
+            const_overflow: consts.const_overflow,
             nested: std::mem::take(&mut self.nested),
         }
     }

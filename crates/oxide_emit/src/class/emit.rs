@@ -389,7 +389,7 @@ impl Emitter {
                     }
                 }
                 module.label_count = module.label_count.max(field_ctx.labels.label_counter);
-                module.constants = field_ctx.constants;
+                module.constants = field_ctx.consts.constants;
                 module.n_registers = field_ctx.max_regs.max(1);
                 module.insts.push(Inst::ret(Operand::Reg(undef_reg), 0, 0, 0));
             }

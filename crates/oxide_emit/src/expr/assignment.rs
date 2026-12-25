@@ -724,7 +724,7 @@ impl Emitter {
                     let name = id_ref.name.as_str();
                     // with 体内自由标识符的复合赋值由运行时对象遮蔽判定，不静态检查；
                     // 其余路径 TDZ 检查在 RHS 求值之前（规范：赋值引用解析先于 RHS 副作用）。
-                    let with_dynamic = !ctx.with_stack.is_empty() && !ctx.is_with_internal_binding(name);
+                    let with_dynamic = !ctx.control_flow.with_stack.is_empty() && !ctx.is_with_internal_binding(name);
                     if !with_dynamic {
                         self.emit_identifier_tdz_guard(name, ctx)?;
                     }
@@ -833,7 +833,7 @@ impl Emitter {
                 let name = id_ref.name.as_str();
                 // with 体内自由标识符走动态写（对象属性运行时遮蔽判定，不静态检查 TDZ）；
                 // 其余路径 TDZ 检查在 RHS 求值之前（规范：赋值引用解析先于 RHS 副作用）。
-                let with_dynamic = !ctx.with_stack.is_empty() && !ctx.is_with_internal_binding(name);
+                let with_dynamic = !ctx.control_flow.with_stack.is_empty() && !ctx.is_with_internal_binding(name);
                 if !with_dynamic {
                     self.emit_identifier_tdz_guard(name, ctx)?;
                 }

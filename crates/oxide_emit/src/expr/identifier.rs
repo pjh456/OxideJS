@@ -120,14 +120,14 @@ impl Emitter {
         // （eval 体自身 with 语句会在其后压更内层），按来源寄存器同一性匹配。
         if ctx.is_eval_script_with_env {
             if let Some(env_reg) = ctx.eval_env_reg() {
-                if let Some(entry) = ctx.with_stack.get(level) {
+                if let Some(entry) = ctx.control_flow.with_stack.get(level) {
                     if matches!(entry.1, WithSrc::Frame { reg } if reg == env_reg) {
                         return env_reg;
                     }
                 }
             }
         }
-        let entry = &ctx.with_stack[level];
+        let entry = &ctx.control_flow.with_stack[level];
         let src = entry.1;
         let cell_idx = entry.2;
         let tmp = ctx.alloc_reg();
@@ -525,7 +525,7 @@ impl Emitter {
         let obj_reg = ctx.alloc_reg();
         let hit_label = ctx.next_label_id();
         let miss_label = ctx.next_label_id();
-        let last = ctx.with_stack.len() - 1;
+        let last = ctx.control_flow.with_stack.len() - 1;
         // 从最内层向外逐层查找：下标越大越靠近内层，reverse 后先内层后外层。
         for level in (0..=last).rev() {
             let probe_reg = self.fetch_with_obj_at(ctx, level);
@@ -639,7 +639,7 @@ impl Emitter {
         let name = ident.name.as_str();
 
         // with 体内的自由标识符走动态解析（对象属性优先，回退外层）。
-        if !ctx.with_stack.is_empty() && !ctx.is_with_internal_binding(name) {
+        if !ctx.control_flow.with_stack.is_empty() && !ctx.is_with_internal_binding(name) {
             return self.emit_with_dynamic_read(name, ctx, false);
         }
 

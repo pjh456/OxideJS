@@ -118,7 +118,7 @@ impl Emitter {
             };
             // with 内 var 初始化：建槽与初始化写拆开——槽位先写 undefined，
             // 初始值经动态序写对象（对象有该属性则写对象，否则回退写槽位）。
-            if !ctx.with_stack.is_empty() && !ctx.is_with_internal_binding(name) {
+            if !ctx.control_flow.with_stack.is_empty() && !ctx.is_with_internal_binding(name) {
                 let undef_reg = self.emit_undefined(ctx);
                 ctx.inst(Inst::new(op, Operand::Reg(undef_reg), Operand::Imm(cell_idx as u16), Operand::None));
                 let (key_reg, has_reg, obj_reg) = self.emit_with_has(name, ctx);
@@ -136,7 +136,7 @@ impl Emitter {
                     ));
                 }
             }
-        } else if !ctx.with_stack.is_empty() && !ctx.is_with_internal_binding(name) {
+        } else if !ctx.control_flow.with_stack.is_empty() && !ctx.is_with_internal_binding(name) {
             // with 内 var 初始化：对象有该属性则写对象，否则写提升槽（动态解析）；
             // 未声明名经回退臂落隐式全局，与静态写路径同形。
             let (key_reg, has_reg, obj_reg) = self.emit_with_has(name, ctx);
@@ -168,7 +168,7 @@ impl Emitter {
         // 不落全局对象：全局写跳过，值只在声明绑定寄存器/cell。
         if ctx.is_global_scope
             && matches!(kind, VariableDeclarationKind::Var)
-            && (ctx.with_stack.is_empty() || ctx.is_with_internal_binding(name))
+            && (ctx.control_flow.with_stack.is_empty() || ctx.is_with_internal_binding(name))
             && !(ctx.is_eval_script && ctx.is_strict)
         {
             if self.emit_eval_env_decl_write(name, src_reg, ctx) {
