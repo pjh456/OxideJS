@@ -144,52 +144,42 @@ impl Compiler {
     }
 
     /// 统一 IR 后处理管线：（可选 DCE）→（可选 liveness/精确 DCE/RegAlloc）→
-    /// bytecode（`lower`）→ 子模块拍平。
+    /// bytecode（`lower`）→ 子模块拍平。Pass 编排与分析缓存见 [`crate::pipeline`]。
     ///
-    /// 零删除时复用分析产物：DCE 零删除返回其 Pass A CFG（免重建），精确 DCE
-    /// 零删除返回 `live_reusable`（免第二轮 CFG/活集重建）。
-    fn compile_ir(&self, mut ir: oxide_ir::IRFunction) -> Result<CompiledModule, String> {
+    /// 零删除复用由版本号缓存吸收：DCE 零删除把 Pass A CFG 种子进缓存，精确 DCE
+    /// 零删除不动版本号，第三轮活集在版本推进后自然重建。
+    fn compile_ir(&self, ir: oxide_ir::IRFunction) -> Result<CompiledModule, String> {
         crate::compiler_debug!("compile_ir: after emit {} insts", ir.insts.len());
+        let mut pm = crate::pipeline::PassManager::new(ir);
         // 常量折叠：单向前扫常量传播加就地改写，接在 emit 与 DCE 之间。
-        // 不删指令、不重映射 label，改写造成的 CFG 失效由 DCE 自身的 build_cfg 吸收。
-        oxide_fold::fold(&mut ir);
-        // DCE 零删除时返回 Pass A CFG 供 liveness 复用；有删除或 DCE 关闭时为 None（须重建）。
-        let dce_cfg: Option<oxide_cfg::Cfg> = if self.enable_dce {
-            let cfg = oxide_dce::dce(&mut ir); // 顶层函数；nested 不递归
-            crate::compiler_debug!("compile: after DCE {} insts", ir.insts.len());
-            cfg
-        } else {
-            None
-        };
-        if self.enable_regalloc && !ir.const_overflow {
+        // 不删指令、不重映射 label，改写造成的缓存失效由版本号吸收。
+        pm.fold();
+        // 保守 DCE：零删除时 Pass A CFG 种子进缓存供 liveness 复用；
+        // 有删除或 DCE 关闭时缓存作废/为空（须重建）。
+        if self.enable_dce {
+            pm.dce(); // 顶层函数；nested 不递归
+            crate::compiler_debug!("compile: after DCE {} insts", pm.ir().insts.len());
+        }
+        if self.enable_regalloc && !pm.ir().const_overflow {
             // 优化管线：liveness → 精确 DCE → 重算 liveness → RegAlloc → 调用窗口编码
             // const_overflow 时跳过：程序已知无效（lower 报 "too many constants"），
             // 且超大常量池伴生的海量虚拟寄存器会使 liveness 稠密 bitset 爆内存。
-            // 零删除复用 DCE 的 Pass A CFG；DCE 关闭或有删除时重建
-            let cfg = dce_cfg.unwrap_or_else(|| oxide_cfg::build_cfg(&ir));
-            let live = oxide_liveness::liveness(&ir, &cfg);
+            // 零删除复用 DCE 种子的 CFG；DCE 关闭或有删除时重建
+            pm.live();
             // 精确 DCE 以第一轮 liveness 的指令级活集为输入，删除死指令
-            let outcome = oxide_dce::dce_precise(&mut ir, &live);
-            // 零删除时函数未变，复用第一轮活集；有删除时 inst 下标位移，须重建
-            // CFG 并重算活集（重建的 CFG 仅服务活集计算，不单独命名）。
-            let (_, live2) = if outcome.live_reusable {
-                (cfg, live)
-            } else {
-                let cfg2 = oxide_cfg::build_cfg(&ir);
-                let live2 = oxide_liveness::liveness(&ir, &cfg2);
-                (cfg2, live2)
-            };
+            pm.dce_precise();
+            // 零删除时函数未变，命中第一轮活集；有删除时 inst 下标位移，
+            // 版本号推进，重建 CFG 与活集
+            pm.live();
             // 无可行染色 → RangeError 上抛
-            oxide_regalloc::alloc(&mut ir, &live2)?;
-            // RegAlloc 改写指令（虚拟寄存器→物理号并插入 spill）后旧活集失效，
-            // 须重算第三轮，为调用点存活上界提供物理级活集
-            let cfg3 = oxide_cfg::build_cfg(&ir);
-            let live3 = oxide_liveness::liveness(&ir, &cfg3);
-            oxide_regalloc::encode_call_window(&mut ir, &live3);
-            crate::compiler_debug!("compile: after regalloc {} insts", ir.insts.len());
+            pm.alloc()?;
+            // RegAlloc 改写指令（虚拟寄存器→物理号并插入 spill）后版本号推进，
+            // 重建第三轮物理级活集，为调用点存活上界提供输入
+            pm.encode_call_window();
+            crate::compiler_debug!("compile: after regalloc {} insts", pm.ir().insts.len());
         }
-        crate::compiler_debug!("compile: done, {} instructions", ir.insts.len());
-        let mut module = lower_owned(ir)?;
+        crate::compiler_debug!("compile: done, {} instructions", pm.ir().insts.len());
+        let mut module = lower_owned(pm.into_ir())?;
         crate::flatten::flatten_submodules(&mut module);
         Ok(module)
     }

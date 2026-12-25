@@ -10,5 +10,6 @@ pub mod compiler_log;
 pub mod compiler_service;
 pub mod flatten;
 pub mod hash;
+pub mod pipeline;
 
 pub use compiler_service::DefaultCompilerService;
