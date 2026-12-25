@@ -660,7 +660,7 @@ impl Emitter {
         }
 
         // 闭包捕获分析（AST 级，emit 前确定）
-        ctx.own_bindings = scope_names.own_binding_names.clone();
+        ctx.bindings.own_bindings = scope_names.own_binding_names.clone();
         // 顶层已声明名（全局对象属性为唯一存储）：裸读走全局对象属性、裸写走感知
         // 全局对象属性描述符的写，不落引擎侧镜像副本——从捕获集剔除，使嵌套函数经
         // 继承 scope 0 直连全局。
@@ -705,22 +705,22 @@ impl Emitter {
         // 占据低段索引，捕获分析的名字排序索引从 0 起重算，两者原位相撞——入口
         // TDZ 占位与声明写会覆掉链/环境 cell 现值。捕获名 cell 整体错位到合成段
         // 之上，计数器同步抬升，后续追加索引不与两段重叠。
-        let synthetic_cells = ctx.next_cell_idx;
-        let captured = collect_captured_bindings(&program.body, &[], &ctx.own_bindings);
+        let synthetic_cells = ctx.bindings.next_cell_idx;
+        let captured = collect_captured_bindings(&program.body, &[], &ctx.bindings.own_bindings);
         // eval 可见名并入：嵌套直接 eval 点可见的顶层名建 cell（eval 字符串对 AST
         // 分析不透明，仅被 eval 引用的名字不进静态捕获集）。块级声明名一并纳入
         // 自身层（与函数帧/模块帧同规则）：块级词法名建 cell 后物化按运行期初始化
         // 态判定，提升编译的嵌套帧不再因编译期未初始化标志误落 TDZ 哨兵。
-        let mut eval_own_layer = ctx.own_bindings.clone();
+        let mut eval_own_layer = ctx.bindings.own_bindings.clone();
         eval_own_layer.extend(scope_names.block_level_decl_names.iter().cloned());
         let eval_prescan = collect_eval_prescan(&eval_own_layer, &program.body);
         let captured = merge_injected_capture_names(captured, &eval_prescan.own_at_nested);
         ctx.set_captured_bindings(captured);
         if synthetic_cells > 0 {
-            for idx in ctx.captured_bindings.values_mut() {
+            for idx in ctx.bindings.captured_bindings.values_mut() {
                 *idx = idx.saturating_add(synthetic_cells);
             }
-            ctx.next_cell_idx = ctx.next_cell_idx.saturating_add(synthetic_cells);
+            ctx.bindings.next_cell_idx = ctx.bindings.next_cell_idx.saturating_add(synthetic_cells);
         }
         // 帧入口预置 eval overlay cell：含直接 eval 调用点的脚本帧在指令流最前段
         // 把空 overlay 对象放进保留 cell，消费端不受调用点被分支跳转跳过的影响。
@@ -731,7 +731,8 @@ impl Emitter {
         // 被同名块级绑定（catch 参数 / 块级 let/const）遮蔽时保留，使块级绑定能
         // 追加新索引供闭包捕获（顶层 var 本身不建 cell，回填与解析点均跳过）。
         let block_level_names = scope_names.block_level_decl_names.clone();
-        ctx.captured_bindings
+        ctx.bindings
+            .captured_bindings
             .retain(|n, _| !ctx.global_tier_names.contains(n) || block_level_names.contains(n));
         // 顶层函数级绑定 cell 索引回填：预声明已完成，绑定已齐。
         ctx.backfill_captured_cell_idxs();
@@ -751,14 +752,14 @@ impl Emitter {
         entry_cell_names.dedup();
         let mut var_names: Vec<String> = entry_cell_names
             .into_iter()
-            .filter(|n| ctx.captured_bindings.contains_key(n) && !ctx.global_tier_names.contains(n))
+            .filter(|n| ctx.bindings.captured_bindings.contains_key(n) && !ctx.global_tier_names.contains(n))
             .collect();
         // HashSet 迭代序带随机种子，排序后入口 MAKE_CELL 发射序跨进程稳定。
         var_names.sort();
         if !var_names.is_empty() {
             let undef_reg = self.emit_undefined(&mut ctx);
             for name in var_names {
-                if let Some(&cell_idx) = ctx.captured_bindings.get(&name) {
+                if let Some(&cell_idx) = ctx.bindings.captured_bindings.get(&name) {
                     ctx.inst(Inst::new(
                         OpCode::MAKE_CELL,
                         Operand::Reg(undef_reg),
@@ -776,14 +777,14 @@ impl Emitter {
         let mut lex_names: Vec<String> = scope_names
             .direct_lexical_names
             .iter()
-            .filter(|n| ctx.captured_bindings.contains_key(*n))
+            .filter(|n| ctx.bindings.captured_bindings.contains_key(*n))
             .cloned()
             .collect();
         lex_names.sort();
         if !lex_names.is_empty() {
             let undef_reg = self.emit_undefined(&mut ctx);
             for name in lex_names {
-                if let Some(&cell_idx) = ctx.captured_bindings.get(&name) {
+                if let Some(&cell_idx) = ctx.bindings.captured_bindings.get(&name) {
                     // 未初始化标志折入 16 位立即数高字节（0x0100），dispatch 侧
                     // 按字节拆回两字段。
                     ctx.inst(Inst::new(

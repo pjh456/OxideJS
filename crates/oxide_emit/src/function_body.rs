@@ -292,7 +292,7 @@ impl Emitter {
         // with 内部，否则排除出静态面）。
         let mut inherited_reg_start = 1u32.max(ctx.builtin_reg_floor());
         for (name, binding) in &parent_ctx.scopes.symbols.scopes[0].bindings {
-            ctx.inherited_outer_names.insert(name.clone(), 0);
+            ctx.bindings.inherited_outer_names.insert(name.clone(), 0);
             ctx.scopes.symbols.scopes[0].bindings.insert(
                 name.clone(),
                 Binding {
@@ -315,10 +315,12 @@ impl Emitter {
         // 同名去重靠 insert 覆写，父帧自有绑定覆盖同名祖父层拷贝（父帧遮蔽语义）。
         // 寄存器照抄、cell 索引置 None（父帧 cell 表在子帧无效，值经 upvalue 注入
         // 通道取）、初始化标志照抄。脚本帧 own_scope_floor 为 0，与上方循环同目标，跳过。
-        if parent_ctx.own_scope_floor > 0 {
-            if let Some(own_scope) = parent_ctx.scopes.symbols.scopes.get(parent_ctx.own_scope_floor) {
+        if parent_ctx.bindings.own_scope_floor > 0 {
+            if let Some(own_scope) = parent_ctx.scopes.symbols.scopes.get(parent_ctx.bindings.own_scope_floor) {
                 for (name, binding) in &own_scope.bindings {
-                    ctx.inherited_outer_names.insert(name.clone(), parent_ctx.own_scope_floor);
+                    ctx.bindings
+                        .inherited_outer_names
+                        .insert(name.clone(), parent_ctx.bindings.own_scope_floor);
                     ctx.scopes.symbols.scopes[0].bindings.insert(
                         name.clone(),
                         Binding {
@@ -345,7 +347,7 @@ impl Emitter {
         // 一致；父帧实际下标记入 inherited_outer_names，with 遮蔽判定据此比较。
         for (scope_idx, scope) in parent_ctx.scopes.symbols.scopes.iter().enumerate().skip(1) {
             for (name, binding) in &scope.bindings {
-                ctx.inherited_outer_names.insert(name.clone(), scope_idx);
+                ctx.bindings.inherited_outer_names.insert(name.clone(), scope_idx);
                 ctx.scopes.symbols.scopes[0].bindings.insert(
                     name.clone(),
                     Binding {
@@ -364,8 +366,8 @@ impl Emitter {
         // 隐式全局登记集合随继承绑定传入：父层未声明名已登记全局作用域，子层解析
         // 命中继承绑定时须同样补全局对象属性写（或严格模式抛错）。读写两侧登记
         // 一并继承——读侧登记的全局槽与写侧同属一个槽，写判定跨嵌套函数一致。
-        ctx.implicit_global_writes = parent_ctx.implicit_global_writes.clone();
-        ctx.implicit_global_reads = parent_ctx.implicit_global_reads.clone();
+        ctx.bindings.implicit_global_writes = parent_ctx.bindings.implicit_global_writes.clone();
+        ctx.bindings.implicit_global_reads = parent_ctx.bindings.implicit_global_reads.clone();
         // 继承父 with 作用域栈的休眠快照：子侧自身 with_stack 保持为空，子函数
         // 体内的动态门看不到 with，行为不翻转。快照为闭包捕获接线留存——闭包捕获
         // with 环境时把快照唤醒为活 with 条目并接 upvalue，不在此处直接种入。
@@ -492,9 +494,9 @@ impl Emitter {
         // 被捕获的函数名绑定同样建 cell（MAKE_CELL）：值源是帧槽写入已置位的
         // 名槽寄存器（函数对象），非 undefined。名槽寄存器此时已知（非抑制面
         // 在名登记时分配、抑制面在 instantiate_var_bindings 回填）。
-        if let Some(fn_name) = ctx.function_name.as_deref() {
-            if let Some(&cell_idx) = ctx.captured_bindings.get(fn_name) {
-                if let Some(name_reg) = ctx.function_name_reg {
+        if let Some(fn_name) = ctx.bindings.function_name.as_deref() {
+            if let Some(&cell_idx) = ctx.bindings.captured_bindings.get(fn_name) {
+                if let Some(name_reg) = ctx.bindings.function_name_reg {
                     ctx.inst(Inst::new(
                         OpCode::MAKE_CELL,
                         Operand::Reg(name_reg),
@@ -668,7 +670,7 @@ impl Emitter {
         let param_base = ctx.next_reg;
         // 本帧自声明下标下界：函数作用域下标。继承拷贝与内置镜像槽恒在作用域 0，
         // 低于此下界，据此排除出自声明判定（with 内部判定按对象层区间分流）。
-        ctx.own_scope_floor = ctx.scopes.symbols.scopes.len() - 1;
+        ctx.bindings.own_scope_floor = ctx.scopes.symbols.scopes.len() - 1;
 
         // 发参数声明（分配寄存器；分析用 register_name 引用）。
         for spec in param_specs {
@@ -678,7 +680,7 @@ impl Emitter {
             // 形参遮蔽与继承同名外层绑定：声明覆写继承绑定后，该名字不再是「继承
             // 外层名」而是本函数局部绑定，须同步移出继承名集，with 内部判定才把它
             // 判为内部绑定走静态解析（形参环境先于 with 对象解析，不查对象属性）。
-            ctx.inherited_outer_names.remove(name);
+            ctx.bindings.inherited_outer_names.remove(name);
         }
 
         // 闭包捕获分析（AST 级，emit 前确定）：须在参数默认值 emit 之前，
@@ -705,10 +707,10 @@ impl Emitter {
         }
         let mut capture_exprs: Vec<&oxide_parser::Expression> = param_defaults.clone();
         capture_exprs.extend_from_slice(extra_capture_exprs);
-        ctx.own_bindings = scope_names.own_binding_names.clone();
+        ctx.bindings.own_bindings = scope_names.own_binding_names.clone();
         for spec in param_specs {
             if let ParamSpec::Pattern { pattern, .. } = spec {
-                collect_binding_pattern_names(pattern, &mut ctx.own_bindings);
+                collect_binding_pattern_names(pattern, &mut ctx.bindings.own_bindings);
             }
         }
 
@@ -721,7 +723,7 @@ impl Emitter {
         {
             let reg = ctx.alloc_reg();
             ctx.declare_initialized("arguments", reg, VariableDeclarationKind::Var)?;
-            ctx.own_bindings.insert("arguments".to_string());
+            ctx.bindings.own_bindings.insert("arguments".to_string());
             arguments_reg = Some(reg);
         }
 
@@ -753,14 +755,14 @@ impl Emitter {
                         non_writable: ctx.is_strict || !is_block_function,
                     },
                 );
-                ctx.own_bindings.insert(fn_name.to_string());
-                ctx.function_name = Some(fn_name.to_string());
-                ctx.function_name_reg = Some(reg);
+                ctx.bindings.own_bindings.insert(fn_name.to_string());
+                ctx.bindings.function_name = Some(fn_name.to_string());
+                ctx.bindings.function_name_reg = Some(reg);
             } else if var_names.contains(fn_name) {
                 // 抑制面：var 绑定持名槽，帧槽写入把函数对象写入该 var 槽。
                 // var 绑定此时未声明（predeclare_var_declarations 在后），名槽
                 // 寄存器在 instantiate_var_bindings 回填。
-                ctx.function_name = Some(fn_name.to_string());
+                ctx.bindings.function_name = Some(fn_name.to_string());
             }
         }
 
@@ -783,6 +785,7 @@ impl Emitter {
         // 不在此列。
         let visible_parent_captured: BTreeMap<String, u8> = if is_closure_context {
             parent_ctx
+                .bindings
                 .captured_bindings
                 .iter()
                 .filter(|(n, _)| {
@@ -833,10 +836,10 @@ impl Emitter {
         let (captured_map, upvalue_vec) = collect_captures_and_upvalues(
             body_stmts,
             &capture_exprs,
-            &ctx.own_bindings,
+            &ctx.bindings.own_bindings,
             &visible_parent_captured,
             &parent_ctx.current_upvalue_captures,
-            &ctx.own_bindings,
+            &ctx.bindings.own_bindings,
         );
         // 直接 eval 调用点预扫描：本帧自身作用域名在嵌套 eval 点可见的并入捕获集
         // （本帧为它们建 cell，嵌套帧经 upvalue 持有）；继承进作用域 0 的 eval
@@ -844,7 +847,7 @@ impl Emitter {
         // 块级声明名一并纳入本帧自身层：块级词法名是嵌套帧与 eval 帧的值来源，
         // 建 cell 后物化走运行期初始化态（TDZ 哨兵按调用时刻判定，提升编译的
         // 嵌套帧不再因编译期未初始化标志误落哨兵）。
-        let mut eval_own_layer = ctx.own_bindings.clone();
+        let mut eval_own_layer = ctx.bindings.own_bindings.clone();
         eval_own_layer.extend(scope_names.block_level_decl_names.iter().cloned());
         let eval_prescan = collect_eval_prescan(&eval_own_layer, body_stmts);
         let captured_map = merge_injected_capture_names(captured_map, &eval_prescan.own_at_nested);
@@ -859,7 +862,7 @@ impl Emitter {
             ctx.current_upvalue_captures = upvalue_vec;
             // 捕获 const 信息快照：父作用域符号表此时完整（预声明已完成），
             // 直接查绑定 is_const（不依赖初始化状态，TDZ 中 const 也须拦截）。
-            ctx.upvalue_const_flags = ctx
+            ctx.bindings.upvalue_const_flags = ctx
                 .current_upvalue_captures
                 .iter()
                 .filter(|u| u.parent_uv_idx.is_none())
@@ -875,7 +878,7 @@ impl Emitter {
                 .collect();
             // 捕获函数名不可写信息快照：与 const 快照同口径，供子函数写路径
             // non_writable 守卫（sloppy 静默 no-op / strict 抛 TypeError）使用。
-            ctx.upvalue_non_writable_flags = ctx
+            ctx.bindings.upvalue_non_writable_flags = ctx
                 .current_upvalue_captures
                 .iter()
                 .filter(|u| u.parent_uv_idx.is_none())
@@ -893,7 +896,7 @@ impl Emitter {
             // 类名已被正常捕获（方法体引用类名）时，正常捕获落外层名字排序 cell；
             // 此处以类自身的 class_self_cell 覆写，使类自引用不受外层同名绑定写穿透。
             for (name, cell_idx) in extra_upvalue_names {
-                if ctx.own_bindings.contains(name) {
+                if ctx.bindings.own_bindings.contains(name) {
                     continue;
                 }
                 if let Some(existing) = ctx.current_upvalue_captures.iter_mut().find(|u| u.name == *name) {
@@ -914,7 +917,9 @@ impl Emitter {
             // 嵌套类逐层继承，跨类 brand 检查据此定位声明类的 brand 对象。
             for (brand_id, cell_idx, parent_uv_idx) in &parent_ctx.brand_chain {
                 let name = format!("@@class_brand_{brand_id}");
-                if !ctx.own_bindings.contains(&name) && !ctx.current_upvalue_captures.iter().any(|u| u.name == name) {
+                if !ctx.bindings.own_bindings.contains(&name)
+                    && !ctx.current_upvalue_captures.iter().any(|u| u.name == name)
+                {
                     ctx.current_upvalue_captures.push(UpvalueCapture {
                         name,
                         enclosing_reg: 0,
@@ -943,7 +948,9 @@ impl Emitter {
             // 时按 brand 链同形态透传 parent_uv_idx，曾孙逐层位置拷贝。
             for (env_id, src, cell_idx, _) in &parent_ctx.with_stack {
                 let name = format!("@@with_{env_id}");
-                if !ctx.own_bindings.contains(&name) && !ctx.current_upvalue_captures.iter().any(|u| u.name == name) {
+                if !ctx.bindings.own_bindings.contains(&name)
+                    && !ctx.current_upvalue_captures.iter().any(|u| u.name == name)
+                {
                     let (cell, parent_uv) = match src {
                         WithSrc::Frame { .. } => (*cell_idx, None),
                         WithSrc::Upvalue { pos } => (0, Some(*pos)),
@@ -997,10 +1004,11 @@ impl Emitter {
             // 下标判据覆盖全部继承名：块级绑定已随继承块复制进本帧作用域 0，
             // 凡某 eval 点可见且父帧有 cell/捕获/upvalue 来源的名字都注入。
             let inherited_eval_names: Vec<(String, usize)> = ctx
+                .bindings
                 .inherited_outer_names
                 .iter()
                 .map(|(name, &scope_idx)| (name.clone(), scope_idx))
-                .filter(|(name, _)| !ctx.own_bindings.contains(name.as_str()))
+                .filter(|(name, _)| !ctx.bindings.own_bindings.contains(name.as_str()))
                 .filter(|(name, _)| !ctx.current_upvalue_captures.iter().any(|u| u.name == *name))
                 .filter(|(name, _)| eval_prescan.site_decls.iter().any(|s| !s.contains(name.as_str())))
                 .collect();
@@ -1018,7 +1026,7 @@ impl Emitter {
                     .get(parent_scope_idx)
                     .and_then(|s| s.bindings.get(name.as_str()))
                     .and_then(|b| b.cell_idx)
-                    .or_else(|| parent_ctx.captured_bindings.get(name.as_str()).copied());
+                    .or_else(|| parent_ctx.bindings.captured_bindings.get(name.as_str()).copied());
                 let (cell_idx, parent_uv_idx) = match parent_cell_idx {
                     Some(c) => (c, None),
                     None => match parent_ctx.current_upvalue_captures.iter().position(|u| u.name == name) {
@@ -1039,7 +1047,7 @@ impl Emitter {
             // 位置透传（孙帧逐层位置拷贝，与 with 层同形）。
             if parent_ctx.is_eval_script_with_env {
                 let env_name = crate::EVAL_ENV_PARAM_NAME;
-                if !ctx.own_bindings.contains(env_name)
+                if !ctx.bindings.own_bindings.contains(env_name)
                     && !ctx.current_upvalue_captures.iter().any(|u| u.name == env_name)
                 {
                     let (cell_idx, parent_uv_idx) =
@@ -1152,7 +1160,7 @@ impl Emitter {
         // （默认值 emit 会读参数寄存器）。
         for spec in param_specs {
             let name = spec.register_name();
-            if let Some(&cell_idx) = ctx.captured_bindings.get(name) {
+            if let Some(&cell_idx) = ctx.bindings.captured_bindings.get(name) {
                 let reg = ctx.lookup(name)?;
                 ctx.inst(Inst::new(
                     OpCode::MAKE_CELL,
@@ -1164,7 +1172,7 @@ impl Emitter {
         }
 
         // 被捕获的 arguments 绑定同样建 cell（与参数一致，须在默认值之后）。
-        if let (Some(reg), Some(&cell_idx)) = (arguments_reg, ctx.captured_bindings.get("arguments")) {
+        if let (Some(reg), Some(&cell_idx)) = (arguments_reg, ctx.bindings.captured_bindings.get("arguments")) {
             ctx.inst(Inst::new(
                 OpCode::MAKE_CELL,
                 Operand::Reg(reg),
@@ -1194,17 +1202,17 @@ impl Emitter {
         let mut var_names: Vec<String> = captured_entry_names
             .into_iter()
             .filter(|n| !param_names.contains(&n.as_str()) && n != "arguments")
-            .filter(|n| ctx.captured_bindings.contains_key(n))
+            .filter(|n| ctx.bindings.captured_bindings.contains_key(n))
             // 函数名（抑制面 var 同名）由专属 MAKE_CELL 处理（值源是帧槽写入的
             // 名槽寄存器，非 undefined），此处排除以免误发 undefined 源。
-            .filter(|n| Some(n.as_str()) != ctx.function_name.as_deref())
+            .filter(|n| Some(n.as_str()) != ctx.bindings.function_name.as_deref())
             .collect();
         // HashSet 迭代序带随机种子，排序后入口 MAKE_CELL 发射序跨进程稳定。
         var_names.sort();
         if !var_names.is_empty() {
             let undef_reg = self.emit_undefined(ctx);
             for name in var_names {
-                if let Some(&cell_idx) = ctx.captured_bindings.get(&name) {
+                if let Some(&cell_idx) = ctx.bindings.captured_bindings.get(&name) {
                     ctx.inst(Inst::new(
                         OpCode::MAKE_CELL,
                         Operand::Reg(undef_reg),
@@ -1224,14 +1232,14 @@ impl Emitter {
             .direct_lexical_names
             .iter()
             .filter(|n| !param_names.contains(&n.as_str()) && n != &"arguments")
-            .filter(|n| ctx.captured_bindings.contains_key(n.as_str()))
+            .filter(|n| ctx.bindings.captured_bindings.contains_key(n.as_str()))
             .cloned()
             .collect();
         lex_names.sort();
         if !lex_names.is_empty() {
             let undef_reg = self.emit_undefined(ctx);
             for name in lex_names {
-                if let Some(&cell_idx) = ctx.captured_bindings.get(&name) {
+                if let Some(&cell_idx) = ctx.bindings.captured_bindings.get(&name) {
                     // 未初始化标志折入 16 位立即数高字节（0x0100），dispatch 侧
                     // 按字节拆回两字段。
                     ctx.inst(Inst::new(
@@ -1285,10 +1293,10 @@ impl Emitter {
         // 抑制面：函数名是 var 绑定，帧槽写入把它初始化为函数对象，入口 undefined
         // 写须排除该名（否则覆盖帧槽写入的函数对象），并回填名槽寄存器供帧槽写入。
         // 非抑制面名绑定不是 var（不在 name_set 内），remove 返回 false 不回填。
-        if let Some(fn_name) = ctx.function_name.as_deref() {
+        if let Some(fn_name) = ctx.bindings.function_name.as_deref() {
             if name_set.remove(fn_name) {
                 if let Some(reg) = ctx.scopes.symbols.lookup_any(fn_name) {
-                    ctx.function_name_reg = Some(reg);
+                    ctx.bindings.function_name_reg = Some(reg);
                 }
             }
         }
@@ -1296,7 +1304,7 @@ impl Emitter {
         let mut names: Vec<String> = name_set
             .into_iter()
             .filter(|n| !ctx.param_names.contains(n) && n != "arguments")
-            .filter(|n| !ctx.captured_bindings.contains_key(n))
+            .filter(|n| !ctx.bindings.captured_bindings.contains_key(n))
             .collect();
         if names.is_empty() {
             return;

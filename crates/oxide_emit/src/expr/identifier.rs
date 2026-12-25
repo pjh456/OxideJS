@@ -368,7 +368,7 @@ impl Emitter {
         let const_flag: u16 = if ctx.lookup_const_flag(name) { 1 } else { 0 };
         // 循环 update 段的 let/const 循环变量是 per-iteration 可变绑定（CreateMutableBinding），
         // 写寄存器而非 cell，且豁免 const 检查（register_update_names 覆盖全部循环头声明名）。
-        let in_loop_update = ctx.register_update_names.iter().any(|n| n == name);
+        let in_loop_update = ctx.bindings.register_update_names.iter().any(|n| n == name);
         // const 再赋值编译期抛 TypeError：赋值路径（含闭包捕获 const 写 cell）统一拦截。
         if const_flag != 0 && !in_loop_update {
             let _ = self.emit_throw_error("TypeError", "Assignment to constant variable.", ctx)?;

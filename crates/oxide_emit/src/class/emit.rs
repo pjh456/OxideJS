@@ -43,7 +43,9 @@ impl Emitter {
         // 使类自引用不受外层同名绑定写穿透；合成键 @@class_self_N 不影响外层绑定。
         let class_self_cell: Option<u8> = ctor_name.as_deref().map(|_| {
             let cell_idx = ctx.alloc_cell_idx();
-            ctx.captured_bindings.insert(format!("@@class_self_{cell_idx}"), cell_idx);
+            ctx.bindings
+                .captured_bindings
+                .insert(format!("@@class_self_{cell_idx}"), cell_idx);
             // TDZ 占位：类名 cell 初始未初始化，声明前读取（如 `class x extends x`
             // 的 heritage 自引用、块内声明前读）命中时间死区；类构建完成期的
             // MAKE_CELL 翻转为已初始化。无占位则 CELL_GET 对 null 槽惰性建已初始化
@@ -161,17 +163,19 @@ impl Emitter {
         // tier 名会被剔出捕获集，不临时注入则 heritage 函数的类名落 TDZ。类头后恢复；
         // 方法/构造器经额外 upvalue 捕获 class_self_cell，不受此临时映射影响。
         let saved_captured_name = match (ctor_name.as_deref(), class_self_cell) {
-            (Some(name), Some(c)) => Some((name.to_string(), ctx.captured_bindings.insert(name.to_string(), c))),
+            (Some(name), Some(c)) => {
+                Some((name.to_string(), ctx.bindings.captured_bindings.insert(name.to_string(), c)))
+            }
             _ => None,
         };
         let (ctor_reg, proto_reg, super_reg) = self.emit_class_header(class, ctx)?;
         if let Some((name, saved)) = saved_captured_name {
             match saved {
                 Some(v) => {
-                    ctx.captured_bindings.insert(name, v);
+                    ctx.bindings.captured_bindings.insert(name, v);
                 }
                 None => {
-                    ctx.captured_bindings.remove(&name);
+                    ctx.bindings.captured_bindings.remove(&name);
                 }
             }
         }
@@ -219,7 +223,7 @@ impl Emitter {
         });
         let field_key_cell: Option<u8> = if has_computed_instance {
             let cell_idx = ctx.alloc_cell_idx();
-            ctx.captured_bindings.insert("@@field_keys".to_string(), cell_idx);
+            ctx.bindings.captured_bindings.insert("@@field_keys".to_string(), cell_idx);
             Some(cell_idx)
         } else {
             None
@@ -229,7 +233,7 @@ impl Emitter {
         // 保持外类 brand 条目可见，跨类 brand 检查据此定位声明类的 brand 对象。
         let brand_cell: Option<u8> = private_brand_id.map(|bid| {
             let cell_idx = ctx.alloc_cell_idx();
-            ctx.captured_bindings.insert(format!("@@class_brand_{bid}"), cell_idx);
+            ctx.bindings.captured_bindings.insert(format!("@@class_brand_{bid}"), cell_idx);
             ctx.brand_chain.push((bid, cell_idx, None));
             cell_idx
         });

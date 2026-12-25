@@ -14,7 +14,7 @@ use oxide_ir::IRFunction;
 
 use crate::capture::{collect_binding_pattern_names, collect_for_left_decl_names};
 use crate::emit_ctx::{
-    CompletionCarry, CompletionFrame, LabelCtx, LabelScope, LoopEntry, LoopKind, ScopeCtx, SwitchEntry,
+    BindingCtx, CompletionCarry, CompletionFrame, LabelCtx, LabelScope, LoopEntry, LoopKind, ScopeCtx, SwitchEntry,
 };
 use crate::program::{BUILTIN_GLOBALS, NON_WRITABLE_GLOBAL_BUILTINS};
 use crate::symbol_table::{ScopeKind, SymbolTable};
@@ -36,7 +36,9 @@ pub(crate) enum WithSrc {
 }
 
 /// 单函数编译上下文：执行流 + 作用域 + 闭包捕获的聚合状态。
-/// 指令、常量池、寄存器分配平铺于此，作用域/绑定见 `ScopeCtx`，跳转见 `LabelCtx`。
+/// 指令、常量池、寄存器分配平铺于此，作用域/绑定见 `ScopeCtx`，跳转见 `LabelCtx`，
+/// 绑定组（own_bindings/captured_bindings 等 13 字段）见 `bindings: BindingCtx`，
+/// 经 Deref 保留旧字段名访问。
 pub struct CompileCtx {
     pub(crate) insts: Vec<Inst>,
     pub(crate) constants: Vec<Constant>,
@@ -144,8 +146,8 @@ pub struct CompileCtx {
     /// 子函数体编译时按父链逐条追加为链式 upvalue 捕获，使内类方法能对
     /// 外类声明的私有名做跨类 brand 检查。
     pub(crate) brand_chain: Vec<(u32, u8, Option<u8>)>,
-    /// 本函数作用域声明的绑定名（参数 + 变量/函数声明，AST 收集，emit 前确定）。
-    pub(crate) own_bindings: HashSet<String>,
+    /// 绑定组：函数作用域绑定、闭包捕获 cell、隐式全局槽与函数名登记。
+    pub(crate) bindings: BindingCtx,
     /// 本函数形参名集（含解构形参叶子与 rest，编译入口收集）：块级函数名与
     /// 形参同名时不建外层绑定、不求值写回（规范 paramNames 守卫面）。子函数
     /// ctx 为新建，不继承。
@@ -177,19 +179,6 @@ pub struct CompileCtx {
     /// 寄存器只写回外层 var、块槽不动；均未命中 → 执行期自物化入块槽。
     /// 节点指针解析产物 arena 地址，同一编译单元内稳定。
     pub(crate) block_fn_entry_mats: Vec<HashMap<String, *const ()>>,
-    /// 本函数被嵌套函数捕获的绑定名 → cell_idx（名字排序分配，稳定跨 run）。
-    /// 捕获判断（MAKE_CELL / CELL_GET / CELL_SET）与子函数 upvalue cell_idx 统一查此映射，
-    /// 消除符号表时序依赖与 cell 索引错位。
-    pub(crate) captured_bindings: BTreeMap<String, u8>,
-    /// 下一可用 cell 索引（计数器）：捕获分析后初始化为名字集大小（函数级索引
-    /// 0..n-1 占满），块级遮蔽绑定预声明追加、catch 参数就地声明与合成 cell 经
-    /// `alloc_cell_idx` 递增取号，保证与函数级名字排序索引及历次追加互不碰撞。
-    pub(crate) next_cell_idx: u8,
-    /// 块入口已发每迭代 TDZ 占位 MAKE_CELL 的 cell 索引集：被捕获的块级
-    /// let/const 在块入口每迭代新建未初始化 cell（循环体重执行即新 cell），
-    /// 声明点据此改发原位 MAKE_CELL（闭包捕获占位 cell 后跟随初始化），
-    /// 不发 MAKE_CELL_FRESH（替换会孤儿化声明前创建的闭包）。
-    pub(crate) per_iter_predeclared_cells: HashSet<u8>,
     /// 词法循环头（C-for / for-in / for-of）名集：头名索引由 ForHeadEnv 覆盖
     /// 捕获映射分配（TDZ 占位与体区 fresh cell），声明点据此走映射回退而非
     /// 就地追加新索引。begin 时并入、restore 时移除，嵌套循环成对。
@@ -204,22 +193,6 @@ pub struct CompileCtx {
     /// 全局对象属性（顶层 var 的唯一存储），引擎侧不再保留镜像副本。
     /// 仅脚本顶层 emit_program 计算，逐层继承给嵌套函数（嵌套函数的局部同名遮蔽不属此集，由作用域索引判定）。
     pub(crate) global_tier_names: HashSet<String>,
-    /// 本函数从父函数捕获的 const 绑定名：子 ctx 不继承父函数作用域符号表，
-    /// 捕获 const 信息随 upvalue 收集一并快照，供 const 写检查（编译期拦截）使用。
-    pub(crate) upvalue_const_flags: HashSet<String>,
-    /// 本函数从父函数捕获的函数名不可写绑定名：子 ctx 不继承父函数作用域符号表，
-    /// 捕获不可写信息随 upvalue 收集一并快照，供写路径 non_writable 守卫（编译期拦截）使用。
-    pub(crate) upvalue_non_writable_flags: HashSet<String>,
-    /// 未声明标识符读所分配的全局槽寄存器集合：标识符首次读未命中任何作用域时，
-    /// `lookup_or_builtin` 按隐式全局登记并记录其寄存器，后续读取据此发射
-    /// LOAD_GLOBAL（运行期查 global object 属性，缺失抛 ReferenceError）。
-    /// 按寄存器而非名字记录：块作用域同名新绑定持不同槽位，不会被误判为隐式全局。
-    pub(crate) implicit_global_reads: HashSet<u32>,
-    /// 未声明标识符写所登记的全局槽寄存器集合：`lookup_or_global` 未命中任何作用域
-    /// 时登记全局作用域绑定并记录其寄存器，写调用点据此（经 `is_implicit_global_reg`
-    /// 与读集合取并）补全局对象属性写（sloppy）或抛 ReferenceError（strict）。
-    /// 子函数 ctx 从父继承——继承绑定命中同一寄存器，补写/抛错判定跨嵌套函数一致。
-    pub(crate) implicit_global_writes: HashSet<u32>,
     /// 函数 `length` 属性值：首个带默认值形参之前的形参数（rest 不计）。
     /// emit_params_prologue 前由编译入口从 param_specs 计算。
     pub(crate) function_length: u32,
@@ -237,14 +210,6 @@ pub struct CompileCtx {
     /// 子侧自身 with_stack 保持为空，故本层动态门看不到 with、行为不翻转。
     /// 闭包捕获接线时把快照唤醒为活 with 条目（对象来源换 upvalue 槽位）并消费。
     pub(crate) with_env_snapshot: Vec<(u32, WithSrc, u8, usize)>,
-    /// 从父函数继承的外层绑定名及其父帧作用域下标：它们与本子函数形参同住作用域 0，
-    /// 但语义上是 with 环境**之外**的词法绑定（先查 with 对象再回退到它们）。
-    /// `is_with_internal_binding` 据此把继承名按父帧下标与父帧 with 深度比较，
-    /// 父帧下标 >= 父帧 with 深度时判为 with 内部（静态读），否则排除出静态面（动态读）。
-    pub(crate) inherited_outer_names: HashMap<String, usize>,
-    /// 本帧自声明绑定的作用域下标下界：脚本帧为 0，函数帧为函数作用域下标。
-    /// 继承拷贝与内置镜像槽恒在作用域 0，低于此下界，据此排除出自声明判定。
-    pub(crate) own_scope_floor: usize,
     /// 打开中（尚未 emit 对应 END）的 try handler 栈，自底向上镜像运行时
     /// try_stack 组成。每项标记是否为纯 catch handler（TRY_BEGIN，由 TRY_END
     /// 弹出）：return 逃出 try 域时据此弹出栈顶连续纯 catch，防 handler 泄漏。
@@ -254,10 +219,6 @@ pub struct CompileCtx {
     /// 发射跳转前据此解析携值。压弹须在所有非 Err 路径配对（Err 直接终止本次
     /// 编译、ctx 丢弃，不做 RAII）。
     pub(crate) completion_frames: Vec<CompletionFrame>,
-    /// 循环 update 段中应走寄存器（而非 cell）的被捕获绑定名：C 风格 for 的
-    /// let/const 循环变量每迭代新分配一个 cell，update 写寄存器（不污染本迭代
-    /// 闭包捕获的 cell），下一迭代把这个寄存器值拷入新分配的 cell。
-    pub(crate) register_update_names: Vec<String>,
     /// 正在发射的 C 风格 for 头词法绑定名（含解构叶）：这些头名在 init 中经覆盖
     /// cell 建 `MAKE_CELL`，但循环体/test/update 读的是绑定寄存器、每迭代 fresh
     /// 拷贝的源也是寄存器，故 `emit_bind_target` 对集合内名字在 cell 写之外补写
@@ -320,18 +281,26 @@ pub struct CompileCtx {
     /// with 环境标识计数器：本编译树内全局唯一（子 ctx 继承父值继续递增）。
     /// 闭包捕获合成名 `@@with_{env_id}` 与子侧按名回查 with 条目据此不跨层撞名。
     pub(crate) next_with_env_id: u32,
-    /// 本函数登记的函数名（非抑制面）：`assemble_ir` 回写到 IR 供调试与
-    /// 帧槽写入判定。抑制面（形参/var 同名）不登记名绑定，此字段仍记名
-    /// 供 `instantiate_var_bindings` 排除入口 undefined 写。
-    pub(crate) function_name: Option<String>,
-    /// 函数名不可写绑定的寄存器（帧槽写入目标）：压帧时把 callee 函数对象
-    /// 写入该槽。非抑制面在名登记时分配；抑制面（var 同名）在
-    /// `instantiate_var_bindings` 回填为 var 槽寄存器。
-    pub(crate) function_name_reg: Option<u32>,
+}
+
+/// 绑定组旧字段名兼容：`ctx.bindings.own_bindings` 等直接落到 `ctx.bindings` 同名字段。
+/// 调用点迁移完成后仍可依赖；1019.5.2.3 删旧字段时一并评估去留。
+impl std::ops::Deref for CompileCtx {
+    type Target = BindingCtx;
+
+    fn deref(&self) -> &Self::Target {
+        &self.bindings
+    }
+}
+
+impl std::ops::DerefMut for CompileCtx {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.bindings
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-enum ConstantKey {
+pub(crate) enum ConstantKey {
     Number(u64),
     Int(i32),
     BigInt(num_bigint::BigInt),
@@ -400,7 +369,7 @@ impl CompileCtx {
             class_keys_reg: None,
             current_upvalue_captures: Vec::new(),
             brand_chain: Vec::new(),
-            own_bindings: HashSet::new(),
+            bindings: BindingCtx::new(),
             param_names: HashSet::new(),
             param_tdz_names: HashSet::new(),
             block_fn_suppressed: HashSet::new(),
@@ -408,26 +377,16 @@ impl CompileCtx {
             if_arm_lex_suppressed_nodes: HashSet::new(),
             block_fn_carried_lex: Vec::new(),
             block_fn_entry_mats: Vec::new(),
-            captured_bindings: BTreeMap::new(),
-            next_cell_idx: 0,
-            per_iter_predeclared_cells: HashSet::new(),
             for_head_env_names: HashSet::new(),
             pending_for_head_names: HashSet::new(),
             global_tier_names: HashSet::new(),
-            upvalue_const_flags: HashSet::new(),
-            upvalue_non_writable_flags: HashSet::new(),
-            implicit_global_reads: HashSet::new(),
-            implicit_global_writes: HashSet::new(),
             function_length: 0,
             has_simple_params: false,
             const_overflow: false,
             with_stack: Vec::new(),
             with_env_snapshot: Vec::new(),
-            inherited_outer_names: HashMap::new(),
-            own_scope_floor: 0,
             open_try_handlers: Vec::new(),
             completion_frames: Vec::new(),
-            register_update_names: Vec::new(),
             for_head_store_registers: HashSet::new(),
             for_head_keep: HashSet::new(),
             for_head_depth: None,
@@ -446,8 +405,6 @@ impl CompileCtx {
             module_alias_pairs: Vec::new(),
             next_template_site: 0,
             next_with_env_id: 0,
-            function_name: None,
-            function_name_reg: None,
         }
     }
 
@@ -552,7 +509,7 @@ impl CompileCtx {
                 // 内置名（预扫描阶段在空符号表上登记）不是用户未声明读，不标记——
                 // 否则内置标识符读取全部改走 LOAD_GLOBAL（热路径退化 + 槽位被修剪）。
                 if !Self::is_known_builtin(name) {
-                    self.implicit_global_reads.insert(reg);
+                    self.bindings.implicit_global_reads.insert(reg);
                 }
                 Ok(reg)
             }
@@ -567,7 +524,7 @@ impl CompileCtx {
         let reg = self.alloc_reg();
         // 未声明标识符写：登记全局作用域绑定，记录寄存器供写调用点补全局对象属性
         // 写（sloppy）或抛 ReferenceError（strict）。
-        self.implicit_global_writes.insert(reg);
+        self.bindings.implicit_global_writes.insert(reg);
         self.scopes.symbols.lookup_or_global(name, reg)
     }
 
@@ -575,7 +532,7 @@ impl CompileCtx {
     /// ReferenceError）。读写两个登记集合取并：未声明名谁先引用谁登记，读侧登记
     /// （LOAD_GLOBAL 槽）与写侧登记同属一个全局槽，写都必须穿透到全局对象。
     pub(crate) fn is_implicit_global_reg(&self, reg: u32) -> bool {
-        self.implicit_global_writes.contains(&reg) || self.implicit_global_reads.contains(&reg)
+        self.bindings.implicit_global_writes.contains(&reg) || self.bindings.implicit_global_reads.contains(&reg)
     }
 
     /// 名字在当前作用域链内是否存在真实词法绑定（排除隐式全局登记），命中时返回其寄存器。
@@ -611,7 +568,7 @@ impl CompileCtx {
             if is_tier_binding && !is_for_head {
                 None
             } else {
-                self.captured_bindings.get(name).copied()
+                self.bindings.captured_bindings.get(name).copied()
             }
         })?;
         Some((idx, binding.reg))
@@ -620,15 +577,15 @@ impl CompileCtx {
     /// 设置捕获集并同步 cell 索引计数器：映射值为 0..n-1 的名字排序索引，
     /// 计数器自 n 起保证后续追加（块级预声明 / 合成 cell）不与既有索引碰撞。
     pub(crate) fn set_captured_bindings(&mut self, map: BTreeMap<String, u8>) {
-        self.next_cell_idx = map.len() as u8;
-        self.captured_bindings = map;
+        self.bindings.next_cell_idx = map.len() as u8;
+        self.bindings.captured_bindings = map;
     }
 
     /// 分配一个新 cell 索引：取当前计数器值并递增。块级遮蔽绑定预声明追加、
     /// catch 参数就地声明与合成 cell 共用，分配序由发射序决定，跨 run 稳定。
     pub(crate) fn alloc_cell_idx(&mut self) -> u8 {
-        let idx = self.next_cell_idx;
-        self.next_cell_idx = self.next_cell_idx.saturating_add(1);
+        let idx = self.bindings.next_cell_idx;
+        self.bindings.next_cell_idx = self.bindings.next_cell_idx.saturating_add(1);
         idx
     }
 
@@ -664,7 +621,7 @@ impl CompileCtx {
         if is_tier {
             return None;
         }
-        let base = *self.captured_bindings.get(name)?;
+        let base = *self.bindings.captured_bindings.get(name)?;
         if block_scope && !for_head {
             let fresh = self.alloc_cell_idx();
             self.set_binding_cell_idx(name, fresh);
@@ -685,6 +642,7 @@ impl CompileCtx {
     /// 名（顶层 var/函数）的全局对象属性是唯一存储，不回填 cell 索引。
     pub(crate) fn backfill_captured_cell_idxs(&mut self) {
         let entries: Vec<(String, u8)> = self
+            .bindings
             .captured_bindings
             .iter()
             .filter(|(name, _)| !(self.is_global_scope && self.global_tier_names.contains(*name)))
@@ -697,13 +655,13 @@ impl CompileCtx {
 
     pub(crate) fn lookup_const_flag(&self, name: &str) -> bool {
         // upvalue 捕获的 const：子 ctx 符号表不含父函数作用域绑定，查快照标志。
-        self.scopes.symbols.lookup_is_const(name) || self.upvalue_const_flags.contains(name)
+        self.scopes.symbols.lookup_is_const(name) || self.bindings.upvalue_const_flags.contains(name)
     }
 
     /// 写路径 non_writable 守卫查询：名字是否为函数名不可写绑定（本作用域或 upvalue 捕获）。
     pub(crate) fn lookup_non_writable_flag(&self, name: &str) -> bool {
         // upvalue 捕获的函数名：子 ctx 符号表不含父函数作用域绑定，查快照标志。
-        self.scopes.symbols.lookup_non_writable(name) || self.upvalue_non_writable_flags.contains(name)
+        self.scopes.symbols.lookup_non_writable(name) || self.bindings.upvalue_non_writable_flags.contains(name)
     }
 
     pub(crate) fn init_var(&mut self, name: &str) {
@@ -1190,7 +1148,7 @@ impl CompileCtx {
         // 隐式全局登记不算自声明：with 体内未声明名的登记是动态读回退臂的发射副
         // 产物（同名后续读取仍须走环境对象动态路径，不得因登记翻转为静态全局读）。
         if let Some((binding, idx)) = self.scopes.symbols.lookup_any_binding(name) {
-            if idx >= self.own_scope_floor && !self.is_implicit_global_reg(binding.reg) {
+            if idx >= self.bindings.own_scope_floor && !self.is_implicit_global_reg(binding.reg) {
                 // eval 环境层：eval 自身声明（含作用域 0 的合成形参名与顶层
                 // var/let/const）属环境对象**之内**的绑定，一律判内部走静态解析，
                 // 不被环境对象属性遮蔽（eval 内声明遮蔽调用方同名绑定）。环境层
@@ -1205,7 +1163,7 @@ impl CompileCtx {
             }
         }
         // 2) 祖先继承名：映射值是它在父帧空间的下标。
-        if let Some(&parent_idx) = self.inherited_outer_names.get(name) {
+        if let Some(&parent_idx) = self.bindings.inherited_outer_names.get(name) {
             return match src {
                 WithSrc::Frame { .. } => false,
                 WithSrc::Upvalue { .. } => parent_idx >= depth,
@@ -1274,16 +1232,17 @@ impl CompileCtx {
         // 与追加索引（计数器，块级预声明 / 合成 cell）取较大者加一；别名
         // 捕获合并让多个名字共享同一 cell，下标可重复。
         let cells_needed = self
+            .bindings
             .captured_bindings
             .values()
             .copied()
             .max()
             .map_or(0, |m| m.saturating_add(1))
-            .max(self.next_cell_idx);
+            .max(self.bindings.next_cell_idx);
         // own cell 绑定名表：下标 = cell 下标，值 = 绑定名；合成 cell 与块级
         // 预声明追加无源名，留空串。
         let mut cell_names = vec![String::new(); cells_needed as usize];
-        for (name, idx) in &self.captured_bindings {
+        for (name, idx) in &self.bindings.captured_bindings {
             cell_names[*idx as usize] = name.clone();
         }
         IRFunction {
@@ -1306,7 +1265,7 @@ impl CompileCtx {
             is_strict: self.is_strict,
             captured_this_const_idx: 0,
             function_name: None,
-            function_name_reg: self.function_name_reg,
+            function_name_reg: self.bindings.function_name_reg,
             function_length: self.function_length,
             has_simple_params: self.has_simple_params,
             is_top_level: parent_ctx.is_none(),

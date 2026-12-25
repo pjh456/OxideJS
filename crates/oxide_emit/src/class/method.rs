@@ -114,7 +114,7 @@ impl Emitter {
         let mut extra_uv: Vec<(String, u8)> = Vec::new();
         if let Some(bid) = ctx.scopes.private_brand_id {
             let brand_name = format!("@@class_brand_{bid}");
-            if let Some(&cell_idx) = ctx.captured_bindings.get(&brand_name) {
+            if let Some(&cell_idx) = ctx.bindings.captured_bindings.get(&brand_name) {
                 extra_uv.push((brand_name, cell_idx));
             }
         }

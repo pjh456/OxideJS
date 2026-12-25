@@ -85,9 +85,9 @@ impl Emitter {
         ctx.for_head_depth = Some(ctx.scopes.symbols.scopes.len());
         let mut entries = Vec::with_capacity(names.len());
         for name in names {
-            let saved = ctx.captured_bindings.remove(&name);
+            let saved = ctx.bindings.captured_bindings.remove(&name);
             let tdz_idx = ctx.alloc_cell_idx();
-            ctx.captured_bindings.insert(name.clone(), tdz_idx);
+            ctx.bindings.captured_bindings.insert(name.clone(), tdz_idx);
             // 头名登记：声明点索引解析据此走映射回退，不就地追加新索引。
             ctx.for_head_env_names.insert(name.clone());
             // MAKE_CELL 的 16 位立即数：低字节是 cell 索引，高字节 bit 0 是
@@ -127,7 +127,7 @@ impl Emitter {
         for (name, _, _, body_idx) in &mut env.entries {
             let idx = ctx.alloc_cell_idx();
             *body_idx = idx;
-            ctx.captured_bindings.insert(name.clone(), idx);
+            ctx.bindings.captured_bindings.insert(name.clone(), idx);
             ctx.inst(Inst::new(
                 OpCode::MAKE_CELL,
                 Operand::Reg(undef_reg),
@@ -143,10 +143,10 @@ impl Emitter {
         for (name, saved, _, _) in env.entries {
             match saved {
                 Some(old) => {
-                    ctx.captured_bindings.insert(name.clone(), old);
+                    ctx.bindings.captured_bindings.insert(name.clone(), old);
                 }
                 None => {
-                    ctx.captured_bindings.remove(&name);
+                    ctx.bindings.captured_bindings.remove(&name);
                 }
             }
             ctx.for_head_env_names.remove(&name);
@@ -219,7 +219,7 @@ impl Emitter {
                                 // 头名回填：体区绑定点建绑定后把覆盖 cell 索引写进绑定
                                 // 字段，解析点按绑定身份取索引（var 头绑定已回填，
                                 // 同值覆盖幂等）。
-                                if let Some(&idx) = ctx.captured_bindings.get(name) {
+                                if let Some(&idx) = ctx.bindings.captured_bindings.get(name) {
                                     ctx.set_binding_cell_idx(name, idx);
                                 }
                                 var_reg

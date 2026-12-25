@@ -85,7 +85,7 @@ impl Emitter {
         // 被头名索引覆写，声明写落入头绑定 cell 污染头值）。
         // 非 for 头绑定（函数级 / 块级 / catch 参数）已由各自路径置位，不在此覆盖。
         if ctx.for_head_keep.contains(name) && ctx.for_head_depth == Some(ctx.scopes.symbols.scopes.len()) {
-            if let Some(&idx) = ctx.captured_bindings.get(name) {
+            if let Some(&idx) = ctx.bindings.captured_bindings.get(name) {
                 ctx.set_binding_cell_idx(name, idx);
             }
         }
@@ -111,7 +111,7 @@ impl Emitter {
             // cell 是本迭代新 cell，声明前创建的闭包（提升函数声明）已捕获它，
             // 原位更新使其跟随初始化；仅体区 fresh cell 场景（循环头绑定，占位
             // 一次性）发替换式 MAKE_CELL_FRESH。
-            let op = if fresh_cell && !ctx.per_iter_predeclared_cells.contains(&cell_idx) {
+            let op = if fresh_cell && !ctx.bindings.per_iter_predeclared_cells.contains(&cell_idx) {
                 OpCode::MAKE_CELL_FRESH
             } else {
                 OpCode::MAKE_CELL

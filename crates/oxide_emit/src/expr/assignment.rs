@@ -24,7 +24,7 @@ impl Emitter {
     ) -> Result<u32, String> {
         // const 复合赋值恒抛 TypeError（编译期拦截，值无关）；检查在读旧值之前。
         // 循环 update 段的 let/const 循环变量是 per-iteration 可变绑定，复合写同样合法，豁免。
-        if !ctx.register_update_names.iter().any(|n| n == name) {
+        if !ctx.bindings.register_update_names.iter().any(|n| n == name) {
             self.emit_const_write_guard(name, ctx)?;
             // 函数名不可写绑定：put 永不成功——sloppy 值照算（表达式值 = 运算结果），
             // 跳过槽写；strict 已在 emit_const_write_guard 抛 TypeError（不可达）。
@@ -57,7 +57,7 @@ impl Emitter {
         // 循环 update 段：被捕获绑定走寄存器 RMW——C 风格 for 的 let/const
         // 循环变量每迭代新分配一个 cell，update 写寄存器供其拷入，不污染本迭代
         // 闭包捕获的 cell（机制见 `compile_ctx.rs` 的 `register_update_names` 字段文档）。
-        if ctx.register_update_names.iter().any(|n| n == name) {
+        if ctx.bindings.register_update_names.iter().any(|n| n == name) {
             if let Some(reg) = ctx.scopes.symbols.lookup_any(name) {
                 if ctx.targets_readonly_builtin(name, reg) {
                     if ctx.is_strict {

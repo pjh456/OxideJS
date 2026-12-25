@@ -72,7 +72,7 @@ impl Emitter {
         if let Some(init) = &fr.init {
             if let Some(names) = self.collect_for_init_lexical_names(init) {
                 for name in &names {
-                    if ctx.captured_bindings.contains_key(name) || self.is_global_tier_name(ctx, name) {
+                    if ctx.bindings.captured_bindings.contains_key(name) || self.is_global_tier_name(ctx, name) {
                         head_keep.insert(name.clone());
                         ctx.for_head_keep.insert(name.clone());
                     }
@@ -124,7 +124,7 @@ impl Emitter {
                             // 循环，不置位绑定字段（否则体区读经可见判定命中陈旧 cell，
                             // update 段写寄存器不覆写 cell，循环条件恒真致死循环）。
                             if head_keep.contains(bi.name.as_str()) {
-                                if let Some(&idx) = ctx.captured_bindings.get(bi.name.as_str()) {
+                                if let Some(&idx) = ctx.bindings.captured_bindings.get(bi.name.as_str()) {
                                     ctx.set_binding_cell_idx(bi.name.as_str(), idx);
                                 }
                             }
@@ -173,7 +173,7 @@ impl Emitter {
         // var/函数同名的头名保留独立 cell 贯穿循环。
         for name in head_names.iter().flatten() {
             if !head_keep.contains(name) {
-                ctx.captured_bindings.remove(name);
+                ctx.bindings.captured_bindings.remove(name);
             }
         }
         // 每迭代 fresh cell 的绑定：保留覆盖者（仍含 cell 下标）；已撤出覆盖的头名
@@ -217,10 +217,10 @@ impl Emitter {
             // 新分配 cell，寄存器值供其拷入（否则 CELL_SET 会污染本迭代闭包捕获的
             // cell）；未捕获者本就走寄存器，一并登记以豁免 update 段的 const 检查。
             // 机制见 `compile_ctx.rs` 的 `register_update_names` 字段文档。
-            let prev = std::mem::take(&mut ctx.register_update_names);
-            ctx.register_update_names = update_names;
+            let prev = std::mem::take(&mut ctx.bindings.register_update_names);
+            ctx.bindings.register_update_names = update_names;
             self.emit_expression(update, ctx)?;
-            ctx.register_update_names = prev;
+            ctx.bindings.register_update_names = prev;
         }
         // 恢复捕获映射：循环后的兄弟语句仍见外层同名绑定的原 cell（词法头环境
         // 作用是语句局部的）。

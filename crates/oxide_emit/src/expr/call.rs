@@ -328,7 +328,7 @@ impl Emitter {
                             c
                         }
                     };
-                    ctx.push_with_bottom(overlay_reg, cell_idx, ctx.own_scope_floor);
+                    ctx.push_with_bottom(overlay_reg, cell_idx, ctx.bindings.own_scope_floor);
                 }
             }
         }
@@ -474,7 +474,7 @@ impl Emitter {
                 !(*scope_idx == 0
                     && binding.lexical
                     && ctx.global_lexical_root
-                    && ctx.inherited_outer_names.get(name.as_str()) == Some(&0)
+                    && ctx.bindings.inherited_outer_names.get(name.as_str()) == Some(&0)
                     && !ctx.current_upvalue_captures.iter().any(|u| u.name == name.as_str()))
             })
             .filter(|(_, binding, _)| !ctx.is_implicit_global_reg(binding.reg))
@@ -485,7 +485,7 @@ impl Emitter {
                 let placeholder = binding.cell_idx.is_some() || !binding.initialized;
                 // 继承条目：父帧作用域 0 在本帧符号表中的拷贝，寄存器随父帧调用
                 // 失效。值来源优先本帧 upvalue 表（eval 可见继承名注入点），见写循环。
-                let inherited = scope_idx == 0 && ctx.inherited_outer_names.contains_key(name.as_str());
+                let inherited = scope_idx == 0 && ctx.bindings.inherited_outer_names.contains_key(name.as_str());
                 (
                     name,
                     binding.reg,
@@ -521,11 +521,11 @@ impl Emitter {
             if ctx.global_tier_names.contains(name.as_str()) {
                 continue;
             }
-            if ctx.global_lexical_root && ctx.inherited_outer_names.get(name.as_str()) == Some(&0) {
+            if ctx.global_lexical_root && ctx.bindings.inherited_outer_names.get(name.as_str()) == Some(&0) {
                 continue;
             }
             let reg = ctx.alloc_reg();
-            uv_entries.push((name, reg, true, true, None, true, is_const, ctx.own_scope_floor));
+            uv_entries.push((name, reg, true, true, None, true, is_const, ctx.bindings.own_scope_floor));
         }
         entries.extend(uv_entries);
         entries.sort_by(|a, b| a.0.cmp(&b.0));
@@ -551,7 +551,7 @@ impl Emitter {
         let (block_entries, frame_entries): (Vec<_>, Vec<_>) = if chain_inner {
             entries
                 .into_iter()
-                .partition(|(_, _, _, _, _, _, _, scope_idx)| *scope_idx > ctx.own_scope_floor)
+                .partition(|(_, _, _, _, _, _, _, scope_idx)| *scope_idx > ctx.bindings.own_scope_floor)
         } else {
             (Vec::new(), entries)
         };
@@ -1010,7 +1010,7 @@ impl Emitter {
         let mut nested_no_del: Vec<String> = bindings
             .iter()
             .filter(|(_, binding, scope_idx)| {
-                binding.lexical || binding.cell_idx.is_some() || *scope_idx > ctx.own_scope_floor
+                binding.lexical || binding.cell_idx.is_some() || *scope_idx > ctx.bindings.own_scope_floor
             })
             .filter(|(name, _, _)| Some(name.as_str()) != ctx.eval_env_param.as_deref())
             .map(|(name, _, _)| name.clone())
@@ -1040,7 +1040,7 @@ impl Emitter {
         // 调用方快照（帧级解析与撞词法检查的既有消费面不变）。
         let block_source: Vec<(String, u32, bool, bool, Option<u8>, usize)> = entries
             .iter()
-            .filter(|(_, _, _, _, _, scope_idx)| *scope_idx > ctx.own_scope_floor)
+            .filter(|(_, _, _, _, _, scope_idx)| *scope_idx > ctx.bindings.own_scope_floor)
             .cloned()
             .collect();
 

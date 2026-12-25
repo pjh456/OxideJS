@@ -462,7 +462,7 @@ impl Emitter {
     /// 覆写函数级同名绑定的名字排序索引；函数作用域调用点（函数体/顶层直接
     /// 子级）名字排序索引归该绑定所有，不追加。
     fn predeclare_block_shadow_cell(&self, name: &str, ctx: &mut CompileCtx) {
-        if ctx.captured_bindings.contains_key(name)
+        if ctx.bindings.captured_bindings.contains_key(name)
             && ctx
                 .scopes
                 .symbols
@@ -476,7 +476,7 @@ impl Emitter {
             // 新建未初始化 cell，声明点据此改发原位 MAKE_CELL（闭包捕获
             // 占位 cell 后跟随初始化），替换式 fresh 会孤儿化声明前创建的
             // 闭包（提升函数声明）致 TDZ 误报。
-            ctx.per_iter_predeclared_cells.insert(idx);
+            ctx.bindings.per_iter_predeclared_cells.insert(idx);
             let undef_reg = self.emit_undefined(ctx);
             ctx.inst(Inst::new(
                 OpCode::MAKE_CELL,

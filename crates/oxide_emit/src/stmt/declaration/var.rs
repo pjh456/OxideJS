@@ -81,7 +81,7 @@ impl Emitter {
                     if !already_bound {
                         // 重执行迭代取新 cell，与 with-init 臂同一门控：块入口每迭代
                         // TDZ 占位已建时原位更新，防孤儿化声明前创建的闭包。
-                        let op = if reexec && !ctx.per_iter_predeclared_cells.contains(&cell_idx) {
+                        let op = if reexec && !ctx.bindings.per_iter_predeclared_cells.contains(&cell_idx) {
                             OpCode::MAKE_CELL_FRESH
                         } else {
                             OpCode::MAKE_CELL

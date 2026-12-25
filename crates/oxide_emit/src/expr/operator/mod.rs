@@ -370,7 +370,7 @@ impl Emitter {
         // 拷出待清寄存器号，避免符号表借用与后续 ctx 可变借用冲突。
         let eval_own_reg: Option<u32> = eval_own_top.then(|| binding_hit.map(|(b, _)| b.reg)).flatten();
         let local = !eval_own_top
-            && (ctx.captured_bindings.contains_key(name)
+            && (ctx.bindings.captured_bindings.contains_key(name)
                 || ctx.current_upvalue_captures.iter().any(|u| u.name == name));
         let probe = if local {
             false
@@ -411,7 +411,7 @@ impl Emitter {
             // delete 的真删效应在读侧可见。
             if let Some((binding, _)) = ctx.scopes.symbols.lookup_any_binding(name) {
                 if ctx.is_implicit_global_reg(binding.reg) {
-                    ctx.implicit_global_reads.insert(binding.reg);
+                    ctx.bindings.implicit_global_reads.insert(binding.reg);
                 }
             }
             // 带环境 eval 帧自有顶层 var/函数声明：局部寄存器是真源（环境对象属性
@@ -460,7 +460,7 @@ impl Emitter {
             // captured（typeof 对未解析引用求值 "undefined"，不得 CELL_GET 误读
             // 已失效 cell）。隐式全局登记同样不算真实绑定。
             let captured = ctx.current_upvalue_captures.iter().any(|u| u.name == name)
-                || (ctx.captured_bindings.contains_key(name) && ctx.visible_binding_reg(name).is_some());
+                || (ctx.bindings.captured_bindings.contains_key(name) && ctx.visible_binding_reg(name).is_some());
             // 顶层已声明 var：typeof 读全局对象属性（顶层 var 的唯一存储，引擎侧不保留
             // 镜像副本），缺失 → "undefined"（非抛，IsUnresolvableReference 语义）。未声明名
             // 同走此路（lookup 未命中）。隐式全局槽（未声明名读写登记）同走属性路：
@@ -807,7 +807,7 @@ impl Emitter {
         // 循环 update 段的 let/const 循环变量是 per-iteration 可变绑定（CreateMutableBinding），
         // 规范允许写，故豁免 const 检查（register_update_names 覆盖全部循环头声明名）。
         self.emit_identifier_tdz_guard(name, ctx)?;
-        if !ctx.register_update_names.iter().any(|n| n == name) {
+        if !ctx.bindings.register_update_names.iter().any(|n| n == name) {
             self.emit_const_write_guard(name, ctx)?;
             // 函数名不可写绑定（sloppy）：put 永不成功，值照算（前缀返回新值、后缀返回
             // 旧值），跳过槽写；strict 已在 emit_const_write_guard 抛 TypeError（不可达）。
@@ -849,7 +849,7 @@ impl Emitter {
         // 循环 update 段：被捕获绑定走寄存器 INC/DEC——C 风格 for 的 let/const
         // 循环变量每迭代新分配一个 cell，update 写寄存器供其拷入，不污染本迭代
         // 闭包捕获的 cell（机制见 `compile_ctx.rs` 的 `register_update_names` 字段文档）。
-        if ctx.register_update_names.iter().any(|n| n == name) {
+        if ctx.bindings.register_update_names.iter().any(|n| n == name) {
             if let Some(reg) = ctx.scopes.symbols.lookup_any(name) {
                 let op = match (update.operator, update.prefix) {
                     (UpdateOperator::Increment, true) => OpCode::INC_PRE,

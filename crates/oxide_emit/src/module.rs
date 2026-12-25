@@ -818,13 +818,13 @@ impl Emitter {
         let _ = self.predeclare_lexical_declarations(body, ctx);
 
         // 闭包捕获分析（import 绑定名纳入 own_bindings，供嵌套函数 cell 捕获）。
-        ctx.own_bindings = scope_names.own_binding_names.clone();
-        let captured = collect_captured_bindings(body, &[], &ctx.own_bindings);
+        ctx.bindings.own_bindings = scope_names.own_binding_names.clone();
+        let captured = collect_captured_bindings(body, &[], &ctx.bindings.own_bindings);
         // eval 可见名注入：嵌套直接 eval 点可见的模块顶层名并入捕获集（eval
         // 字符串对 AST 分析不透明，仅被 eval 引用的名字不进静态捕获集）。模块帧
         // 为它们建 cell，嵌套函数帧经 upvalue 持有，eval 物化点读 upvalue 而非
         // 继承拷贝的死寄存器。块级声明名一并纳入自身层（与函数帧同规则）。
-        let mut eval_own_layer = ctx.own_bindings.clone();
+        let mut eval_own_layer = ctx.bindings.own_bindings.clone();
         eval_own_layer.extend(scope_names.block_level_decl_names.iter().cloned());
         let eval_prescan = collect_eval_prescan(&eval_own_layer, body);
         ctx.set_captured_bindings(merge_injected_capture_names(captured, &eval_prescan.own_at_nested));
@@ -1409,14 +1409,14 @@ impl Emitter {
                 .var_binding_names
                 .iter()
                 .filter(|n| !ctx.param_names.contains(n.as_str()))
-                .filter(|n| ctx.captured_bindings.contains_key(n.as_str()))
+                .filter(|n| ctx.bindings.captured_bindings.contains_key(n.as_str()))
                 .cloned()
                 .collect();
             var_names.sort();
             if !var_names.is_empty() {
                 let undef_reg = self.emit_undefined(ctx);
                 for name in var_names {
-                    if let Some(&cell_idx) = ctx.captured_bindings.get(&name) {
+                    if let Some(&cell_idx) = ctx.bindings.captured_bindings.get(&name) {
                         ctx.inst(Inst::new(
                             OpCode::MAKE_CELL,
                             Operand::Reg(undef_reg),
@@ -1434,14 +1434,14 @@ impl Emitter {
                 .direct_lexical_names
                 .iter()
                 .filter(|n| !ctx.param_names.contains(n.as_str()))
-                .filter(|n| ctx.captured_bindings.contains_key(n.as_str()))
+                .filter(|n| ctx.bindings.captured_bindings.contains_key(n.as_str()))
                 .cloned()
                 .collect();
             lex_names.sort();
             if !lex_names.is_empty() {
                 let undef_reg = self.emit_undefined(ctx);
                 for name in lex_names {
-                    if let Some(&cell_idx) = ctx.captured_bindings.get(&name) {
+                    if let Some(&cell_idx) = ctx.bindings.captured_bindings.get(&name) {
                         // 未初始化标志折入 16 位立即数高字节（0x0100），dispatch 侧
                         // 按字节拆回两字段。
                         ctx.inst(Inst::new(
@@ -1689,7 +1689,7 @@ impl Emitter {
     /// 发 `__moduleSetCell`：把导出条目挂到源绑定的共享 cell（cell_idx 常量传参）。
     ///
     /// # 边界与前提
-    /// - `cell_idx` 来自 `ctx.captured_bindings`，在同一模块顶层帧的 `cell_stack`
+    /// - `cell_idx` 来自 `ctx.bindings.captured_bindings`，在同一模块顶层帧的 `cell_stack`
     ///   内由声明点的 MAKE_CELL 建好；导出注册点晚于声明点，故 cell 必已存在。
     ///
     /// # 副作用
@@ -1728,7 +1728,7 @@ impl Emitter {
             && !ctx.module_live_imports.contains_key(source_name)
             && ctx.visible_binding_reg(source_name).is_some()
         {
-            if let Some(&cell_idx) = ctx.captured_bindings.get(source_name) {
+            if let Some(&cell_idx) = ctx.bindings.captured_bindings.get(source_name) {
                 return self.emit_module_set_cell(ctx, exported_name, cell_idx);
             }
         }
@@ -1800,22 +1800,24 @@ impl Emitter {
         for (local, source) in pairs {
             let source = ctx.scopes.symbols.resolve_alias_base(&source).to_string();
             let cell = authority.get(&source).copied().or_else(|| {
-                ctx.captured_bindings
+                ctx.bindings
+                    .captured_bindings
                     .get(source.as_str())
-                    .or_else(|| ctx.captured_bindings.get(local.as_str()))
+                    .or_else(|| ctx.bindings.captured_bindings.get(local.as_str()))
                     .copied()
             });
             let Some(cell) = cell else { continue };
             authority.insert(source.clone(), cell);
-            ctx.captured_bindings.insert(source, cell);
-            ctx.captured_bindings.insert(local, cell);
+            ctx.bindings.captured_bindings.insert(source, cell);
+            ctx.bindings.captured_bindings.insert(local, cell);
         }
         // cell 下标由名字排序分配，可重复使用；容量按名字集大小取，故每个下标
         // 必须落在名字集范围内，否则子函数 upvalue 会索引到未分配的 cell。
         debug_assert!(
-            ctx.captured_bindings
+            ctx.bindings
+                .captured_bindings
                 .values()
-                .all(|&i| (i as usize) < ctx.captured_bindings.len()),
+                .all(|&i| (i as usize) < ctx.bindings.captured_bindings.len()),
             "cell 下标须落在 captured_bindings 名字集范围内"
         );
     }
@@ -1825,7 +1827,7 @@ impl Emitter {
         let val_reg = ctx.alloc_reg();
         // 被捕获绑定只更新 cell，寄存器停留在捕获前的旧值；导出注册须经 cell
         // 读取当前值，否则命名空间属性固化声明时的快照。
-        if let Some(&cell_idx) = ctx.captured_bindings.get(name) {
+        if let Some(&cell_idx) = ctx.bindings.captured_bindings.get(name) {
             if ctx.visible_binding_reg(name).is_some() {
                 ctx.inst(Inst::new(
                     OpCode::CELL_GET,
