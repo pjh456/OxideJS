@@ -32,6 +32,8 @@ pub enum BuiltinTarget {
     CtorConst,
     /// 原型上的 well-known 符号方法（符号 id 见 `BuiltinSpec::symbol_id`）。
     ProtoSymbolMethod,
+    /// 原型上的 well-known 符号访问器 getter（set 恒 undefined；符号 id 见 `symbol_id`）。
+    ProtoSymbolGetter,
     /// 原型上的字符串键访问器 getter（set 恒 undefined）。
     ProtoAccessorGetter,
     /// 构造器上的字符串键访问器 getter（set 恒 undefined）。
@@ -115,6 +117,38 @@ pub enum BuiltinCtorSlot {
     WeakMapConstructor,
     /// Iterator 构造器（Box 自建，prototype 指向 %IteratorPrototype%）。
     IteratorConstructor,
+    /// `BuiltinWorld::array_buffer_constructor` / `array_buffer_proto`。
+    ArrayBufferConstructor,
+    /// `BuiltinWorld::shared_array_buffer_constructor` / `shared_array_buffer_proto`。
+    SharedArrayBufferConstructor,
+    /// `BuiltinWorld::data_view_constructor` / `data_view_proto`。
+    DataViewConstructor,
+    /// `BuiltinWorld::atomics_object`（单例纯对象，原型链落 Object.prototype）。
+    AtomicsObject,
+    /// `BuiltinWorld::typed_array_constructor` / `typed_array_proto`（抽象构造器与共享原型）。
+    TypedArrayAbstractConstructor,
+    /// `BuiltinWorld::int8array_constructor` / `int8array_proto`。
+    Int8ArrayConstructor,
+    /// `BuiltinWorld::uint8array_constructor` / `uint8array_proto`。
+    Uint8ArrayConstructor,
+    /// `BuiltinWorld::uint8clampedarray_constructor` / `uint8clampedarray_proto`。
+    Uint8ClampedArrayConstructor,
+    /// `BuiltinWorld::int16array_constructor` / `int16array_proto`。
+    Int16ArrayConstructor,
+    /// `BuiltinWorld::uint16array_constructor` / `uint16array_proto`。
+    Uint16ArrayConstructor,
+    /// `BuiltinWorld::int32array_constructor` / `int32array_proto`。
+    Int32ArrayConstructor,
+    /// `BuiltinWorld::uint32array_constructor` / `uint32array_proto`。
+    Uint32ArrayConstructor,
+    /// `BuiltinWorld::float32array_constructor` / `float32array_proto`。
+    Float32ArrayConstructor,
+    /// `BuiltinWorld::float64array_constructor` / `float64array_proto`。
+    Float64ArrayConstructor,
+    /// `BuiltinWorld::bigint64array_constructor` / `bigint64array_proto`。
+    BigInt64ArrayConstructor,
+    /// `BuiltinWorld::biguint64array_constructor` / `biguint64array_proto`。
+    BigUint64ArrayConstructor,
 }
 
 /// 常量数据属性的取值（`BuiltinTarget::CtorConst` 专用）。
@@ -354,6 +388,24 @@ impl BuiltinSpec {
             ctor_slot,
             nargs,
             native_nargs: nargs,
+            const_value: BuiltinConstValue::None,
+            fn_ptr,
+            fn_ptr2: std::ptr::null(),
+            symbol_id,
+            alias_name: "",
+            site_label: "",
+        }
+    }
+    /// 原型 well-known 符号访问器 getter spec（`name` 为 `get [Symbol.x]` 式标签）。
+    pub const fn proto_symbol_getter(
+        name: &'static str, ctor_slot: BuiltinCtorSlot, symbol_id: u32, fn_ptr: *const (),
+    ) -> Self {
+        BuiltinSpec {
+            name,
+            target: BuiltinTarget::ProtoSymbolGetter,
+            ctor_slot,
+            nargs: 0,
+            native_nargs: 0,
             const_value: BuiltinConstValue::None,
             fn_ptr,
             fn_ptr2: std::ptr::null(),

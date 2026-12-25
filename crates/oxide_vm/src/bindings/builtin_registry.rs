@@ -1,8 +1,9 @@
 //! 内置 spec 的单一安装路径：global 函数幂等安装、核心构造器（Object/Function/
 //! Error）安装、Error 子类型 Box 构造器安装与 Object/Function/Error 原型方法、
 //! Reflect 单例、console 方法、ShadowRealm 构造器安装，以及 math、number、
-//! bigint、boolean、symbol、string、regexp、json 八域的构造器、原型、常量、
-//! 访问器与全局槽安装。进程级注册表经 runtime_api 静态钩子注入；未注册时由
+//! bigint、boolean、symbol、string、regexp、json 八域与 array_buffer、
+//! shared_array_buffer、data_view、typed_array 家族、atomics 的构造器、原型、
+//! 常量、访问器与全局槽安装。进程级注册表经 runtime_api 静态钩子注入；未注册时由
 //! builtins 按 `Vm` 单态化兜底建表并注册，全部 session 创建路径（`Vm::new`、
 //! `with_kernel_core`、VM 池与 worker）读到同一份表。
 
@@ -277,7 +278,7 @@ pub fn install_console_methods(env: BindEnv<'_>, console: &mut JsObject) {
     apply_binding_table(env, console, &bindings);
 }
 
-/// 八域槽位的构造器与原型指针（Math/JSON 单例无原型面，返回 null）。
+/// 构造器/原型/单例槽位的对象指针（Math/JSON/Atomics 单例无原型面，返回 null）。
 fn domain_ptrs(env: BindEnv<'_>, slot: BuiltinCtorSlot) -> (*mut JsObject, *mut JsObject) {
     let world = env.world();
     match slot {
@@ -307,11 +308,72 @@ fn domain_ptrs(env: BindEnv<'_>, slot: BuiltinCtorSlot) -> (*mut JsObject, *mut 
         ),
         BuiltinCtorSlot::MathObject => (world.math_object.as_ptr() as *mut JsObject, std::ptr::null_mut()),
         BuiltinCtorSlot::JsonObject => (world.json_object.as_ptr() as *mut JsObject, std::ptr::null_mut()),
-        _ => panic!("domain_ptrs: 槽位不属于八域表"),
+        BuiltinCtorSlot::ArrayBufferConstructor => (
+            world.array_buffer_constructor.as_ptr() as *mut JsObject,
+            world.array_buffer_proto.as_ptr() as *mut JsObject,
+        ),
+        BuiltinCtorSlot::SharedArrayBufferConstructor => (
+            world.shared_array_buffer_constructor.as_ptr() as *mut JsObject,
+            world.shared_array_buffer_proto.as_ptr() as *mut JsObject,
+        ),
+        BuiltinCtorSlot::DataViewConstructor => (
+            world.data_view_constructor.as_ptr() as *mut JsObject,
+            world.data_view_proto.as_ptr() as *mut JsObject,
+        ),
+        BuiltinCtorSlot::AtomicsObject => (world.atomics_object.as_ptr() as *mut JsObject, std::ptr::null_mut()),
+        BuiltinCtorSlot::TypedArrayAbstractConstructor => (
+            world.typed_array_constructor.as_ptr() as *mut JsObject,
+            world.typed_array_proto.as_ptr() as *mut JsObject,
+        ),
+        BuiltinCtorSlot::Int8ArrayConstructor => (
+            world.int8array_constructor.as_ptr() as *mut JsObject,
+            world.int8array_proto.as_ptr() as *mut JsObject,
+        ),
+        BuiltinCtorSlot::Uint8ArrayConstructor => (
+            world.uint8array_constructor.as_ptr() as *mut JsObject,
+            world.uint8array_proto.as_ptr() as *mut JsObject,
+        ),
+        BuiltinCtorSlot::Uint8ClampedArrayConstructor => (
+            world.uint8clampedarray_constructor.as_ptr() as *mut JsObject,
+            world.uint8clampedarray_proto.as_ptr() as *mut JsObject,
+        ),
+        BuiltinCtorSlot::Int16ArrayConstructor => (
+            world.int16array_constructor.as_ptr() as *mut JsObject,
+            world.int16array_proto.as_ptr() as *mut JsObject,
+        ),
+        BuiltinCtorSlot::Uint16ArrayConstructor => (
+            world.uint16array_constructor.as_ptr() as *mut JsObject,
+            world.uint16array_proto.as_ptr() as *mut JsObject,
+        ),
+        BuiltinCtorSlot::Int32ArrayConstructor => (
+            world.int32array_constructor.as_ptr() as *mut JsObject,
+            world.int32array_proto.as_ptr() as *mut JsObject,
+        ),
+        BuiltinCtorSlot::Uint32ArrayConstructor => (
+            world.uint32array_constructor.as_ptr() as *mut JsObject,
+            world.uint32array_proto.as_ptr() as *mut JsObject,
+        ),
+        BuiltinCtorSlot::Float32ArrayConstructor => (
+            world.float32array_constructor.as_ptr() as *mut JsObject,
+            world.float32array_proto.as_ptr() as *mut JsObject,
+        ),
+        BuiltinCtorSlot::Float64ArrayConstructor => (
+            world.float64array_constructor.as_ptr() as *mut JsObject,
+            world.float64array_proto.as_ptr() as *mut JsObject,
+        ),
+        BuiltinCtorSlot::BigInt64ArrayConstructor => (
+            world.bigint64array_constructor.as_ptr() as *mut JsObject,
+            world.bigint64array_proto.as_ptr() as *mut JsObject,
+        ),
+        BuiltinCtorSlot::BigUint64ArrayConstructor => (
+            world.biguint64array_constructor.as_ptr() as *mut JsObject,
+            world.biguint64array_proto.as_ptr() as *mut JsObject,
+        ),
+        _ => panic!("domain_ptrs: 槽位不属于构造器/原型域表"),
     }
 }
 
-/// 八域构造器的 global 名槽安装：既有槽原位更新、无槽新开，描述符
+/// 构造器域的 global 名槽安装：既有槽原位更新、无槽新开，描述符
 /// { writable:true, enumerable:false, configurable:true }。
 pub fn install_ctor_global_name(env: BindEnv<'_>, global: &mut JsObject, slot: BuiltinCtorSlot) {
     let (ctor_ptr, _) = domain_ptrs(env, slot);
@@ -322,6 +384,21 @@ pub fn install_ctor_global_name(env: BindEnv<'_>, global: &mut JsObject, slot: B
         BuiltinCtorSlot::SymbolConstructor => "Symbol",
         BuiltinCtorSlot::StringConstructor => "String",
         BuiltinCtorSlot::RegExpConstructor => "RegExp",
+        BuiltinCtorSlot::ArrayBufferConstructor => "ArrayBuffer",
+        BuiltinCtorSlot::SharedArrayBufferConstructor => "SharedArrayBuffer",
+        BuiltinCtorSlot::DataViewConstructor => "DataView",
+        BuiltinCtorSlot::TypedArrayAbstractConstructor => "TypedArray",
+        BuiltinCtorSlot::Int8ArrayConstructor => "Int8Array",
+        BuiltinCtorSlot::Uint8ArrayConstructor => "Uint8Array",
+        BuiltinCtorSlot::Uint8ClampedArrayConstructor => "Uint8ClampedArray",
+        BuiltinCtorSlot::Int16ArrayConstructor => "Int16Array",
+        BuiltinCtorSlot::Uint16ArrayConstructor => "Uint16Array",
+        BuiltinCtorSlot::Int32ArrayConstructor => "Int32Array",
+        BuiltinCtorSlot::Uint32ArrayConstructor => "Uint32Array",
+        BuiltinCtorSlot::Float32ArrayConstructor => "Float32Array",
+        BuiltinCtorSlot::Float64ArrayConstructor => "Float64Array",
+        BuiltinCtorSlot::BigInt64ArrayConstructor => "BigInt64Array",
+        BuiltinCtorSlot::BigUint64ArrayConstructor => "BigUint64Array",
         _ => panic!("install_ctor_global_name: 槽位无构造器 global 名"),
     };
     bind_global_value(env.core, global, name, JsValue::from_js_object(ctor_ptr));
@@ -403,6 +480,18 @@ pub fn install_proto_accessors(env: BindEnv<'_>, proto: &mut JsObject, slot: Bui
     }
 }
 
+/// 原型 well-known 符号访问器 getter spec 安装（键按 realm 编号与符号 id 编码，
+/// set 恒 undefined）。
+pub fn install_proto_symbol_getters(env: BindEnv<'_>, proto: &mut JsObject, slot: BuiltinCtorSlot) {
+    for spec in vm_builtin_registry().by_target(BuiltinTarget::ProtoSymbolGetter) {
+        if spec.ctor_slot != slot {
+            continue;
+        }
+        let key = encode_symbol_key(env.realm_id, spec.symbol_id);
+        bind_accessor_getter_key(env, proto, key, spec.name, spec.fn_ptr);
+    }
+}
+
 /// 构造器访问器 spec 安装：get+set 对（表序）→ 字符串键 getter → well-known
 /// 符号 getter（表序即安装顺序）。
 pub fn install_ctor_accessors(env: BindEnv<'_>, ctor: &mut JsObject, slot: BuiltinCtorSlot) {
@@ -478,7 +567,7 @@ fn table_for(target: BuiltinTarget, slot: BuiltinCtorSlot) -> Vec<(&'static str,
 }
 
 /// 取某槽位 global 构造器 spec 的 native 函数项指针（无则 null）。
-fn ctor_fn_for(slot: BuiltinCtorSlot) -> *const () {
+pub fn ctor_fn_for(slot: BuiltinCtorSlot) -> *const () {
     vm_builtin_registry()
         .by_target(BuiltinTarget::GlobalConstructor)
         .find(|s| s.ctor_slot == slot)

@@ -1,12 +1,13 @@
-use oxide_kernel::builtin::BuiltinWorld;
+use oxide_runtime_api::BuiltinCtorSlot;
 use oxide_types::object::{JsObject, PropAttributes};
 use oxide_types::value::JsValue;
 
 use crate::bind_constructor;
-use crate::bindings::{
-    apply_binding_table, bind_accessor_getter, bind_accessor_getter_key, bind_global_value,
-    bind_well_known_method_alias, configure_native_constructor, kernel_env, BindEnv,
+use crate::bindings::builtin_registry::{
+    install_ctor_global_name, install_ctor_length, install_ctor_methods, install_proto_accessors,
+    install_proto_methods, install_proto_symbol_getters, BindEnv,
 };
+use crate::bindings::{bind_accessor_getter_key, bind_well_known_method_alias, configure_native_constructor};
 
 /// 把 `%TypedArray%` 抽象构造器的 native 实现配置为恒抛 TypeError（不可 new/不可调用），
 /// 设置 `length` 属性为 0，并挂载静态 `of`/`from`（具体构造器经原型链继承）。
@@ -21,39 +22,8 @@ fn bind_typed_array_abstract_ctor(env: BindEnv<'_>) {
         oxide_builtins::typed_array::typed_array_abstract_constructor::<crate::vm::Vm> as *const (),
         0,
     );
-    let length_si = env.string_forge().intern("length").0;
-    let length_shape = env.shape_forge().make_shape(ctor.shape_id(), length_si);
-    ctor.set_shape_id(length_shape);
-    ctor.ensure_hash_props().push(JsValue::int(0));
-    let pos = ctor.hash_props_vec().map_or(0, |v| v.len() as u32).saturating_sub(1);
-    ctor.set_data_meta(pos, PropAttributes::new(false, false, true));
-
-    let kenv = kernel_env(env);
-    let ctor_ptr = env.world().typed_array_constructor.as_ptr() as *mut JsObject;
-    let ctor = unsafe { &mut *ctor_ptr };
-    // SAFETY: of/from 是转成 *const () 的 NativeFn 函数项指针。
-    let _ = BuiltinWorld::bind_method(
-        kenv,
-        ctor,
-        "of",
-        unsafe {
-            oxide_types::object::NativeFnPtr::from_raw(
-                oxide_builtins::typed_array::typed_array_of::<crate::vm::Vm> as *const (),
-            )
-        },
-        0,
-    );
-    let _ = BuiltinWorld::bind_method(
-        kenv,
-        ctor,
-        "from",
-        unsafe {
-            oxide_types::object::NativeFnPtr::from_raw(
-                oxide_builtins::typed_array::typed_array_from::<crate::vm::Vm> as *const (),
-            )
-        },
-        1,
-    );
+    install_ctor_methods(env, ctor, BuiltinCtorSlot::TypedArrayAbstractConstructor);
+    install_ctor_length(env, ctor, 0);
 
     // %TypedArray%[Symbol.species] 访问器：getter 返回 receiver，十一具体构造器
     // （及派生类）沿原型链解析 @@species 得自身（具体构造器无 own 属性）。绑定站
@@ -76,24 +46,32 @@ fn bind_typed_array_abstract_ctor(env: BindEnv<'_>) {
 /// # 步骤
 /// 1. 构造器走 hash_props 存储（与 `bind_constructor` 的 hash 路径一致）。
 /// 2. 原型走 shape 属性存储（与 `bind_method`/`bind_accessor_getter` 一致）。
+///
+/// # 注意事项
+/// 槽位已存在时跳过：构造器/原型在脏重绑保留路径重复经过时，无条件 push 会
+/// 追加重复槽。
 fn set_bypes_per_element(env: BindEnv<'_>, ctor_ptr: *mut JsObject, proto_ptr: *mut JsObject, bpe: u32) {
     let bpe_si = env.string_forge().intern("BYTES_PER_ELEMENT").0;
     let bpe_val = JsValue::int(bpe as i32);
     let attrs = PropAttributes::new(false, false, false);
 
     let ctor = unsafe { &mut *ctor_ptr };
-    ctor.ensure_hash_props().push(bpe_val);
-    let ctor_pos = ctor.ensure_hash_props().len() - 1;
-    let ctor_shape = env.shape_forge().make_shape(ctor.shape_id(), bpe_si);
-    ctor.set_shape_id(ctor_shape);
-    ctor.set_data_meta(ctor_pos as u32, attrs);
+    if env.shape_forge().lookup_position(ctor.shape_id(), bpe_si).is_none() {
+        ctor.ensure_hash_props().push(bpe_val);
+        let ctor_pos = ctor.ensure_hash_props().len() - 1;
+        let ctor_shape = env.shape_forge().make_shape(ctor.shape_id(), bpe_si);
+        ctor.set_shape_id(ctor_shape);
+        ctor.set_data_meta(ctor_pos as u32, attrs);
+    }
 
     let proto = unsafe { &mut *proto_ptr };
-    let proto_shape = env.shape_forge().make_shape(proto.shape_id(), bpe_si);
-    proto.set_shape_id(proto_shape);
-    let proto_pos = proto.push_prop(bpe_val);
-    proto.set_data_meta(proto_pos, attrs);
-    proto.bump_generation();
+    if env.shape_forge().lookup_position(proto.shape_id(), bpe_si).is_none() {
+        let proto_shape = env.shape_forge().make_shape(proto.shape_id(), bpe_si);
+        proto.set_shape_id(proto_shape);
+        let proto_pos = proto.push_prop(bpe_val);
+        proto.set_data_meta(proto_pos, attrs);
+        proto.bump_generation();
+    }
 }
 
 macro_rules! bind_typed_array_constructor {
@@ -101,159 +79,39 @@ macro_rules! bind_typed_array_constructor {
         let ctor = unsafe { &mut *$ctor_ptr };
         configure_native_constructor(ctor, ($ctor_fn as fn(&mut $crate::vm::Vm, &[u8]) -> oxide_runtime_api::NativeResult) as *const (), 3);
         bind_constructor!($env, $global, $name, $ctor_ptr, $ctor_fn, 3, hash: true);
-        // Function.length 描述符：不可写、不可枚举、可配置。
-        let len_pos = ctor.hash_props_vec().map_or(0, |v| v.len() as u32).saturating_sub(1);
-        ctor.set_data_meta(len_pos, PropAttributes::new(false, false, true));
+        // Function.length 描述符：不可写、不可枚举、可配置（查槽位幂等修正）。
+        let length_si = $env.string_forge().intern("length").0;
+        if let Some(len_pos) = $env.shape_forge().lookup_position(ctor.shape_id(), length_si) {
+            ctor.set_data_meta(len_pos, PropAttributes::new(false, false, true));
+        }
         set_bypes_per_element($env, $ctor_ptr, $proto_ptr, $bpe);
     }};
 }
 
 /// 把所有 TypedArray 家族构造器（Int8Array/Uint8Array/.../BigUint64Array）与其共享原型绑定到 global。
 ///
+/// 共享原型方法表、只读访问器、@@toStringTag、Uint8Array base64/hex 特置、
+/// 全局槽与 length 经进程级注册表安装，表序即原手工安装顺序。
+///
 /// `realm_id` 是目标所属 realm 的编号：well-known 符号键按 (realm 编号, 局部
 /// 下标) 编码，realm 编号为 0 时与旧编码逐字节一致。
 pub fn bind_typed_array(env: BindEnv<'_>, global: &mut JsObject) {
+    let slot = BuiltinCtorSlot::TypedArrayAbstractConstructor;
     let shared_proto_ptr = env.world().typed_array_proto.as_ptr() as *mut JsObject;
     let shared_proto = unsafe { &mut *shared_proto_ptr };
-    apply_binding_table(
-        env,
-        shared_proto,
-        &[
-            ("at", oxide_builtins::typed_array::typed_array_at::<crate::vm::Vm> as *const (), 1),
-            ("fill", oxide_builtins::typed_array::typed_array_fill::<crate::vm::Vm> as *const (), 1),
-            ("set", oxide_builtins::typed_array::typed_array_set::<crate::vm::Vm> as *const (), 1),
-            ("slice", oxide_builtins::typed_array::typed_array_slice::<crate::vm::Vm> as *const (), 2),
-            (
-                "subarray",
-                oxide_builtins::typed_array::typed_array_subarray::<crate::vm::Vm> as *const (),
-                2,
-            ),
-            ("map", oxide_builtins::typed_array::typed_array_map::<crate::vm::Vm> as *const (), 1),
-            ("filter", oxide_builtins::typed_array::typed_array_filter::<crate::vm::Vm> as *const (), 1),
-            ("reduce", oxide_builtins::typed_array::typed_array_reduce::<crate::vm::Vm> as *const (), 1),
-            (
-                "reduceRight",
-                oxide_builtins::typed_array::typed_array_reduce_right::<crate::vm::Vm> as *const (),
-                1,
-            ),
-            (
-                "forEach",
-                oxide_builtins::typed_array::typed_array_for_each::<crate::vm::Vm> as *const (),
-                1,
-            ),
-            ("every", oxide_builtins::typed_array::typed_array_every::<crate::vm::Vm> as *const (), 1),
-            ("some", oxide_builtins::typed_array::typed_array_some::<crate::vm::Vm> as *const (), 1),
-            ("find", oxide_builtins::typed_array::typed_array_find::<crate::vm::Vm> as *const (), 1),
-            (
-                "findIndex",
-                oxide_builtins::typed_array::typed_array_find_index::<crate::vm::Vm> as *const (),
-                1,
-            ),
-            (
-                "findLast",
-                oxide_builtins::typed_array::typed_array_find_last::<crate::vm::Vm> as *const (),
-                1,
-            ),
-            (
-                "findLastIndex",
-                oxide_builtins::typed_array::typed_array_find_last_index::<crate::vm::Vm> as *const (),
-                1,
-            ),
-            (
-                "indexOf",
-                oxide_builtins::typed_array::typed_array_index_of::<crate::vm::Vm> as *const (),
-                1,
-            ),
-            (
-                "lastIndexOf",
-                oxide_builtins::typed_array::typed_array_last_index_of::<crate::vm::Vm> as *const (),
-                1,
-            ),
-            (
-                "includes",
-                oxide_builtins::typed_array::typed_array_includes::<crate::vm::Vm> as *const (),
-                1,
-            ),
-            ("join", oxide_builtins::typed_array::typed_array_join::<crate::vm::Vm> as *const (), 1),
-            ("values", oxide_builtins::typed_array::typed_array_values::<crate::vm::Vm> as *const (), 0),
-            ("keys", oxide_builtins::typed_array::typed_array_keys::<crate::vm::Vm> as *const (), 0),
-            (
-                "entries",
-                oxide_builtins::typed_array::typed_array_entries::<crate::vm::Vm> as *const (),
-                0,
-            ),
-            ("sort", oxide_builtins::typed_array::typed_array_sort::<crate::vm::Vm> as *const (), 1),
-            (
-                "reverse",
-                oxide_builtins::typed_array::typed_array_reverse::<crate::vm::Vm> as *const (),
-                0,
-            ),
-            (
-                "copyWithin",
-                oxide_builtins::typed_array::typed_array_copy_within::<crate::vm::Vm> as *const (),
-                2,
-            ),
-            (
-                "toLocaleString",
-                oxide_builtins::typed_array::typed_array_to_locale_string::<crate::vm::Vm> as *const (),
-                0,
-            ),
-            (
-                "toReversed",
-                oxide_builtins::typed_array::typed_array_to_reversed::<crate::vm::Vm> as *const (),
-                0,
-            ),
-            (
-                "toSorted",
-                oxide_builtins::typed_array::typed_array_to_sorted::<crate::vm::Vm> as *const (),
-                1,
-            ),
-            ("with", oxide_builtins::typed_array::typed_array_with::<crate::vm::Vm> as *const (), 2),
-        ],
-    );
+    install_proto_methods(env, shared_proto, slot);
     // `keys` 已由方法表独立绑定（索引流 ≠ 值流）；@@iterator 与 `values`
     // 共享同一函数对象。
     bind_well_known_method_alias(env.core, shared_proto, "values", 0, env.realm_id);
 
     // 原型访问器：视图属性（buffer/byteOffset/byteLength/length）读内部数据槽，
     // @@toStringTag 返回具体类型名，供 Object.prototype.toString 区分类型。
-    bind_accessor_getter(
-        env,
-        shared_proto,
-        "buffer",
-        oxide_builtins::typed_array::typed_array_buffer_getter::<crate::vm::Vm> as *const (),
-    );
-    bind_accessor_getter(
-        env,
-        shared_proto,
-        "byteOffset",
-        oxide_builtins::typed_array::typed_array_byte_offset_getter::<crate::vm::Vm> as *const (),
-    );
-    bind_accessor_getter(
-        env,
-        shared_proto,
-        "byteLength",
-        oxide_builtins::typed_array::typed_array_byte_length_getter::<crate::vm::Vm> as *const (),
-    );
-    bind_accessor_getter(
-        env,
-        shared_proto,
-        "length",
-        oxide_builtins::typed_array::typed_array_length_getter::<crate::vm::Vm> as *const (),
-    );
-    bind_accessor_getter_key(
-        env,
-        shared_proto,
-        oxide_types::private_key::encode_symbol_key(
-            env.realm_id,
-            oxide_types::private_key::WELL_KNOWN_SYMBOL_TO_STRING_TAG,
-        ),
-        "get [Symbol.toStringTag]",
-        oxide_builtins::typed_array::typed_array_to_string_tag_getter::<crate::vm::Vm> as *const (),
-    );
+    install_proto_accessors(env, shared_proto, slot);
+    install_proto_symbol_getters(env, shared_proto, slot);
 
     // 共享原型的 own toString 与 Array.prototype.toString 共享同一函数对象
-    // （规范：同一内置函数对象；身份与描述符均按 own 属性验收）。
+    // （规范：同一内置函数对象；身份与描述符均按 own 属性验收）。依赖 array
+    // 脏位先绑定（rebind_dirty_builtins 的 array 分支在 typed_array_family 之前）。
     let to_string_si = env.string_forge().intern("toString").0;
     let array_proto_ref = unsafe { &*env.world().array_proto.as_ptr() };
     // SAFETY: array_proto 由 BuiltinWorld 构造期建立，session 存活期内恒有效。
@@ -268,84 +126,17 @@ pub fn bind_typed_array(env: BindEnv<'_>, global: &mut JsObject) {
 
     // base64/hex 四原型法挂 Uint8Array 专属原型（Uint8ClampedArray 经链继承、
     // kind 校验拒绝）；两静态法挂 Uint8Array 构造器。
-    let kenv = kernel_env(env);
     let u8_proto_ptr = env.world().uint8array_proto.as_ptr() as *mut JsObject;
     let u8_proto = unsafe { &mut *u8_proto_ptr };
-    // SAFETY: 指针来自 session 存活期内的 BuiltinWorld 对象。
-    let _ = BuiltinWorld::bind_method(
-        kenv,
-        u8_proto,
-        "toBase64",
-        unsafe {
-            oxide_types::object::NativeFnPtr::from_raw(
-                oxide_builtins::typed_array::uint8array_to_base64::<crate::vm::Vm> as *const (),
-            )
-        },
-        0,
-    );
-    let _ = BuiltinWorld::bind_method(
-        kenv,
-        u8_proto,
-        "toHex",
-        unsafe {
-            oxide_types::object::NativeFnPtr::from_raw(
-                oxide_builtins::typed_array::uint8array_to_hex::<crate::vm::Vm> as *const (),
-            )
-        },
-        0,
-    );
-    let _ = BuiltinWorld::bind_method(
-        kenv,
-        u8_proto,
-        "setFromBase64",
-        unsafe {
-            oxide_types::object::NativeFnPtr::from_raw(
-                oxide_builtins::typed_array::uint8array_set_from_base64::<crate::vm::Vm> as *const (),
-            )
-        },
-        1,
-    );
-    let _ = BuiltinWorld::bind_method(
-        kenv,
-        u8_proto,
-        "setFromHex",
-        unsafe {
-            oxide_types::object::NativeFnPtr::from_raw(
-                oxide_builtins::typed_array::uint8array_set_from_hex::<crate::vm::Vm> as *const (),
-            )
-        },
-        1,
-    );
+    install_proto_methods(env, u8_proto, BuiltinCtorSlot::Uint8ArrayConstructor);
     let u8_ctor_ptr = env.world().uint8array_constructor.as_ptr() as *mut JsObject;
     let u8_ctor = unsafe { &mut *u8_ctor_ptr };
-    let _ = BuiltinWorld::bind_method(
-        kenv,
-        u8_ctor,
-        "fromBase64",
-        unsafe {
-            oxide_types::object::NativeFnPtr::from_raw(
-                oxide_builtins::typed_array::uint8array_from_base64::<crate::vm::Vm> as *const (),
-            )
-        },
-        1,
-    );
-    let _ = BuiltinWorld::bind_method(
-        kenv,
-        u8_ctor,
-        "fromHex",
-        unsafe {
-            oxide_types::object::NativeFnPtr::from_raw(
-                oxide_builtins::typed_array::uint8array_from_hex::<crate::vm::Vm> as *const (),
-            )
-        },
-        1,
-    );
+    install_ctor_methods(env, u8_ctor, BuiltinCtorSlot::Uint8ArrayConstructor);
 
     bind_typed_array_abstract_ctor(env);
 
     // 把 `%TypedArray%` 抽象构造器暴露为全局 `TypedArray`（具体构造器的 [[Prototype]]）。
-    let abstract_ctor_val = JsValue::from_js_object(env.world().typed_array_constructor.as_ptr() as *mut JsObject);
-    bind_global_value(env.core, global, "TypedArray", abstract_ctor_val);
+    install_ctor_global_name(env, global, slot);
 
     bind_typed_array_constructor!(
         env,

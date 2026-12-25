@@ -1,9 +1,17 @@
-use crate::bind_constructor;
-use crate::bindings::{apply_binding_table, bind_accessor_getter, configure_native_constructor, BindEnv};
+use oxide_runtime_api::BuiltinCtorSlot;
 use oxide_types::object::JsObject;
 
+use crate::bindings::builtin_registry::{
+    install_ctor_global_name, install_ctor_length, install_proto_accessors, install_proto_methods, BindEnv,
+};
+use crate::bindings::configure_native_constructor;
+
 /// 把 SharedArrayBuffer 构造器与原型访问器绑定到 global。
+///
+/// 原型 grow/slice 与三枚只读访问器、全局槽与 length 经进程级注册表安装，
+/// 表序即原手工安装顺序。
 pub fn bind_shared_array_buffer(env: BindEnv<'_>, global: &mut JsObject) {
+    let slot = BuiltinCtorSlot::SharedArrayBufferConstructor;
     let ctor_ptr = env.world().shared_array_buffer_constructor.as_ptr() as *mut JsObject;
     let ctor = unsafe { &mut *ctor_ptr };
     let proto_ptr = env.world().shared_array_buffer_proto.as_ptr() as *mut JsObject;
@@ -14,57 +22,10 @@ pub fn bind_shared_array_buffer(env: BindEnv<'_>, global: &mut JsObject) {
         oxide_builtins::array_buffer::shared_array_buffer_constructor::<crate::vm::Vm> as *const (),
         1,
     );
-
-    // grow/slice 方法：grow 原地增长（只增不缩）；slice 复制字节区间生成
-    // 新 SAB。
-    apply_binding_table(
-        env,
-        proto,
-        &[
-            (
-                "grow",
-                oxide_builtins::array_buffer::shared_array_buffer_grow::<crate::vm::Vm> as *const (),
-                1,
-            ),
-            (
-                "slice",
-                oxide_builtins::array_buffer::shared_array_buffer_slice::<crate::vm::Vm> as *const (),
-                2,
-            ),
-        ],
-    );
-
-    // byteLength/maxByteLength 两枚访问器（set 恒 undefined）读载荷字节数 /
-    // 存储态上限，品牌校验抛 TypeError（proto 自身访问即抛）。
-    bind_accessor_getter(
-        env,
-        proto,
-        "byteLength",
-        oxide_builtins::array_buffer::shared_array_buffer_byte_length::<crate::vm::Vm> as *const (),
-    );
-
-    bind_accessor_getter(
-        env,
-        proto,
-        "maxByteLength",
-        oxide_builtins::array_buffer::shared_array_buffer_max_byte_length::<crate::vm::Vm> as *const (),
-    );
-
-    // growable 真值臂：读载荷存储态上限（0 定长 false / 非 0 growable true）。
-    bind_accessor_getter(
-        env,
-        proto,
-        "growable",
-        oxide_builtins::array_buffer::shared_array_buffer_growable::<crate::vm::Vm> as *const (),
-    );
-
-    bind_constructor!(
-        env,
-        global,
-        "SharedArrayBuffer",
-        ctor_ptr,
-        oxide_builtins::array_buffer::shared_array_buffer_constructor::<crate::vm::Vm>,
-        1,
-        hash: true
-    );
+    install_proto_methods(env, proto, slot);
+    // byteLength/maxByteLength/growable 三枚访问器（set 恒 undefined）读载荷字节数 /
+    // 存储态上限 / growable 真值臂，品牌校验抛 TypeError（proto 自身访问即抛）。
+    install_proto_accessors(env, proto, slot);
+    install_ctor_global_name(env, global, slot);
+    install_ctor_length(env, ctor, 1);
 }
