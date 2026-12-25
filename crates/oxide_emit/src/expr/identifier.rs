@@ -66,7 +66,7 @@ impl Emitter {
         };
         let r = ctx.alloc_reg();
         // 顶层已声明 var 裸读与未声明标识符读同形：读全局对象属性（顶层 var 的唯一
-        // 存储，引擎侧不保留镜像副本，见 `compile_ctx.rs` 的 `global_tier_names` 字段
+        // 存储，引擎侧不保留镜像副本，见 `emit_ctx.rs` 的 `DeclCtx::global_tier_names` 字段
         // 文档），缺失抛 ReferenceError（unresolvable）。tier 名属性由
         // GlobalDeclarationInstantiation（脚本顶层声明实例化）序言创建（仅删除后缺失）；
         // 未声明名属性缺失即 unresolvable。已声明 var 不再落引擎侧镜像副本。

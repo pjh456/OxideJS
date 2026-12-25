@@ -14,7 +14,8 @@ use oxide_ir::IRFunction;
 
 use crate::capture::{collect_binding_pattern_names, collect_for_left_decl_names};
 use crate::emit_ctx::{
-    BindingCtx, CompletionCarry, CompletionFrame, LabelCtx, LabelScope, LoopEntry, LoopKind, ScopeCtx, SwitchEntry,
+    BindingCtx, CompletionCarry, CompletionFrame, DeclCtx, LabelCtx, LabelScope, LoopEntry, LoopKind, ScopeCtx,
+    SwitchEntry,
 };
 use crate::program::{BUILTIN_GLOBALS, NON_WRITABLE_GLOBAL_BUILTINS};
 use crate::symbol_table::{ScopeKind, SymbolTable};
@@ -38,7 +39,8 @@ pub(crate) enum WithSrc {
 /// 单函数编译上下文：执行流 + 作用域 + 闭包捕获的聚合状态。
 /// 指令、常量池、寄存器分配平铺于此，作用域/绑定见 `ScopeCtx`，跳转见 `LabelCtx`，
 /// 绑定组（own_bindings/captured_bindings 等 13 字段）见 `bindings: BindingCtx`，
-/// 经 Deref 保留旧字段名访问。
+/// 经 Deref 保留旧字段名访问；声明组（块函数门控、词法循环头、全局层名集等
+/// 13 字段）见 `decl: DeclCtx`。
 pub struct CompileCtx {
     pub(crate) insts: Vec<Inst>,
     pub(crate) constants: Vec<Constant>,
@@ -94,11 +96,6 @@ pub struct CompileCtx {
     /// `is_eval_script`——该标志只标识当前顶层程序，且还控制顶层全局写点与块级
     /// 函数门控，整体传播语义过宽。
     pub(crate) is_eval_origin: bool,
-    /// eval 自身的 var/顶层函数声明名集（声明实例化收集）：声明落 eval 帧本地
-    /// 绑定——严格 eval 落自身声明式环境（PerformEval 的 variableEnv），sloppy
-    /// 带环境 eval 落环境对象与 overlay。撞全局内置名不抛 TypeError、写不落全局
-    /// 对象、读命中本地槽。仅 eval 脚本顶层帧置位。
-    pub(crate) eval_local_var_names: HashSet<String>,
     /// 帧入口预置的 eval 声明 overlay cell：含直接 eval 调用点的帧在入口把空
     /// overlay 对象放进该 cell（dominate 全帧）。调用点物化真实 overlay 对象后
     /// CELL_SET 原位覆写；消费端（调用点之后的自由读写）经 CELL_GET 读该 cell，
@@ -123,10 +120,6 @@ pub struct CompileCtx {
     /// （直接 eval 环境对象排除）。eval 脚本与模块的顶层词法无镜像存储，
     /// 为 false；随嵌套函数继承（与 `is_eval_origin` 同传播规则）。
     pub(crate) global_lexical_root: bool,
-    /// 是否处于首个 sub-pass（提升函数声明发射期）：声明点据此区分顶层函数
-    /// 声明（名绑定恒不可写）与块级函数声明（Annex B.3.3 块绑定为可变 var 绑定）。
-    /// 仅程序/函数体发射入口在提升 sub-pass 内置位，不跨嵌套函数继承。
-    pub(crate) in_hoisting_subpass: bool,
     /// 源码是否为 `source_escape` 产物（动态编译入口）：正则字面量源文本切片
     /// 的池键形态据此选择（见 [`Emitter::source_encoded`]）。
     pub(crate) source_encoded: bool,
@@ -156,43 +149,9 @@ pub struct CompileCtx {
     /// 全部形参名。发射期临时置位，每形参处理完即清空；重名形参不建集（规范
     /// 变量环境面无 TDZ）。标识符静态读入口命中此集时发射运行时 ReferenceError。
     pub(crate) param_tdz_names: HashSet<String>,
-    /// 块级函数名按 sloppy 模式下与浏览器/web 实现惯例兼容的行为建外层绑定的抑制集
-    /// （形参 ∪ 函数作用域树内词法声明名）：抑制集内名字退化为纯块作用域；预声明期定稿，实例化与声明点写回两侧同查。
-    pub(crate) block_fn_suppressed: HashSet<String>,
-    /// 块函数名中至少存在一个未被词法压掉位置的名集（AST 位置收集，见
-    /// `collect_unsuppressed_block_fn_positions`）：非 eval 承载创建侧与预声明
-    /// 门控的承载检查同查此集，两侧判据同源。预声明期定稿。
-    pub(crate) unsuppressed_block_fn_positions: HashSet<String>,
-    /// if 支臂被位置词法压掉的函数声明节点地址集（预声明门控标记、声明点查）：
-    /// 命中走 var_only 物化，闭包丢弃不写任何绑定（与门控跳过块级绑定配对）。
-    /// 节点地址为解析产物 arena 地址，同一编译单元内稳定。
-    pub(crate) if_arm_lex_suppressed_nodes: HashSet<usize>,
-    /// 块函数预声明的携带词法名栈（按递归层级压/弹）：树根到当前列表外侧各层
-    /// 列表的直接词法声明名并集。词法预声明排在函数预声明之后，当前列表的词法
-    /// 名不在作用域栈上，门控的祖先半边由此栈补查。
-    pub(crate) block_fn_carried_lex: Vec<HashSet<String>>,
-    /// 块入口已物化声明登记表（按块层级压/弹）：块直接子与标签直接子体
-    /// 的函数声明在块入口物化闭包后，按 名 → 声明节点 arena 指针 登记（同名
-    /// 重复声明只登记首个节点，任一直接子声明点都复用块槽取入口当前值）。
-    /// 声明点据此三分：同节点命中（本声明已入口物化）→ 复用块槽保闭包
-    /// 同一；仅同名命中（支臂声明与直接子同名共享块槽）→ 闭包落 fresh
-    /// 寄存器只写回外层 var、块槽不动；均未命中 → 执行期自物化入块槽。
-    /// 节点指针解析产物 arena 地址，同一编译单元内稳定。
-    pub(crate) block_fn_entry_mats: Vec<HashMap<String, *const ()>>,
-    /// 词法循环头（C-for / for-in / for-of）名集：头名索引由 ForHeadEnv 覆盖
-    /// 捕获映射分配（TDZ 占位与体区 fresh cell），声明点据此走映射回退而非
-    /// 就地追加新索引。begin 时并入、restore 时移除，嵌套循环成对。
-    pub(crate) for_head_env_names: HashSet<String>,
-    /// 正在发射的 C 风格 for 头 let/const 声明名（含解构叶）。头名不像块级
-    /// let/const 那样在块入口预声明，init 表达式内创建的嵌套函数引用同头尚未
-    /// declare 的前向名时，父捕获可见性过滤据此放行；init 发射完毕后移除，
-    /// 嵌套 for 头取并集。
-    pub(crate) pending_for_head_names: HashSet<String>,
-    /// 顶层已声明 var 名与顶层函数声明名（脚本全局声明实例化提升名）：裸读走全局
-    /// 对象属性（LOAD_GLOBAL）、裸写走感知全局对象属性描述符的写；值的唯一存储是
-    /// 全局对象属性（顶层 var 的唯一存储），引擎侧不再保留镜像副本。
-    /// 仅脚本顶层 emit_program 计算，逐层继承给嵌套函数（嵌套函数的局部同名遮蔽不属此集，由作用域索引判定）。
-    pub(crate) global_tier_names: HashSet<String>,
+    /// 声明组：块级函数预声明门控、词法循环头、全局层名集、eval 声明与提升
+    /// sub-pass 标志。
+    pub(crate) decl: DeclCtx,
     /// 函数 `length` 属性值：首个带默认值形参之前的形参数（rest 不计）。
     /// emit_params_prologue 前由编译入口从 param_specs 计算。
     pub(crate) function_length: u32,
@@ -219,22 +178,6 @@ pub struct CompileCtx {
     /// 发射跳转前据此解析携值。压弹须在所有非 Err 路径配对（Err 直接终止本次
     /// 编译、ctx 丢弃，不做 RAII）。
     pub(crate) completion_frames: Vec<CompletionFrame>,
-    /// 正在发射的 C 风格 for 头词法绑定名（含解构叶）：这些头名在 init 中经覆盖
-    /// cell 建 `MAKE_CELL`，但循环体/test/update 读的是绑定寄存器、每迭代 fresh
-    /// 拷贝的源也是寄存器，故 `emit_bind_target` 对集合内名字在 cell 写之外补写
-    /// 绑定寄存器。init 发射完毕后清空。
-    pub(crate) for_head_store_registers: HashSet<String>,
-    /// 词法循环头保留集：C-for 填被闭包引用或与顶层 var/函数同名的头名，
-    /// for-in/for-of 填全头名（无撤出覆盖）。`emit_bind_target` 头名回填据此
-    /// 门控，非保留头名不置位绑定字段（否则体区读命中陈旧 cell 致死循环）。
-    /// C-for 在 init 发射完毕后清空；for-in/for-of 经 `restore_for_head_env`
-    /// 逐头名移除。
-    pub(crate) for_head_keep: HashSet<String>,
-    /// 词法头声明所在作用域深度（`push_scope` 后的 `scopes.len()`）：头名回填
-    /// 仅在该深度（for 语句自身作用域）的声明点执行；for 体内嵌套作用域的同名
-    /// 遮蔽声明与 catch 参数不在此深度，不触发回填，防遮蔽绑定的追加索引被头名
-    /// 索引覆写、声明写落入头绑定 cell。嵌套循环由 `ForHeadEnv` 保存前值并恢复。
-    pub(crate) for_head_depth: Option<usize>,
     /// 模块编译上下文：当前模块命名空间对象寄存器（`__moduleObject` 返回值）。
     pub(crate) module_ns_reg: Option<u32>,
     /// 写穿反演表：本模块源绑定槽寄存器 → 引用它的导出名集合。仅自导入 ns 的
@@ -355,13 +298,11 @@ impl CompileCtx {
             eval_with_chain_param: None,
             eval_env_outermost: false,
             is_eval_origin: false,
-            eval_local_var_names: HashSet::new(),
             eval_overlay_cell: None,
             eval_env_cell: None,
             eval_env_mat_reg: None,
             eval_env_frame_strict: false,
             global_lexical_root: false,
-            in_hoisting_subpass: false,
             source_encoded: false,
             static_block_this_reg: None,
             field_buffer: None,
@@ -372,14 +313,7 @@ impl CompileCtx {
             bindings: BindingCtx::new(),
             param_names: HashSet::new(),
             param_tdz_names: HashSet::new(),
-            block_fn_suppressed: HashSet::new(),
-            unsuppressed_block_fn_positions: HashSet::new(),
-            if_arm_lex_suppressed_nodes: HashSet::new(),
-            block_fn_carried_lex: Vec::new(),
-            block_fn_entry_mats: Vec::new(),
-            for_head_env_names: HashSet::new(),
-            pending_for_head_names: HashSet::new(),
-            global_tier_names: HashSet::new(),
+            decl: DeclCtx::new(),
             function_length: 0,
             has_simple_params: false,
             const_overflow: false,
@@ -387,9 +321,6 @@ impl CompileCtx {
             with_env_snapshot: Vec::new(),
             open_try_handlers: Vec::new(),
             completion_frames: Vec::new(),
-            for_head_store_registers: HashSet::new(),
-            for_head_keep: HashSet::new(),
-            for_head_depth: None,
             module_ns_reg: None,
             module_local_export_regs: HashMap::new(),
             module_dep_ns_regs: HashMap::new(),
@@ -562,8 +493,9 @@ impl CompileCtx {
         // for 头前向名（C 风格 for 头 pending / for-in/for-of env）读 TDZ cell：
         // 头绑定未 declare，按名回查命中外层同名 tier 绑定，映射回退须放行以命中
         // ForHeadEnv 覆盖的 TDZ 索引。
-        let is_for_head = self.pending_for_head_names.contains(name) || self.for_head_env_names.contains(name);
-        let is_tier_binding = scope_idx == 0 && self.global_tier_names.contains(name);
+        let is_for_head =
+            self.decl.pending_for_head_names.contains(name) || self.decl.for_head_env_names.contains(name);
+        let is_tier_binding = scope_idx == 0 && self.decl.global_tier_names.contains(name);
         let idx = binding.cell_idx.or_else(|| {
             if is_tier_binding && !is_for_head {
                 None
@@ -608,8 +540,8 @@ impl CompileCtx {
                 binding.cell_idx,
                 self.is_implicit_global_reg(binding.reg),
                 symbols.scopes.last().is_some_and(|s| s.kind == ScopeKind::BlockScope),
-                self.for_head_env_names.contains(name) && self.for_head_depth == Some(symbols.scopes.len()),
-                self.is_global_scope && self.global_tier_names.contains(name) && scope_idx == 0,
+                self.decl.for_head_env_names.contains(name) && self.decl.for_head_depth == Some(symbols.scopes.len()),
+                self.is_global_scope && self.decl.global_tier_names.contains(name) && scope_idx == 0,
             )
         };
         if is_implicit {
@@ -645,7 +577,7 @@ impl CompileCtx {
             .bindings
             .captured_bindings
             .iter()
-            .filter(|(name, _)| !(self.is_global_scope && self.global_tier_names.contains(*name)))
+            .filter(|(name, _)| !(self.is_global_scope && self.decl.global_tier_names.contains(*name)))
             .map(|(name, &idx)| (name.clone(), idx))
             .collect();
         for (name, idx) in entries {
@@ -1007,7 +939,7 @@ impl CompileCtx {
     pub(crate) fn is_eval_local_binding(&self, name: &str) -> bool {
         self.is_eval_script
             && (self.is_strict || self.is_eval_script_with_env)
-            && self.eval_local_var_names.contains(name)
+            && self.decl.eval_local_var_names.contains(name)
     }
 
     /// 带环境 sloppy eval 的 varEnv 驻留名判定：最内层可见绑定为非词法绑定
@@ -1077,7 +1009,7 @@ impl CompileCtx {
     /// 语句即产生早期错误，规范不为其建任何绑定——函数体只求值副作用，不写块
     /// Let、不写外层 var、不写全局对象属性。预声明门与存储臂共用本谓词。
     pub(crate) fn is_eval_early_error_suppressed(&self, name: &str) -> bool {
-        self.is_eval_script && !self.is_strict && self.block_fn_suppressed.contains(name)
+        self.is_eval_script && !self.is_strict && self.decl.block_fn_suppressed.contains(name)
     }
 
     /// 位置词法压掉谓词（门控用）：自内向外扫全作用域栈，命中 lexical 为真的

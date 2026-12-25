@@ -39,15 +39,17 @@ impl Emitter {
         // 为可变 var 绑定（体内容器内 `f = 123` 可覆写块绑定）；非块路径恒不可写。
         // 判定依据提升 sub-pass 标志：首个 sub-pass 发顶层函数声明（恒不可写），
         // 其余 sub-pass 发的函数声明皆为块级（if/while/for/switch/try 支臂与块直接子）。
-        let is_block_function = !ctx.in_hoisting_subpass;
+        let is_block_function = !ctx.decl.in_hoisting_subpass;
         let var_reg = if is_block_function {
-            if ctx.is_eval_early_error_suppressed(&name) || ctx.if_arm_lex_suppressed_nodes.contains(&(node as usize)) {
+            if ctx.is_eval_early_error_suppressed(&name)
+                || ctx.decl.if_arm_lex_suppressed_nodes.contains(&(node as usize))
+            {
                 // 早期错误跳过（Annex B.3.3.3）与非 eval 位置词法压掉（门控登记）：
                 // 不写入任何绑定，函数体只求值副作用（CREATE_CLOSURE 照发，结果
                 // 寄存器丢弃，不发 STORE_VAR）。
                 self.materialize_function_declaration_var_only(fd, &name, ctx, true)?
             } else {
-                match ctx.block_fn_entry_mats.last().and_then(|m| m.get(&name)) {
+                match ctx.decl.block_fn_entry_mats.last().and_then(|m| m.get(&name)) {
                     Some(&m) if m == node => ctx.lookup(&name)?,
                     Some(_) => self.materialize_function_declaration_var_only(fd, &name, ctx, true)?,
                     None => self.materialize_function_declaration(fd, &name, ctx, true)?,
@@ -71,7 +73,7 @@ impl Emitter {
         //
         // 顶层不可写内置名不写回：sloppy 下对其赋值（put）永不成功，跳过与执行等价；
         // 顶层情形另补全局对象属性写（与 for-in 循环头的顶层写同形）。
-        let writeback_lex_suppressed = ctx.block_fn_suppressed.contains(&name)
+        let writeback_lex_suppressed = ctx.decl.block_fn_suppressed.contains(&name)
             && (ctx.is_eval_script || ctx.has_lexical_binding_in_enclosing_scopes(&name));
         if !ctx.is_strict
             && !fd.generator
@@ -212,7 +214,7 @@ impl Emitter {
                     // 不按名字解析：此处块内 Let 绑定已占内层作用域，按名解析
                     // （`is_global_tier_name`）会命中块绑定误判为非顶层；嵌套函数作用域
                     // 的同名局部 var 不在全局 ctx 上，经 `is_global_scope` 门禁不走全局对象写。
-                    if ctx.is_global_scope && var_target == 0 && ctx.global_tier_names.contains(&name) {
+                    if ctx.is_global_scope && var_target == 0 && ctx.decl.global_tier_names.contains(&name) {
                         // 全局词法镜像成员探测：命中时泄漏名与调用方（顶层）词法绑定共享，
                         // 函数对象丢弃（node 对照：globalThis 无该属性名，读取命中词法值），
                         // 跳过全局属性写，镜像保留词法值。var/函数声明名的镜像命中已被程序

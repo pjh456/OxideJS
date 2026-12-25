@@ -217,7 +217,7 @@ impl Emitter {
     ///   块直接子不受影响。
     /// - 支臂为容器（循环/`try`/`with`/标签/显式块）时按各自作用域规则继续下钻，
     ///   使嵌套 `if` 支臂的函数声明同样到达门控。
-    /// - `carried_lex` 栈（`ctx.block_fn_carried_lex`）携带树根到当前列表外侧
+    /// - `carried_lex` 栈（`ctx.decl.block_fn_carried_lex`）携带树根到当前列表外侧
     ///   各层列表的直接词法声明名并集：词法预声明排在函数预声明之后，当前列表
     ///   的词法名不在作用域栈上，须随递归压栈下传（嵌套 if 与容器下钻时并入
     ///   当前列表词法名）。
@@ -233,7 +233,7 @@ impl Emitter {
     ) {
         // 当前列表直接词法名入携带集：词法声明在列表内提升，列表内全部位置
         // （含 if 支臂）同见整份列表词法名。携带集按递归层级压/弹。
-        let mut carried: HashSet<String> = ctx.block_fn_carried_lex.last().cloned().unwrap_or_default();
+        let mut carried: HashSet<String> = ctx.decl.block_fn_carried_lex.last().cloned().unwrap_or_default();
         for statement in statements {
             match statement {
                 Statement::VariableDeclaration(vd) => {
@@ -267,7 +267,7 @@ impl Emitter {
                 _ => {}
             }
         }
-        ctx.block_fn_carried_lex.push(carried.clone());
+        ctx.decl.block_fn_carried_lex.push(carried.clone());
         for statement in statements {
             match statement {
                 Statement::FunctionDeclaration(f) => {
@@ -284,13 +284,15 @@ impl Emitter {
                         // 也不建——登记节点地址，声明点据此走 var_only 物化丢弃闭包
                         // （与发射侧配对）。strict 帧无 Annex B 改写，if 支臂函数
                         // 是块作用域绑定，不受词法压掉。
-                        let carried_hit = ctx.block_fn_carried_lex.last().is_some_and(|c| c.contains(name));
+                        let carried_hit = ctx.decl.block_fn_carried_lex.last().is_some_and(|c| c.contains(name));
                         if !ctx.is_strict
                             && (carried_hit
                                 || ctx.has_lexical_binding_in_scopes(name)
                                 || ctx.param_names.contains(name))
                         {
-                            ctx.if_arm_lex_suppressed_nodes.insert(&**f as *const _ as *const () as usize);
+                            ctx.decl
+                                .if_arm_lex_suppressed_nodes
+                                .insert(&**f as *const _ as *const () as usize);
                             continue;
                         }
                     }
@@ -359,7 +361,7 @@ impl Emitter {
                 _ => {}
             }
         }
-        ctx.block_fn_carried_lex.pop();
+        ctx.decl.block_fn_carried_lex.pop();
     }
 
     /// `if` 支臂裸函数声明的名是否已有外层 var/函数绑定承载：sloppy eval 顶层查
@@ -371,11 +373,11 @@ impl Emitter {
     fn if_arm_has_outer_var_carrier(ctx: &CompileCtx, name: &str) -> bool {
         if ctx.is_eval_script {
             return !ctx.is_strict
-                && !ctx.block_fn_suppressed.contains(name)
+                && !ctx.decl.block_fn_suppressed.contains(name)
                 && !(ctx.is_global_scope && CompileCtx::is_non_writable_global_builtin(name));
         }
         !ctx.param_names.contains(name)
-            && ctx.unsuppressed_block_fn_positions.contains(name)
+            && ctx.decl.unsuppressed_block_fn_positions.contains(name)
             && !(ctx.is_global_scope && CompileCtx::is_non_writable_global_builtin(name))
     }
 

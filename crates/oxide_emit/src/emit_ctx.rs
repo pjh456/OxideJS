@@ -246,8 +246,7 @@ impl BindingCtx {
 }
 
 /// 声明登记状态：块级函数预声明门控、词法循环头、顶层 var 名、eval 声明与
-/// 提升子 pass 标志。字段在 1019.5.2.2 从 `CompileCtx` 平铺字段整体搬入。
-#[allow(dead_code)]
+/// 提升子 pass 标志。`CompileCtx` 声明组，旧平铺字段已删除，调用点走 `decl.` 路径。
 pub(crate) struct DeclCtx {
     /// 块级函数名按 sloppy 模式下与浏览器/web 实现惯例兼容的行为建外层绑定的抑制集
     /// （形参 ∪ 函数作用域树内词法声明名）：抑制集内名字退化为纯块作用域；预声明期定稿，实例化与声明点写回两侧同查。
@@ -311,6 +310,26 @@ pub(crate) struct DeclCtx {
     /// 声明（名绑定恒不可写）与块级函数声明（Annex B.3.3 块绑定为可变 var 绑定）。
     /// 仅程序/函数体发射入口在提升 sub-pass 内置位，不跨嵌套函数继承。
     pub(crate) in_hoisting_subpass: bool,
+}
+
+impl DeclCtx {
+    pub(crate) fn new() -> Self {
+        Self {
+            block_fn_suppressed: HashSet::new(),
+            unsuppressed_block_fn_positions: HashSet::new(),
+            if_arm_lex_suppressed_nodes: HashSet::new(),
+            block_fn_carried_lex: Vec::new(),
+            block_fn_entry_mats: Vec::new(),
+            global_tier_names: HashSet::new(),
+            eval_local_var_names: HashSet::new(),
+            for_head_env_names: HashSet::new(),
+            pending_for_head_names: HashSet::new(),
+            for_head_store_registers: HashSet::new(),
+            for_head_keep: HashSet::new(),
+            for_head_depth: None,
+            in_hoisting_subpass: false,
+        }
+    }
 }
 
 /// 控制流状态：完成值帧栈、打开中的 try handler 栈、with 作用域栈与子帧继承快照。

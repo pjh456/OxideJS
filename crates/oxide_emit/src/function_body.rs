@@ -378,7 +378,7 @@ impl Emitter {
         }
         // 顶层已声明 var 名集随作用域继承：嵌套函数裸读/写顶层 var 直连全局对象
         // （经继承的 scope-0 绑定 + 作用域索引判定，不被局部同名遮蔽误判）。
-        ctx.global_tier_names = parent_ctx.global_tier_names.clone();
+        ctx.decl.global_tier_names = parent_ctx.decl.global_tier_names.clone();
         // eval 起源随作用域继承：eval 顶层 var/函数名在嵌套函数内同样可删（物化
         // c:true 全局属性），delete 分类判定读此标志。
         ctx.is_eval_origin = parent_ctx.is_eval_origin;
@@ -467,13 +467,13 @@ impl Emitter {
         // 位置被词法压掉的名不建（承载与门控/写回同源）；eval 依扁平抑制集
         // （Annex B.3.3.3）。求值期声明点把函数对象写回此绑定（见函数声明 emit）。
         if !ctx.is_strict {
-            ctx.block_fn_suppressed = scope_names.block_fn_suppressed.clone();
-            ctx.unsuppressed_block_fn_positions = collect_unsuppressed_block_fn_positions(body_stmts);
+            ctx.decl.block_fn_suppressed = scope_names.block_fn_suppressed.clone();
+            ctx.decl.unsuppressed_block_fn_positions = collect_unsuppressed_block_fn_positions(body_stmts);
             for name in &scope_names.block_function_names {
                 let carrier_ok = if ctx.is_eval_script {
-                    !ctx.block_fn_suppressed.contains(name)
+                    !ctx.decl.block_fn_suppressed.contains(name)
                 } else {
-                    !ctx.param_names.contains(name) && ctx.unsuppressed_block_fn_positions.contains(name)
+                    !ctx.param_names.contains(name) && ctx.decl.unsuppressed_block_fn_positions.contains(name)
                 };
                 if carrier_ok {
                     self.predeclare_var_name(name, &mut ctx);
@@ -792,25 +792,27 @@ impl Emitter {
                     // for 头前向名（C 风格 for 头 pending / for-in/for-of env）：
                     // 头绑定未 declare，按名回查命中外层同名 tier 绑定，映射值是
                     // ForHeadEnv 的 TDZ 索引，须保留为 upvalue。
-                    let for_head = parent_ctx.pending_for_head_names.contains(n.as_str())
-                        || parent_ctx.for_head_env_names.contains(n.as_str());
+                    let for_head = parent_ctx.decl.pending_for_head_names.contains(n.as_str())
+                        || parent_ctx.decl.for_head_env_names.contains(n.as_str());
                     // tier 绑定（scope 0 顶层 var/函数）：全局对象属性是唯一存储，
                     // 不建 cell；嵌套函数直读全局，不入 upvalue。映射中为同名块级
                     // 绑定保留的 entry 不属该 tier 绑定，不得按名捕获。
                     let tier =
                         !for_head
                             && parent_ctx.scopes.symbols.lookup_any_binding(n.as_str()).is_some_and(
-                                |(_, scope_idx)| scope_idx == 0 && parent_ctx.global_tier_names.contains(n.as_str()),
+                                |(_, scope_idx)| {
+                                    scope_idx == 0 && parent_ctx.decl.global_tier_names.contains(n.as_str())
+                                },
                             );
                     if tier {
                         return false;
                     }
                     parent_ctx.visible_binding_reg(n.as_str()).is_some()
-                        || parent_ctx.pending_for_head_names.contains(n.as_str())
+                        || parent_ctx.decl.pending_for_head_names.contains(n.as_str())
                 })
                 .map(|(n, &i)| {
-                    let idx = if parent_ctx.for_head_env_names.contains(n.as_str())
-                        || parent_ctx.pending_for_head_names.contains(n.as_str())
+                    let idx = if parent_ctx.decl.for_head_env_names.contains(n.as_str())
+                        || parent_ctx.decl.pending_for_head_names.contains(n.as_str())
                     {
                         // 词法循环头名：头绑定在右值区编译时未进符号表（按名回查
                         // 会误命中外层同名绑定），索引由 ForHeadEnv 覆盖映射分配，
@@ -1284,7 +1286,7 @@ impl Emitter {
                 .map(|id| id.name.as_str())
                 .collect();
             for name in &scope_names.block_function_names {
-                if !ctx.block_fn_suppressed.contains(name) && !labeled_hoisted.contains(name.as_str()) {
+                if !ctx.decl.block_fn_suppressed.contains(name) && !labeled_hoisted.contains(name.as_str()) {
                     name_set.insert(name.clone());
                 }
             }
@@ -1357,7 +1359,7 @@ impl Emitter {
         ctx.push_completion_list();
         // 提升 sub-pass 标志置位：声明点据此区分顶层函数声明（名绑定恒不可写）
         // 与块级函数声明（Annex B.3.3 块绑定为可变 var 绑定）。
-        ctx.in_hoisting_subpass = true;
+        ctx.decl.in_hoisting_subpass = true;
         for stmt in body_stmts {
             if Self::is_body_hoisted_function_decl(stmt) {
                 if let Some(reg) = self.emit_statement(stmt, ctx)? {
@@ -1366,7 +1368,7 @@ impl Emitter {
                 }
             }
         }
-        ctx.in_hoisting_subpass = false;
+        ctx.decl.in_hoisting_subpass = false;
         for stmt in body_stmts {
             if Self::is_body_hoisted_function_decl(stmt) {
                 continue;

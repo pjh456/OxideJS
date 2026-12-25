@@ -275,7 +275,7 @@ impl Emitter {
         if ctx.is_eval_script_with_env {
             return false;
         }
-        ctx.global_tier_names.contains(name) && matches!(ctx.scopes.symbols.lookup_any_binding(name), Some((_, 0)))
+        ctx.decl.global_tier_names.contains(name) && matches!(ctx.scopes.symbols.lookup_any_binding(name), Some((_, 0)))
     }
 
     /// 顶层已声明 var 的裸写落到全局对象属性（顶层 var 的唯一存储）：顶层普通
@@ -581,14 +581,14 @@ impl Emitter {
         // 抑制集。
         let mut block_fn_names: Vec<String> = Vec::new();
         if !ctx.is_strict {
-            ctx.block_fn_suppressed = scope_names.block_fn_suppressed.clone();
-            ctx.unsuppressed_block_fn_positions = collect_unsuppressed_block_fn_positions(&program.body);
+            ctx.decl.block_fn_suppressed = scope_names.block_fn_suppressed.clone();
+            ctx.decl.unsuppressed_block_fn_positions = collect_unsuppressed_block_fn_positions(&program.body);
             block_fn_names = scope_names.block_function_names.clone();
             for name in &block_fn_names {
                 let carrier_ok = if ctx.is_eval_script {
-                    !ctx.block_fn_suppressed.contains(name)
+                    !ctx.decl.block_fn_suppressed.contains(name)
                 } else {
-                    ctx.unsuppressed_block_fn_positions.contains(name)
+                    ctx.decl.unsuppressed_block_fn_positions.contains(name)
                 };
                 if carrier_ok && !CompileCtx::is_non_writable_global_builtin(name) {
                     self.predeclare_var_name(name, &mut ctx);
@@ -607,7 +607,7 @@ impl Emitter {
         if ctx.is_eval_script_with_env {
             let env_reg = ctx.eval_env_reg();
             for name in &block_fn_names {
-                if ctx.block_fn_suppressed.contains(name) || CompileCtx::is_non_writable_global_builtin(name) {
+                if ctx.decl.block_fn_suppressed.contains(name) || CompileCtx::is_non_writable_global_builtin(name) {
                     continue;
                 }
                 let Some(env_reg) = env_reg else { continue };
@@ -687,7 +687,7 @@ impl Emitter {
         // 落环境对象后 eval 帧静态读见声明旧值。
         if !ctx.is_eval_script_with_env {
             for name in &block_fn_names {
-                if !ctx.block_fn_suppressed.contains(name) && !CompileCtx::is_non_writable_global_builtin(name) {
+                if !ctx.decl.block_fn_suppressed.contains(name) && !CompileCtx::is_non_writable_global_builtin(name) {
                     tier_names.insert(name.clone());
                 }
             }
@@ -698,9 +698,9 @@ impl Emitter {
         if ctx.is_eval_script {
             let mut local_names = var_names.clone();
             local_names.extend(scope_names.top_level_function_names.iter().cloned());
-            ctx.eval_local_var_names = local_names;
+            ctx.decl.eval_local_var_names = local_names;
         }
-        ctx.global_tier_names = tier_names;
+        ctx.decl.global_tier_names = tier_names;
         // 合成 cell 错位：环境层背书 cell 与链预置 cell（及此前任何预声明 cell）
         // 占据低段索引，捕获分析的名字排序索引从 0 起重算，两者原位相撞——入口
         // TDZ 占位与声明写会覆掉链/环境 cell 现值。捕获名 cell 整体错位到合成段
@@ -733,7 +733,7 @@ impl Emitter {
         let block_level_names = scope_names.block_level_decl_names.clone();
         ctx.bindings
             .captured_bindings
-            .retain(|n, _| !ctx.global_tier_names.contains(n) || block_level_names.contains(n));
+            .retain(|n, _| !ctx.decl.global_tier_names.contains(n) || block_level_names.contains(n));
         // 顶层函数级绑定 cell 索引回填：预声明已完成，绑定已齐。
         ctx.backfill_captured_cell_idxs();
 
@@ -747,12 +747,17 @@ impl Emitter {
         // TDZ 占位，声明前的嵌套写与调用方读均撞 TDZ。非 eval 上下文泄漏名属 tier
         // 名集，经下方过滤排除，不受影响。
         let mut entry_cell_names: Vec<String> = var_names.into_iter().collect();
-        entry_cell_names.extend(block_fn_names.iter().filter(|n| !ctx.block_fn_suppressed.contains(*n)).cloned());
+        entry_cell_names.extend(
+            block_fn_names
+                .iter()
+                .filter(|n| !ctx.decl.block_fn_suppressed.contains(*n))
+                .cloned(),
+        );
         entry_cell_names.sort();
         entry_cell_names.dedup();
         let mut var_names: Vec<String> = entry_cell_names
             .into_iter()
-            .filter(|n| ctx.bindings.captured_bindings.contains_key(n) && !ctx.global_tier_names.contains(n))
+            .filter(|n| ctx.bindings.captured_bindings.contains_key(n) && !ctx.decl.global_tier_names.contains(n))
             .collect();
         // HashSet 迭代序带随机种子，排序后入口 MAKE_CELL 发射序跨进程稳定。
         var_names.sort();
@@ -817,7 +822,9 @@ impl Emitter {
             gdi_var_names.extend(
                 block_fn_names
                     .iter()
-                    .filter(|n| !ctx.block_fn_suppressed.contains(*n) && !CompileCtx::is_non_writable_global_builtin(n))
+                    .filter(|n| {
+                        !ctx.decl.block_fn_suppressed.contains(*n) && !CompileCtx::is_non_writable_global_builtin(n)
+                    })
                     .cloned(),
             );
         }
@@ -843,13 +850,13 @@ impl Emitter {
         // 首个 sub-pass：发函数声明（hoisting），保证任何代码运行前函数对象已就绪。
         // 提升 sub-pass 标志置位：声明点据此区分顶层函数声明（名绑定恒不可写）
         // 与块级函数声明（Annex B.3.3 块绑定为可变 var 绑定）。
-        ctx.in_hoisting_subpass = true;
+        ctx.decl.in_hoisting_subpass = true;
         for stmt in &program.body {
             if matches!(stmt, Statement::FunctionDeclaration(_)) {
                 self.emit_statement(stmt, &mut ctx)?;
             }
         }
-        ctx.in_hoisting_subpass = false;
+        ctx.decl.in_hoisting_subpass = false;
 
         // 第二个 sub-pass：发其余所有语句。
         let mut last_result: Option<u32> = None;

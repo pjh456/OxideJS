@@ -457,7 +457,7 @@ impl Emitter {
             // 词法绑定豁免：块级 let/const 与 tier 名同名（遮蔽顶层 var）时真源在
             // 块寄存器（经 upvalue 注入或调用点寄存器），留在环境对象。
             .filter(|(name, binding, scope_idx)| {
-                !(*scope_idx == 0 && ctx.global_tier_names.contains(name.as_str()) && !binding.lexical)
+                !(*scope_idx == 0 && ctx.decl.global_tier_names.contains(name.as_str()) && !binding.lexical)
             })
             // 全局层继承词法名不进环境对象：作用域 0 的继承拷贝中带词法标志、且父帧
             // 下标为 0 者（宿主脚本顶层 let/const/class 的继承拷贝）的唯一真源是全局
@@ -518,7 +518,7 @@ impl Emitter {
             // 全局层名不进环境对象（与绑定条目同规则）：顶层 var/函数声明的唯一
             // 存储是全局对象属性，eval 帧回退全局解析正确；全局词法镜像名真源在
             // 镜像，upvalue cell 可能从未初始化（var 捕获 cell 无声明点写）。
-            if ctx.global_tier_names.contains(name.as_str()) {
+            if ctx.decl.global_tier_names.contains(name.as_str()) {
                 continue;
             }
             if ctx.global_lexical_root && ctx.bindings.inherited_outer_names.get(name.as_str()) == Some(&0) {

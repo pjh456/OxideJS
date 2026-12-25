@@ -44,7 +44,7 @@ impl Emitter {
         }
         // case 内函数声明的块入口初始化：同名重复声明按源序物化，末次声明成为
         // 入口值；声明点复用块槽写回外层 var（见 emit_function_declaration）。
-        ctx.block_fn_entry_mats.push(HashMap::new());
+        ctx.decl.block_fn_entry_mats.push(HashMap::new());
         for case in cases.iter() {
             for s in &case.consequent {
                 self.emit_block_fn_entry_init_stmt(s, ctx)?;
@@ -88,7 +88,7 @@ impl Emitter {
             }
             ctx.pop_completion_list();
         }
-        ctx.block_fn_entry_mats.pop();
+        ctx.decl.block_fn_entry_mats.pop();
         ctx.labels.set_label_pos(end_label, ctx.insts.len());
         // CaseBlock 正常完成出口：逆序释放本块声明的资源。
         if has_using {

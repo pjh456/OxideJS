@@ -32,7 +32,7 @@ impl Emitter {
             .collect_for_head_lexical_names(&fo.left)
             .map(|names| {
                 // for-of 全头名保留（无撤出覆盖），保留集填全头名供头名回填门控。
-                ctx.for_head_keep.extend(names.iter().cloned());
+                ctx.decl.for_head_keep.extend(names.iter().cloned());
                 self.begin_for_head_env(names, ctx)
             })
             .transpose()?;
@@ -96,7 +96,7 @@ impl Emitter {
             .collect_for_head_lexical_names(&fo.left)
             .map(|names| {
                 // for-await-of 全头名保留（无撤出覆盖），保留集填全头名供头名回填门控。
-                ctx.for_head_keep.extend(names.iter().cloned());
+                ctx.decl.for_head_keep.extend(names.iter().cloned());
                 self.begin_for_head_env(names, ctx)
             })
             .transpose()?;

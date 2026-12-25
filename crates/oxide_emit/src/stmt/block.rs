@@ -26,7 +26,7 @@ impl Emitter {
         // 块级函数声明的块入口初始化：直接子（含标签直接子体）闭包物化入预
         // 声明块槽，声明语句前读命中函数对象（sloppy 与 strict 同形）；声明
         // 点不再重编闭包，只处理外层 var 写回（见 emit_function_declaration）。
-        ctx.block_fn_entry_mats.push(HashMap::new());
+        ctx.decl.block_fn_entry_mats.push(HashMap::new());
         for s in &block.body {
             self.emit_block_fn_entry_init_stmt(s, ctx)?;
         }
@@ -41,7 +41,7 @@ impl Emitter {
             }
         }
         ctx.pop_completion_list();
-        ctx.block_fn_entry_mats.pop();
+        ctx.decl.block_fn_entry_mats.pop();
         // 块尾正常完成：逆序释放本块声明的资源（异常/return 穿越跳过本点）。
         if has_using {
             ctx.emit_dispose_pop();
@@ -80,7 +80,8 @@ impl Emitter {
                 self.materialize_function_declaration(fd, &name, ctx, true)?;
                 // 登记声明节点 arena 地址（Box 解引到 arena 本体）：声明点
                 // 以同一节点地址判同一，区分本声明入口物化与同名支臂。
-                ctx.block_fn_entry_mats
+                ctx.decl
+                    .block_fn_entry_mats
                     .last_mut()
                     .unwrap()
                     .entry(name)

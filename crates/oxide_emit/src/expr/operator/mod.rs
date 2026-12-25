@@ -390,7 +390,7 @@ impl Emitter {
                         // 的 tier 名集为空，自有顶层 var/函数名经 eval_own_top
                         // 判可删。
                         ctx.is_implicit_global_reg(binding.reg)
-                            || (ctx.is_eval_origin && ctx.global_tier_names.contains(name))
+                            || (ctx.is_eval_origin && ctx.decl.global_tier_names.contains(name))
                             || eval_own_top
                     } else {
                         // 函数/块作用域局部绑定：非属性引用，恒 false。

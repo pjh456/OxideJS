@@ -84,7 +84,7 @@ impl Emitter {
         // 的同名遮蔽声明与 catch 参数不在此深度，不回填（否则遮蔽绑定的追加索引
         // 被头名索引覆写，声明写落入头绑定 cell 污染头值）。
         // 非 for 头绑定（函数级 / 块级 / catch 参数）已由各自路径置位，不在此覆盖。
-        if ctx.for_head_keep.contains(name) && ctx.for_head_depth == Some(ctx.scopes.symbols.scopes.len()) {
+        if ctx.decl.for_head_keep.contains(name) && ctx.decl.for_head_depth == Some(ctx.scopes.symbols.scopes.len()) {
             if let Some(&idx) = ctx.bindings.captured_bindings.get(name) {
                 ctx.set_binding_cell_idx(name, idx);
             }
@@ -126,8 +126,8 @@ impl Emitter {
             } else {
                 ctx.inst(Inst::new(op, Operand::Reg(src_reg), Operand::Imm(cell_idx as u16), Operand::None));
                 // C 风格 for 头绑定：cell 之外补写绑定寄存器——循环体/test/update 读寄存器，
-                // 每迭代 fresh 拷贝的源也是寄存器（见 `CompileCtx::for_head_store_registers`）。
-                if ctx.for_head_store_registers.contains(name) {
+                // 每迭代 fresh 拷贝的源也是寄存器（见 `DeclCtx::for_head_store_registers`）。
+                if ctx.decl.for_head_store_registers.contains(name) {
                     ctx.inst(Inst::new(
                         OpCode::STORE_VAR,
                         Operand::Reg(target_reg),

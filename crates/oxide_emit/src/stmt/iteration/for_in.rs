@@ -81,15 +81,15 @@ impl Emitter {
         // 头名回填门控按作用域深度判定：本环境生效期间，仅 for 语句自身作用域
         // （`push_scope` 后最内层）的声明点是头绑定声明点；体内嵌套作用域的同名
         // 遮蔽声明不在此深度，不触发回填。
-        let prev_depth = ctx.for_head_depth;
-        ctx.for_head_depth = Some(ctx.scopes.symbols.scopes.len());
+        let prev_depth = ctx.decl.for_head_depth;
+        ctx.decl.for_head_depth = Some(ctx.scopes.symbols.scopes.len());
         let mut entries = Vec::with_capacity(names.len());
         for name in names {
             let saved = ctx.bindings.captured_bindings.remove(&name);
             let tdz_idx = ctx.alloc_cell_idx();
             ctx.bindings.captured_bindings.insert(name.clone(), tdz_idx);
             // 头名登记：声明点索引解析据此走映射回退，不就地追加新索引。
-            ctx.for_head_env_names.insert(name.clone());
+            ctx.decl.for_head_env_names.insert(name.clone());
             // MAKE_CELL 的 16 位立即数：低字节是 cell 索引，高字节 bit 0 是
             // 未初始化标记。标志折入立即数高字节（0x0100），dispatch 侧按字节
             // 拆回两字段。
@@ -149,10 +149,10 @@ impl Emitter {
                     ctx.bindings.captured_bindings.remove(&name);
                 }
             }
-            ctx.for_head_env_names.remove(&name);
-            ctx.for_head_keep.remove(&name);
+            ctx.decl.for_head_env_names.remove(&name);
+            ctx.decl.for_head_keep.remove(&name);
         }
-        ctx.for_head_depth = env.prev_depth;
+        ctx.decl.for_head_depth = env.prev_depth;
     }
 
     pub(crate) fn emit_for_in_statement(&self, stmt: &Statement, ctx: &mut CompileCtx) -> Result<Option<u32>, String> {
@@ -168,7 +168,7 @@ impl Emitter {
             .collect_for_head_lexical_names(&fi.left)
             .map(|names| {
                 // for-in 全头名保留（无撤出覆盖），保留集填全头名供头名回填门控。
-                ctx.for_head_keep.extend(names.iter().cloned());
+                ctx.decl.for_head_keep.extend(names.iter().cloned());
                 self.begin_for_head_env(names, ctx)
             })
             .transpose()?;

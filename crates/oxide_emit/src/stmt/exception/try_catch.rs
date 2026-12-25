@@ -49,7 +49,7 @@ impl Emitter {
         // try 块 lexical 声明是局部绑定：不做受限全局名检查（重复声明错在 emit 期报）。
         let _ = self.predeclare_lexical_declarations(&ts.block.body, ctx);
         // 块级函数声明的块入口初始化：声明点前读命中函数对象，声明点复用入口槽。
-        ctx.block_fn_entry_mats.push(HashMap::new());
+        ctx.decl.block_fn_entry_mats.push(HashMap::new());
         for s in &ts.block.body {
             self.emit_block_fn_entry_init_stmt(s, ctx)?;
         }
@@ -63,7 +63,7 @@ impl Emitter {
             }
         }
         ctx.pop_completion_list();
-        ctx.block_fn_entry_mats.pop();
+        ctx.decl.block_fn_entry_mats.pop();
         // try 体正常完成出口：逆序释放本体声明的资源。
         if try_has_using {
             ctx.emit_dispose_pop();
@@ -106,7 +106,7 @@ impl Emitter {
             self.predeclare_block_function_declarations(&catch.body.body, ctx, false);
             // catch 块 lexical 声明同为局部绑定：不做受限全局名检查。
             let _ = self.predeclare_lexical_declarations(&catch.body.body, ctx);
-            ctx.block_fn_entry_mats.push(HashMap::new());
+            ctx.decl.block_fn_entry_mats.push(HashMap::new());
             for s in &catch.body.body {
                 self.emit_block_fn_entry_init_stmt(s, ctx)?;
             }
@@ -120,7 +120,7 @@ impl Emitter {
                 }
             }
             ctx.pop_completion_list();
-            ctx.block_fn_entry_mats.pop();
+            ctx.decl.block_fn_entry_mats.pop();
             ctx.inst(Inst::new(
                 OpCode::LOAD_VAR,
                 Operand::Reg(result_reg),
@@ -154,7 +154,7 @@ impl Emitter {
             self.predeclare_block_function_declarations(&ts.finalizer.as_ref().unwrap().body, ctx, false);
             // finally 块 lexical 声明同为局部绑定：不做受限全局名检查。
             let _ = self.predeclare_lexical_declarations(&ts.finalizer.as_ref().unwrap().body, ctx);
-            ctx.block_fn_entry_mats.push(HashMap::new());
+            ctx.decl.block_fn_entry_mats.push(HashMap::new());
             for s in &ts.finalizer.as_ref().unwrap().body {
                 self.emit_block_fn_entry_init_stmt(s, ctx)?;
             }
@@ -167,7 +167,7 @@ impl Emitter {
                 }
             }
             ctx.pop_completion_list();
-            ctx.block_fn_entry_mats.pop();
+            ctx.decl.block_fn_entry_mats.pop();
             // finally 体正常完成出口：逆序释放本体声明的资源。
             if finally_has_using {
                 ctx.emit_dispose_pop();

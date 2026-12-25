@@ -74,11 +74,11 @@ impl Emitter {
                 for name in &names {
                     if ctx.bindings.captured_bindings.contains_key(name) || self.is_global_tier_name(ctx, name) {
                         head_keep.insert(name.clone());
-                        ctx.for_head_keep.insert(name.clone());
+                        ctx.decl.for_head_keep.insert(name.clone());
                     }
                 }
                 head_env = Some(self.begin_for_head_env(names.clone(), ctx)?);
-                ctx.for_head_store_registers = names.iter().cloned().collect();
+                ctx.decl.for_head_store_registers = names.iter().cloned().collect();
                 head_names = Some(names);
             }
         }
@@ -88,13 +88,13 @@ impl Emitter {
             } else if let ForStatementInit::VariableDeclaration(decl) = init {
                 // C 风格 for 头 let/const 名在 init 表达式发射期间视为可见：头名不像
                 // 块级 let/const 那样在块入口预声明，init 内闭包创建点头名尚不在符号表，
-                // 可见性过滤会误删其前向捕获（见 `CompileCtx::pending_for_head_names`）。
-                let saved_pending = ctx.pending_for_head_names.clone();
+                // 可见性过滤会误删其前向捕获（见 `DeclCtx::pending_for_head_names`）。
+                let saved_pending = ctx.decl.pending_for_head_names.clone();
                 if !matches!(decl.kind, VariableDeclarationKind::Var) {
                     for d in &decl.declarations {
                         let mut head_names = Vec::new();
                         self.collect_pattern_binding_names(&d.id, &mut head_names);
-                        ctx.pending_for_head_names.extend(head_names);
+                        ctx.decl.pending_for_head_names.extend(head_names);
                     }
                 }
                 for d in &decl.declarations {
@@ -164,11 +164,11 @@ impl Emitter {
                         }
                     }
                 }
-                ctx.pending_for_head_names = saved_pending;
+                ctx.decl.pending_for_head_names = saved_pending;
             }
         }
-        ctx.for_head_store_registers.clear();
-        ctx.for_head_keep.clear();
+        ctx.decl.for_head_store_registers.clear();
+        ctx.decl.for_head_keep.clear();
         // 撤出非保留头名的覆盖：普通 for-let 回退寄存器循环，只有被闭包引用或与顶层
         // var/函数同名的头名保留独立 cell 贯穿循环。
         for name in head_names.iter().flatten() {
