@@ -3,25 +3,62 @@
 
 use std::sync::Arc;
 
+use oxide_compiler::compiler::Compiler;
 use oxide_compiler::DefaultCompilerService;
 use oxide_kernel::kernel::{KernelConfig, KernelCore};
+use oxide_parser::Allocator;
+use oxide_test262::test262_host::register_host_hook;
 use oxide_types::value::JsValue;
 use oxide_vm::vm::Vm;
 
-use crate::support;
+/// 求值失败信息：message 是一行摘要。
+struct EvalError {
+    message: String,
+}
+
+/// 建 VM 并注册 `$262` 宿主钩子（进程级，重复注册忽略）。
+fn new_host_vm() -> Vm {
+    register_host_hook();
+    let mut vm = Vm::new();
+    vm.set_compiler_service(Arc::new(DefaultCompilerService));
+    vm
+}
+
+/// parse → compile → run，复用传入的 VM，返回顶层执行结果。
+fn run(vm: &mut Vm, source: &str) -> Result<JsValue, EvalError> {
+    let allocator = Allocator::default();
+    let program = oxide_parser::parse(&allocator, source).map_err(|e| EvalError {
+        message: format!("parse error: {}", e[0].message),
+    })?;
+    let module = Compiler::new().compile(&program).map_err(|e| EvalError {
+        message: format!("compile error: {e}"),
+    })?;
+    vm.run(&Arc::new(module)).map_err(|e| EvalError {
+        message: format!("vm error: {e}"),
+    })
+}
+
+/// 字符串值走 lookup_str，非字符串值走 Display。
+fn to_str(vm: &Vm, val: JsValue) -> String {
+    if val.is_string() {
+        vm.lookup_str(val).unwrap_or_default()
+    } else {
+        format!("{val}")
+    }
+}
 
 /// 单测辅助：源串 → 结果串（字符串值解包实际内容，运行错误以 `vm error: ...` 呈现）。
 fn eval(source: &str) -> String {
-    let mut vm = support::new_vm_with_default_service();
-    match support::run(&mut vm, source) {
-        Ok(result) => support::to_str(&vm, result),
+    let mut vm = new_host_vm();
+    match run(&mut vm, source) {
+        Ok(result) => to_str(&vm, result),
         Err(e) => e.message,
     }
 }
 
 /// 单测辅助：在调用方提供的 VM 上执行源串，返回原始结果值（低阈值配置钉用）。
 fn eval_on(vm: &mut Vm, source: &str) -> Result<JsValue, String> {
-    support::run(vm, source).map_err(|e| e.message)
+    run(vm, source).map_err(|e| e.message)
 }
 
 /// `$262` 作为编译期已知全局绑定：typeof 为 object，`global` 即 globalThis。
@@ -90,6 +127,7 @@ fn gc_runs_without_error() {
 /// 收集前的 mark 必须覆盖全部可达对象，漏标即误回收、读回悬垂。
 #[test]
 fn gc_keeps_reachable_session_objects_alive() {
+    register_host_hook();
     let mut config = KernelConfig::minimal();
     config.set_session_gc_threshold(4096);
     let mut vm = Vm::with_kernel_core(KernelCore::new(config));

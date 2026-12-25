@@ -54,6 +54,7 @@ fn run_module(main: &str, deps: &[(&str, &str)], probe: &str) -> String {
     let module = Compiler::new()
         .compile_module(&program, "main.mjs", &mut loader)
         .expect("compile module");
+    oxide_test262::test262_host::register_host_hook();
     let mut vm = Vm::new();
     vm.run(&Arc::new(module)).expect("module run");
     let allocator = oxide_parser::Allocator::default();

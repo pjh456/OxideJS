@@ -362,5 +362,8 @@ pub(crate) fn build_runner_engine() -> Engine {
     kernel_config.max_call_depth = 256;
     kernel_config.min_pool_size = 0;
     kernel_config.max_pool_size = Some(1);
+    // `$262` 宿主对象经绑定层钩子注入：进程级注册一次，完整初始化与 global
+    // 脏替换两条路径都会触发。须在 Engine::new 预热池前注册。
+    crate::test262_host::register_host_hook();
     Engine::new(kernel_config)
 }

@@ -24,7 +24,7 @@ use oxide_types::value::JsValue;
 /// 仅做字段分类。mark/sweep 驻留在 `Vm` 上：GC 需扫描所有
 /// 子结构的根（regs、frames、for_in_iters、for_of_iters、exception_value 等），
 /// 无法限制在 GcState 内。
-pub(crate) struct GcState {
+pub struct GcState {
     pub(crate) session_gc: SessionGc,
     pub(crate) session_object_ptrs: Vec<*mut JsObject>,
     pub(crate) session_string_ptrs: Vec<*mut JsString>,
@@ -57,7 +57,7 @@ pub(crate) struct GcState {
     pub(crate) gc_watermark: usize,
     /// 宿主强制收集旗标（`$262.gc()`）：native 重入中置位，由下一个顶层
     /// 指令边界（完整收集的唯一安全点：无在途 builtin 局部裸指针）消费。
-    pub(crate) pending_forced_collect: bool,
+    pub pending_forced_collect: bool,
     /// GC 压力模式开关（构造时读环境变量 `OXIDE_GC_PRESSURE`，存在即开）：
     /// 开启后每个顶层指令边界做一次完整收集，与强制收集共用同一安全点入口，
     /// 同时跳过两个水位触发的档（完整收集已涵盖其全部工作）。

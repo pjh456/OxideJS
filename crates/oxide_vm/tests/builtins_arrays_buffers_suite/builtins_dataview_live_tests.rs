@@ -1,3 +1,4 @@
+use oxide_test262::test262_host::register_host_hook;
 use oxide_vm::vm::Vm;
 
 use crate::support;
@@ -6,6 +7,7 @@ use crate::support;
 /// 偏移 ToNumber 恰发生一次（重取点在强转之后）。
 #[test]
 fn dv_ctor_custom_proto_detach_throws() {
+    register_host_hook();
     let mut vm = Vm::new();
     let result = support::run(
         &mut vm,
@@ -141,6 +143,7 @@ fn dv_bytelength_fixed_shrink_typeerror() {
 /// byteOffset getter detach 守卫：detached 缓冲 → TypeError。
 #[test]
 fn dv_byteoffset_detach_throws() {
+    register_host_hook();
     let mut vm = Vm::new();
     let result = support::run(
         &mut vm,

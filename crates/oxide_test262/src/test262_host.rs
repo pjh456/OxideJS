@@ -11,8 +11,8 @@ use oxide_types::object::{JsObject, NativeFnPtr, PropAttributes};
 use oxide_types::private_key::{encode_symbol_key, WELL_KNOWN_SYMBOL_TO_STRING_TAG};
 use oxide_types::value::JsValue;
 
-use crate::bindings::{apply_binding_table, bind_accessor_getter_key, bind_global_value, BindEnv};
-use crate::vm::Vm;
+use oxide_vm::bindings::{apply_binding_table, bind_accessor_getter_key, bind_global_value, BindEnv};
+use oxide_vm::vm::Vm;
 
 /// `$262` 未实现方法统一抛错：消息带 `not supported`，runner 据此按能力缺失跳过。
 fn not_supported(vm: &mut Vm, feature: &str) -> NativeResult {
@@ -127,7 +127,7 @@ fn build_abstract_module_source_ctor(env: BindEnv<'_>) -> *mut JsObject {
     ctor.set_function(true);
     ctor.type_tag = JsObject::OBJ_TYPE_CONSTRUCTOR;
     ctor.set_native_fn(Some(unsafe {
-        NativeFnPtr::from_raw(oxide_runtime_api::module::abstract_module_source_ctor::<crate::vm::Vm> as *const ())
+        NativeFnPtr::from_raw(oxide_runtime_api::module::abstract_module_source_ctor::<oxide_vm::vm::Vm> as *const ())
     }));
     ctor.set_native_arg_count(0);
 
@@ -165,7 +165,7 @@ fn build_abstract_module_source_ctor(env: BindEnv<'_>) -> *mut JsObject {
         proto_ref,
         tag_key,
         "get [Symbol.toStringTag]",
-        oxide_runtime_api::module::abstract_module_source_to_string_tag::<crate::vm::Vm> as *const (),
+        oxide_runtime_api::module::abstract_module_source_to_string_tag::<oxide_vm::vm::Vm> as *const (),
     );
 
     world.track_leaked_object(ctor_ptr);
@@ -219,4 +219,10 @@ pub fn bind_test262_host(env: BindEnv<'_>, global: &mut JsObject) {
     let host_ptr = Box::into_raw(Box::new(host));
     env.world().track_leaked_object(host_ptr);
     bind_global_value(env.core, global, "$262", JsValue::from_js_object(host_ptr));
+}
+
+/// 把 `$262` 宿主对象钩子注册进 oxide_vm 绑定层：进程级，首次注册生效。
+/// 完整初始化与 global 脏替换两条路径都会触发该钩子。
+pub fn register_host_hook() {
+    oxide_vm::bindings::register_host_object_hook(bind_test262_host);
 }

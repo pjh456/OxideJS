@@ -29,6 +29,7 @@ num-traits = "0.2"
 proptest.workspace = true
 regress.workspace = true
 oxide_builtins = { path = "../oxide_builtins" }
+oxide_test262 = { path = "../oxide_test262" }
 oxide_ir = { path = "../oxide_ir" }
 oxide_emit = { path = "../oxide_emit" }
 oxide_compiler = { path = "../oxide_compiler" }

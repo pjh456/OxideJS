@@ -3,6 +3,7 @@
 use oxide_runtime_api::array_buffer::*;
 
 use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
+use oxide_test262::test262_host::register_host_hook;
 use oxide_types::object::{JsObject, NativeFnPtr};
 use oxide_types::value::JsValue;
 use oxide_vm::vm::Vm;
@@ -78,6 +79,7 @@ fn eval_ab(vm: &mut Vm, source: &str) -> Result<JsValue, String> {
 /// TypeError 形。
 #[test]
 fn mark_immutable_flag_and_guard() {
+    register_host_hook();
     let mut vm = Vm::new();
     let r = eval_ab(
         &mut vm,
@@ -142,6 +144,7 @@ fn transfer_dest_payload_field_table() {
 /// immutable 守卫在求值之前（强转不跑）。
 #[test]
 fn resize_guard_order_pins() {
+    register_host_hook();
     let mut vm = Vm::new();
     let r = eval_ab(
         &mut vm,
@@ -207,6 +210,7 @@ fn sti_source_writable_after_return() {
 /// 重检抛 TypeError（不交付结果）。
 #[test]
 fn slice_source_detach_in_construct_throws() {
+    register_host_hook();
     let mut vm = Vm::new();
     let r = eval_ab(
         &mut vm,
@@ -336,6 +340,7 @@ fn grow_coercion_window_refetch() {
 /// 状态不变。
 #[test]
 fn sab_has_no_detach_surface() {
+    register_host_hook();
     let mut vm = Vm::new();
     let r = eval_ab(
         &mut vm,

@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use oxide_compiler::compiler::Compiler;
 use oxide_parser::Allocator;
+use oxide_test262::test262_host::register_host_hook;
 use oxide_types::value::JsValue;
 use oxide_vm::vm::Vm;
 
@@ -35,6 +36,7 @@ const SCRIPT: &str = "(function () { \
 /// 关臂：同一脚本在缺省环境下退化为现状——小脚本分配不超水位，零收集。
 #[test]
 fn gc_pressure_mode_env_toggle() {
+    register_host_hook();
     // 开臂：设环境变量后构造 VM（每次构造读环境变量，不缓存）。
     std::env::set_var("OXIDE_GC_PRESSURE", "1");
     let mut vm = Vm::new();

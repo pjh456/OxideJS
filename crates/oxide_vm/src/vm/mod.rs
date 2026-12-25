@@ -238,7 +238,7 @@ pub struct Vm {
     /// session GC 簿记与 10 个内建原型槽（见 `realm` 模块）。以 `Arc` 持有：
     /// 可变组经 `RefCell` 内部可变性在 `&Arc<Realm>` 下改写，teardown 归
     /// `Drop for Realm`（per-realm 消亡：Arc 计数归零时收尾）。
-    pub(crate) realm: Arc<Realm>,
+    pub realm: Arc<Realm>,
     /// `"length"` 属性键的 intern id 缓存：进程内稳定（PermInterner append-only、
     /// KernelCore 不重建），属性 get/set 热路径免每次 intern（hash64 + DashMap +
     /// RwLock 读锁）。

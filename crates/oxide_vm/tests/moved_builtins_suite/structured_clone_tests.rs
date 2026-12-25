@@ -5,6 +5,7 @@ use oxide_runtime_api::*;
 
 use oxide_runtime_api::map::MapInner;
 use oxide_runtime_api::set::{SetInner, SetKey};
+use oxide_test262::test262_host::register_host_hook;
 use oxide_types::object::JsObject;
 use oxide_types::object::PropAttributes;
 use oxide_types::value::JsValue;
@@ -20,6 +21,7 @@ fn eval(source: &str) -> Result<(Vm, JsValue), String> {
     let module = oxide_compiler::compiler::Compiler::new()
         .compile(&program)
         .map_err(|e| format!("compile: {e}"))?;
+    register_host_hook();
     let mut vm = Vm::new();
     let result = vm.run(&Arc::new(module))?;
     Ok((vm, result))

@@ -29,10 +29,12 @@ impl fmt::Display for EvalError {
 }
 
 pub fn new_vm() -> Vm {
+    oxide_test262::test262_host::register_host_hook();
     Vm::new()
 }
 
 pub fn new_vm_with_default_service() -> Vm {
+    oxide_test262::test262_host::register_host_hook();
     let mut vm = Vm::new();
     vm.set_compiler_service(Arc::new(DefaultCompilerService));
     vm

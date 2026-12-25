@@ -114,7 +114,7 @@ impl Vm {
     /// - `native_call_depth` 在 native 调用期间 ±1；错误对象写入异常通道。
     /// - native 分支返回后重载调用方模块的 builtin 镜像槽（外层 native pack
     ///   实参区在飞时跳过该域）。
-    pub(crate) fn call_function_sync(
+    pub fn call_function_sync(
         &mut self, callee: JsValue, receiver: JsValue, args: &[JsValue],
     ) -> Result<JsValue, String> {
         vm_debug!("call_function_sync: args={} callee_is_object={}", args.len(), callee.is_object());

@@ -111,7 +111,7 @@ impl<'a> BindEnv<'a> {
         self.session.builtin_world()
     }
     /// 本绑定环境的 realm 编号（well-known 符号键编码用）。
-    pub(crate) fn realm_id(&self) -> u32 {
+    pub fn realm_id(&self) -> u32 {
         self.realm_id
     }
     /// 共享 shape forge。
@@ -132,6 +132,24 @@ pub(crate) fn kernel_env<'a>(env: BindEnv<'a>) -> oxide_kernel::builtin::BindEnv
         world: env.session.builtin_world(),
         shape_forge: env.core.shape_forge().as_ref(),
         string_forge: env.core.perm_interner().as_ref(),
+    }
+}
+
+/// 宿主对象注册钩子：入口侧（test262 runner 等）在进程级注入一次，绑定层在
+/// 完整初始化与 global 脏替换两条路径上各调用一次。未注入时两条路径都不绑定。
+pub type HostObjectHook = fn(BindEnv<'_>, &mut JsObject);
+
+static HOST_OBJECT_HOOK: std::sync::OnceLock<HostObjectHook> = std::sync::OnceLock::new();
+
+/// 注册进程级宿主对象钩子：首次注册生效，重复注册忽略。
+pub fn register_host_object_hook(hook: HostObjectHook) {
+    let _ = HOST_OBJECT_HOOK.set(hook);
+}
+
+/// 在两条绑定路径上执行已注册的宿主对象钩子；未注册时静默跳过。
+pub(crate) fn run_host_object_hook(env: BindEnv<'_>, global: &mut JsObject) {
+    if let Some(hook) = HOST_OBJECT_HOOK.get() {
+        hook(env, global);
     }
 }
 
@@ -209,7 +227,7 @@ fn configure_existing_ctor(ctor: &P<JsObject>, native_fn: *const (), arg_count: 
 /// - 表中所有函数项指针须为合法的 `NativeFn`（转成 `*const ()`），此处经
 ///   `NativeFnPtr::from_raw` 转换。
 /// - `bind_method` 的返回值被丢弃：单条绑定失败不中断后续条目。
-pub(crate) fn apply_binding_table(env: BindEnv<'_>, target: &mut JsObject, bindings: &[(&'static str, *const (), u8)]) {
+pub fn apply_binding_table(env: BindEnv<'_>, target: &mut JsObject, bindings: &[(&'static str, *const (), u8)]) {
     let kenv = kernel_env(env);
     for (name, func, nargs) in bindings {
         // SAFETY: 绑定表中所有条目都是转成 *const () 的 NativeFn 函数项指针。
@@ -243,7 +261,8 @@ pub(crate) fn bind_accessor_getter(env: BindEnv<'_>, proto: &mut JsObject, name:
 /// # 注意事项
 /// getter 函数对象登记进 world 释放表，与 `bind_method` 的方法 wrapper 同一生命周期约定
 /// （session 收尾时统一释放）。
-pub(crate) fn bind_accessor_getter_key(
+#[expect(clippy::not_unsafe_ptr_arg_deref)] // getter 函数项指针由调用方保证合法，仅转 NativeFnPtr 不转移所有权
+pub fn bind_accessor_getter_key(
     env: BindEnv<'_>, proto: &mut JsObject, key: u32, getter_label: &str, getter_fn: *const (),
 ) {
     let shape_forge = env.shape_forge();
@@ -791,7 +810,7 @@ fn sync_iterator_function_prototype(env: BindEnv<'_>, global: &mut JsObject) {
 /// 重建后保留的目标）原位更新槽值，无槽时开新槽。内置全局值统一非枚举：
 /// 描述符 { writable:true, enumerable:false, configurable:true }，与构造器/
 /// 命名空间对象（Math/JSON/Reflect/Temporal 等）规范一致。
-pub(crate) fn bind_global_value(core: &Arc<KernelCore>, global: &mut JsObject, name: &str, value: JsValue) {
+pub fn bind_global_value(core: &Arc<KernelCore>, global: &mut JsObject, name: &str, value: JsValue) {
     let si = core.perm_interner().intern(name).0;
     if let Some(pos) = core.shape_forge().lookup_position(global.shape_id(), si) {
         // 原位更新：旧对象指针不得滞留在属性 vec，shape 链不得继续增长。
@@ -1151,7 +1170,7 @@ pub fn bind_global_builtin_slots(
         JsValue::from_js_object(env.world().console_object.as_ptr() as *mut JsObject),
     );
     bind_event::bind_event(env, global);
-    crate::test262_host::bind_test262_host(env, global);
+    run_host_object_hook(env, global);
     let global_this = JsValue::from_js_object(global as *mut JsObject);
     bind_existing_global(core, global, "globalThis", global_this);
 }
@@ -1311,6 +1330,6 @@ pub fn init_kernel_builtins(core: &Arc<KernelCore>, session: &mut KernelSession,
     bind_global::bind_global(env, global);
     bind_global_value(core, global, "globalThis", JsValue::from_js_object(global_ptr));
     bind_console::bind_console(env, global);
-    crate::test262_host::bind_test262_host(env, global);
+    run_host_object_hook(env, global);
     session.record_snapshot();
 }

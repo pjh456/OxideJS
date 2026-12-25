@@ -1,3 +1,4 @@
+use oxide_test262::test262_host::register_host_hook;
 use std::sync::Arc;
 
 use oxide_compiler::compiler::Compiler;
@@ -23,6 +24,7 @@ fn eval_bool(source: &str) -> bool {
 /// [[IsHTMLDDA]] 宿主对象按 undefined 处理（B.3.4），Boolean() 应返 false。
 #[test]
 fn boolean_html_dda_is_falsy() {
+    register_host_hook();
     assert!(!eval_bool("Boolean($262.IsHTMLDDA)"));
 }
 

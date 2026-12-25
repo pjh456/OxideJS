@@ -18,6 +18,7 @@ mod shard_protocol;
 mod stats;
 mod supervise;
 mod tcp_window_transport;
+mod test262_host;
 mod test262_log;
 mod window_transport;
 mod worker;

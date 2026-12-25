@@ -8,6 +8,7 @@ use oxide_types::object::{JsObject, NativeFnPtr};
 use oxide_types::value::JsValue;
 
 use oxide_runtime_api::message_value::MessageValue;
+use oxide_test262::test262_host::register_host_hook;
 use oxide_vm::vm::Vm;
 use std::mem;
 
@@ -95,6 +96,7 @@ fn eval(source: &str) -> Result<(Vm, JsValue), String> {
     let module = oxide_compiler::compiler::Compiler::new()
         .compile(&program)
         .map_err(|e| format!("compile: {e}"))?;
+    register_host_hook();
     let mut vm = Vm::new();
     let result = vm.run(&std::sync::Arc::new(module))?;
     Ok((vm, result))
