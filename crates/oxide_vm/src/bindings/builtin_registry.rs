@@ -44,7 +44,8 @@ pub fn vm_builtin_registry() -> &'static BuiltinRegistry {
 
 /// VM 本地 spec 追加集（表序即安装顺序）：模块求值辅助、eval（VM 本地实现）、
 /// ShadowRealm 与 AsyncDisposableStack 原型方法。Worker 族 spec 见
-/// `oxide_host::worker_builtin_specs`（Engine 注入时追加）。
+/// `bind_host_worker::worker_builtin_specs`（`host` 特性开时由
+/// `register_builtin_specs` 追加）。
 pub fn vm_local_builtin_specs() -> Vec<BuiltinSpec> {
     let mut specs: Vec<BuiltinSpec> =
         vec![BuiltinSpec::global_function("__moduleWaitAll", 0, module_wait_all as *const ())];
@@ -69,7 +70,8 @@ pub fn vm_local_builtin_specs() -> Vec<BuiltinSpec> {
         2,
         crate::shadow_realm::import_value as *const (),
     ));
-    // Worker 族 spec 迁 oxide_host（worker_builtin_specs），Engine 注入时追加。
+    // Worker 族 spec 见 bind_host_worker::worker_builtin_specs（host 特性门控，
+    // register_builtin_specs 追加）。
     // AsyncDisposableStack 原型方法（disposeAsync 为 VM 本地实现）。
     for (name, fn_ptr, nargs) in [
         (
@@ -109,14 +111,17 @@ pub fn vm_local_builtin_specs() -> Vec<BuiltinSpec> {
     specs
 }
 
-/// 幂等注册进程级内置注册表：builtins spec 表追加 VM 本地集后经静态钩子注入；
-/// 已注册即 no-op。`Engine::new` 与 `Vm::new` 路径都经此。
+/// 幂等注册进程级内置注册表：builtins spec 表追加 VM 本地集（`host` 特性开时
+/// 再追加 Worker 族 spec）后经静态钩子注入；已注册即 no-op。`Engine::new` 与
+/// `Vm::new` 路径都经此，两条路径得到同一份表。
 pub fn register_builtin_specs() {
     if builtin_registry().is_some() {
         return;
     }
     let mut specs = oxide_runtime_api::builtin_specs::build_builtin_specs::<Vm>().into_specs();
     specs.extend(vm_local_builtin_specs());
+    #[cfg(feature = "host")]
+    specs.extend(crate::bindings::bind_host_worker::worker_builtin_specs());
     let registry: &'static BuiltinRegistry = Box::leak(Box::new(BuiltinRegistry::new(specs)));
     register_builtin_registry(registry);
 }

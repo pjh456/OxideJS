@@ -33,6 +33,10 @@ pub mod bind_event;
 pub mod bind_function;
 /// global 对象上的普通全局函数（parseInt、isNaN 等）绑定。
 pub mod bind_global;
+/// host worker 绑定（Worker 构造器、postMessage/terminate 原型方法、on* 访问器
+/// 与 Worker 族 spec 表）；oxide_vm `host` 特性门控，worker 运行时在 oxide_host。
+#[cfg(feature = "host")]
+pub mod bind_host_worker;
 /// Intl 命名空间对象与十组构造器/原型的 native 绑定（骨架阶段）。
 pub mod bind_intl;
 /// Iterator 相关全局辅助对象（%IteratorPrototype% 等）绑定。

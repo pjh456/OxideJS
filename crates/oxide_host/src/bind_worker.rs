@@ -42,8 +42,9 @@ pub fn bind_worker(env: oxide_vm::bindings::BindEnv<'_>, global: &mut JsObject) 
     let sh = env.shape_forge();
     let slot = BuiltinCtorSlot::WorkerConstructor;
 
-    // 构造器 spec（宿主侧注册）。注册表先于本钩子注入时（进程内首批 Vm 构造）
-    // Worker spec 可能缺席：静默跳过，后续 Vm 构造补绑（绑定幂等）。
+    // 构造器 spec（Worker 族表经 register_builtin_specs / Engine::new 两条路径
+    // 都进注册表）。防御性早退：注册表缺 Worker spec 时静默跳过，后续 Vm 构造
+    // 补绑（绑定幂等）。
     let Some(ctor_spec) = vm_builtin_registry()
         .by_target(BuiltinTarget::GlobalConstructor)
         .find(|spec| spec.ctor_slot == slot)
