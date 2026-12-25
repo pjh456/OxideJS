@@ -285,9 +285,9 @@ fn run_tests() -> bool {
 
     let total = paths.len();
 
-    // 确定 worker 数。`KernelCore` + session 状态是 `!Send`（它持有
-    // 经 Arc 共享的一个 kernel；相反每个 worker 构建并拥有自己的
-    // 引擎 + harness 源注册表 + 前缀缓存。只有 `PathBuf` 和
+    // 确定 worker 数。session 状态是 `!Send`（`JsObject` 存裸属性指针），
+    // 每个 worker 构建并拥有自己的引擎 + harness 源注册表 + 前缀缓存；
+    // `KernelCore` 经 Arc 共享。只有 `PathBuf` 和
     // `TestResult`（均 `Send`）跨线程。worker 从共享原子游标取测试下标，
     // 实现动态负载均衡。
     let default_workers = if config.no_skip {

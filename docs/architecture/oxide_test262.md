@@ -41,16 +41,17 @@
 9. It feeds the outcome to `judge`; the guard returns the VM on drop.
 10. Clean VMs reuse after `Vm::full_reset`; unwound VMs are discarded.
 11. Config: minimal pool (0 to 1), 50M-step limit, depth limit 256.
-12. Supervised mode cuts `OXIDE_TEST262_WINDOW` windows, runs child workers.
-13. Each child writes heartbeats, failure lines, and last-pc scenes.
-14. The supervisor enforces wall timeouts, kills a stuck worker, resumes after.
-15. `LocalFileWindowTransport` handles the file protocol.
-16. Remote supervision binds a loopback TCP endpoint, one conn per window.
-17. `TcpWindowTransport` swaps NDJSON frames with `--worker`, auth by token.
-18. Frames carry heartbeats, failures, scenes, and done events.
-19. Safe mode uses a Unix socket variant for crash-isolated workers.
-20. The runner aggregates into `RunStats`, prints pass/fail/skip totals.
-21. It emits categories, sample fail lists, directory/subkey groupings.
+12. Supervised mode cuts `OXIDE_TEST262_WINDOW` windows into child workers.
+13. `OXIDE_TEST262_SUPERVISORS` sets concurrent supervised windows (default 16).
+14. Each child writes heartbeats, failure lines, and last-pc scenes.
+15. The supervisor enforces wall timeouts, kills a stuck worker, resumes after.
+16. `LocalFileWindowTransport` handles the file protocol.
+17. Remote supervision binds a loopback TCP endpoint, one conn per window.
+18. `TcpWindowTransport` swaps NDJSON frames with `--worker`, auth by token.
+19. Frames carry heartbeats, failures, scenes, and done events.
+20. Safe mode uses a Unix socket variant for crash-isolated workers.
+21. The runner aggregates into `RunStats`, prints pass/fail/skip totals.
+22. It emits categories, sample fail lists, directory/subkey groupings.
 22. `--verbose` adds lines; `--no-fail-list` drops the list, keeps stats.
 23. `--version` reports the git short hash from `build.rs`.
 24. Chunk mode spawns child processes and parses each summary line.
