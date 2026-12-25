@@ -1,14 +1,15 @@
 use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
+use oxide_runtime_api::BuiltinCtorSlot;
 use oxide_types::object::{JsObject, NativeFnPtr, PropAttributes};
+use oxide_types::private_key::WELL_KNOWN_SYMBOL_ASYNC_DISPOSE;
 use oxide_types::value::JsValue;
 
-use crate::async_disposable::dispose_async;
-use crate::bindings::{
-    apply_binding_table, bind_accessor_getter, bind_disposable_stack::write_proto_constructor, bind_global_value,
-    bind_well_known_data_property, bind_well_known_method_alias, configure_native_constructor, BindEnv,
-};
+use crate::bindings::bind_disposable_stack::write_proto_constructor;
+use crate::bindings::builtin_registry::{install_proto_accessors, install_proto_methods, install_symbol_tags, BindEnv};
+use crate::bindings::{bind_global_value, bind_well_known_method_alias, configure_native_constructor};
 
-/// 在 `AsyncDisposableStack.prototype` 上安装方法/别名/访问器/@@toStringTag。
+/// 在 `AsyncDisposableStack.prototype` 上安装方法/访问器/@@toStringTag（注册表
+/// spec，disposeAsync 为 VM 本地实现）。
 ///
 /// 幂等：proto 上已有 `use` 方法（全新 proto 或已完整绑定）时整组跳过，
 /// 保留原型经 dirty reset 重复经过时安全。`@@asyncDispose` 别名须在
@@ -24,45 +25,12 @@ pub fn bind_async_disposable_stack_protos(env: BindEnv<'_>) {
     if env.shape_forge().lookup_position(proto.shape_id(), si_use).is_some() {
         return;
     }
-
-    apply_binding_table(
-        env,
-        proto,
-        &[
-            (
-                "use",
-                oxide_builtins::disposable_stack::async_disposable_stack_use::<crate::vm::Vm> as *const (),
-                1,
-            ),
-            (
-                "adopt",
-                oxide_builtins::disposable_stack::async_disposable_stack_adopt::<crate::vm::Vm> as *const (),
-                2,
-            ),
-            (
-                "defer",
-                oxide_builtins::disposable_stack::async_disposable_stack_defer::<crate::vm::Vm> as *const (),
-                1,
-            ),
-            (
-                "move",
-                oxide_builtins::disposable_stack::async_disposable_stack_move::<crate::vm::Vm> as *const (),
-                0,
-            ),
-            ("disposeAsync", dispose_async as *const (), 0),
-        ],
-    );
-    bind_accessor_getter(
-        env,
-        proto,
-        "disposed",
-        oxide_builtins::disposable_stack::async_disposable_stack_disposed_getter::<crate::vm::Vm> as *const (),
-    );
+    let slot = BuiltinCtorSlot::AsyncDisposableStackProto;
+    install_proto_methods(env, proto, slot);
+    install_proto_accessors(env, proto, slot);
     // @@asyncDispose 与 disposeAsync 为同一函数对象（先绑 disposeAsync 再取源槽）。
-    bind_well_known_method_alias(env.core, proto, "disposeAsync", 11, env.realm_id);
-    let sf = env.string_forge();
-    let tag = JsValue::perm_string(sf.string_ptr(sf.intern("AsyncDisposableStack").0));
-    bind_well_known_data_property(env.core, proto, 9, tag, PropAttributes::new(false, false, true), env.realm_id);
+    bind_well_known_method_alias(env.core, proto, "disposeAsync", WELL_KNOWN_SYMBOL_ASYNC_DISPOSE, env.realm_id);
+    install_symbol_tags(env, proto, slot);
 }
 
 /// 把 `AsyncDisposableStack` 构造器绑定到 global（init 与 full_reset global 重建共用）。

@@ -1,11 +1,12 @@
 //! 内置 spec 的单一安装路径：global 函数幂等安装、核心构造器（Object/Function/
 //! Error）安装、Error 子类型 Box 构造器安装与 Object/Function/Error 原型方法、
-//! Reflect 单例、console 方法、ShadowRealm 构造器安装，以及 math、number、
-//! bigint、boolean、symbol、string、regexp、json、date、temporal、intl 各域与
-//! array_buffer、shared_array_buffer、data_view、typed_array 家族、atomics 的
-//! 构造器、原型、常量、访问器与全局槽安装。进程级注册表经 runtime_api 静态钩子注入；未注册时由
-//! builtins 按 `Vm` 单态化兜底建表并注册，全部 session 创建路径（`Vm::new`、
-//! `with_kernel_core`、VM 池与 worker）读到同一份表。
+//! Reflect 单例、console 方法、ShadowRealm 与 Worker 构造器安装，以及 math、
+//! number、bigint、boolean、symbol、string、regexp、json、date、temporal、intl
+//! 各域与 array_buffer、shared_array_buffer、data_view、typed_array 家族、
+//! atomics、event 族、message_channel、broadcast_channel、disposable_stack 的
+//! 构造器、原型、常量、访问器与全局槽安装。进程级注册表经 runtime_api 静态钩子
+//! 注入；未注册时由 builtins 按 `Vm` 单态化兜底建表并注册，全部 session 创建
+//! 路径（`Vm::new`、`with_kernel_core`、VM 池与 worker）读到同一份表。
 
 use oxide_kernel::builtin::FnWrapperKey;
 use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
@@ -30,8 +31,9 @@ fn module_wait_all(vm: &mut Vm, args: &[u8]) -> NativeResult {
     vm.module_wait_all(args)
 }
 
-/// 进程级内置注册表：builtins spec 表追加 VM 本地模块求值辅助与 ShadowRealm
-/// 构造器/原型方法后注入静态钩子。
+/// 进程级内置注册表：builtins spec 表追加 VM 本地模块求值辅助、ShadowRealm 与
+/// Worker 构造器/原型方法、MessageChannel/BroadcastChannel on* 访问器与
+/// AsyncDisposableStack 原型方法后注入静态钩子。
 pub fn vm_builtin_registry() -> &'static BuiltinRegistry {
     if let Some(registry) = builtin_registry() {
         return registry;
@@ -55,6 +57,80 @@ pub fn vm_builtin_registry() -> &'static BuiltinRegistry {
         "importValue",
         2,
         crate::shadow_realm::import_value as *const (),
+    ));
+    // Worker 为 VM 原生实现（构造器 Box 自建，不占 BuiltinWorld 槽）。
+    specs.push(BuiltinSpec::global_constructor(
+        "Worker",
+        BuiltinCtorSlot::WorkerConstructor,
+        1,
+        1,
+        crate::worker::bindings::worker_constructor as *const (),
+    ));
+    specs.push(BuiltinSpec::proto_method(
+        "postMessage",
+        BuiltinCtorSlot::WorkerConstructor,
+        1,
+        crate::worker::bindings::worker_post_message as *const (),
+    ));
+    specs.push(BuiltinSpec::proto_method(
+        "terminate",
+        BuiltinCtorSlot::WorkerConstructor,
+        0,
+        crate::worker::bindings::worker_terminate as *const (),
+    ));
+    for name in ["onmessage", "onerror", "onmessageerror"] {
+        specs.push(BuiltinSpec::proto_accessor_getset(
+            name,
+            BuiltinCtorSlot::WorkerConstructor,
+            crate::worker::bindings::worker_event_handler_getter as *const (),
+            crate::worker::bindings::worker_event_handler_setter as *const (),
+        ));
+    }
+    // MessageChannel/MessagePort 与 BroadcastChannel 的 on* 访问器（VM 本地事件处理器）。
+    for (slot, names) in [
+        (BuiltinCtorSlot::MessageChannelConstructor, ["onmessage", "onmessageerror", "onerror"]),
+        (BuiltinCtorSlot::BroadcastChannelConstructor, ["onmessage", "onmessageerror", "onerror"]),
+    ] {
+        for name in names {
+            specs.push(BuiltinSpec::proto_accessor_getset(
+                name,
+                slot,
+                crate::worker::bindings::worker_event_handler_getter as *const (),
+                crate::worker::bindings::worker_event_handler_setter as *const (),
+            ));
+        }
+    }
+    // AsyncDisposableStack 原型方法（disposeAsync 为 VM 本地实现）。
+    for (name, fn_ptr, nargs) in [
+        ("use", oxide_builtins::disposable_stack::async_disposable_stack_use::<Vm> as *const (), 1),
+        (
+            "adopt",
+            oxide_builtins::disposable_stack::async_disposable_stack_adopt::<Vm> as *const (),
+            2,
+        ),
+        (
+            "defer",
+            oxide_builtins::disposable_stack::async_disposable_stack_defer::<Vm> as *const (),
+            1,
+        ),
+        (
+            "move",
+            oxide_builtins::disposable_stack::async_disposable_stack_move::<Vm> as *const (),
+            0,
+        ),
+        ("disposeAsync", crate::async_disposable::dispose_async as *const (), 0),
+    ] {
+        specs.push(BuiltinSpec::proto_method(name, BuiltinCtorSlot::AsyncDisposableStackProto, nargs, fn_ptr));
+    }
+    specs.push(BuiltinSpec::proto_accessor_getter(
+        "disposed",
+        BuiltinCtorSlot::AsyncDisposableStackProto,
+        oxide_builtins::disposable_stack::async_disposable_stack_disposed_getter::<Vm> as *const (),
+    ));
+    specs.push(BuiltinSpec::symbol_data_prop(
+        "AsyncDisposableStack",
+        BuiltinCtorSlot::AsyncDisposableStackProto,
+        oxide_types::private_key::WELL_KNOWN_SYMBOL_TO_STRING_TAG,
     ));
     let registry: &'static BuiltinRegistry = Box::leak(Box::new(BuiltinRegistry::new(specs)));
     register_builtin_registry(registry);
@@ -128,6 +204,14 @@ pub fn install_core_ctor_slot(env: BindEnv<'_>, global: &mut JsObject, slot: Bui
             BuiltinCtorSlot::MapConstructor => world.map_constructor.as_ptr() as *mut JsObject,
             BuiltinCtorSlot::SetConstructor => world.set_constructor.as_ptr() as *mut JsObject,
             BuiltinCtorSlot::DateConstructor => world.date_constructor.as_ptr() as *mut JsObject,
+            BuiltinCtorSlot::EventConstructor => world.event_constructor.as_ptr() as *mut JsObject,
+            BuiltinCtorSlot::MessageEventConstructor => world.message_event_constructor.as_ptr() as *mut JsObject,
+            BuiltinCtorSlot::ErrorEventConstructor => world.error_event_constructor.as_ptr() as *mut JsObject,
+            BuiltinCtorSlot::CustomEventConstructor => world.custom_event_constructor.as_ptr() as *mut JsObject,
+            BuiltinCtorSlot::MessageChannelConstructor => world.message_channel_constructor.as_ptr() as *mut JsObject,
+            BuiltinCtorSlot::BroadcastChannelConstructor => {
+                world.broadcast_channel_constructor.as_ptr() as *mut JsObject
+            }
             _ => continue,
         };
         let si = env.string_forge().intern(spec.name).0;
@@ -451,6 +535,42 @@ fn domain_ptrs(env: BindEnv<'_>, slot: BuiltinCtorSlot) -> (*mut JsObject, *mut 
             world.duration_format_constructor.as_ptr() as *mut JsObject,
             world.duration_format_proto.as_ptr() as *mut JsObject,
         ),
+        BuiltinCtorSlot::EventConstructor => (
+            world.event_constructor.as_ptr() as *mut JsObject,
+            world.event_proto.as_ptr() as *mut JsObject,
+        ),
+        BuiltinCtorSlot::MessageEventConstructor => (
+            world.message_event_constructor.as_ptr() as *mut JsObject,
+            world.message_event_proto.as_ptr() as *mut JsObject,
+        ),
+        BuiltinCtorSlot::ErrorEventConstructor => (
+            world.error_event_constructor.as_ptr() as *mut JsObject,
+            world.error_event_proto.as_ptr() as *mut JsObject,
+        ),
+        BuiltinCtorSlot::CustomEventConstructor => (
+            world.custom_event_constructor.as_ptr() as *mut JsObject,
+            world.custom_event_proto.as_ptr() as *mut JsObject,
+        ),
+        BuiltinCtorSlot::EventTargetProto => {
+            let ptr = world.event_target_proto.as_ptr() as *mut JsObject;
+            (ptr, ptr)
+        }
+        BuiltinCtorSlot::MessageChannelConstructor => (
+            world.message_channel_constructor.as_ptr() as *mut JsObject,
+            world.message_port_proto.as_ptr() as *mut JsObject,
+        ),
+        BuiltinCtorSlot::BroadcastChannelConstructor => (
+            world.broadcast_channel_constructor.as_ptr() as *mut JsObject,
+            world.broadcast_channel_proto.as_ptr() as *mut JsObject,
+        ),
+        BuiltinCtorSlot::DisposableStackProto => {
+            let ptr = world.disposable_stack_proto.as_ptr() as *mut JsObject;
+            (ptr, ptr)
+        }
+        BuiltinCtorSlot::AsyncDisposableStackProto => {
+            let ptr = world.async_disposable_stack_proto.as_ptr() as *mut JsObject;
+            (ptr, ptr)
+        }
         _ => panic!("domain_ptrs: 槽位不属于构造器/原型域表"),
     }
 }
@@ -553,13 +673,29 @@ pub fn install_proto_symbol_methods(env: BindEnv<'_>, proto: &mut JsObject, slot
     }
 }
 
-/// 原型字符串键访问器 getter spec 安装（set 恒 undefined）。
+/// 原型字符串键访问器 spec 安装：字符串键 getter（set 恒 undefined）→ get+set
+/// 对（表序即安装顺序）。
 pub fn install_proto_accessors(env: BindEnv<'_>, proto: &mut JsObject, slot: BuiltinCtorSlot) {
     for spec in vm_builtin_registry().by_target(BuiltinTarget::ProtoAccessorGetter) {
         if spec.ctor_slot != slot {
             continue;
         }
         bind_accessor_getter(env, proto, spec.name, spec.fn_ptr);
+    }
+    for spec in vm_builtin_registry().by_target(BuiltinTarget::ProtoAccessorGetset) {
+        if spec.ctor_slot != slot {
+            continue;
+        }
+        let key = env.string_forge().intern(spec.name).0;
+        bind_accessor_getset(
+            env,
+            proto,
+            key,
+            &format!("get {}", spec.name),
+            &format!("set {}", spec.name),
+            spec.fn_ptr,
+            spec.fn_ptr2,
+        );
     }
 }
 
@@ -641,7 +777,7 @@ pub fn install_global_functions_by_name(env: BindEnv<'_>, global: &mut JsObject,
 }
 
 /// 按 (target, ctor_slot) 收集 `(name, fn_ptr, nargs)` 安装表（表序即注册表序）。
-fn table_for(target: BuiltinTarget, slot: BuiltinCtorSlot) -> Vec<(&'static str, *const (), u8)> {
+pub fn table_for(target: BuiltinTarget, slot: BuiltinCtorSlot) -> Vec<(&'static str, *const (), u8)> {
     vm_builtin_registry()
         .by_target(target)
         .filter(|s| s.ctor_slot == slot)
@@ -1065,4 +1201,202 @@ fn install_intl_ctor(env: BindEnv<'_>, intl: &mut JsObject, slot: BuiltinCtorSlo
     install_ctor_methods(env, ctor, slot);
     install_symbol_tags(env, proto, slot);
     install_namespace_member(env, intl, slot);
+}
+
+/// 填一组构造器/原型 P 占位（Event 族、MessageChannel、BroadcastChannel 同型）：
+/// 构造器 function 标志、prototype 槽 {f,f,f}、name 槽 {f,f,t}、[[Prototype]] →
+/// Function.prototype（裸写幂等）；原型 constructor 槽 {t,f,t}、[[Prototype]] →
+/// `proto_chain`（裸写幂等）。槽写全部经 lookup_position 守卫，global-dirty
+/// 保留原型重复经过幂等。
+fn fill_world_ctor_pair(
+    env: BindEnv<'_>, ctor_ptr: *mut JsObject, proto_ptr: *mut JsObject, proto_chain: *mut JsObject, name: &str,
+) {
+    let world = env.world();
+    let sf = env.string_forge();
+    let sh = env.shape_forge();
+    let ctor = unsafe { &mut *ctor_ptr };
+    ctor.set_function(true);
+    let si_prototype = sf.intern("prototype").0;
+    if sh.lookup_position(ctor.shape_id(), si_prototype).is_none() {
+        let shape = sh.make_shape(ctor.shape_id(), si_prototype);
+        ctor.set_shape_id(shape);
+        let pos = ctor.push_prop(JsValue::from_js_object(proto_ptr));
+        ctor.set_data_meta(pos, PropAttributes::new(false, false, false));
+        ctor.bump_generation();
+    }
+    let si_name = sf.intern("name").0;
+    if sh.lookup_position(ctor.shape_id(), si_name).is_none() {
+        let shape = sh.make_shape(ctor.shape_id(), si_name);
+        ctor.set_shape_id(shape);
+        ctor.ensure_hash_props()
+            .push(JsValue::perm_string(sf.string_ptr(sf.intern(name).0)));
+        let pos = ctor.hash_props_vec().map_or(0, |v| v.len() as u32).saturating_sub(1);
+        ctor.set_data_meta(pos, PropAttributes::new(false, false, true));
+        ctor.bump_generation();
+    }
+    let fn_proto_val = JsValue::from_js_object(world.function_proto.as_ptr() as *mut JsObject);
+    let _ = ctor.set_proto(fn_proto_val);
+    let proto = unsafe { &mut *proto_ptr };
+    let si_constructor = sf.intern("constructor").0;
+    if sh.lookup_position(proto.shape_id(), si_constructor).is_none() {
+        let shape = sh.make_shape(proto.shape_id(), si_constructor);
+        proto.set_shape_id(shape);
+        let pos = proto.push_prop(JsValue::from_js_object(ctor_ptr));
+        proto.set_data_meta(pos, PropAttributes::new(true, false, true));
+        proto.bump_generation();
+    }
+    let _ = proto.set_proto(JsValue::from_js_object(proto_chain));
+}
+
+/// Event 族原型 getter 逐槽 lookup 守卫安装（global-dirty 保留原型已有槽即跳过）。
+fn install_event_proto_getters(env: BindEnv<'_>, proto: &mut JsObject, slot: BuiltinCtorSlot) {
+    let sh = env.shape_forge();
+    for spec in vm_builtin_registry().by_target(BuiltinTarget::ProtoAccessorGetter) {
+        if spec.ctor_slot != slot {
+            continue;
+        }
+        let si = env.string_forge().intern(spec.name).0;
+        if sh.lookup_position(proto.shape_id(), si).is_none() {
+            bind_accessor_getter(env, proto, spec.name, spec.fn_ptr);
+        }
+    }
+}
+
+/// Event 族四组构造器/原型对、EventTarget 原型与 global 槽安装（表序即原手工
+/// 安装顺序）。Event 常量 {t,f,t} 与原型方法/getter 逐槽 lookup 守卫。
+pub fn install_event(env: BindEnv<'_>, global: &mut JsObject) {
+    let world = env.world();
+    let sf = env.string_forge();
+    let sh = env.shape_forge();
+    let object_proto_ptr = world.object_proto.as_ptr() as *mut JsObject;
+    let event_proto_ptr = world.event_proto.as_ptr() as *mut JsObject;
+
+    // Event：[[Prototype]] → Object.prototype，常量 {t,f,t}。
+    let (event_ctor_ptr, _) = domain_ptrs(env, BuiltinCtorSlot::EventConstructor);
+    fill_world_ctor_pair(env, event_ctor_ptr, event_proto_ptr, object_proto_ptr, "Event");
+    install_core_ctor_slot(env, global, BuiltinCtorSlot::EventConstructor);
+    let ctor = unsafe { &mut *event_ctor_ptr };
+    for (name, value) in [("CAPTURING_PHASE", 1), ("AT_TARGET", 2), ("BUBBLING_PHASE", 3)] {
+        let si = sf.intern(name).0;
+        if sh.lookup_position(ctor.shape_id(), si).is_none() {
+            let shape = sh.make_shape(ctor.shape_id(), si);
+            ctor.set_shape_id(shape);
+            let pos = ctor.push_prop(JsValue::int(value));
+            ctor.set_data_meta(pos, PropAttributes::new(true, false, true));
+            ctor.bump_generation();
+        }
+    }
+    let proto = unsafe { &mut *event_proto_ptr };
+    if sh.lookup_position(proto.shape_id(), sf.intern("preventDefault").0).is_none() {
+        apply_binding_table(env, proto, &table_for(BuiltinTarget::ProtoMethod, BuiltinCtorSlot::EventConstructor));
+    }
+    install_event_proto_getters(env, proto, BuiltinCtorSlot::EventConstructor);
+
+    // MessageEvent / ErrorEvent / CustomEvent：[[Prototype]] → Event.prototype。
+    for (slot, name) in [
+        (BuiltinCtorSlot::MessageEventConstructor, "MessageEvent"),
+        (BuiltinCtorSlot::ErrorEventConstructor, "ErrorEvent"),
+        (BuiltinCtorSlot::CustomEventConstructor, "CustomEvent"),
+    ] {
+        let (ctor_ptr, proto_ptr) = domain_ptrs(env, slot);
+        fill_world_ctor_pair(env, ctor_ptr, proto_ptr, event_proto_ptr, name);
+        install_core_ctor_slot(env, global, slot);
+        let sub_proto = unsafe { &mut *proto_ptr };
+        install_event_proto_getters(env, sub_proto, slot);
+    }
+
+    // EventTarget 原型：[[Prototype]] → Object.prototype，三方法按 addEventListener 守卫。
+    let et_proto_ptr = world.event_target_proto.as_ptr() as *mut JsObject;
+    let et_proto = unsafe { &mut *et_proto_ptr };
+    let _ = et_proto.set_proto(JsValue::from_js_object(object_proto_ptr));
+    if sh
+        .lookup_position(et_proto.shape_id(), sf.intern("addEventListener").0)
+        .is_none()
+    {
+        apply_binding_table(env, et_proto, &table_for(BuiltinTarget::ProtoMethod, BuiltinCtorSlot::EventTargetProto));
+    }
+}
+
+/// MessageChannel 域安装：构造器/原型 P 占位、global 槽、原型方法与 readyState、
+/// on* 访问器（VM 本地事件处理器，逐槽 lookup 守卫）。
+pub fn install_message_channel(env: BindEnv<'_>, global: &mut JsObject) {
+    let world = env.world();
+    let slot = BuiltinCtorSlot::MessageChannelConstructor;
+    let (ctor_ptr, proto_ptr) = domain_ptrs(env, slot);
+    let et_proto_ptr = world.event_target_proto.as_ptr() as *mut JsObject;
+    fill_world_ctor_pair(env, ctor_ptr, proto_ptr, et_proto_ptr, "MessageChannel");
+    install_core_ctor_slot(env, global, slot);
+    let proto = unsafe { &mut *proto_ptr };
+    let sf = env.string_forge();
+    let sh = env.shape_forge();
+    if sh.lookup_position(proto.shape_id(), sf.intern("postMessage").0).is_none() {
+        apply_binding_table(env, proto, &table_for(BuiltinTarget::ProtoMethod, slot));
+    }
+    if sh.lookup_position(proto.shape_id(), sf.intern("readyState").0).is_none() {
+        let fn_ptr = vm_builtin_registry()
+            .by_target(BuiltinTarget::ProtoAccessorGetter)
+            .find(|s| s.ctor_slot == slot)
+            .map_or(std::ptr::null(), |s| s.fn_ptr);
+        bind_accessor_getter(env, proto, "readyState", fn_ptr);
+    }
+    for spec in vm_builtin_registry().by_target(BuiltinTarget::ProtoAccessorGetset) {
+        if spec.ctor_slot != slot {
+            continue;
+        }
+        let key = sf.intern(spec.name).0;
+        if sh.lookup_position(proto.shape_id(), key).is_none() {
+            bind_accessor_getset(
+                env,
+                proto,
+                key,
+                &format!("get {}", spec.name),
+                &format!("set {}", spec.name),
+                spec.fn_ptr,
+                spec.fn_ptr2,
+            );
+        }
+    }
+}
+
+/// BroadcastChannel 域安装：构造器/原型 P 占位、global 槽、原型方法、name/
+/// readyState getter 与 on* 访问器（逐槽 lookup 守卫）。
+pub fn install_broadcast_channel(env: BindEnv<'_>, global: &mut JsObject) {
+    let world = env.world();
+    let slot = BuiltinCtorSlot::BroadcastChannelConstructor;
+    let (ctor_ptr, proto_ptr) = domain_ptrs(env, slot);
+    let et_proto_ptr = world.event_target_proto.as_ptr() as *mut JsObject;
+    fill_world_ctor_pair(env, ctor_ptr, proto_ptr, et_proto_ptr, "BroadcastChannel");
+    install_core_ctor_slot(env, global, slot);
+    let proto = unsafe { &mut *proto_ptr };
+    let sf = env.string_forge();
+    let sh = env.shape_forge();
+    if sh.lookup_position(proto.shape_id(), sf.intern("postMessage").0).is_none() {
+        apply_binding_table(env, proto, &table_for(BuiltinTarget::ProtoMethod, slot));
+    }
+    for spec in vm_builtin_registry().by_target(BuiltinTarget::ProtoAccessorGetter) {
+        if spec.ctor_slot != slot {
+            continue;
+        }
+        let si = sf.intern(spec.name).0;
+        if sh.lookup_position(proto.shape_id(), si).is_none() {
+            bind_accessor_getter(env, proto, spec.name, spec.fn_ptr);
+        }
+    }
+    for spec in vm_builtin_registry().by_target(BuiltinTarget::ProtoAccessorGetset) {
+        if spec.ctor_slot != slot {
+            continue;
+        }
+        let key = sf.intern(spec.name).0;
+        if sh.lookup_position(proto.shape_id(), key).is_none() {
+            bind_accessor_getset(
+                env,
+                proto,
+                key,
+                &format!("get {}", spec.name),
+                &format!("set {}", spec.name),
+                spec.fn_ptr,
+                spec.fn_ptr2,
+            );
+        }
+    }
 }

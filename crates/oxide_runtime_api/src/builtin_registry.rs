@@ -36,6 +36,8 @@ pub enum BuiltinTarget {
     ProtoSymbolGetter,
     /// 原型上的字符串键访问器 getter（set 恒 undefined）。
     ProtoAccessorGetter,
+    /// 原型上的字符串键 get+set 访问器对（getter 见 `fn_ptr`，setter 见 `fn_ptr2`）。
+    ProtoAccessorGetset,
     /// 构造器上的字符串键访问器 getter（set 恒 undefined）。
     CtorAccessorGetter,
     /// 构造器上的字符串键 get+set 访问器对（getter 见 `fn_ptr`，setter 见 `fn_ptr2`）。
@@ -197,6 +199,26 @@ pub enum BuiltinCtorSlot {
     IntlLocaleConstructor,
     /// `BuiltinWorld::duration_format_constructor` / `duration_format_proto`。
     IntlDurationFormatConstructor,
+    /// `BuiltinWorld::event_constructor` / `event_proto`。
+    EventConstructor,
+    /// `BuiltinWorld::message_event_constructor` / `message_event_proto`。
+    MessageEventConstructor,
+    /// `BuiltinWorld::error_event_constructor` / `error_event_proto`。
+    ErrorEventConstructor,
+    /// `BuiltinWorld::custom_event_constructor` / `custom_event_proto`。
+    CustomEventConstructor,
+    /// `BuiltinWorld::event_target_proto`（EventTarget 无构造器，仅原型）。
+    EventTargetProto,
+    /// `BuiltinWorld::message_channel_constructor` / `message_port_proto`。
+    MessageChannelConstructor,
+    /// `BuiltinWorld::broadcast_channel_constructor` / `broadcast_channel_proto`。
+    BroadcastChannelConstructor,
+    /// Worker 构造器（VM 原生实现，Box 自建，不占 BuiltinWorld 槽）。
+    WorkerConstructor,
+    /// `BuiltinWorld::disposable_stack_proto`（构造器 Box 自建，不占 BuiltinWorld 槽）。
+    DisposableStackProto,
+    /// `BuiltinWorld::async_disposable_stack_proto`（构造器 Box 自建，不占 BuiltinWorld 槽）。
+    AsyncDisposableStackProto,
 }
 
 /// 常量数据属性的取值（`BuiltinTarget::CtorConst` 专用）。
@@ -473,6 +495,24 @@ impl BuiltinSpec {
             const_value: BuiltinConstValue::None,
             fn_ptr,
             fn_ptr2: std::ptr::null(),
+            symbol_id: 0,
+            alias_name: "",
+            site_label: "",
+        }
+    }
+    /// 原型字符串键 get+set 访问器对 spec。
+    pub const fn proto_accessor_getset(
+        name: &'static str, ctor_slot: BuiltinCtorSlot, getter: *const (), setter: *const (),
+    ) -> Self {
+        BuiltinSpec {
+            name,
+            target: BuiltinTarget::ProtoAccessorGetset,
+            ctor_slot,
+            nargs: 0,
+            native_nargs: 0,
+            const_value: BuiltinConstValue::None,
+            fn_ptr: getter,
+            fn_ptr2: setter,
             symbol_id: 0,
             alias_name: "",
             site_label: "",

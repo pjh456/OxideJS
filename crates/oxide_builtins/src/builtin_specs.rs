@@ -1853,5 +1853,171 @@ pub fn build_builtin_specs<V: VmHost>() -> BuiltinRegistry {
         ));
         specs.push(BuiltinSpec::namespace_member(name, ctor_slot));
     }
+    // Event 族四组构造器（global 槽与构造器面 length 2，native 形参 2）。
+    for (name, ctor_slot, ctor_fn) in [
+        (
+            "Event",
+            BuiltinCtorSlot::EventConstructor,
+            crate::event::event_constructor::<V> as *const (),
+        ),
+        (
+            "MessageEvent",
+            BuiltinCtorSlot::MessageEventConstructor,
+            crate::event::message_event_constructor::<V> as *const (),
+        ),
+        (
+            "ErrorEvent",
+            BuiltinCtorSlot::ErrorEventConstructor,
+            crate::event::error_event_constructor::<V> as *const (),
+        ),
+        (
+            "CustomEvent",
+            BuiltinCtorSlot::CustomEventConstructor,
+            crate::event::custom_event_constructor::<V> as *const (),
+        ),
+    ] {
+        specs.push(BuiltinSpec::global_constructor(name, ctor_slot, 2, 2, ctor_fn));
+    }
+    // Event.prototype 方法与 getter（表序即安装顺序）。
+    for (name, fn_ptr, nargs) in [
+        ("preventDefault", crate::event::event_prevent_default::<V> as *const (), 0),
+        ("stopPropagation", crate::event::event_stop_propagation::<V> as *const (), 0),
+        (
+            "stopImmediatePropagation",
+            crate::event::event_stop_immediate_propagation::<V> as *const (),
+            0,
+        ),
+        ("composedPath", crate::event::event_composed_path::<V> as *const (), 0),
+    ] {
+        specs.push(BuiltinSpec::proto_method(name, BuiltinCtorSlot::EventConstructor, nargs, fn_ptr));
+    }
+    for (name, fn_ptr) in [
+        ("type", crate::event::event_type_getter::<V> as *const ()),
+        ("target", crate::event::event_target_getter::<V> as *const ()),
+        ("currentTarget", crate::event::event_current_target_getter::<V> as *const ()),
+        ("eventPhase", crate::event::event_phase_getter::<V> as *const ()),
+        ("isTrusted", crate::event::event_is_trusted_getter::<V> as *const ()),
+        ("bubbles", crate::event::event_bubbles_getter::<V> as *const ()),
+        ("cancelable", crate::event::event_cancelable_getter::<V> as *const ()),
+        ("defaultPrevented", crate::event::event_default_prevented_getter::<V> as *const ()),
+        ("composed", crate::event::event_composed_getter::<V> as *const ()),
+    ] {
+        specs.push(BuiltinSpec::proto_accessor_getter(name, BuiltinCtorSlot::EventConstructor, fn_ptr));
+    }
+    // MessageEvent.prototype getter。
+    for (name, fn_ptr) in [
+        ("data", crate::event::message_event_data_getter::<V> as *const ()),
+        ("origin", crate::event::message_event_origin_getter::<V> as *const ()),
+        ("lastEpoch", crate::event::message_event_last_epoch_getter::<V> as *const ()),
+        ("source", crate::event::message_event_source_getter::<V> as *const ()),
+        ("ports", crate::event::message_event_ports_getter::<V> as *const ()),
+    ] {
+        specs.push(BuiltinSpec::proto_accessor_getter(name, BuiltinCtorSlot::MessageEventConstructor, fn_ptr));
+    }
+    // ErrorEvent.prototype getter。
+    for (name, fn_ptr) in [
+        ("message", crate::event::error_event_message_getter::<V> as *const ()),
+        ("filename", crate::event::error_event_filename_getter::<V> as *const ()),
+        ("lineno", crate::event::error_event_lineno_getter::<V> as *const ()),
+        ("colno", crate::event::error_event_colno_getter::<V> as *const ()),
+        ("error", crate::event::error_event_error_getter::<V> as *const ()),
+    ] {
+        specs.push(BuiltinSpec::proto_accessor_getter(name, BuiltinCtorSlot::ErrorEventConstructor, fn_ptr));
+    }
+    // CustomEvent.prototype getter。
+    specs.push(BuiltinSpec::proto_accessor_getter(
+        "detail",
+        BuiltinCtorSlot::CustomEventConstructor,
+        crate::event::custom_event_detail_getter::<V> as *const (),
+    ));
+    // EventTarget.prototype 三方法（无构造器，仅原型）。
+    for (name, fn_ptr, nargs) in [
+        (
+            "addEventListener",
+            crate::event_target::event_target_add_event_listener::<V> as *const (),
+            3,
+        ),
+        (
+            "removeEventListener",
+            crate::event_target::event_target_remove_event_listener::<V> as *const (),
+            3,
+        ),
+        ("dispatchEvent", crate::event_target::event_target_dispatch_event::<V> as *const (), 1),
+    ] {
+        specs.push(BuiltinSpec::proto_method(name, BuiltinCtorSlot::EventTargetProto, nargs, fn_ptr));
+    }
+    // MessageChannel 域：构造器、原型方法与 readyState。
+    specs.push(BuiltinSpec::global_constructor(
+        "MessageChannel",
+        BuiltinCtorSlot::MessageChannelConstructor,
+        0,
+        0,
+        crate::message_channel::message_channel_constructor::<V> as *const (),
+    ));
+    for (name, fn_ptr, nargs) in [
+        ("postMessage", crate::message_channel::message_port_post_message::<V> as *const (), 2),
+        ("close", crate::message_channel::message_port_close::<V> as *const (), 0),
+        ("start", crate::message_channel::message_port_start::<V> as *const (), 0),
+    ] {
+        specs.push(BuiltinSpec::proto_method(name, BuiltinCtorSlot::MessageChannelConstructor, nargs, fn_ptr));
+    }
+    specs.push(BuiltinSpec::proto_accessor_getter(
+        "readyState",
+        BuiltinCtorSlot::MessageChannelConstructor,
+        crate::message_channel::message_port_ready_state::<V> as *const (),
+    ));
+    // BroadcastChannel 域：构造器、原型方法与 name/readyState。
+    specs.push(BuiltinSpec::global_constructor(
+        "BroadcastChannel",
+        BuiltinCtorSlot::BroadcastChannelConstructor,
+        1,
+        1,
+        crate::broadcast_channel::broadcast_channel_constructor::<V> as *const (),
+    ));
+    for (name, fn_ptr, nargs) in [
+        (
+            "postMessage",
+            crate::broadcast_channel::broadcast_channel_post_message::<V> as *const (),
+            1,
+        ),
+        ("close", crate::broadcast_channel::broadcast_channel_close::<V> as *const (), 0),
+    ] {
+        specs.push(BuiltinSpec::proto_method(
+            name,
+            BuiltinCtorSlot::BroadcastChannelConstructor,
+            nargs,
+            fn_ptr,
+        ));
+    }
+    for (name, fn_ptr) in [
+        ("name", crate::broadcast_channel::broadcast_channel_name::<V> as *const ()),
+        ("readyState", crate::broadcast_channel::broadcast_channel_ready_state::<V> as *const ()),
+    ] {
+        specs.push(BuiltinSpec::proto_accessor_getter(
+            name,
+            BuiltinCtorSlot::BroadcastChannelConstructor,
+            fn_ptr,
+        ));
+    }
+    // DisposableStack 原型方法、disposed getter 与 @@toStringTag（构造器 Box 自建）。
+    for (name, fn_ptr, nargs) in [
+        ("use", crate::disposable_stack::disposable_stack_use::<V> as *const (), 1),
+        ("adopt", crate::disposable_stack::disposable_stack_adopt::<V> as *const (), 2),
+        ("defer", crate::disposable_stack::disposable_stack_defer::<V> as *const (), 1),
+        ("dispose", crate::disposable_stack::disposable_stack_dispose::<V> as *const (), 0),
+        ("move", crate::disposable_stack::disposable_stack_move::<V> as *const (), 0),
+    ] {
+        specs.push(BuiltinSpec::proto_method(name, BuiltinCtorSlot::DisposableStackProto, nargs, fn_ptr));
+    }
+    specs.push(BuiltinSpec::proto_accessor_getter(
+        "disposed",
+        BuiltinCtorSlot::DisposableStackProto,
+        crate::disposable_stack::disposable_stack_disposed_getter::<V> as *const (),
+    ));
+    specs.push(BuiltinSpec::symbol_data_prop(
+        "DisposableStack",
+        BuiltinCtorSlot::DisposableStackProto,
+        oxide_types::private_key::WELL_KNOWN_SYMBOL_TO_STRING_TAG,
+    ));
     BuiltinRegistry::new(specs)
 }

@@ -2,15 +2,16 @@
 //! `BuiltinId`、不占 `BuiltinDirtySet` 脏位）加 `track_leaked_object` 加填原型
 //! 占位加全局槽，全槽 `lookup_position` 幂等守卫。
 //!
-//! 与 `bind_iterator_global` 同型：构造器经 `Box::into_raw` 登记 world 释放
-//! 登记表（session 收尾统一释放），全局 `Worker` 槽经 `bind_constructor!` 原位
-//! 安装（既有槽更新槽值、无槽新开）。
+//! 与 `bind_shadow_realm` 同型：构造器与原型方法/getter 表来自进程级注册表
+//! （VM 侧注册，VM 原生实现）。构造器经 `Box::into_raw` 登记 world 释放登记表
+//! （session 收尾统一释放），全局 `Worker` 槽经 `bind_constructor!` 原位安装
+//! （既有槽更新槽值、无槽新开）。
 
 use crate::bind_constructor;
-use crate::bindings::{
-    apply_binding_table, bind_accessor_getset, bind_accessor_getter, configure_native_constructor, BindEnv,
-};
+use crate::bindings::builtin_registry::{table_for, vm_builtin_registry, BindEnv};
+use crate::bindings::{apply_binding_table, bind_accessor_getset, bind_accessor_getter, configure_native_constructor};
 use oxide_kernel::shape_forge::{ShapeForge, EMPTY_SHAPE_ID};
+use oxide_runtime_api::{BuiltinCtorSlot, BuiltinTarget};
 use oxide_types::object::{JsObject, PropAttributes};
 use oxide_types::string_forge::PermInterner;
 use oxide_types::value::JsValue;
@@ -19,7 +20,7 @@ use oxide_types::value::JsValue;
 ///
 /// # 幂等
 /// 本函数从三条路径到达：`init_kernel_builtins`（初始）、`rebind_dirty_builtins`
-/// 的 `worker` 分支（无条件，构造器不在脏体系内）、global-dirty 路径
+/// 的无条件分支（构造器不在脏体系内）、global-dirty 路径
 /// （`bind_global_builtin_slots`）。构造器本体经 `lookup_position` 守卫复用（有
 /// 槽即不新建）；原型槽位经 `lookup_position` 守卫（有槽即跳过）；
 /// `bind_constructor!` 的全局槽臂自带既有槽原位更新。
@@ -36,6 +37,13 @@ pub fn bind_worker(env: BindEnv<'_>, global: &mut JsObject) {
     let world = env.world();
     let sf = env.string_forge();
     let sh = env.shape_forge();
+    let slot = BuiltinCtorSlot::WorkerConstructor;
+
+    // 构造器 spec（VM 原生实现，VM 侧注册）。
+    let ctor_spec = vm_builtin_registry()
+        .by_target(BuiltinTarget::GlobalConstructor)
+        .find(|spec| spec.ctor_slot == slot)
+        .expect("Worker 构造器 spec 必须已注册");
 
     // ---- 构造器本体（Box 分配，不占 P 字段）----
     // 幂等：全局 `Worker` 槽已有构造器时复用（不新建）。
@@ -46,7 +54,7 @@ pub fn bind_worker(env: BindEnv<'_>, global: &mut JsObject) {
             let function_proto = world.function_proto.as_ptr() as *mut JsObject;
             let mut ctor = JsObject::new_empty(EMPTY_SHAPE_ID, JsValue::from_js_object(function_proto));
             ctor.set_function(true);
-            configure_native_constructor(&mut ctor, crate::worker::bindings::worker_constructor as *const (), 1);
+            configure_native_constructor(&mut ctor, ctor_spec.fn_ptr, ctor_spec.nargs);
             let ptr = Box::into_raw(Box::new(ctor));
             world.track_leaked_object(ptr);
             ptr
@@ -108,32 +116,27 @@ pub fn bind_worker(env: BindEnv<'_>, global: &mut JsObject) {
             proto.bump_generation();
         }
 
-        // postMessage / terminate 原型方法（幂等守卫）。
-        let si_post_message = sf.intern("postMessage").0;
-        if sh.lookup_position(proto.shape_id(), si_post_message).is_none() {
-            apply_binding_table(
-                env,
-                proto,
-                &[
-                    ("postMessage", crate::worker::bindings::worker_post_message as *const (), 1),
-                    ("terminate", crate::worker::bindings::worker_terminate as *const (), 0),
-                ],
-            );
+        // postMessage / terminate 原型方法（注册表 spec，幂等守卫）。
+        if sh.lookup_position(proto.shape_id(), sf.intern("postMessage").0).is_none() {
+            apply_binding_table(env, proto, &table_for(BuiltinTarget::ProtoMethod, slot));
         }
 
-        // onmessage / onerror / onmessageerror 访问器属性（getter 读注册表属性条目、
-        // setter 写）。幂等守卫。
-        for name in ["onmessage", "onerror", "onmessageerror"] {
-            let key = sf.intern(name).0;
+        // onmessage / onerror / onmessageerror 访问器属性（注册表 spec，VM 本地
+        // 事件处理器；getter 读注册表属性条目、setter 写）。幂等守卫。
+        for spec in vm_builtin_registry().by_target(BuiltinTarget::ProtoAccessorGetset) {
+            if spec.ctor_slot != slot {
+                continue;
+            }
+            let key = sf.intern(spec.name).0;
             if sh.lookup_position(proto.shape_id(), key).is_none() {
                 bind_accessor_getset(
                     env,
                     proto,
                     key,
-                    &format!("get {name}"),
-                    &format!("set {name}"),
-                    crate::worker::bindings::worker_event_handler_getter as *const (),
-                    crate::worker::bindings::worker_event_handler_setter as *const (),
+                    &format!("get {}", spec.name),
+                    &format!("set {}", spec.name),
+                    spec.fn_ptr,
+                    spec.fn_ptr2,
                 );
             }
         }
