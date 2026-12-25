@@ -11,8 +11,7 @@
 use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
 use oxide_runtime_api::message_value::{detach_message, parse_transfer_list};
 use oxide_runtime_api::{
-    BuiltinCtorSlot, BuiltinSpec, HostEventTarget, HostKernel, HostWorkerDelivery, ListenerEntry, NativeResult,
-    ProtoKind,
+    BuiltinCtorSlot, BuiltinSpec, HostKernel, HostWorkerDelivery, ListenerEntry, NativeResult, ProtoKind,
 };
 use oxide_types::object::{JsObject, PropAttributes};
 use oxide_types::value::JsValue;

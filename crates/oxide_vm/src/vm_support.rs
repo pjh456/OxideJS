@@ -159,7 +159,6 @@ impl Vm {
                     pending_forced_collect: false,
                     gc_pressure_mode: gc_pressure_mode_from_env(),
                     broadcast_channels: std::collections::HashMap::new(),
-                    event_targets: std::collections::HashMap::new(),
                 }),
                 symbols: RefCell::new(SymbolState {
                     symbol_descriptions: Vec::new(),
@@ -171,7 +170,14 @@ impl Vm {
             number_to_string_cache_keys: [0u64; 16],
             number_to_string_cache_vals: [JsValue::undefined(); 16],
             job_queue: VecDeque::new(),
-            atomics_waiters: std::collections::HashMap::new(),
+            #[cfg(feature = "host")]
+            host_waiters: Default::default(),
+            #[cfg(feature = "host")]
+            host_listeners: Default::default(),
+            #[cfg(feature = "host")]
+            host_atomics: None,
+            #[cfg(feature = "host")]
+            host_events: None,
             global_lexical_uninit: std::collections::HashSet::new(),
             math_rng_state: 0,
             // gen 0 预登记空表占位：函数对象恒在 run 内创建（彼时 current_gen
@@ -342,7 +348,6 @@ impl Vm {
                     pending_forced_collect: false,
                     gc_pressure_mode: gc_pressure_mode_from_env(),
                     broadcast_channels: std::collections::HashMap::new(),
-                    event_targets: std::collections::HashMap::new(),
                 }),
                 symbols: RefCell::new(SymbolState {
                     symbol_descriptions: Vec::new(),
@@ -354,7 +359,14 @@ impl Vm {
             number_to_string_cache_keys: [0u64; 16],
             number_to_string_cache_vals: [JsValue::undefined(); 16],
             job_queue: VecDeque::new(),
-            atomics_waiters: std::collections::HashMap::new(),
+            #[cfg(feature = "host")]
+            host_waiters: Default::default(),
+            #[cfg(feature = "host")]
+            host_listeners: Default::default(),
+            #[cfg(feature = "host")]
+            host_atomics: None,
+            #[cfg(feature = "host")]
+            host_events: None,
             global_lexical_uninit: std::collections::HashSet::new(),
             math_rng_state: 0,
             // gen 0 预登记空表占位：函数对象恒在 run 内创建（彼时 current_gen
@@ -586,9 +598,14 @@ impl Vm {
         // BroadcastChannel 注册表持 session 对象裸指针：teardown 释放全部
         // session 对象前须清表，否则残留悬垂指针。
         self.realm.gc.borrow_mut().broadcast_channels.clear();
-        // EventTarget 监听器注册表同持 session 对象裸指针（弱键）：teardown 释放
+        // EventTarget 监听器存储同持 session 对象裸指针（弱键）：teardown 释放
         // 全部 session 对象前须清表，否则残留悬垂指针。
-        self.realm.gc.borrow_mut().event_targets.clear();
+        #[cfg(feature = "host")]
+        if let Some(slot) = self.host_events {
+            (slot.clear_targets)(self);
+        } else {
+            self.host_listeners.clear();
+        }
         // Worker 对象注册表持 session 对象指针：teardown 释放全部 session 对象
         // 前须清表，否则残留悬垂指针。
         #[cfg(feature = "host")]
@@ -683,8 +700,13 @@ impl Vm {
         self.active_upvalues = std::ptr::slice_from_raw_parts(std::ptr::null(), 0);
         // 微任务队列是执行期状态：跨 run 不保留。
         self.job_queue.clear();
-        // Atomics waiter 表同属执行期状态：未结算 promise 清位后无强根。
-        self.atomics_waiters.clear();
+        // Atomics 等待者表同属执行期状态：未结算 promise 清位后无强根。
+        #[cfg(feature = "host")]
+        if let Some(slot) = self.host_atomics {
+            (slot.clear_waiters)(self);
+        } else {
+            self.host_waiters.clear();
+        }
         // IC 命中/未命中计数是执行期状态：池化 Vm 跨 run 复用，不清零则
         // per-run 指标（ic_hit_rate）跨文件累积，报告失真。
         self.profiling.ic_hits.set(0);

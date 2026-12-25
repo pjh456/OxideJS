@@ -155,11 +155,13 @@ impl Engine {
     }
 }
 
-/// 注入宿主 worker 入口表：host 特性开时注入 `oxide_host` 的 worker 实现；
-/// 关时空操作（mut 借用恒成立，无 host 特性编译不产生 unused mut）。
+/// 注入宿主入口表：host 特性开时注入 `oxide_host` 的 worker、等待者与监听器
+/// 实现；关时空操作（mut 借用恒成立，无 host 特性编译不产生 unused mut）。
 #[cfg(feature = "host")]
 fn set_host_worker_slot(vm: &mut Vm) {
     vm.set_host_worker_slot(oxide_host::host_worker_slot());
+    vm.set_host_atomics_slot(oxide_host::host_atomics_slot());
+    vm.set_host_event_slot(oxide_host::host_event_slot());
 }
 
 #[cfg(not(feature = "host"))]

@@ -1,0 +1,141 @@
+//! Atomics 等待者与 EventTarget 监听器存储的宿主实现：存储类型定义在
+//! `oxide_vm::vm`（`HostWaiterStore` / `HostListenerStore`，由 Vm 持有），
+//! 本模块提供注入表入口（`host_atomics_slot` / `host_event_slot`）与存储层
+//! trait 实现（`HostWaiterHost` / `HostListenerHost` 包装）。未注入槽的 Vm
+//! 走 oxide_vm 侧直读直写路径，语义相同。
+
+use oxide_runtime_api::{HostAtomics, HostEventTarget, ListenerEntry};
+use oxide_types::object::JsObject;
+use oxide_types::value::JsValue;
+use oxide_vm::vm::{HostAtomicsSlot, HostEventSlot, HostListenerStore, HostWaiterStore, Vm};
+
+/// 建 `HostAtomicsSlot`：指向本 crate 的等待者存储入口。
+pub fn host_atomics_slot() -> HostAtomicsSlot {
+    HostAtomicsSlot {
+        register_waiter,
+        wake_waiters,
+        clear_waiters,
+        mark_waiters,
+    }
+}
+
+fn register_waiter(vm: &mut Vm, buffer: *mut JsObject, offset: usize, promise: JsValue) {
+    vm.host_waiters.register(buffer, offset, promise);
+}
+
+fn wake_waiters(vm: &mut Vm, buffer: *mut JsObject, offset: usize, count: f64) -> usize {
+    // 存储借用与结算用的 Vm 借用是不相干字段，经裸指针拆开双借。
+    let this: *mut Vm = vm;
+    // SAFETY: vm 独占借用，wake 期间 Vm 不移动。
+    unsafe { (*this).host_waiters.wake(&mut *this, buffer, offset, count) }
+}
+
+fn clear_waiters(vm: &mut Vm) {
+    vm.host_waiters.clear();
+}
+
+fn mark_waiters(vm: &Vm, f: &mut dyn FnMut(JsValue)) {
+    vm.host_waiters.mark(f);
+}
+
+/// 建 `HostEventSlot`：指向本 crate 的监听器存储入口。
+pub fn host_event_slot() -> HostEventSlot {
+    HostEventSlot {
+        register: et_register,
+        unregister: et_unregister,
+        lookup: et_lookup,
+        prune_targets,
+        clear_targets,
+        mark_callbacks,
+    }
+}
+
+fn et_register(vm: &Vm, target: *mut JsObject, entry: ListenerEntry) {
+    vm.host_listeners.register(target, entry);
+}
+
+fn et_unregister(vm: &Vm, target: *mut JsObject, type_si: u32, callback: JsValue, capture: bool) {
+    vm.host_listeners.unregister(target, type_si, callback, capture);
+}
+
+fn et_lookup(vm: &Vm, target: *mut JsObject) -> Vec<ListenerEntry> {
+    vm.host_listeners.lookup(target)
+}
+
+fn prune_targets(vm: &Vm) {
+    vm.host_listeners.prune();
+}
+
+fn clear_targets(vm: &Vm) {
+    vm.host_listeners.clear();
+}
+
+fn mark_callbacks(vm: &Vm, f: &mut dyn FnMut(JsValue)) {
+    vm.host_listeners.mark(f);
+}
+
+/// Atomics 等待者存储的宿主侧包装：在自有存储实例上实现 `HostAtomics`
+/// （孤儿规则要求 impl 目标为本地类型）。
+#[derive(Default)]
+pub struct HostWaiterHost {
+    /// 等待者存储实例。
+    pub waiters: HostWaiterStore,
+}
+
+impl HostWaiterHost {
+    /// 建空包装。
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+impl HostAtomics for HostWaiterHost {
+    fn atomics_new_waiter_promise(&mut self) -> JsValue {
+        // 存储层无 Vm：promise 工厂在 Vm 侧（waitAsync 登记路径）；本方法只
+        // 服务宿主侧不经 Vm 的登记路径，返回 undefined 占位。
+        JsValue::undefined()
+    }
+    fn atomics_register_waiter(&mut self, buffer: *mut JsObject, offset: usize, promise: JsValue) {
+        self.waiters.register(buffer, offset, promise);
+    }
+    fn atomics_wake_waiters(&mut self, buffer: *mut JsObject, offset: usize, count: f64) -> usize {
+        // 存储层无 Vm：只出队计数不结算；真实唤醒经 Vm 槽路径结算 "ok"。
+        let Some(waiters) = self.waiters.waiters.get_mut(&(buffer as u64, offset)) else {
+            return 0;
+        };
+        let n = if count <= 0.0 {
+            0
+        } else if count.is_infinite() {
+            waiters.len()
+        } else {
+            (count as usize).min(waiters.len())
+        };
+        waiters.drain(..n).count()
+    }
+}
+
+/// EventTarget 监听器存储的宿主侧包装：在自有存储实例上实现 `HostEventTarget`。
+#[derive(Default)]
+pub struct HostListenerHost {
+    /// 监听器存储实例。
+    pub targets: HostListenerStore,
+}
+
+impl HostListenerHost {
+    /// 建空包装。
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+impl HostEventTarget for HostListenerHost {
+    fn et_register(&self, target: *mut JsObject, entry: ListenerEntry) {
+        self.targets.register(target, entry);
+    }
+    fn et_unregister(&self, target: *mut JsObject, type_si: u32, callback: JsValue, capture: bool) {
+        self.targets.unregister(target, type_si, callback, capture);
+    }
+    fn et_lookup(&self, target: *mut JsObject) -> Vec<ListenerEntry> {
+        self.targets.lookup(target)
+    }
+}

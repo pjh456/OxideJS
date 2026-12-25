@@ -38,7 +38,7 @@ mod props;
 mod tables;
 mod vmhost;
 
-pub use host::{HostWorkerSlot, WorkerHandle};
+pub use host::{HostAtomicsSlot, HostEventSlot, HostListenerStore, HostWaiterStore, HostWorkerSlot, WorkerHandle};
 
 pub(crate) use call::ConstructArgs;
 pub(crate) use dynamic::NoopCompilerService;
@@ -259,10 +259,20 @@ pub struct Vm {
     /// 微任务队列（Promise reactions / thenable 委托），由 `drain_microtasks`
     /// 在 `run()` 末尾与事件循环每个 turn 边界 FIFO drain。
     pub(crate) job_queue: VecDeque<crate::promise::Microtask>,
-    /// Atomics.waitAsync waiter 表：键 = (缓冲对象指针, 元素字节偏移)，值 =
-    /// 登记的 promise FIFO。键取登记时刻视图的 `buffer` 现指针（同 run 无 GC 时
-    /// notify 侧读同一指针恒匹配）；run 边界清空，清位后 promise 无强根自然回收。
-    pub(crate) atomics_waiters: HashMap<(u64, usize), Vec<JsValue>>,
+    /// Atomics 等待者存储（oxide_host 实现读写、标根与清表，经
+    /// `HostAtomicsSlot` 注入；未注入时直读直写）。
+    #[cfg(feature = "host")]
+    pub host_waiters: HostWaiterStore,
+    /// EventTarget 监听器存储（oxide_host 实现读写、剪枝、清表与标根，经
+    /// `HostEventSlot` 注入；未注入时直读直写）。
+    #[cfg(feature = "host")]
+    pub host_listeners: HostListenerStore,
+    /// Atomics 等待者存储注入表（`Engine` 首次 run 前注入）。
+    #[cfg(feature = "host")]
+    pub host_atomics: Option<HostAtomicsSlot>,
+    /// EventTarget 监听器存储注入表（`Engine` 首次 run 前注入）。
+    #[cfg(feature = "host")]
+    pub host_events: Option<HostEventSlot>,
     /// 全局词法镜像的未初始化名字集合（属性键 si）：顶层词法名的预声明占位期
     /// 登记，声明点与赋值的普通镜像写移除。严格隐式全局写据此区分时间死区
     /// （TDZ）绑定：镜像在场但未初始化时抛 ReferenceError。full_reset 随镜像
@@ -523,6 +533,18 @@ impl Vm {
     #[cfg(feature = "host")]
     pub fn set_host_worker_slot(&mut self, slot: HostWorkerSlot) {
         self.host_worker = Some(slot);
+    }
+
+    /// 注入 Atomics 等待者存储实现表（`Engine` 在首次 run 前调用）。
+    #[cfg(feature = "host")]
+    pub fn set_host_atomics_slot(&mut self, slot: HostAtomicsSlot) {
+        self.host_atomics = Some(slot);
+    }
+
+    /// 注入 EventTarget 监听器存储实现表（`Engine` 在首次 run 前调用）。
+    #[cfg(feature = "host")]
+    pub fn set_host_event_slot(&mut self, slot: HostEventSlot) {
+        self.host_events = Some(slot);
     }
 
     /// 派生一个 worker（委托宿主实现表；未注入时返回错误）。

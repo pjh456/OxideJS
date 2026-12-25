@@ -12,6 +12,9 @@ mod async_disposable;
 mod async_from_sync;
 mod async_func;
 mod async_generator;
+/// Atomics.waitAsync waiter 核（`host` 特性门控：存储与实现在 oxide_host，
+/// 关闭时 Vm 侧走 vmhost 的无存储委托）。
+#[cfg(feature = "host")]
 mod atomics;
 /// 内置对象绑定模块：向 session 的 global 对象安装 Object/Array/... 及各原型。
 pub mod bindings;

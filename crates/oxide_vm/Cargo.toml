@@ -8,8 +8,9 @@ description = "OxideJS - Register-based VM with epoch arena memory"
 
 [features]
 default = ["host"]
-# 宿主 worker 面：注册表字段、Drop 关停委托与绑定钩子路径。关闭时 worker 全局名
-# 不绑定（实现在 oxide_host，经 Engine 的 host 特性注入）。
+# 宿主面：worker 注册表与 Drop 关停委托、绑定钩子路径、Atomics 等待者存储与
+# EventTarget 监听器存储（实现在 oxide_host，经 Engine 的 host 特性注入）。
+# 关闭时 worker 全局名不绑定，等待者表与监听器表消失（登记 no-op、唤醒恒 0）。
 host = []
 
 [dependencies]

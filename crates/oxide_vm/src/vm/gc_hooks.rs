@@ -44,6 +44,7 @@ pub(crate) enum RootGroup {
     WorkerObjects,
     ShadowRealmObjects,
     DisposeStack,
+    #[cfg(feature = "host")]
     EventTargets,
     ModuleEvalStates,
     ShadowKeepalive,
@@ -165,10 +166,11 @@ impl Vm {
             crate::promise::for_each_job_value(job, RootGroup::JobQueue, &mut f);
         }
         // Atomics waiter 表登记的 promise 是 GC 根（run 内跨调用存活）。
-        for promises in self.atomics_waiters.values() {
-            for p in promises {
-                f(RootGroup::AtomicsWaiters, *p);
-            }
+        #[cfg(feature = "host")]
+        if let Some(slot) = self.host_atomics {
+            (slot.mark_waiters)(self, &mut |v| f(RootGroup::AtomicsWaiters, v));
+        } else {
+            self.host_waiters.mark(|v| f(RootGroup::AtomicsWaiters, v));
         }
         for iter in &self.iters.for_in_iters {
             if iter.is_null() {
@@ -205,10 +207,11 @@ impl Vm {
         // EventTarget 监听器注册表：监听器回调是 GC 根（存活目标的回调随目标存活，
         // 漏根 → 回调被 sweep 释放 → 派发解引用悬垂）。弱键剪枝见 sweep；此处
         // 无条件标活全部回调（死目标的回调多活一轮收集，非泄漏，sweep 已剪其条目）。
-        for state in self.realm.gc.borrow().event_targets.values() {
-            for entry in &state.listeners {
-                f(RootGroup::EventTargets, entry.callback);
-            }
+        #[cfg(feature = "host")]
+        if let Some(slot) = self.host_events {
+            (slot.mark_callbacks)(self, &mut |v| f(RootGroup::EventTargets, v));
+        } else {
+            self.host_listeners.mark(|v| f(RootGroup::EventTargets, v));
         }
         // per-module 求值状态表持命名空间对象与 capability promise：漏根 →
         // session GC 回收 → 后续读点（缓存命名空间取回 / 再查）解引用悬垂。

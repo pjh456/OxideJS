@@ -50,6 +50,8 @@ pub fn new_vm() -> Vm {
     oxide_test262::test262_host::register_host_hook();
     let mut vm = Vm::new();
     vm.set_host_worker_slot(oxide_host::host_worker_slot());
+    vm.set_host_atomics_slot(oxide_host::host_atomics_slot());
+    vm.set_host_event_slot(oxide_host::host_event_slot());
     vm
 }
 
@@ -59,6 +61,8 @@ pub fn new_vm_with_default_service() -> Vm {
     let mut vm = Vm::new();
     vm.set_compiler_service(Arc::new(DefaultCompilerService));
     vm.set_host_worker_slot(oxide_host::host_worker_slot());
+    vm.set_host_atomics_slot(oxide_host::host_atomics_slot());
+    vm.set_host_event_slot(oxide_host::host_event_slot());
     vm
 }
 

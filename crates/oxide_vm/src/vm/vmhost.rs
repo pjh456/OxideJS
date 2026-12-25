@@ -681,6 +681,7 @@ impl oxide_runtime_api::HostSymbols for Vm {
     }
 }
 
+#[cfg(feature = "host")]
 impl oxide_runtime_api::HostAtomics for Vm {
     fn atomics_new_waiter_promise(&mut self) -> JsValue {
         self.atomics_new_waiter_promise()
@@ -690,6 +691,19 @@ impl oxide_runtime_api::HostAtomics for Vm {
     }
     fn atomics_wake_waiters(&mut self, buffer: *mut JsObject, offset: usize, count: f64) -> usize {
         self.atomics_wake_waiters(buffer, offset, count)
+    }
+}
+
+/// 关闭 `host` 特性时无等待者存储：登记丢弃、唤醒恒 0，promise 工厂照常。
+#[cfg(not(feature = "host"))]
+impl oxide_runtime_api::HostAtomics for Vm {
+    fn atomics_new_waiter_promise(&mut self) -> JsValue {
+        let (promise, _resolve, _reject) = self.new_promise_capability();
+        promise
+    }
+    fn atomics_register_waiter(&mut self, _buffer: *mut JsObject, _offset: usize, _promise: JsValue) {}
+    fn atomics_wake_waiters(&mut self, _buffer: *mut JsObject, _offset: usize, _count: f64) -> usize {
+        0
     }
 }
 
@@ -746,36 +760,25 @@ impl oxide_runtime_api::HostBroadcast for Vm {
     }
 }
 
+#[cfg(feature = "host")]
 impl oxide_runtime_api::HostEventTarget for Vm {
     fn et_register(&self, target: *mut JsObject, entry: ListenerEntry) {
-        self.realm
-            .gc
-            .borrow_mut()
-            .event_targets
-            .entry(target)
-            .or_default()
-            .listeners
-            .push(entry);
+        self.et_register(target, entry)
     }
     fn et_unregister(&self, target: *mut JsObject, type_si: u32, callback: JsValue, capture: bool) {
-        let mut gc = self.realm.gc.borrow_mut();
-        let should_remove = gc.event_targets.get_mut(&target).is_some_and(|state| {
-            state
-                .listeners
-                .retain(|e| !(e.type_si == type_si && e.capture == capture && e.callback == callback));
-            state.listeners.is_empty()
-        });
-        if should_remove {
-            gc.event_targets.remove(&target);
-        }
+        self.et_unregister(target, type_si, callback, capture)
     }
     fn et_lookup(&self, target: *mut JsObject) -> Vec<ListenerEntry> {
-        self.realm
-            .gc
-            .borrow()
-            .event_targets
-            .get(&target)
-            .map(|s| s.listeners.clone())
-            .unwrap_or_default()
+        self.et_lookup(target)
+    }
+}
+
+/// 关闭 `host` 特性时无监听器存储：登记与注销 no-op、查询恒空。
+#[cfg(not(feature = "host"))]
+impl oxide_runtime_api::HostEventTarget for Vm {
+    fn et_register(&self, _target: *mut JsObject, _entry: ListenerEntry) {}
+    fn et_unregister(&self, _target: *mut JsObject, _type_si: u32, _callback: JsValue, _capture: bool) {}
+    fn et_lookup(&self, _target: *mut JsObject) -> Vec<ListenerEntry> {
+        Vec::new()
     }
 }

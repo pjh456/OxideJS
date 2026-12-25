@@ -1,6 +1,9 @@
 //! Atomics.waitAsync waiter 核：per-(缓冲对象, 偏移) 的 promise FIFO 表、登记与
 //! notify 唤醒（直调 `fulfill_promise` 结算 "ok"，反应入队随 run 收尾 FIFO drain）。
 //!
+//! 存储本体在 `HostWaiterStore`（Vm 持有，oxide_host 经 `HostAtomicsSlot` 注入
+//! 实现读写与清表）；未注入槽时本模块直读直写存储，语义相同。
+//!
 //! 键 = 登记时刻视图的 `buffer` 指针：同 run 无 GC 时 notify 侧读同一指针恒匹配；
 //! run 内 GC 晋升后指针漂移则唤醒退化 0（单线程语义，无界外观察钉）。
 
@@ -25,7 +28,11 @@ impl Vm {
     /// 调用方须传登记时刻视图的 `buffer` 现指针（与 notify 侧同一读径）；表在
     /// run 边界清空（`clear_execution_state`），清位后 promise 无强根自然回收。
     pub(crate) fn atomics_register_waiter(&mut self, buffer: *mut JsObject, offset: usize, promise: JsValue) {
-        self.atomics_waiters.entry((buffer as u64, offset)).or_default().push(promise);
+        if let Some(slot) = self.host_atomics {
+            (slot.register_waiter)(self, buffer, offset, promise);
+            return;
+        }
+        self.host_waiters.register(buffer, offset, promise);
     }
 
     /// 唤醒 (缓冲, 偏移) 处登记的前 `count` 个 waiter（`<= 0` 不唤醒、`+Inf` 全唤醒），
@@ -34,30 +41,12 @@ impl Vm {
     /// # 返回
     /// 实际唤醒数（队列不存在或不足时为 0 / 队列长）。
     pub(crate) fn atomics_wake_waiters(&mut self, buffer: *mut JsObject, offset: usize, count: f64) -> usize {
-        // 唤醒数先独立判定（借用即时结束），结算串创建不跨表借用。
-        let n = {
-            let Some(waiters) = self.atomics_waiters.get_mut(&(buffer as u64, offset)) else {
-                return 0;
-            };
-            if count <= 0.0 {
-                0
-            } else if count.is_infinite() {
-                waiters.len()
-            } else {
-                (count as usize).min(waiters.len())
-            }
-        };
-        if n == 0 {
-            return 0;
+        if let Some(slot) = self.host_atomics {
+            return (slot.wake_waiters)(self, buffer, offset, count);
         }
-        let ok = self.new_string("ok");
-        let Some(waiters) = self.atomics_waiters.get_mut(&(buffer as u64, offset)) else {
-            return 0;
-        };
-        let woken: Vec<JsValue> = waiters.drain(..n).collect();
-        for promise in woken {
-            let _ = self.fulfill_promise(promise, ok);
-        }
-        n
+        // 存储借用与结算用的 Vm 借用是不相干字段，经裸指针拆开双借。
+        let this: *mut Vm = self;
+        // SAFETY: self 独占借用，wake 期间 Vm 不移动。
+        unsafe { (*this).host_waiters.wake(&mut *this, buffer, offset, count) }
     }
 }
