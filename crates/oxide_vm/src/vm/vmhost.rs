@@ -353,6 +353,8 @@ impl oxide_runtime_api::VmHost for Vm {
     fn prevent_extensions(&mut self, obj: &mut JsObject) -> Result<bool, String> {
         if !obj.is_proxy_obj() {
             obj.set_extensible(false);
+            // 不可扩展位是借池脏检查按世代判污染的盲区，bump 一次让残留可扩展状态被重建。
+            obj.bump_generation();
             return Ok(true);
         }
         // 代理路径：preventExtensions trap 路由（含报告与 target 可扩展状态

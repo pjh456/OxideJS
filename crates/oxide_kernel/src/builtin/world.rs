@@ -748,6 +748,7 @@ impl BuiltinWorld {
             BuiltinId::IteratorHelperProto => &self.iterator_helper_proto,
             BuiltinId::DisposableStackProto => &self.disposable_stack_proto,
             BuiltinId::AsyncDisposableStackProto => &self.async_disposable_stack_proto,
+            BuiltinId::TypedArrayConstructor => &self.typed_array_constructor,
         }
     }
 }

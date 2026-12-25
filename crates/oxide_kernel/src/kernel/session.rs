@@ -182,6 +182,7 @@ impl KernelSession {
             data_view: gen(BuiltinId::DataViewConstructor) != snap(BuiltinId::DataViewConstructor)
                 || gen(BuiltinId::DataViewProto) != snap(BuiltinId::DataViewProto),
             typed_array_family: gen(BuiltinId::TypedArrayProto) != snap(BuiltinId::TypedArrayProto)
+                || gen(BuiltinId::TypedArrayConstructor) != snap(BuiltinId::TypedArrayConstructor)
                 || gen(BuiltinId::Int8ArrayConstructor) != snap(BuiltinId::Int8ArrayConstructor)
                 || gen(BuiltinId::Int8ArrayProto) != snap(BuiltinId::Int8ArrayProto)
                 || gen(BuiltinId::Uint8ArrayConstructor) != snap(BuiltinId::Uint8ArrayConstructor)

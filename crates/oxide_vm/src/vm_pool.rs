@@ -684,4 +684,37 @@ mod tests {
 
         assert_eq!(text, "7", "模块 body 应在借池 VM 上执行完成");
     }
+
+    /// 借池 Vm 在冻结内建与删除构造器静态方法后归还，full_reset 恢复描述符与静态方法。
+    /// Object.freeze 只改属性 meta 与可扩展位、不推进世代，删除 %TypedArray% 的 of 只动
+    /// 构造器本体；冻结的 forEach wrapper 与 Iterator 原型、被删的 TypedArray.of 此前都
+    /// 不在脏检查内，状态跨测试残留：forEach length/name 与 Iterator constructor 描述符
+    /// 永久失去 configurable，Int8Array.of 经原型链拿不到被删的 of。
+    #[test]
+    fn test_pool_reuse_restores_frozen_builtins_and_deleted_statics() {
+        let kernel = test_kernel();
+        let pool = VmPool::new(kernel, test_compiler(), 1, None);
+
+        // 第一轮：冻结 forEach wrapper 与 Iterator 原型，删除 TypedArray.of，归还时脏重建。
+        let first = run_script(
+            &pool,
+            "Object.freeze(Array.prototype.forEach); Object.freeze(Iterator.prototype); delete TypedArray.of; 'poisoned'",
+        );
+        assert_eq!(first, "poisoned");
+
+        // 第二轮：借出同一 Vm，四处路径应恢复（描述符 configurable、of 可经原型链调用）。
+        let probe = run_script(
+            &pool,
+            "var f=Object.getOwnPropertyDescriptor(Array.prototype.forEach,'length');\
+             var n=Object.getOwnPropertyDescriptor(Array.prototype.forEach,'name');\
+             var c=Object.getOwnPropertyDescriptor(Iterator.prototype,'constructor');\
+             var rab=new ArrayBuffer(3,{maxByteLength:4}); var ta=new Int8Array(rab);\
+             Int8Array.of.call(function(){return ta;},{valueOf:function(){rab.resize(0);return 1;}},{valueOf:function(){rab.resize(4);return 2;}},3);\
+             [f.configurable,f.value,n.configurable,c.configurable,typeof TypedArray.of,ta.length,ta[1],ta[2]].join(',')",
+        );
+        assert_eq!(
+            probe, "true,1,true,true,function,4,2,3",
+            "冻结的 forEach 描述符、Iterator constructor 访问器与被删的 TypedArray.of 应在脏重建后恢复"
+        );
+    }
 }

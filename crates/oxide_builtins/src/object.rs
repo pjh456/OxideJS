@@ -2098,6 +2098,9 @@ pub fn object_freeze<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         }
         obj.set_frozen(true);
         obj.set_extensible(false);
+        // 冻结只改属性 meta 与可扩展/冻结位，不推进世代；借池脏检查按世代判污染，
+        // 不 bump 则冻结状态跨测试残留（保留原型/内建 wrapper 永久冻结）。
+        obj.bump_generation();
     }
     NativeResult::Ok(val)
 }
@@ -2151,6 +2154,8 @@ pub fn object_seal<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         }
         obj.set_sealed(true);
         obj.set_extensible(false);
+        // 密封同冻结：只改属性 meta 与可扩展位，不 bump 世代则借池脏检查漏判。
+        obj.bump_generation();
     }
     NativeResult::Ok(val)
 }
