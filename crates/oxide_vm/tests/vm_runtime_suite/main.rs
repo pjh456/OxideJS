@@ -4,7 +4,7 @@
 //! 属主作用域，member 复合写的内联缓存命中，native 返回边界与 pack 窗口的
 //! 镜像重载，毫秒级热路径微基准，会话 arena 逃逸追踪，一批历史回归钉，
 //! JSON 序列化与解析，JsValue 类型往返，try/catch/finally 异常展开，
-//! 以及 spill 栈手工 IR 执行。
+//! 共享内核的多线程并发执行，以及 spill 栈手工 IR 执行。
 
 #[allow(dead_code, unused_imports)]
 #[path = "../support/mod.rs"]
@@ -24,6 +24,7 @@ mod native_mirror_reload_tests;
 mod native_pack_window_tests;
 mod regression_tests;
 mod session_arena_tests;
+mod shared_kernel_concurrency_tests;
 mod spill_stack_tests;
 mod value_tests;
 mod vm_tests;
