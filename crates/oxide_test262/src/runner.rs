@@ -233,9 +233,9 @@ fn run_and_judge(
     let mut guard = engine.spawn();
     let vm = guard.vm_mut();
     // 监督者注入现场文件路径时开启 VM 的 last-pc 定频写（未注入时零开销）。
-    if let Some(watch) = pc_watch_path() {
-        vm.set_pc_watch(Some(watch.clone()));
-    }
+    // pc_watch 不被 full_reset 清理，池内 Vm 跨测试继承；借出后按本进程取值必设，
+    // 未注入时显式清 None，避免继承上一个借出者的 watch。
+    vm.set_pc_watch(pc_watch_path().cloned());
     let mut run_result: Result<JsValue, String> = Ok(JsValue::undefined());
     for module in modules {
         // 按编译产物标志路由：TLA 模块走异步驱动（单次 drain 到静止、三态终结），
