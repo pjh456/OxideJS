@@ -3,13 +3,24 @@ use num_integer::Integer;
 use num_traits::{FromPrimitive, One, Signed, ToPrimitive, Zero};
 use oxide_types::value::JsValue;
 
-use oxide_runtime_api::{to_number_full, NativeResult, VmHost};
+use oxide_runtime_api::{
+    to_number_full, HostCalls, HostCoercion, HostErrors, HostKernel, HostProperties, HostRegisters, HostSymbols,
+    HostValues, NativeResult,
+};
 
-fn num<H: VmHost>(vm: &mut H, reg: u8) -> f64 {
+fn num<
+    H: HostCalls + HostCoercion + HostErrors + HostKernel + HostProperties + HostRegisters + HostSymbols + HostValues,
+>(
+    vm: &mut H, reg: u8,
+) -> f64 {
     vm.coerce_number_bounded(vm.reg(reg)).unwrap_or(f64::NAN)
 }
 
-fn arg1<H: VmHost>(vm: &mut H, args: &[u8]) -> f64 {
+fn arg1<
+    H: HostCalls + HostCoercion + HostErrors + HostKernel + HostProperties + HostRegisters + HostSymbols + HostValues,
+>(
+    vm: &mut H, args: &[u8],
+) -> f64 {
     if args.len() < 2 {
         f64::NAN
     } else {
@@ -17,7 +28,11 @@ fn arg1<H: VmHost>(vm: &mut H, args: &[u8]) -> f64 {
     }
 }
 
-fn arg2<H: VmHost>(vm: &mut H, args: &[u8]) -> (f64, f64) {
+fn arg2<
+    H: HostCalls + HostCoercion + HostErrors + HostKernel + HostProperties + HostRegisters + HostSymbols + HostValues,
+>(
+    vm: &mut H, args: &[u8],
+) -> (f64, f64) {
     // 顺序求值（非元组字面量）：两次 coercion 各自单独借用 &mut H。
     let a = if args.len() > 1 { num(vm, args[1]) } else { f64::NAN };
     let b = if args.len() > 2 { num(vm, args[2]) } else { f64::NAN };
@@ -25,7 +40,11 @@ fn arg2<H: VmHost>(vm: &mut H, args: &[u8]) -> (f64, f64) {
 }
 
 /// `Math.abs`：返回参数的绝对值。int 参数走 int 运算，其余按 double 返回。
-pub fn math_abs<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+pub fn math_abs<
+    H: HostCalls + HostCoercion + HostErrors + HostKernel + HostProperties + HostRegisters + HostSymbols + HostValues,
+>(
+    vm: &mut H, args: &[u8],
+) -> NativeResult {
     if args.len() < 2 {
         return NativeResult::Ok(JsValue::float(f64::NAN));
     }
@@ -41,7 +60,18 @@ macro_rules! math_unary {
     ($name:ident, $op:ident) => {
         /// 一元数学函数（`Math.acos` 等）：对首个参数做 Rust 同名浮点运算，
         /// 返回 double 结果；缺参或不可转数字时按 NaN 处理。
-        pub fn $name<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+        pub fn $name<
+            H: HostCalls
+                + HostCoercion
+                + HostErrors
+                + HostKernel
+                + HostProperties
+                + HostRegisters
+                + HostSymbols
+                + HostValues,
+        >(
+            vm: &mut H, args: &[u8],
+        ) -> NativeResult {
             NativeResult::Ok(JsValue::float(arg1(vm, args).$op()))
         }
     };
@@ -72,7 +102,11 @@ math_unary!(math_tanh, tanh);
 math_unary!(math_trunc, trunc);
 
 /// `Math.atan2(y, x)`：返回 y/x 的反正切角（弧度）。
-pub fn math_atan2<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+pub fn math_atan2<
+    H: HostCalls + HostCoercion + HostErrors + HostKernel + HostProperties + HostRegisters + HostSymbols + HostValues,
+>(
+    vm: &mut H, args: &[u8],
+) -> NativeResult {
     let (a, b) = arg2(vm, args);
     NativeResult::Ok(JsValue::float(a.atan2(b)))
 }
@@ -84,7 +118,11 @@ pub fn math_atan2<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 /// 2. |x| ≥ 2^52 时 x 已是整数，恒等返回（免浮点加 0.5 在指数区丢精度）。
 /// 3. 其余 |x| < 2^52：`floor(x + 0.5)` 按精确实数算术计算（IEEE 加法会
 ///    对和舍入），结果为 0 且 x 带负号时返回 -0（规范 -0.5 与 -0 臂）。
-pub fn math_round<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+pub fn math_round<
+    H: HostCalls + HostCoercion + HostErrors + HostKernel + HostProperties + HostRegisters + HostSymbols + HostValues,
+>(
+    vm: &mut H, args: &[u8],
+) -> NativeResult {
     let x = arg1(vm, args);
     NativeResult::Ok(JsValue::float(round_f64(x)))
 }
@@ -115,7 +153,11 @@ fn round_f64(x: f64) -> f64 {
 }
 
 /// `Math.sign`：返回 1 / -1 / 0 / -0 / NaN。
-pub fn math_sign<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+pub fn math_sign<
+    H: HostCalls + HostCoercion + HostErrors + HostKernel + HostProperties + HostRegisters + HostSymbols + HostValues,
+>(
+    vm: &mut H, args: &[u8],
+) -> NativeResult {
     let x = arg1(vm, args);
     if x.is_nan() {
         NativeResult::Ok(JsValue::float(f64::NAN))
@@ -138,13 +180,21 @@ fn to_uint32(x: f64) -> u32 {
 }
 
 /// `Math.clz32`：返回 ToUint32(x) 的 32 位无符号表示的前导零个数。
-pub fn math_clz32<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+pub fn math_clz32<
+    H: HostCalls + HostCoercion + HostErrors + HostKernel + HostProperties + HostRegisters + HostSymbols + HostValues,
+>(
+    vm: &mut H, args: &[u8],
+) -> NativeResult {
     let n = to_uint32(arg1(vm, args));
     NativeResult::Ok(JsValue::int(n.leading_zeros() as i32))
 }
 
 /// `Math.fround`：把 double 舍入到 float32 精度再还原为 double。
-pub fn math_fround<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+pub fn math_fround<
+    H: HostCalls + HostCoercion + HostErrors + HostKernel + HostProperties + HostRegisters + HostSymbols + HostValues,
+>(
+    vm: &mut H, args: &[u8],
+) -> NativeResult {
     NativeResult::Ok(JsValue::float(arg1(vm, args) as f32 as f64))
 }
 
@@ -248,7 +298,11 @@ pub(crate) fn f16_bits_to_f64(h: u16) -> f64 {
 }
 
 /// `Math.f16round`：把 double 舍入到 binary16 精度再还原为 double。
-pub fn math_f16round<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+pub fn math_f16round<
+    H: HostCalls + HostCoercion + HostErrors + HostKernel + HostProperties + HostRegisters + HostSymbols + HostValues,
+>(
+    vm: &mut H, args: &[u8],
+) -> NativeResult {
     NativeResult::Ok(JsValue::float(f16_bits_to_f64(f64_to_f16_bits(arg1(vm, args)))))
 }
 
@@ -258,7 +312,11 @@ pub fn math_f16round<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 /// 1. 逐实参 ToNumber（传播异常；首个错误即停，后续实参不再求值）。
 /// 2. 无实参 → +0；任一 ±∞ → +∞（先于 NaN 判定）；任一 NaN → NaN。
 /// 3. 按 max(|x|) 缩放后 Kahan 累加平方，全零 → +0。
-pub fn math_hypot<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+pub fn math_hypot<
+    H: HostCalls + HostCoercion + HostErrors + HostKernel + HostProperties + HostRegisters + HostSymbols + HostValues,
+>(
+    vm: &mut H, args: &[u8],
+) -> NativeResult {
     let n = vm.native_arg_count(args);
     let mut vals: Vec<f64> = Vec::with_capacity(n);
     for i in 0..n {
@@ -305,14 +363,22 @@ pub fn math_hypot<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 }
 
 /// `Math.imul`：按 32 位整数做 wrap-around 乘法。
-pub fn math_imul<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+pub fn math_imul<
+    H: HostCalls + HostCoercion + HostErrors + HostKernel + HostProperties + HostRegisters + HostSymbols + HostValues,
+>(
+    vm: &mut H, args: &[u8],
+) -> NativeResult {
     let (a, b) = arg2(vm, args);
     let product = (to_uint32(a) as u64).wrapping_mul(to_uint32(b) as u64) & 0xFFFF_FFFF;
     NativeResult::Ok(JsValue::int(product as i32))
 }
 
 /// `Math.pow(base, exp)`：返回幂运算结果。
-pub fn math_pow<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+pub fn math_pow<
+    H: HostCalls + HostCoercion + HostErrors + HostKernel + HostProperties + HostRegisters + HostSymbols + HostValues,
+>(
+    vm: &mut H, args: &[u8],
+) -> NativeResult {
     let (a, b) = arg2(vm, args);
     NativeResult::Ok(JsValue::float(pow_f64(a, b)))
 }
@@ -407,7 +473,11 @@ fn pow_f64(a: f64, b: f64) -> f64 {
 
 /// 变长实参 Math 函数（max/min）的公共前段：逐实参 ToNumber 成列表
 /// （传播异常，全部元素先转换再比较）。
-fn to_number_all<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<Vec<f64>, JsValue> {
+fn to_number_all<
+    H: HostCalls + HostCoercion + HostErrors + HostKernel + HostProperties + HostRegisters + HostSymbols + HostValues,
+>(
+    vm: &mut H, args: &[u8],
+) -> Result<Vec<f64>, JsValue> {
     let n = vm.native_arg_count(args);
     let mut vals: Vec<f64> = Vec::with_capacity(n);
     for i in 0..n {
@@ -426,7 +496,11 @@ fn to_number_all<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<Vec<f64>, JsValue
 /// 1. 全部实参 ToNumber（传播异常）。
 /// 2. 任一 NaN → NaN。
 /// 3. +0 视为大于 -0：结果为 0 且出现过 +0 时返回 +0。
-pub fn math_max<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+pub fn math_max<
+    H: HostCalls + HostCoercion + HostErrors + HostKernel + HostProperties + HostRegisters + HostSymbols + HostValues,
+>(
+    vm: &mut H, args: &[u8],
+) -> NativeResult {
     let vals = match to_number_all(vm, args) {
         Ok(v) => v,
         Err(e) => return NativeResult::Err(e),
@@ -459,7 +533,11 @@ pub fn math_max<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 /// 1. 全部实参 ToNumber（传播异常）。
 /// 2. 任一 NaN → NaN。
 /// 3. +0 视为大于 -0：结果为 0 且出现过 -0 时返回 -0。
-pub fn math_min<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+pub fn math_min<
+    H: HostCalls + HostCoercion + HostErrors + HostKernel + HostProperties + HostRegisters + HostSymbols + HostValues,
+>(
+    vm: &mut H, args: &[u8],
+) -> NativeResult {
     let vals = match to_number_all(vm, args) {
         Ok(v) => v,
         Err(e) => return NativeResult::Err(e),
@@ -487,7 +565,11 @@ pub fn math_min<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 }
 
 /// `Math.random`：推进 RNG 并返回 [0, 1) 的伪随机浮点数。
-pub fn math_random<H: VmHost>(vm: &mut H, _args: &[u8]) -> NativeResult {
+pub fn math_random<
+    H: HostCalls + HostCoercion + HostErrors + HostKernel + HostProperties + HostRegisters + HostSymbols + HostValues,
+>(
+    vm: &mut H, _args: &[u8],
+) -> NativeResult {
     vm.step_rng();
     NativeResult::Ok(JsValue::float(vm.math_rng_value()))
 }
@@ -601,7 +683,11 @@ fn exact_sum_to_f64(s: &BigInt) -> f64 {
 ///   toString 的对象不触发任何强转）。
 /// - -0 元素不改状态、不参与累加；全 -0 列表返回 -0。
 /// - int 臂精确入 f64（i32 范围内双表示无损）。
-pub fn math_sum_precise<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+pub fn math_sum_precise<
+    H: HostCalls + HostCoercion + HostErrors + HostKernel + HostProperties + HostRegisters + HostSymbols + HostValues,
+>(
+    vm: &mut H, args: &[u8],
+) -> NativeResult {
     let items = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
     if items.is_null() || items.is_undefined() {
         return NativeResult::Err(crate::error::create_type_error(vm, "Cannot convert undefined or null to object"));

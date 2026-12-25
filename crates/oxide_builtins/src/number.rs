@@ -1,6 +1,9 @@
 use oxide_types::value::JsValue;
 
-use oxide_runtime_api::{NativeResult, ProtoKind, ToPrimitiveHint, VmHost};
+use oxide_runtime_api::{
+    HostCalls, HostCoercion, HostErrors, HostKernel, HostRegisters, HostValues, NativeResult, ProtoKind,
+    ToPrimitiveHint,
+};
 
 /// 整值且 i32 域内的有限数转 int 表示；-0 排除
 /// （int 表示丢符号，规范要求 `Number(-0)` 得 -0）。
@@ -17,7 +20,9 @@ fn i32_of_integral(n: f64) -> Option<i32> {
 
 /// JS `Number()` 构造逻辑：把参数按 ToNumber 语义转换。
 /// 普通调用返回原始 number（整数走 int 表示）；new 语义返回 `[[NumberData]]` 包装对象。
-pub fn number_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+pub fn number_constructor<H: HostCalls + HostCoercion + HostErrors + HostKernel + HostRegisters + HostValues>(
+    vm: &mut H, args: &[u8],
+) -> NativeResult {
     let n = if args.len() > 1 {
         let raw = vm.reg(args[1]);
         // ToPrimitive 先解盒：BigInt 原始值走 lossy 转换（BigIntToNumber 不抛错，
@@ -80,7 +85,9 @@ pub fn number_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 ///
 /// 步 1 为严格判型：非 Number 原始类型（含 Number 对象）直接 false，
 /// 不走 ToNumber 强转（否则 "NaN"/对象装箱会误报 true）。
-pub fn number_is_nan<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+pub fn number_is_nan<H: HostCalls + HostCoercion + HostErrors + HostKernel + HostRegisters + HostValues>(
+    vm: &mut H, args: &[u8],
+) -> NativeResult {
     if args.len() < 2 {
         return NativeResult::Ok(JsValue::bool(false));
     }
@@ -95,7 +102,9 @@ pub fn number_is_nan<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 ///
 /// 步 1 为严格判型：非 Number 原始类型（含 Number 对象）直接 false，
 /// 不走 ToNumber 强转（否则 "1" 等会误报 true）。
-pub fn number_is_finite<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+pub fn number_is_finite<H: HostCalls + HostCoercion + HostErrors + HostKernel + HostRegisters + HostValues>(
+    vm: &mut H, args: &[u8],
+) -> NativeResult {
     if args.len() < 2 {
         return NativeResult::Ok(JsValue::bool(false));
     }
@@ -146,7 +155,9 @@ fn to_int32(n: f64) -> i32 {
 /// 并改按十六进制解析；随后按确定的进制收集最长连续有效数字前缀并转为
 /// f64（十进制走正确舍入，其余进制数学累加，均允许超 2^53 的舍入），无
 /// 任何有效数字时返回 NaN；结果落在 i32 域内用 int 表示，`-0` 保留负零。
-pub fn number_parse_int<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+pub fn number_parse_int<H: HostCalls + HostCoercion + HostErrors + HostKernel + HostRegisters + HostValues>(
+    vm: &mut H, args: &[u8],
+) -> NativeResult {
     if args.len() < 2 {
         return NativeResult::Ok(JsValue::float(f64::NAN));
     }
@@ -300,7 +311,9 @@ pub(crate) fn parse_decimal_prefix(text: &str) -> Option<(f64, usize)> {
 /// 规范白名单 trim 后读 `+`/`-` 符号，特判精确大小写的 `Infinity`；随后取
 /// 共享前缀扫描核（[`parse_decimal_prefix`]）的最长合法十进制前缀（`0x10`
 /// 在 'x' 处停止得 0，`1.2.3` 得 1.2），无合法前缀返回 NaN。
-pub fn number_parse_float<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+pub fn number_parse_float<H: HostCalls + HostCoercion + HostErrors + HostKernel + HostRegisters + HostValues>(
+    vm: &mut H, args: &[u8],
+) -> NativeResult {
     if args.len() < 2 {
         return NativeResult::Ok(JsValue::float(f64::NAN));
     }
@@ -336,7 +349,9 @@ pub fn number_parse_float<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 /// [[NumberData]] 的 Number 对象取被包值；其余一律 TypeError。
 /// toFixed/toExponential/toPrecision/toString 四方法均以本助手起步，
 /// 取代 ToObject 语义的 coerce（后者对 {} 静默装箱，不抛错）。
-fn this_number_value<H: VmHost>(vm: &mut H, this_val: JsValue) -> Result<f64, JsValue> {
+fn this_number_value<H: HostCalls + HostCoercion + HostErrors + HostKernel + HostRegisters + HostValues>(
+    vm: &mut H, this_val: JsValue,
+) -> Result<f64, JsValue> {
     if this_val.is_int() || this_val.is_double() {
         return Ok(oxide_runtime_api::to_number(this_val));
     }
@@ -373,7 +388,9 @@ fn to_integer_or_infinity(n: f64) -> f64 {
 /// f/p/radix 参数转换：完整 ToNumber（对象执行 ToPrimitive 且 valueOf/toString
 /// 抛出的异常原样传播）后走 ToIntegerOrInfinity。纯核 `to_integer_or_infinity`
 /// 不传播异常，不得用于参数位。
-fn coerce_to_integer_or_infinity<H: VmHost>(vm: &mut H, arg: JsValue) -> Result<f64, JsValue> {
+fn coerce_to_integer_or_infinity<H: HostCalls + HostCoercion + HostErrors + HostKernel + HostRegisters + HostValues>(
+    vm: &mut H, arg: JsValue,
+) -> Result<f64, JsValue> {
     let raw = match vm.coerce_number_bounded(arg) {
         Ok(n) => n,
         Err(_) => {
@@ -661,7 +678,9 @@ fn exp_string(d: &[u8], e: i32, f: usize, neg: bool) -> String {
 
 /// `Number.prototype.toLocaleString()`：locale 参数忽略，恒按十进制输出。
 /// 与 toString 的 radix-10 路径同形；不读第二个实参（length 为 0）。
-pub fn number_to_locale_string<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+pub fn number_to_locale_string<H: HostCalls + HostCoercion + HostErrors + HostKernel + HostRegisters + HostValues>(
+    vm: &mut H, args: &[u8],
+) -> NativeResult {
     let n = match this_number_value(vm, vm.reg(args[0])) {
         Ok(v) => v,
         Err(exc) => return NativeResult::Err(exc),
@@ -675,7 +694,9 @@ pub fn number_to_locale_string<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResu
 /// ECMA-262 Number::toString 格式化；非十进制对截断后的整数部分做进制转换
 /// （小数部分按近似处理）。radix 经 ToInteger 后越界抛 RangeError，
 /// NaN/Infinity 输出专名。
-pub fn number_to_string<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+pub fn number_to_string<H: HostCalls + HostCoercion + HostErrors + HostKernel + HostRegisters + HostValues>(
+    vm: &mut H, args: &[u8],
+) -> NativeResult {
     let n = match this_number_value(vm, vm.reg(args[0])) {
         Ok(v) => v,
         Err(exc) => return NativeResult::Err(exc),
@@ -754,7 +775,9 @@ pub fn number_to_string<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 /// 先于 NaN 短路，NaN.toFixed(Infinity) 须抛 RangeError）；随后 x ≥ 10^21
 /// 退化为 String(x) 科学式（±Infinity 同形，经此分支输出专名）；其余按精确
 /// digit 串 half-up 舍入渲染（tie 取较大者，Rust 格式化 half-even 不可用）。
-pub fn number_to_fixed<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+pub fn number_to_fixed<H: HostCalls + HostCoercion + HostErrors + HostKernel + HostRegisters + HostValues>(
+    vm: &mut H, args: &[u8],
+) -> NativeResult {
     let n = match this_number_value(vm, vm.reg(args[0])) {
         Ok(v) => v,
         Err(exc) => return NativeResult::Err(exc),
@@ -801,7 +824,9 @@ pub fn number_to_fixed<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 }
 
 /// `Number.isInteger`：参数是有限且无小数部分的数值才返回 true。
-pub fn number_is_integer<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+pub fn number_is_integer<H: HostCalls + HostCoercion + HostErrors + HostKernel + HostRegisters + HostValues>(
+    vm: &mut H, args: &[u8],
+) -> NativeResult {
     let val = vm.reg(if args.len() > 1 { args[1] } else { args[0] });
     if !val.is_int() && !val.is_double() {
         return NativeResult::Ok(JsValue::bool(false));
@@ -811,7 +836,9 @@ pub fn number_is_integer<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 }
 
 /// `Number.isSafeInteger`：参数是安全整数范围（±2^53-1）内的整数才返回 true。
-pub fn number_is_safe_integer<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+pub fn number_is_safe_integer<H: HostCalls + HostCoercion + HostErrors + HostKernel + HostRegisters + HostValues>(
+    vm: &mut H, args: &[u8],
+) -> NativeResult {
     let val = vm.reg(if args.len() > 1 { args[1] } else { args[0] });
     if !val.is_int() && !val.is_double() {
         return NativeResult::Ok(JsValue::bool(false));
@@ -828,7 +855,9 @@ pub fn number_is_safe_integer<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResul
 /// 全形）；再转 precision，NaN/±∞ 专名先于范围校验（(±∞).toPrecision(1000)
 /// 返 "Infinity" 而非 RangeError）；最后按精确 digit 串 half-up 舍入，
 /// 定点/指数分界用**进位后**的首位指数（999.toPrecision(2) = "1.0e+3"）。
-pub fn number_to_precision<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+pub fn number_to_precision<H: HostCalls + HostCoercion + HostErrors + HostKernel + HostRegisters + HostValues>(
+    vm: &mut H, args: &[u8],
+) -> NativeResult {
     let n = match this_number_value(vm, vm.reg(args[0])) {
         Ok(v) => v,
         Err(exc) => return NativeResult::Err(exc),
@@ -881,7 +910,9 @@ pub fn number_to_precision<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 /// 步序：先 thisNumberValue，再转换 fractionDigits（对象参数执行 ToPrimitive
 /// 且异常原样传播）；NaN/±∞ 专名先于范围检查；缺省位数走最短 round-trip
 /// 前缀，显式位数按精确 digit 串 half-up 舍入（tie 取较大者）；指数恒带符号。
-pub fn number_to_exponential<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+pub fn number_to_exponential<H: HostCalls + HostCoercion + HostErrors + HostKernel + HostRegisters + HostValues>(
+    vm: &mut H, args: &[u8],
+) -> NativeResult {
     let n = match this_number_value(vm, vm.reg(args[0])) {
         Ok(v) => v,
         Err(exc) => return NativeResult::Err(exc),
@@ -933,7 +964,9 @@ pub fn number_to_exponential<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult
 
 /// `Number.prototype.valueOf`：返回包装对象的原始 number；
 /// 原始 number 直接返回，非 Number 对象抛 TypeError。
-pub fn number_value_of<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+pub fn number_value_of<H: HostCalls + HostCoercion + HostErrors + HostKernel + HostRegisters + HostValues>(
+    vm: &mut H, args: &[u8],
+) -> NativeResult {
     let this_val = vm.reg(args[0]);
     if this_val.is_int() || this_val.is_double() {
         return NativeResult::Ok(this_val);

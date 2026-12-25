@@ -4,7 +4,10 @@ use oxide_types::private_key::{encode_symbol_key, make_int_key};
 use oxide_types::string_forge::PermInterner;
 use oxide_types::value::JsValue;
 
-use oxide_runtime_api::{to_object, NativeResult, ProtoKind, VmHost};
+use oxide_runtime_api::{
+    to_object, HostCalls, HostErrors, HostKernel, HostProperties, HostRegisters, HostSymbols, HostValues, NativeResult,
+    ProtoKind, VmHost,
+};
 
 const INNER_PROP: &str = "__inner__";
 const INDEX_PROP: &str = "__index__";
@@ -206,7 +209,11 @@ pub(crate) fn validate_terminal_and_get_direct<H: VmHost>(
 /// # 边界与前提
 /// - `this_val` 必须是对象（调用方已校验）。
 /// - `next` getter 抛错时透传原异常值。
-pub(crate) fn get_iterator_direct<H: VmHost>(vm: &mut H, this_val: JsValue) -> Result<(JsValue, JsValue), JsValue> {
+pub(crate) fn get_iterator_direct<
+    H: HostCalls + HostErrors + HostKernel + HostProperties + HostRegisters + HostSymbols + HostValues,
+>(
+    vm: &mut H, this_val: JsValue,
+) -> Result<(JsValue, JsValue), JsValue> {
     let iter_obj = unsafe { &*this_val.as_js_object_ptr() };
     let next_si = vm.perm_intern("next");
     let next = vm.ordinary_get(iter_obj, next_si, this_val).map_err(|e| engine_error(vm, &e))?;
@@ -219,7 +226,9 @@ pub(crate) fn get_iterator_direct<H: VmHost>(vm: &mut H, this_val: JsValue) -> R
 /// - `Ok(Some(value))`：有元素产出；
 /// - `Ok(None)`：迭代完成（done=true，不读 value getter）；
 /// - `Err`：next 抛错 / 结果非对象 / done/value getter 抛错（透传原值，不关底层）。
-pub(crate) fn iterator_record_step<H: VmHost>(
+pub(crate) fn iterator_record_step<
+    H: HostCalls + HostErrors + HostKernel + HostProperties + HostRegisters + HostSymbols + HostValues,
+>(
     vm: &mut H, next: JsValue, iterated: JsValue,
 ) -> Result<Option<JsValue>, JsValue> {
     let result = vm.call_function_sync(next, iterated, &[]).map_err(|e| engine_error(vm, &e))?;
@@ -269,7 +278,9 @@ pub(crate) fn iterator_step_done_only<H: VmHost>(
 /// # 返回值
 /// - 正常完成时 `Ok(())` 表示关闭成功，`Err` 为 return 相关错误；
 /// - throw completion 时恒返回 `Err(v)`（原异常胜出，return 错误被吞）。
-pub(crate) fn iterator_close_record<H: VmHost>(
+pub(crate) fn iterator_close_record<
+    H: HostCalls + HostErrors + HostKernel + HostProperties + HostRegisters + HostSymbols + HostValues,
+>(
     vm: &mut H, iterated: JsValue, completion_err: Option<JsValue>,
 ) -> Result<(), JsValue> {
     let iter_obj = unsafe { &*iterated.as_js_object_ptr() };
@@ -2134,7 +2145,11 @@ pub fn iterator_from<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 
 /// 为任意值创建统一迭代器包装对象：String/Array/Map/Set 直接支持索引遍历，
 /// 其它对象则要求提供可调用的 `next`。不可迭代时返回 TypeError。
-pub fn make_iterator_for_value<H: VmHost>(vm: &mut H, value: JsValue) -> Result<JsValue, JsValue> {
+pub fn make_iterator_for_value<
+    H: HostCalls + HostErrors + HostKernel + HostProperties + HostRegisters + HostSymbols + HostValues,
+>(
+    vm: &mut H, value: JsValue,
+) -> Result<JsValue, JsValue> {
     match try_make_iterator_inner(vm, value, true) {
         Ok(Some(iterator)) => Ok(iterator),
         Ok(None) => Err(crate::error::create_type_error(vm, "value is not iterable")),
@@ -2166,7 +2181,9 @@ pub fn make_iterator_for_value_without_return<H: VmHost>(vm: &mut H, value: JsVa
 /// - `Err`：`@@iterator` getter/call 抛错，透传原异常值。
 /// - `bind_return` 控制是否暴露 `return` 方法（for-of/解构的 IteratorClose 需要，
 ///   `yield*` 委托不需要且须避免创建时访问内层 return getter）。
-pub(crate) fn try_make_iterator_inner<H: VmHost>(
+pub(crate) fn try_make_iterator_inner<
+    H: HostCalls + HostErrors + HostKernel + HostProperties + HostRegisters + HostSymbols + HostValues,
+>(
     vm: &mut H, value: JsValue, bind_return: bool,
 ) -> Result<Option<JsValue>, JsValue> {
     try_make_iterator_inner_proto(vm, value, bind_return, None)
@@ -2174,7 +2191,9 @@ pub(crate) fn try_make_iterator_inner<H: VmHost>(
 
 /// 同 [`try_make_iterator_inner`]，但允许调用方指定包装器原型
 /// （String 迭代器挂 %StringIteratorPrototype%，其余默认 %IteratorPrototype%）。
-pub(crate) fn try_make_iterator_inner_proto<H: VmHost>(
+pub(crate) fn try_make_iterator_inner_proto<
+    H: HostCalls + HostErrors + HostKernel + HostProperties + HostRegisters + HostSymbols + HostValues,
+>(
     vm: &mut H, value: JsValue, bind_return: bool, wrapper_proto: Option<*mut JsObject>,
 ) -> Result<Option<JsValue>, JsValue> {
     let (inner, cached_next) = match get_iterator(vm, value) {
@@ -2202,7 +2221,9 @@ pub(crate) fn try_make_iterator_inner_proto<H: VmHost>(
 ///   其 getter，getter 抛错与不可调用判定在关闭期发生。
 /// - 本函数不解析 `@@iterator`：`get_iterator` 派生内层，或默认迭代器函数直接以
 ///   已 ToString 的串为内层构造（其语义只由 `this` 决定，与属性表状态解耦）。
-pub(crate) fn build_iterator_wrapper<H: VmHost>(
+pub(crate) fn build_iterator_wrapper<
+    H: HostCalls + HostErrors + HostKernel + HostProperties + HostRegisters + HostSymbols + HostValues,
+>(
     vm: &mut H, inner: JsValue, cached_next: Option<JsValue>, bind_return: bool, wrapper_proto: Option<*mut JsObject>,
 ) -> JsValue {
     let iterator_proto = match wrapper_proto {
@@ -2251,7 +2272,11 @@ pub(crate) fn build_iterator_wrapper<H: VmHost>(
 ///    对象（无操作，使调用方步 7 的对象校验通过）；已定义不可调用值抛 TypeError。
 /// 3. 调用方显式传参时转发该实参（Iterator.prototype.return 的 return(v) 语义），
 ///    否则零参调用（IteratorClose 步 4c）；结果原样返回，步 7 由调用方执行。
-fn iterator_wrapper_return<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+fn iterator_wrapper_return<
+    H: HostCalls + HostErrors + HostKernel + HostProperties + HostRegisters + HostSymbols + HostValues,
+>(
+    vm: &mut H, args: &[u8],
+) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     if !this_val.is_object() {
         return NativeResult::Ok(JsValue::undefined());
@@ -2296,7 +2321,11 @@ fn iterator_wrapper_return<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 /// 迭代器包装器的 `next` 方法：对 Array/String/Map/Set 直接按索引取值，
 /// 其它对象优先用 `__next__` 槽（鸭子回退包装器创建时只读一次缓存的闭包），
 /// 槽缺失时委托内层自身 `next`；底层抛出异常时透传原始值（不做二次包装）。
-pub fn iterator_wrapper_next<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+pub fn iterator_wrapper_next<
+    H: HostCalls + HostErrors + HostKernel + HostProperties + HostRegisters + HostSymbols + HostValues,
+>(
+    vm: &mut H, args: &[u8],
+) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     if !this_val.is_object() {
         return NativeResult::Err(crate::error::create_type_error(vm, "Iterator wrapper next called on non-object"));
@@ -2471,7 +2500,11 @@ pub(crate) fn peek_iterator_method<H: VmHost>(vm: &mut H, value: JsValue) -> Res
 /// # 注意
 /// 锚点槽读取失败（如用户把别名改写为抛出 getter）一律返回 false，
 /// 落入通用协议按 `method` 继续处理，不在此处吞错。
-fn builtin_iterator_default_intact<H: VmHost>(vm: &mut H, value: JsValue, method: JsValue) -> bool {
+fn builtin_iterator_default_intact<
+    H: HostCalls + HostErrors + HostKernel + HostProperties + HostRegisters + HostSymbols + HostValues,
+>(
+    vm: &mut H, value: JsValue, method: JsValue,
+) -> bool {
     if !method.is_object() {
         return false;
     }
@@ -2502,7 +2535,9 @@ fn builtin_iterator_default_intact<H: VmHost>(vm: &mut H, value: JsValue, method
 ///   读到的闭包，其余路径为 `None`；
 /// - `Ok(None)`：不可迭代；
 /// - `Err`：`@@iterator` 或 `next` getter 抛错，透传原异常值。
-fn get_iterator<H: VmHost>(vm: &mut H, value: JsValue) -> Result<Option<(JsValue, Option<JsValue>)>, JsValue> {
+fn get_iterator<H: HostCalls + HostErrors + HostKernel + HostProperties + HostRegisters + HostSymbols + HostValues>(
+    vm: &mut H, value: JsValue,
+) -> Result<Option<(JsValue, Option<JsValue>)>, JsValue> {
     // 字符串面：原始串与装箱串（is_string_obj）同走本臂，GetMethod 语义。
     // receiver = value：原始串 typeof this 'string'，装箱串 'object'。读 @@iterator
     // 从值的自身对象起（原始串无自身对象，落 String.prototype；装箱串自身 → 原型链），
@@ -2747,7 +2782,9 @@ pub fn builtin_iter_kind<H: VmHost>(vm: &mut H, wrapper: JsValue) -> Option<(Bui
 /// - `Ok(None)`：内层非内置类型（调用方落慢路径）；
 /// - `Ok(Some((value, done, next_cursor)))`：本步元素值、done 标志与新游标；
 /// - `Err`：原始异常值（元素 getter 抛出、TA detach/越界等）。
-fn step_builtin_inner<H: VmHost>(
+fn step_builtin_inner<
+    H: HostCalls + HostErrors + HostKernel + HostProperties + HostRegisters + HostSymbols + HostValues,
+>(
     vm: &mut H, inner: JsValue, cursor: usize,
 ) -> Result<Option<(JsValue, bool, usize)>, JsValue> {
     if is_array_value(inner) {
@@ -2864,7 +2901,9 @@ pub fn builtin_iter_fast_step<H: VmHost>(
 
 /// 内置包装器的 `next` 步进（慢路径）：从 `__index__` 槽读游标、步进核心产出
 /// 元素、新游标写回槽后包成 `{value, done}` 结果对象；慢路径行为与抽提前逐位一致。
-fn next_array_like<H: VmHost>(
+fn next_array_like<
+    H: HostCalls + HostErrors + HostKernel + HostProperties + HostRegisters + HostSymbols + HostValues,
+>(
     vm: &mut H, wrapper: &mut JsObject, inner: JsValue, index_si: u32,
 ) -> Result<Option<JsValue>, JsValue> {
     let cursor = current_index(vm, wrapper, index_si);
@@ -2877,7 +2916,9 @@ fn next_array_like<H: VmHost>(
     }
 }
 
-fn current_index<H: VmHost>(vm: &mut H, wrapper: &JsObject, index_si: u32) -> usize {
+fn current_index<H: HostCalls + HostErrors + HostKernel + HostProperties + HostRegisters + HostSymbols + HostValues>(
+    vm: &mut H, wrapper: &JsObject, index_si: u32,
+) -> usize {
     match vm.ordinary_get(wrapper, index_si, JsValue::undefined()) {
         Ok(value) if value.is_int() => value.as_int().max(0) as usize,
         Ok(value) if value.is_double() => value.as_double().max(0.0) as usize,
@@ -2886,7 +2927,11 @@ fn current_index<H: VmHost>(vm: &mut H, wrapper: &JsObject, index_si: u32) -> us
 }
 
 /// 构造迭代器结果对象 `{value, done}`（生成器 next/return 结果复用）。
-pub fn make_iter_result<H: VmHost>(vm: &mut H, value: JsValue, done: bool) -> JsValue {
+pub fn make_iter_result<
+    H: HostCalls + HostErrors + HostKernel + HostProperties + HostRegisters + HostSymbols + HostValues,
+>(
+    vm: &mut H, value: JsValue, done: bool,
+) -> JsValue {
     let object_proto = vm.builtin_proto(ProtoKind::ObjectProto);
     let obj = vm.alloc_object(JsObject::new_empty(EMPTY_SHAPE_ID, JsValue::from_js_object(object_proto)));
     let value_si = vm.perm_intern("value");
@@ -2899,7 +2944,11 @@ pub fn make_iter_result<H: VmHost>(vm: &mut H, value: JsValue, done: bool) -> Js
 
 /// 构造 native 函数对象并返回：设置函数标记、native 函数项、参数个数与 `name`
 /// 属性。供迭代器包装器把自己的 next/return 方法装到包装对象上，不经绑定层注册。
-pub(crate) fn make_native_function<H: VmHost>(vm: &mut H, name: &str, native_fn: *const (), arg_count: u8) -> JsValue {
+pub(crate) fn make_native_function<
+    H: HostCalls + HostErrors + HostKernel + HostProperties + HostRegisters + HostSymbols + HostValues,
+>(
+    vm: &mut H, name: &str, native_fn: *const (), arg_count: u8,
+) -> JsValue {
     let function_proto = vm.builtin_proto(ProtoKind::FunctionProto);
     let mut func = JsObject::new_empty(EMPTY_SHAPE_ID, JsValue::from_js_object(function_proto));
     func.set_function(true);
@@ -2941,7 +2990,11 @@ pub fn is_callable(value: JsValue) -> bool {
 
 /// 把 `call_function_sync` 返回的 `Err` 文本恢复为原始异常值；
 /// 无保留的 uncaught 值时回退为普通 TypeError。
-pub(crate) fn engine_error<H: VmHost>(vm: &mut H, err: &str) -> JsValue {
+pub(crate) fn engine_error<
+    H: HostCalls + HostErrors + HostKernel + HostProperties + HostRegisters + HostSymbols + HostValues,
+>(
+    vm: &mut H, err: &str,
+) -> JsValue {
     vm.take_uncaught_value()
         .unwrap_or_else(|| crate::error::create_from_text(vm, err))
 }
@@ -3038,7 +3091,11 @@ fn is_set_value(value: JsValue) -> bool {
     !ptr.is_null() && unsafe { &*ptr }.is_set()
 }
 
-fn make_map_set_pair<H: VmHost>(vm: &mut H, a: JsValue, b: JsValue) -> JsValue {
+fn make_map_set_pair<
+    H: HostCalls + HostErrors + HostKernel + HostProperties + HostRegisters + HostSymbols + HostValues,
+>(
+    vm: &mut H, a: JsValue, b: JsValue,
+) -> JsValue {
     let array_proto = vm.builtin_proto(ProtoKind::ArrayProto);
     let pair = vm.alloc_object(JsObject::new_array(EMPTY_SHAPE_ID, JsValue::from_js_object(array_proto), 2));
     // SAFETY: pair 是刚经统一入口分配的数组 JsObject。
@@ -3084,7 +3141,11 @@ impl MapSetMode {
 /// Set 为插入序表）；(a, b) 对在任意分配之前拷出，使对 native 集合的借用不会
 /// 跨越 `vm` 调用保持。下标由调用方传入并回传（快路径存条目、慢路径写回
 /// `__index__` 槽），本核心不触碰包装器属性槽。
-fn map_set_step_core<H: VmHost>(vm: &mut H, inner: JsValue, cursor: usize, mode: MapSetMode) -> (JsValue, bool, usize) {
+fn map_set_step_core<
+    H: HostCalls + HostErrors + HostKernel + HostProperties + HostRegisters + HostSymbols + HostValues,
+>(
+    vm: &mut H, inner: JsValue, cursor: usize, mode: MapSetMode,
+) -> (JsValue, bool, usize) {
     // 弱族空迭代器：弱族不可迭代，next() 恒返 done。提前短路，不触碰弱族
     // native 数据（严禁把 WeakMapInner/WeakSetInner 按 MapInner/SetInner 解读）。
     if mode == MapSetMode::WeakEmpty {

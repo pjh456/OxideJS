@@ -12,7 +12,7 @@ use oxide_types::private_key::make_int_key;
 use oxide_types::shape::EMPTY_SHAPE_ID;
 use oxide_types::value::{JsType, JsValue};
 
-use crate::host::{ProtoKind, VmHost};
+use crate::host::{HostCoercion, HostErrors, HostKernel, HostValues, ProtoKind, VmHost};
 
 /// 拼接 JS 错误消息，格式为 `"{name}: {msg}"`；任一段为空时只取非空段。
 pub fn format_error_message(name: &str, msg: &str) -> String {
@@ -806,7 +806,7 @@ pub fn strict_equality(lhs: JsValue, rhs: JsValue) -> bool {
 ///
 /// # 副作用
 /// - 修改对象 shape 链、属性区与 generation；单单元串/整串进 session 字符串区
-pub fn materialize_string_box<H: VmHost>(host: &mut H, obj: &mut JsObject, str_val: JsValue) {
+pub fn materialize_string_box<H: HostKernel + HostValues>(host: &mut H, obj: &mut JsObject, str_val: JsValue) {
     let units = host.string_units(str_val).into_owned();
     let len = units.len();
     obj.set_boxed_value(str_val);
@@ -830,7 +830,7 @@ pub fn materialize_string_box<H: VmHost>(host: &mut H, obj: &mut JsObject, str_v
 /// 包装对象按类型选择原型（String/Number/Boolean 原型或默认 Object 原型）；
 /// 被包基元写入对象专属载荷字段，不占命名属性区。字符串盒经
 /// [`materialize_string_box`] 同步物化字符索引与 length 固有属性面。
-pub fn to_object<H: VmHost>(val: JsValue, host: &mut H) -> Result<JsValue, String> {
+pub fn to_object<H: HostErrors + HostKernel + HostValues>(val: JsValue, host: &mut H) -> Result<JsValue, String> {
     if val.is_object() {
         return Ok(val);
     }
@@ -895,7 +895,7 @@ impl ToPrimitiveHint {
 /// 原始值原样通过。对象经 VM 的 `coerce_primitive_bounded` 强制转换——先查询
 /// `obj[Symbol.toPrimitive]`，否则按 hint 顺序运行 OrdinaryToPrimitive
 /// （valueOf/toString）。对象路径集中在单处，避免在此重复 OrdinaryToPrimitive。
-pub fn to_primitive<H: VmHost>(val: JsValue, hint: ToPrimitiveHint, host: &mut H) -> Result<JsValue, String> {
+pub fn to_primitive<H: HostCoercion>(val: JsValue, hint: ToPrimitiveHint, host: &mut H) -> Result<JsValue, String> {
     if !val.is_object() {
         return Ok(val);
     }
@@ -904,7 +904,7 @@ pub fn to_primitive<H: VmHost>(val: JsValue, hint: ToPrimitiveHint, host: &mut H
 
 /// 带完整对象强制转换的 ToNumber(input)：对象经 ToPrimitive（number hint）
 /// 处理；Symbol 值按规范抛 TypeError。
-pub fn to_number_full<H: VmHost>(val: JsValue, host: &mut H) -> Result<f64, String> {
+pub fn to_number_full<H: HostCoercion + HostErrors>(val: JsValue, host: &mut H) -> Result<f64, String> {
     let primitive = to_primitive(val, ToPrimitiveHint::Number, host)?;
     if primitive.is_symbol() {
         return Err(host.error_message_text("TypeError", "Cannot convert a Symbol value to a number"));
@@ -914,7 +914,7 @@ pub fn to_number_full<H: VmHost>(val: JsValue, host: &mut H) -> Result<f64, Stri
 
 /// 带完整对象强制转换的 ToString(input)：对象经 ToPrimitive（string hint）处理；
 /// Symbol 值按规范（§7.1.17）抛 TypeError。
-pub fn to_string_full<H: VmHost>(val: JsValue, host: &mut H) -> Result<String, String> {
+pub fn to_string_full<H: HostCoercion + HostErrors>(val: JsValue, host: &mut H) -> Result<String, String> {
     let primitive = to_primitive(val, ToPrimitiveHint::String, host)?;
     if primitive.is_symbol() {
         return Err(host.error_message_text("TypeError", "Cannot convert a Symbol value to a string"));

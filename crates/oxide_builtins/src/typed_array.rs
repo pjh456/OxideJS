@@ -11,7 +11,7 @@ use crate::array_buffer::{
     new_array_buffer, BufferStore, BufferStoreMut, MAX_ARRAY_BUFFER_LENGTH,
 };
 
-use oxide_runtime_api::{NativeResult, ProtoKind, VmHost};
+use oxide_runtime_api::{HostKernel, HostValues, NativeResult, ProtoKind, VmHost};
 
 #[derive(Clone, Copy)]
 pub(crate) struct TypedArrayData {
@@ -34,7 +34,7 @@ macro_rules! native_try {
     };
 }
 
-fn type_error<H: VmHost>(vm: &mut H, msg: &str) -> JsValue {
+fn type_error<H: HostKernel + HostValues>(vm: &mut H, msg: &str) -> JsValue {
     crate::error::create_type_error(vm, msg)
 }
 
@@ -217,7 +217,9 @@ pub fn drop_typed_array_native(obj: &mut JsObject) -> u64 {
 /// # 注意事项
 /// - 返回的是解引用后的拷贝（`Ok(*data_ptr)`），底层 buffer 仍由对象持有，
 ///   调用方不得据此延长其生命周期。
-pub(crate) fn get_typed_array_data<H: VmHost>(vm: &mut H, this_val: JsValue) -> Result<TypedArrayData, JsValue> {
+pub(crate) fn get_typed_array_data<H: HostKernel + HostValues>(
+    vm: &mut H, this_val: JsValue,
+) -> Result<TypedArrayData, JsValue> {
     if !this_val.is_object() {
         return Err(type_error(vm, "TypedArray method called on incompatible receiver"));
     }
@@ -301,7 +303,7 @@ pub(crate) fn ta_live_length(view: TypedArrayData) -> usize {
 /// ValidateTypedArray 入口校验：越界视图（含 detach）抛 TypeError；原地
 /// 写方法（`writable`）加查 buffer 写守卫（immutable 抛 TypeError），只读
 /// 方法不查。
-pub(crate) fn ta_validate<H: VmHost>(
+pub(crate) fn ta_validate<H: HostKernel + HostValues>(
     vm: &mut H, view: TypedArrayData, writable: bool,
 ) -> Result<TypedArrayData, JsValue> {
     if ta_is_oob(view) {
@@ -349,7 +351,9 @@ fn clamp_index_to_len(raw: f64, len: usize) -> usize {
 /// 读 TypedArray 指定整数索引的元素（供 VM 普通属性 get 的 typed 分支使用）。
 /// 越界（含 detach）一律返回 undefined（规范 [[Get]] 静默臂）；内部状态
 /// 非法返回 Err(String)（防御背板）。
-pub fn typed_array_element_get<H: VmHost>(vm: &mut H, obj: &JsObject, index: u32) -> Result<JsValue, String> {
+pub fn typed_array_element_get<H: HostKernel + HostValues>(
+    vm: &mut H, obj: &JsObject, index: u32,
+) -> Result<JsValue, String> {
     let this_val = JsValue::from_js_object(obj as *const JsObject as *mut JsObject);
     let view = get_typed_array_data(vm, this_val).map_err(|e| format!("{e}"))?;
     // live 边界：buffer 收缩越界后界内读 undefined（detached 同口径）。
@@ -628,7 +632,9 @@ fn write_typed_array_element<H: VmHost>(
 
 /// 读 TypedArray 元素并转为对应 JS 值：BigInt 类型读为 BigInt 值（i64/u64 位模式
 /// 原样搬运，无精度损失），数值类型按位模式读为 Number。
-pub(crate) fn read_element<H: VmHost>(vm: &mut H, kind: TypedArrayKind, bytes: &[u8], offset: usize) -> JsValue {
+pub(crate) fn read_element<H: HostKernel + HostValues>(
+    vm: &mut H, kind: TypedArrayKind, bytes: &[u8], offset: usize,
+) -> JsValue {
     // 底层缓冲可能已被 resize 收缩：元素字节区越界时按 undefined 读
     // （live 视图越界语义），不切片 panic。
     if offset + kind.bytes_per_element() > bytes.len() {

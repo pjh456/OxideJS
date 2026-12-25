@@ -1,5 +1,5 @@
 use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
-use oxide_runtime_api::{to_string_full, NativeResult, ProtoKind, VmHost};
+use oxide_runtime_api::{to_string_full, HostKernel, HostValues, NativeResult, ProtoKind, VmHost};
 use oxide_types::object::{JsObject, PropAttributes};
 use oxide_types::value::JsValue;
 
@@ -36,7 +36,7 @@ fn set_own_message<H: VmHost>(host: &mut H, this: *mut JsObject, args: &[u8]) ->
 
 /// 按错误类型名创建对应 Error 对象（message 非空时写为自身属性）。
 /// 这是引擎内部构造错误的统一入口，供 VM/native 层抛错使用。
-pub fn create_kind_error<H: VmHost>(host: &mut H, kind: &str, msg: &str) -> JsValue {
+pub fn create_kind_error<H: HostKernel + HostValues>(host: &mut H, kind: &str, msg: &str) -> JsValue {
     let proto_ptr = match kind {
         "TypeError" => host.builtin_proto(ProtoKind::TypeErrorProto),
         "RangeError" => host.builtin_proto(ProtoKind::RangeErrorProto),
@@ -66,12 +66,12 @@ pub fn create_kind_error<H: VmHost>(host: &mut H, kind: &str, msg: &str) -> JsVa
 }
 
 /// 创建一个带指定 message 的 TypeError 对象。
-pub fn create_type_error<H: VmHost>(host: &mut H, msg: &str) -> JsValue {
+pub fn create_type_error<H: HostKernel + HostValues>(host: &mut H, msg: &str) -> JsValue {
     create_kind_error(host, "TypeError", msg)
 }
 
 /// 创建一个带指定 message 的普通 Error 对象。
-pub fn create_error<H: VmHost>(host: &mut H, msg: &str) -> JsValue {
+pub fn create_error<H: HostKernel + HostValues>(host: &mut H, msg: &str) -> JsValue {
     create_kind_error(host, "Error", msg)
 }
 
@@ -112,7 +112,7 @@ pub fn split_kinded(text: &str) -> Option<(&'static str, &str)> {
 /// # 使用场景
 /// 异常传播链中错误对象被降级为文本（error_text 输出、`last_uncaught_value` 被
 /// 嵌套覆盖后的兜底路径）时，据此恢复错误类型，避免全部塌缩成普通 Error。
-pub fn create_from_text<H: VmHost>(host: &mut H, text: &str) -> JsValue {
+pub fn create_from_text<H: HostKernel + HostValues>(host: &mut H, text: &str) -> JsValue {
     match split_kinded(text) {
         Some((kind, msg)) => create_kind_error(host, kind, msg),
         None => create_error(host, text.strip_prefix("uncaught ").unwrap_or(text)),
@@ -120,12 +120,12 @@ pub fn create_from_text<H: VmHost>(host: &mut H, text: &str) -> JsValue {
 }
 
 /// 创建一个带指定 message 的 ReferenceError 对象。
-pub fn create_reference_error<H: VmHost>(host: &mut H, msg: &str) -> JsValue {
+pub fn create_reference_error<H: HostKernel + HostValues>(host: &mut H, msg: &str) -> JsValue {
     create_kind_error(host, "ReferenceError", msg)
 }
 
 /// 创建一个带指定 message 的 RangeError 对象。
-pub fn create_range_error<H: VmHost>(host: &mut H, msg: &str) -> JsValue {
+pub fn create_range_error<H: HostKernel + HostValues>(host: &mut H, msg: &str) -> JsValue {
     create_kind_error(host, "RangeError", msg)
 }
 
@@ -135,7 +135,7 @@ pub fn create_range_error<H: VmHost>(host: &mut H, msg: &str) -> JsValue {
 /// 强转期 `ToPrimitive`/`ToNumber` 失败以 `"TypeError: "` 前缀标记，两者均须保留
 /// kind；其余 define 失败（非可配置收窄、不可扩展、accessor 冲突等）为无前缀
 /// 文本，统一投影为 TypeError。
-pub fn create_define_failure<H: VmHost>(host: &mut H, msg: &str) -> JsValue {
+pub fn create_define_failure<H: HostKernel + HostValues>(host: &mut H, msg: &str) -> JsValue {
     match split_kinded(msg) {
         Some((kind, rest)) => create_kind_error(host, kind, rest),
         None => create_type_error(host, msg),
@@ -143,12 +143,12 @@ pub fn create_define_failure<H: VmHost>(host: &mut H, msg: &str) -> JsValue {
 }
 
 /// 创建一个带指定 message 的 SyntaxError 对象。
-pub fn create_syntax_error<H: VmHost>(host: &mut H, msg: &str) -> JsValue {
+pub fn create_syntax_error<H: HostKernel + HostValues>(host: &mut H, msg: &str) -> JsValue {
     create_kind_error(host, "SyntaxError", msg)
 }
 
 /// 创建一个带指定 message 的 URIError 对象。
-pub fn create_uri_error<H: VmHost>(host: &mut H, msg: &str) -> JsValue {
+pub fn create_uri_error<H: HostKernel + HostValues>(host: &mut H, msg: &str) -> JsValue {
     create_kind_error(host, "URIError", msg)
 }
 
