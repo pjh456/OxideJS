@@ -132,7 +132,17 @@ impl KernelSession {
 
         let mut dirty = BuiltinDirtySet {
             object: gen(BuiltinId::ObjectProto) != snap(BuiltinId::ObjectProto)
-                || gen(BuiltinId::ObjectConstructor) != snap(BuiltinId::ObjectConstructor),
+                || gen(BuiltinId::ObjectConstructor) != snap(BuiltinId::ObjectConstructor)
+                || gen(BuiltinId::IteratorProto) != snap(BuiltinId::IteratorProto)
+                || gen(BuiltinId::ArrayIteratorProto) != snap(BuiltinId::ArrayIteratorProto)
+                || gen(BuiltinId::MapIteratorProto) != snap(BuiltinId::MapIteratorProto)
+                || gen(BuiltinId::SetIteratorProto) != snap(BuiltinId::SetIteratorProto)
+                || gen(BuiltinId::StringIteratorProto) != snap(BuiltinId::StringIteratorProto)
+                || gen(BuiltinId::RegExpStringIteratorProto) != snap(BuiltinId::RegExpStringIteratorProto)
+                || gen(BuiltinId::AsyncIteratorProto) != snap(BuiltinId::AsyncIteratorProto)
+                || gen(BuiltinId::IteratorHelperProto) != snap(BuiltinId::IteratorHelperProto)
+                || gen(BuiltinId::DisposableStackProto) != snap(BuiltinId::DisposableStackProto)
+                || gen(BuiltinId::AsyncDisposableStackProto) != snap(BuiltinId::AsyncDisposableStackProto),
             array: gen(BuiltinId::ArrayProto) != snap(BuiltinId::ArrayProto)
                 || gen(BuiltinId::ArrayConstructor) != snap(BuiltinId::ArrayConstructor),
             function: gen(BuiltinId::FunctionProto) != snap(BuiltinId::FunctionProto)

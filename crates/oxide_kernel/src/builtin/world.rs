@@ -739,6 +739,15 @@ impl BuiltinWorld {
             BuiltinId::LocaleProto => &self.locale_proto,
             BuiltinId::DurationFormatConstructor => &self.duration_format_constructor,
             BuiltinId::DurationFormatProto => &self.duration_format_proto,
+            BuiltinId::IteratorProto => &self.iterator_proto,
+            BuiltinId::ArrayIteratorProto => &self.array_iterator_proto,
+            BuiltinId::MapIteratorProto => &self.map_iterator_proto,
+            BuiltinId::SetIteratorProto => &self.set_iterator_proto,
+            BuiltinId::StringIteratorProto => &self.string_iterator_proto,
+            BuiltinId::RegExpStringIteratorProto => &self.regexp_string_iterator_proto,
+            BuiltinId::IteratorHelperProto => &self.iterator_helper_proto,
+            BuiltinId::DisposableStackProto => &self.disposable_stack_proto,
+            BuiltinId::AsyncDisposableStackProto => &self.async_disposable_stack_proto,
         }
     }
 }

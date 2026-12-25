@@ -11,7 +11,7 @@ use crate::builtin::BuiltinWorld;
 /// 维护注意：每个新增的 `BuiltinWorld` 对象字段都必须加到这里以及
 /// `KernelSession::dirty_since_snapshot()`，以便选择性重置重建正确的
 /// builtin 家族。
-pub const NUM_BUILTINS: usize = 119;
+pub const NUM_BUILTINS: usize = 128;
 
 /// 内置对象枚举 id，与 `BuiltinWorld` 中的存储槽一一对应。
 ///
@@ -139,6 +139,15 @@ pub enum BuiltinId {
     LocaleProto = 116,
     DurationFormatConstructor = 117,
     DurationFormatProto = 118,
+    IteratorProto = 119,
+    ArrayIteratorProto = 120,
+    MapIteratorProto = 121,
+    SetIteratorProto = 122,
+    StringIteratorProto = 123,
+    RegExpStringIteratorProto = 124,
+    IteratorHelperProto = 125,
+    DisposableStackProto = 126,
+    AsyncDisposableStackProto = 127,
 }
 
 impl BuiltinId {
@@ -265,6 +274,15 @@ impl BuiltinId {
         BuiltinId::LocaleProto,
         BuiltinId::DurationFormatConstructor,
         BuiltinId::DurationFormatProto,
+        BuiltinId::IteratorProto,
+        BuiltinId::ArrayIteratorProto,
+        BuiltinId::MapIteratorProto,
+        BuiltinId::SetIteratorProto,
+        BuiltinId::StringIteratorProto,
+        BuiltinId::RegExpStringIteratorProto,
+        BuiltinId::IteratorHelperProto,
+        BuiltinId::DisposableStackProto,
+        BuiltinId::AsyncDisposableStackProto,
     ];
 }
 
@@ -424,13 +442,13 @@ impl BuiltinDirtySet {
 mod tests {
     use super::*;
 
-    /// 槽对齐面：ALL 表与判别值 0..118 严格同序，快照数组随 NUM_BUILTINS
+    /// 槽对齐面：ALL 表与判别值 0..127 严格同序，快照数组随 NUM_BUILTINS
     /// 自动扩维、逐槽对齐。
     #[test]
     fn builtin_snapshot_all_slots_aligned() {
-        assert_eq!(NUM_BUILTINS, 119);
+        assert_eq!(NUM_BUILTINS, 128);
         assert_eq!(BuiltinId::ALL.len(), NUM_BUILTINS);
-        for i in 0..118usize {
+        for i in 0..127usize {
             assert_eq!(BuiltinId::ALL[i] as usize, i);
         }
         assert_eq!(BuiltinId::ALL[81], BuiltinId::SharedArrayBufferProto);
@@ -450,6 +468,10 @@ mod tests {
         assert_eq!(BuiltinId::ALL[95], BuiltinId::CustomEventProto);
         assert_eq!(BuiltinId::ALL[96], BuiltinId::CustomEventCtor);
         assert_eq!(BuiltinId::ALL[97], BuiltinId::EventTargetProto);
+        assert_eq!(BuiltinId::ALL[119], BuiltinId::IteratorProto);
+        assert_eq!(BuiltinId::ALL[120], BuiltinId::ArrayIteratorProto);
+        assert_eq!(BuiltinId::ALL[126], BuiltinId::DisposableStackProto);
+        assert_eq!(BuiltinId::ALL[127], BuiltinId::AsyncDisposableStackProto);
 
         // 快照经 session 全量构造路径采集，generations 数组维度 = 槽数。
         use crate::kernel::{KernelConfig, KernelCore, KernelSession};

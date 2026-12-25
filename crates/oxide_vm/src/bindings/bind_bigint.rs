@@ -19,43 +19,60 @@ pub fn bind_bigint(env: BindEnv<'_>, global: &mut JsObject) {
     let proto_ptr = world.bigint_proto.as_ptr() as *mut JsObject;
     let proto = unsafe { &mut *proto_ptr };
 
-    configure_native_constructor(ctor, oxide_builtins::bigint::bigint_constructor::<crate::vm::Vm> as *const (), 1);
-    // BigInt.length = 1，属性 { [[Writable]]: false, [[Enumerable]]: false, [[Configurable]]: true }。
-    let length_si = env.string_forge().intern("length").0;
-    let length_shape = env.shape_forge().make_shape(ctor.shape_id(), length_si);
-    ctor.set_shape_id(length_shape);
-    ctor.ensure_hash_props().push(JsValue::int(1));
-    let length_pos = ctor.hash_props_vec().map_or(0, |v| v.len() as u32).saturating_sub(1);
-    ctor.set_data_meta(length_pos, PropAttributes::new(false, false, true));
+    // bind_bigint 经 rebind_dirty_builtins 的 stubs 分支与 bind_global_builtin_slots
+    // 两条路径到达：BigInt 未脏（仅 global 脏）时构造器/原型保留，重跑会把 length、
+    // asIntN/asUintN、toString/valueOf、@@toStringTag 各再 push 一次，重复 shape 槽
+    // 让 verifyProperty 的 delete/描述符校验失败。已绑过（ctor 上已有 asIntN）只补
+    // 全局名，构造器与原型面跳过。
+    let as_int_n_si = env.string_forge().intern("asIntN").0;
+    let already_bound = env.shape_forge().lookup_position(ctor.shape_id(), as_int_n_si).is_some();
 
-    // 静态方法：asIntN / asUintN（length 均为 2）。
-    apply_binding_table(
-        env,
-        ctor,
-        &[
-            ("asIntN", oxide_builtins::bigint::bigint_as_int_n::<crate::vm::Vm> as *const (), 2),
-            ("asUintN", oxide_builtins::bigint::bigint_as_uint_n::<crate::vm::Vm> as *const (), 2),
-        ],
-    );
+    if !already_bound {
+        configure_native_constructor(ctor, oxide_builtins::bigint::bigint_constructor::<crate::vm::Vm> as *const (), 1);
+        // BigInt.length = 1，属性 { [[Writable]]: false, [[Enumerable]]: false, [[Configurable]]: true }。
+        let length_si = env.string_forge().intern("length").0;
+        let length_shape = env.shape_forge().make_shape(ctor.shape_id(), length_si);
+        ctor.set_shape_id(length_shape);
+        ctor.ensure_hash_props().push(JsValue::int(1));
+        let length_pos = ctor.hash_props_vec().map_or(0, |v| v.len() as u32).saturating_sub(1);
+        ctor.set_data_meta(length_pos, PropAttributes::new(false, false, true));
 
-    apply_binding_table(
-        env,
-        proto,
-        &[
-            ("toString", oxide_builtins::bigint::bigint_to_string::<crate::vm::Vm> as *const (), 0),
-            (
-                "toLocaleString",
-                oxide_builtins::bigint::bigint_to_locale_string::<crate::vm::Vm> as *const (),
-                0,
-            ),
-            ("valueOf", oxide_builtins::bigint::bigint_value_of::<crate::vm::Vm> as *const (), 0),
-        ],
-    );
+        // 静态方法：asIntN / asUintN（length 均为 2）。
+        apply_binding_table(
+            env,
+            ctor,
+            &[
+                ("asIntN", oxide_builtins::bigint::bigint_as_int_n::<crate::vm::Vm> as *const (), 2),
+                ("asUintN", oxide_builtins::bigint::bigint_as_uint_n::<crate::vm::Vm> as *const (), 2),
+            ],
+        );
 
-    // BigInt.prototype[@@toStringTag] = "BigInt"，属性 { writable:false, enumerable:false, configurable:true }。
-    let tag_si = env.string_forge().intern("BigInt").0;
-    let tag_value = JsValue::perm_string(env.string_forge().string_ptr(tag_si));
-    bind_well_known_data_property(env.core, proto, 9, tag_value, PropAttributes::new(false, false, true), env.realm_id);
+        apply_binding_table(
+            env,
+            proto,
+            &[
+                ("toString", oxide_builtins::bigint::bigint_to_string::<crate::vm::Vm> as *const (), 0),
+                (
+                    "toLocaleString",
+                    oxide_builtins::bigint::bigint_to_locale_string::<crate::vm::Vm> as *const (),
+                    0,
+                ),
+                ("valueOf", oxide_builtins::bigint::bigint_value_of::<crate::vm::Vm> as *const (), 0),
+            ],
+        );
+
+        // BigInt.prototype[@@toStringTag] = "BigInt"，属性 { writable:false, enumerable:false, configurable:true }。
+        let tag_si = env.string_forge().intern("BigInt").0;
+        let tag_value = JsValue::perm_string(env.string_forge().string_ptr(tag_si));
+        bind_well_known_data_property(
+            env.core,
+            proto,
+            9,
+            tag_value,
+            PropAttributes::new(false, false, true),
+            env.realm_id,
+        );
+    }
 
     bind_global_value(env.core, global, "BigInt", JsValue::from_js_object(ctor_ptr));
 }

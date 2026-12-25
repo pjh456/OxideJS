@@ -1337,11 +1337,25 @@ pub fn bind_global_builtin_slots(
     bind_bigint::bind_bigint(env, global);
     bind_global_functions(env, global);
     // global 被脏替换后是一个空对象：`bind_global_functions` 只覆盖 parseInt/
-    // isNaN/eval 等普通全局函数，`__module*` 模块求值辅助（`__moduleObject`、
-    // `__moduleSeal`、`__moduleWaitAll` 等）只在 `bind_global` 表里。漏掉这一步会让
-    // 借池 VM 在 global 脏重建后丢失模块辅助，后续模块测试的 CALL_NATIVE 拿到
-    // undefined（vm_dispatch_ctrl 的 "CALL_NATIVE target is not an object"）。
-    bind_global::bind_global(env, global);
+    // isNaN/eval/escape/URI/structuredClone 等普通全局函数，`__module*` 模块求值
+    // 辅助（`__moduleObject`、`__moduleSeal`、`__moduleWaitAll` 等）只在 `bind_global`
+    // 表里。漏掉这一步会让借池 VM 在 global 脏重建后丢失模块辅助，后续模块测试的
+    // CALL_NATIVE 拿到 undefined（vm_dispatch_ctrl 的 "CALL_NATIVE target is not an
+    // object"）。脏重建只补 `__module*` 子集：escape/URI/eval/structuredClone 这 8 个
+    // 名字已由上面的 `bind_global_functions` 绑定，整表重绑会让它们在 global 上各
+    // push 两次（`Object.keys(globalThis)` 重复、`delete`/描述符校验失败）。
+    bind_global::bind_global_module_helpers(env, global);
+    // global 脏替换后 console 与 Event 族全局名丢失：console 只在 rebind_dirty_builtins
+    // 的 console 分支、Event/MessageEvent/ErrorEvent/CustomEvent 只在 event 分支绑定，
+    // 仅 global 脏时两者都不跑。console 只补全局名（保留对象上重复 push 方法会膨胀
+    // 属性槽）；bind_event 幂等（构造器槽与原型方法均带 lookup 守卫）。
+    bind_global_value(
+        core,
+        global,
+        "console",
+        JsValue::from_js_object(env.world().console_object.as_ptr() as *mut JsObject),
+    );
+    bind_event::bind_event(env, global);
     crate::test262_host::bind_test262_host(env, global);
     let global_this = JsValue::from_js_object(global as *mut JsObject);
     bind_existing_global(core, global, "globalThis", global_this);

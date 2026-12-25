@@ -606,6 +606,57 @@ mod tests {
         )
     }
 
+    /// 借池 Vm 在原型方法被删后归还，full_reset 按 object 家族脏重建恢复方法：
+    /// test262 verifyProperty 的 isConfigurable 会 `delete` 被检属性，借池下删除留在
+    /// 保留原型上。Iterator/DisposableStack/AsyncDisposableStack 原型此前不在脏检查内，
+    /// 删除后不重建、`use`/`map` 守卫又跳过重装，方法永久丢失。
+    #[test]
+    fn test_pool_reuse_restores_deleted_prototype_methods() {
+        let kernel = test_kernel();
+        let pool = VmPool::new(kernel, test_compiler(), 1, None);
+
+        // 第一轮：删除三个原型方法并写全局，归还时 object 家族脏重建。
+        let first = run_script(
+            &pool,
+            "delete Iterator.prototype.map; delete DisposableStack.prototype.dispose; delete AsyncDisposableStack.prototype.adopt; globalThis.__dprobe = 1; 'deleted'",
+        );
+        assert_eq!(first, "deleted");
+
+        // 第二轮：借出同一 Vm，方法应被 full_reset 恢复且可调用。
+        let second = run_script(
+            &pool,
+            "[typeof Iterator.prototype.map, typeof DisposableStack.prototype.dispose, typeof AsyncDisposableStack.prototype.adopt, typeof Symbol.asyncDispose].join(',')",
+        );
+        assert_eq!(second, "function,function,function,symbol", "删除的原型方法应在脏重建后恢复");
+
+        // 实际调用路径：Iterator.prototype.map 消费数组迭代器，资源栈 dispose 不报错。
+        let call = run_script(
+            &pool,
+            "var it=[1,2,3][Symbol.iterator](); var m=Iterator.prototype.map.call(it,function(x){return x*2;}); var r=[]; var n; while(!(n=m.next()).done){r.push(n.value);} var s=new DisposableStack(); s.dispose(); r.join(',')+'/'+typeof s.dispose",
+        );
+        assert_eq!(call, "2,4,6/function", "恢复后的方法应可调用");
+    }
+
+    /// 借池 Vm 在 global 脏重建后 globalThis 无重复属性名：`bind_global_functions` 与
+    /// `bind_global` 曾把 escape/URI/eval/structuredClone 这 8 个名字各 push 两次，
+    /// 重复 shape 槽让 verifyProperty 的 delete/描述符校验失败。
+    #[test]
+    fn test_pool_reuse_global_has_no_duplicate_property_names() {
+        let kernel = test_kernel();
+        let pool = VmPool::new(kernel, test_compiler(), 1, None);
+
+        let first = run_script(&pool, "globalThis.__dprobe = 1; 'ok'");
+        assert_eq!(first, "ok");
+
+        // 第二轮：脏重建后 escape/eval 描述符 configurable，且 delete 一次即消失
+        // （重复槽时 delete 只删其一，读仍命中残留槽）。
+        let probe = run_script(
+            &pool,
+            "var d=Object.getOwnPropertyDescriptor(globalThis,'escape'); var e=Object.getOwnPropertyDescriptor(globalThis,'eval'); delete globalThis.escape; [d.configurable, e.configurable, typeof globalThis.escape].join(',')",
+        );
+        assert_eq!(probe, "true,true,undefined", "脏重建后全局属性应无重复槽、delete 一次即净");
+    }
+
     /// 借池 Vm 在 global 脏重建后仍保留 `__module*` 模块求值辅助：第一轮脚本写全局
     /// 触发 dirty.global（归还时 global 被替换为空对象），第二轮 ES module 体经
     /// `__moduleObject` 建命名空间对象。若 full_reset 重建 global 后漏绑 `__module*`，
