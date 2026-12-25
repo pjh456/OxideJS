@@ -52,9 +52,9 @@
 20. Safe mode uses a Unix socket variant for crash-isolated workers.
 21. The runner aggregates into `RunStats`, prints pass/fail/skip totals.
 22. It emits categories, sample fail lists, directory/subkey groupings.
-22. `--verbose` adds lines; `--no-fail-list` drops the list, keeps stats.
-23. `--version` reports the git short hash from `build.rs`.
-24. Chunk mode spawns child processes and parses each summary line.
+23. `--verbose` adds lines; `--no-fail-list` drops the list, keeps stats.
+24. `--version` reports the git short hash from `build.rs`.
+25. Chunk mode spawns child processes and parses each summary line.
 
 ## Contracts and invariants
 
