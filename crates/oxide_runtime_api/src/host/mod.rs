@@ -13,6 +13,7 @@ mod properties;
 mod registers;
 mod symbols;
 mod values;
+mod worker;
 
 pub use atomics::HostAtomics;
 pub use broadcast::HostBroadcast;
@@ -26,6 +27,7 @@ pub use properties::HostProperties;
 pub use registers::HostRegisters;
 pub use symbols::HostSymbols;
 pub use values::HostValues;
+pub use worker::{HostWorkerDelivery, WorkerMail, WorkerOutMail, WorkerPoll};
 
 use oxide_types::value::JsValue;
 
@@ -208,6 +210,7 @@ pub trait VmHost:
     + HostRegisters
     + HostSymbols
     + HostValues
+    + HostWorkerDelivery
 {
 }
 
@@ -224,7 +227,8 @@ impl<
             + HostProperties
             + HostRegisters
             + HostSymbols
-            + HostValues,
+            + HostValues
+            + HostWorkerDelivery,
     > VmHost for T
 {
 }

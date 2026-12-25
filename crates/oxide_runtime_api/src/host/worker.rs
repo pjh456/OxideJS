@@ -1,0 +1,69 @@
+//! worker 事件交付子 trait（派生 / 投递 / 终止 / 自关停 / 轮询 / 交付 / 清理 / 列表）。
+
+use oxide_types::value::JsValue;
+
+use crate::message_value::MessageValue;
+
+/// worker 入站邮件（主线程 → worker 线程）：数据 / 错误 / 关停三面。
+///
+/// `Send`（`MessageValue` 与 `String` 均 Send），可经 `Sender<WorkerMail>` 跨线程投递。
+pub enum WorkerMail {
+    /// 数据面：一条结构化克隆消息值，worker rehydrate 后处理。
+    Message(MessageValue),
+    /// 错误面：主线程向 worker 上报错误（worker 记入未捕获错误槽）。
+    Error(String),
+    /// 关停信号：worker 退出事件循环。
+    Terminate,
+}
+
+/// worker 出站邮件（worker 线程 → 主线程）：数据面与错误面分离。
+///
+/// `Send`（`MessageValue` 与 `String` 均 Send），可经 `Sender<WorkerOutMail>` 跨线程投递。
+pub enum WorkerOutMail {
+    /// 数据面：一条结构化克隆消息值，主线程 rehydrate 后交付 onmessage。
+    Message(MessageValue),
+    /// 错误面：worker 脚本编译或执行失败错误串，主线程交付 onerror。
+    Error(String),
+}
+
+/// 轮询结果：数据面（rehydrate 后的消息值）、错误面（错误串）与消息交付失败面分离。
+pub struct WorkerPoll {
+    /// 数据面：rehydrate 进主 realm 的消息值列表。
+    pub messages: Vec<JsValue>,
+    /// 错误面：worker 脚本编译或执行失败错误串列表（交付 onerror）。
+    pub errors: Vec<String>,
+    /// 消息交付失败面：rehydrate 失败的消息描述列表（交付 onmessageerror）。
+    /// 当前架构 rehydrate 不可失败，此面恒空（SAB 真传递的前向钩子）。
+    pub message_errors: Vec<String>,
+}
+
+/// worker 事件交付面（宿主侧）：派生 worker、投递与终止消息、轮询与交付邮件、
+/// 清理断开 worker、列出活跃 worker 与反查 Worker 对象。
+pub trait HostWorkerDelivery {
+    /// 派生 worker：建两条通道并 spawn OS 线程跑事件循环，登记注册表，返回新编号。
+    ///
+    /// `script` 是 worker 程序源码（编译在 worker 线程内完成）；`name` 与 `location`
+    /// 物化进 worker 线程 thread-local，供 `self.name` / `self.location` 读取。
+    fn spawn_worker(&mut self, script: &str, name: &str, location: &str) -> Result<u64, String>;
+    /// 向 worker 投递一条消息（入站通道数据面）；`id` 不存在或通道断开返回 `Err`。
+    fn worker_post_message(&mut self, id: u64, msg: MessageValue) -> Result<(), String>;
+    /// 终止 worker：发关停信号、join 线程、移除注册表条目与 Worker 对象条目；
+    /// `id` 不存在或线程 panic 返回 `Err`。
+    fn worker_terminate(&mut self, id: u64) -> Result<(), String>;
+    /// 置位 worker 自关停请求位（worker 的 `self.close()`，事件循环每轮检查后退出）。
+    fn worker_request_close(&mut self);
+    /// 轮询 worker 消息：非阻塞排空 worker → 主线程通道，数据面 rehydrate 进主 realm。
+    fn poll_worker_messages(&mut self, id: u64) -> WorkerPoll;
+    /// 主线程事件循环消息交付：排空各 worker 通道，错误面逐条交付 onerror、
+    /// 消息交付失败面逐条交付 onmessageerror、数据面逐条交付 onmessage 后 drain
+    /// 微任务。返回本轮是否交付了任何面（false 时调用方放慢轮询，避免忙等）。
+    fn deliver_worker_messages(&mut self) -> bool;
+    /// 清理已断开 worker：worker 线程退出后其出站通道断开，join 并移除注册表条目。
+    fn cleanup_disconnected_workers(&mut self);
+    /// 终止全部 worker 并 join（VM drop 与全量重置路径调用，防线程泄漏）。
+    fn shutdown_workers(&mut self);
+    /// 列出活跃 worker 编号（升序）。
+    fn active_workers(&self) -> Vec<u64>;
+    /// 按 worker 编号反查 Worker 对象（注册表查找，GC 根）；编号不存在返回 `None`。
+    fn worker_object(&self, id: u64) -> Option<JsValue>;
+}

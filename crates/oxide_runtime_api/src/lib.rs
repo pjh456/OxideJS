@@ -129,6 +129,7 @@ pub use compiler_service::{CompilerService, ModuleSourceLoader};
 pub use event_target::{EventTargetState, ListenerEntry};
 pub use host::{
     EvalCallForm, HostAtomics, HostBroadcast, HostCalls, HostCoercion, HostDynamicCompile, HostErrors, HostEventTarget,
-    HostKernel, HostProperties, HostRegisters, HostSymbols, HostValues, ModuleEvalState, ProtoKind, ShapeNode, VmHost,
+    HostKernel, HostProperties, HostRegisters, HostSymbols, HostValues, HostWorkerDelivery, ModuleEvalState, ProtoKind,
+    ShapeNode, VmHost, WorkerMail, WorkerOutMail, WorkerPoll,
 };
 pub use native_result::NativeResult;

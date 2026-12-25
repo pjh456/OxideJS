@@ -29,6 +29,7 @@ use oxide_kernel::string_forge::PermInterner;
 use oxide_kernel::{kernel_error, kernel_info};
 use oxide_log::{Level, SUBSYSTEM_COUNT};
 use oxide_net::Endpoint;
+use oxide_runtime_api::VmHost;
 use oxide_vm::vm::Vm;
 use oxide_vm::vm_error;
 use oxide_vm::JsValue;
@@ -710,7 +711,8 @@ fn eval_compiled(
 /// # 边界与前提
 /// - 终止条件为无活跃 worker；用户脚本建 Worker 不 terminate 时恒转（有意，
 ///   页面寿命 = worker 寿命）。
-fn run_worker_event_loop(vm: &mut Vm) {
+/// - 经 `HostWorkerDelivery`（`VmHost` 子 trait）调用，宿主实现无须绑定具体 `Vm`。
+fn run_worker_event_loop<H: VmHost>(vm: &mut H) {
     while !vm.active_workers().is_empty() {
         let delivered = vm.deliver_worker_messages();
         vm.cleanup_disconnected_workers();

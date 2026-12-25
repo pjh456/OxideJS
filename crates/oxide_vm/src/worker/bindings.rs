@@ -3,8 +3,8 @@
 //! `importScripts` 与 `MessageEvent` / 错误事件构造辅助。
 //!
 //! 关键约定：
-//! - 函数是 concrete `&mut Vm` 形态（`NativeFn`），不挂 `VmHost` trait（trait 是单
-//!   realm 接口，worker 方法跨线程不挂 trait，见 934.9 边界条款）。
+//! - 函数是 concrete `&mut Vm` 形态（`NativeFn`）；worker 派生 / 投递 / 终止 /
+//!   自关停走 `HostWorkerDelivery` trait 调用，不绕过 trait 直调固有方法。
 //! - Worker 构造器走 Box 分配（不占 `BuiltinWorld` P 字段、不新增 `BuiltinId`、
 //!   不占 `BuiltinDirtySet` 脏位），由 `bind_worker` 安装。
 //! - `self_*` 方法绑 worker realm 的 global（`self` === global 故经 `self` 可达）；
@@ -17,7 +17,9 @@ use std::cell::{Cell, RefCell};
 use oxide_kernel::message_queue::Sender;
 use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
 use oxide_runtime_api::message_value::{detach_message, parse_transfer_list};
-use oxide_runtime_api::{HostCalls, HostEventTarget, HostKernel, ListenerEntry, NativeResult, ProtoKind};
+use oxide_runtime_api::{
+    HostCalls, HostEventTarget, HostKernel, HostWorkerDelivery, ListenerEntry, NativeResult, ProtoKind,
+};
 use oxide_types::object::{JsObject, PropAttributes};
 use oxide_types::value::JsValue;
 
@@ -91,7 +93,7 @@ pub(crate) fn worker_thread() -> bool {
 ///    读 `name` 属性。getter 的副作用照常执行；getter 抛出的异常传不出原始值，
 ///    会被包成 TypeError。属性值是字符串则取用，否则取空串。
 /// 4. 主线程侧读 url 文件（`std::fs::read_to_string`），失败抛 TypeError。
-/// 5. `vm.spawn_worker(source, name, url)` 派生 worker，得 worker 编号。
+/// 5. `HostWorkerDelivery::spawn_worker(vm, source, name, url)` 派生 worker，得 worker 编号。
 /// 6. 建 Worker 对象：PLAIN 对象（`[[Prototype]]` → Worker.prototype）加非枚举
 ///    `workerId` 数据属性（值为 worker 编号）。`onmessage`/`onerror`/
 ///    `onmessageerror` 不在对象上建自有属性（改原型访问器属性）。无 native 盒、无 GC 家族。
@@ -149,7 +151,7 @@ pub(crate) fn worker_constructor(vm: &mut Vm, args: &[u8]) -> NativeResult {
     };
 
     // 派生 worker（建 WorkerHandle 并 spawn OS 线程），传 name 与 url（location）。
-    let id = match vm.spawn_worker(&source, &name, &url) {
+    let id = match HostWorkerDelivery::spawn_worker(vm, &source, &name, &url) {
         Ok(id) => id,
         Err(e) => return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &e)),
     };
@@ -241,11 +243,11 @@ fn read_worker_id(vm: &mut Vm, this_val: JsValue) -> Result<u64, JsValue> {
 /// 2. 读 `args[1]` 为 msg、`args[2]` 为 transfer，经 `parse_transfer_list` 解析
 ///    transfer 集合（undefined 返空集、违例报 DataCloneError）。
 /// 3. 经 `detach_message` 转 `MessageValue`（transfer 命中的缓冲源 detach）。
-/// 4. 委托 `vm.worker_post_message(id, mv)`（935.3 固有方法，内部 `send`）。
+/// 4. 委托 `HostWorkerDelivery::worker_post_message(vm, id, mv)`（内部 `send`）。
 ///
 /// # 边界
 /// - DataCloneError 经 `parse_transfer_list` 与 `detach_message` 的 `Err` 臂抛出。
-/// - worker 通道已断开（worker 线程退出）时 `vm.worker_post_message` 返 `Err`。
+/// - worker 通道已断开（worker 线程退出）时 `worker_post_message` 返 `Err`。
 pub(crate) fn worker_post_message(vm: &mut Vm, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     let id = match read_worker_id(vm, this_val) {
@@ -262,23 +264,23 @@ pub(crate) fn worker_post_message(vm: &mut Vm, args: &[u8]) -> NativeResult {
         Ok(mv) => mv,
         Err(e) => return NativeResult::Err(e),
     };
-    match vm.worker_post_message(id, mv) {
+    match HostWorkerDelivery::worker_post_message(vm, id, mv) {
         Ok(()) => NativeResult::Ok(JsValue::undefined()),
         Err(e) => NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &e)),
     }
 }
 
-/// `worker.terminate()`：读 `workerId`、委托 `vm.worker_terminate(id)`（置 terminate 位并 join）。
+/// `worker.terminate()`：读 `workerId`、委托 `HostWorkerDelivery::worker_terminate(vm, id)`（置 terminate 位并 join）。
 ///
 /// # 边界
-/// - `id` 不存在时 `vm.worker_terminate` 返 `Err`。
+/// - `id` 不存在时 `worker_terminate` 返 `Err`。
 pub(crate) fn worker_terminate(vm: &mut Vm, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     let id = match read_worker_id(vm, this_val) {
         Ok(id) => id,
         Err(e) => return NativeResult::Err(e),
     };
-    match vm.worker_terminate(id) {
+    match HostWorkerDelivery::worker_terminate(vm, id) {
         Ok(()) => NativeResult::Ok(JsValue::undefined()),
         Err(e) => NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &e)),
     }
@@ -318,8 +320,8 @@ pub(crate) fn self_post_message(vm: &mut Vm, args: &[u8]) -> NativeResult {
 ///
 /// # 副作用
 /// - 置位本线程的 `WORKER_CLOSE_REQUESTED`（事件循环下一轮检查后退出）。
-pub(crate) fn self_close(_vm: &mut Vm, _args: &[u8]) -> NativeResult {
-    request_worker_close();
+pub(crate) fn self_close(vm: &mut Vm, _args: &[u8]) -> NativeResult {
+    HostWorkerDelivery::worker_request_close(vm);
     NativeResult::Ok(JsValue::undefined())
 }
 

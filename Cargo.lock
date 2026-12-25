@@ -1217,6 +1217,7 @@ dependencies = [
  "oxide_log",
  "oxide_net",
  "oxide_parser",
+ "oxide_runtime_api",
  "oxide_types",
  "oxide_vm",
  "rustyline",

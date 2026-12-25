@@ -28,38 +28,9 @@ use crate::vm::Vm;
 use crate::vm_debug;
 use crate::vm_warn;
 
-/// worker 邮件（主线程 → worker 线程）：数据 / 错误 / 关停三面。
-///
-/// `Send`（`MessageValue` 与 `String` 均 Send），可经 `Sender<WorkerMail>` 跨线程投递。
-pub enum WorkerMail {
-    /// 数据面：一条结构化克隆消息值，worker rehydrate 后处理。
-    Message(MessageValue),
-    /// 错误面：主线程向 worker 上报错误（worker 记入 `last_uncaught_value`）。
-    Error(String),
-    /// 关停信号：worker 退出事件循环。
-    Terminate,
-}
-
-/// worker 出站邮件（worker 线程 → 主线程）：数据面与错误面分离。
-///
-/// `Send`（`MessageValue` 与 `String` 均 Send），可经 `Sender<WorkerOutMail>` 跨线程投递。
-pub enum WorkerOutMail {
-    /// 数据面：一条结构化克隆消息值，主线程 rehydrate 后交付 onmessage。
-    Message(MessageValue),
-    /// 错误面：worker 脚本编译或执行失败错误串，主线程交付 onerror。
-    Error(String),
-}
-
-/// 轮询结果：数据面（rehydrate 后的消息值）、错误面（错误串）与消息交付失败面分离。
-pub struct WorkerPoll {
-    /// 数据面：rehydrate 进主 realm 的消息值列表。
-    pub messages: Vec<JsValue>,
-    /// 错误面：worker 脚本编译或执行失败错误串列表（交付 onerror）。
-    pub errors: Vec<String>,
-    /// 消息交付失败面：rehydrate 失败的消息描述列表（交付 onmessageerror）。
-    /// 当前架构 rehydrate 不可失败，此面恒空（SAB 真传递的前向钩子）。
-    pub message_errors: Vec<String>,
-}
+// 邮件类型定义在 runtime_api（宿主 trait 的方法面引用它们），此处 re-export
+// 保持既有导入路径。
+pub use oxide_runtime_api::{WorkerMail, WorkerOutMail, WorkerPoll};
 
 /// worker 句柄：主线程对单个 worker 的持有。
 ///
@@ -244,6 +215,11 @@ impl Vm {
         // 解除 Worker 对象注册表条目（GC 根解除，对象可被回收）。
         self.worker_objects.remove(&id);
         Ok(())
+    }
+
+    /// 置位 worker 自关停请求位（`self.close()` 调用，事件循环每轮检查后退出）。
+    pub fn worker_request_close(&mut self) {
+        bindings::request_worker_close();
     }
 
     /// 轮询 worker 消息：排空 worker → 主线程通道，数据面 rehydrate 进主 realm。

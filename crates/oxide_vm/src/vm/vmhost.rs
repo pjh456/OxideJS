@@ -4,6 +4,7 @@ use std::ffi::c_void;
 use std::sync::Arc;
 
 use oxide_kernel::KernelCore;
+use oxide_runtime_api::message_value::MessageValue;
 use oxide_runtime_api::{
     EvalCallForm, HostKernel, HostProperties, ListenerEntry, ModuleEvalState, ProtoKind, ShapeNode,
 };
@@ -689,6 +690,39 @@ impl oxide_runtime_api::HostAtomics for Vm {
     }
     fn atomics_wake_waiters(&mut self, buffer: *mut JsObject, offset: usize, count: f64) -> usize {
         self.atomics_wake_waiters(buffer, offset, count)
+    }
+}
+
+impl oxide_runtime_api::HostWorkerDelivery for Vm {
+    fn spawn_worker(&mut self, script: &str, name: &str, location: &str) -> Result<u64, String> {
+        self.spawn_worker(script, name, location)
+    }
+    fn worker_post_message(&mut self, id: u64, msg: MessageValue) -> Result<(), String> {
+        self.worker_post_message(id, msg)
+    }
+    fn worker_terminate(&mut self, id: u64) -> Result<(), String> {
+        self.worker_terminate(id)
+    }
+    fn worker_request_close(&mut self) {
+        self.worker_request_close()
+    }
+    fn poll_worker_messages(&mut self, id: u64) -> oxide_runtime_api::WorkerPoll {
+        self.poll_worker_messages(id)
+    }
+    fn deliver_worker_messages(&mut self) -> bool {
+        self.deliver_worker_messages()
+    }
+    fn cleanup_disconnected_workers(&mut self) {
+        self.cleanup_disconnected_workers()
+    }
+    fn shutdown_workers(&mut self) {
+        self.shutdown_workers()
+    }
+    fn active_workers(&self) -> Vec<u64> {
+        self.active_workers()
+    }
+    fn worker_object(&self, id: u64) -> Option<JsValue> {
+        self.worker_object(id)
     }
 }
 
