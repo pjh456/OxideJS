@@ -28,6 +28,13 @@ use oxide_compiler::compiler::{compiled_module_cache_key, Compiler};
 use oxide_compiler::DefaultCompilerService;
 use oxide_kernel::kernel::{KernelConfig, KernelCore};
 use oxide_types::value::JsValue;
+
+/// session 隔离用例单轮断言：借出/总数/归还后空闲计数 + 写入与探针输出。
+type SessionRound = (usize, usize, usize, String, String);
+/// session 隔离用例单线程结果：池 + 各轮断言。
+type SessionResult = (Arc<VmPool>, Vec<SessionRound>);
+/// panic 丢弃用例单线程结果：池 + 首轮输出 + 借出/总数计数 + 邻线程写入。
+type PanicResult = (Arc<VmPool>, String, usize, usize, Vec<String>);
 use oxide_vm::vm_pool::{VmGuard, VmPool};
 
 const THREADS: usize = 4;
@@ -320,8 +327,7 @@ fn test_shared_kernel_concurrent_session_isolation() {
         }));
     }
 
-    let results: Vec<(Arc<VmPool>, Vec<(usize, usize, usize, String, String)>)> =
-        handles.into_iter().map(|h| h.join().expect("工作线程 panic")).collect();
+    let results: Vec<SessionResult> = handles.into_iter().map(|h| h.join().expect("工作线程 panic")).collect();
     for (idx, (_, rounds)) in results.iter().enumerate() {
         for (round, (avail_borrowed, total, avail_idle, write_out, probe_out)) in rounds.iter().enumerate() {
             let where_ = format!("线程 {idx} 第 {round} 轮");
@@ -398,8 +404,7 @@ fn test_shared_kernel_concurrent_panic_discard_isolation() {
         }));
     }
 
-    let results: Vec<(Arc<VmPool>, String, usize, usize, Vec<String>)> =
-        handles.into_iter().map(|h| h.join().expect("工作线程 panic")).collect();
+    let results: Vec<PanicResult> = handles.into_iter().map(|h| h.join().expect("工作线程 panic")).collect();
     for (idx, (_, round0, avail, total, later)) in results.iter().enumerate() {
         if idx == 0 {
             assert_eq!(round0, "err=true", "线程 0 的 Rust panic 应被 catch_unwind 承接");
