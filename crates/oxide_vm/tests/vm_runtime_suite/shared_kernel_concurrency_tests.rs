@@ -14,6 +14,10 @@
 //! 断言池以新 Vm 替补、计数正确且其余线程同轮不受影响。
 //! 线程 join 后先 drop 各线程的池（Vm 随池归还内核计数），再断言
 //! active_vms 归零；kernel 的 Arc 最后 drop，触发其 Drop 的零存活断言。
+//! 生命周期边界用例以两道 Barrier 对齐借出态 guard，安静期断言 active_vms
+//! 等于各池总数之和、归还后不变、drop 池后归零并 sweep 成功；重建旋钮用例
+//! 用带阈值配置的新 kernel 验证 should_rebuild_perm 触发与建议值，realm
+//! 计数器随重建归零。
 
 use std::sync::Arc;
 use std::sync::Barrier;
@@ -24,7 +28,7 @@ use oxide_compiler::compiler::{compiled_module_cache_key, Compiler};
 use oxide_compiler::DefaultCompilerService;
 use oxide_kernel::kernel::{KernelConfig, KernelCore};
 use oxide_types::value::JsValue;
-use oxide_vm::vm_pool::VmPool;
+use oxide_vm::vm_pool::{VmGuard, VmPool};
 
 const THREADS: usize = 4;
 const ROUNDS: usize = 8;
@@ -498,4 +502,141 @@ fn test_shared_kernel_concurrent_lookup_id_vs_intern_slow() {
         }
     }
     drop(kernel);
+}
+
+/// 共享 kernel 生命周期边界：4 线程各建池大小 1 的池，借出 guard 后执行
+/// 脚本，两道 Barrier 对齐（借出后一道、执行完一道），guard 与池回主线。
+/// join 后安静期读借出态：active_vms 非零且等于各池总数之和，各池空闲
+/// 为 0、在借数（总数减空闲）为 1、峰值为 1。逐个还 guard 后 Vm 回空闲
+/// 队列，active_vms 含空闲保持不变；drop 各池后 active_vms 归零，
+/// sweep_runner_forges 在 debug 构建下不 panic（其 debug_assert 要求无存活
+/// Vm），最后 drop kernel Arc 由 KernelCore Drop 的零存活断言兜底。
+#[test]
+fn test_shared_kernel_concurrency_lifecycle_borrow_sweep_drop() {
+    let kernel = KernelCore::new(KernelConfig::minimal());
+    let borrow_barrier = Arc::new(Barrier::new(THREADS));
+    let done_barrier = Arc::new(Barrier::new(THREADS));
+    let mut handles = Vec::with_capacity(THREADS);
+
+    for idx in 0..THREADS {
+        let kernel = Arc::clone(&kernel);
+        let borrow_barrier = Arc::clone(&borrow_barrier);
+        let done_barrier = Arc::clone(&done_barrier);
+        handles.push(thread::spawn(move || {
+            let pool = VmPool::new(Arc::clone(&kernel), Arc::new(DefaultCompilerService), 1, Some(1));
+            let mut guard = pool.spawn();
+            borrow_barrier.wait();
+            let src = format!("var life_{idx} = {idx} + 1; life_{idx}");
+            let module = compile_script(&src);
+            let result = guard.vm_mut().run(&module).expect("借出态脚本执行失败");
+            assert_eq!(result, JsValue::int(idx as i32 + 1), "借出态执行结果必须正确");
+            done_barrier.wait();
+            (pool, guard)
+        }));
+    }
+
+    let held: Vec<(Arc<VmPool>, VmGuard)> = handles.into_iter().map(|h| h.join().expect("工作线程 panic")).collect();
+    assert_eq!(held.len(), THREADS);
+
+    // 借出态读数只在安静期做：所有线程已过两道 Barrier 并 join，计数不再变动。
+    assert!(kernel.active_vms() > 0, "借出态 active_vms 必须非零");
+    let total_sum: usize = held.iter().map(|(pool, _)| pool.total_count()).sum();
+    assert_eq!(kernel.active_vms(), total_sum, "安静借出态 active_vms 应等于各池总数之和");
+    for (idx, (pool, _)) in held.iter().enumerate() {
+        assert_eq!(pool.total_count(), 1, "池 {idx}：大小 1 的池总数应为 1");
+        assert_eq!(pool.available_count(), 0, "池 {idx}：借出态空闲应为 0");
+        assert_eq!(pool.total_count() - pool.available_count(), 1, "池 {idx}：在借数应为 1");
+        assert_eq!(pool.peak_count(), 1, "池 {idx}：借出峰值应为 1");
+    }
+
+    // 还 guard：Vm 回空闲队列，active_vms 含池内空闲，计数不变。
+    let pools: Vec<Arc<VmPool>> = held
+        .into_iter()
+        .map(|(pool, guard)| {
+            drop(guard);
+            pool
+        })
+        .collect();
+    assert_eq!(kernel.active_vms(), THREADS, "还 guard 后 active_vms 应保持不变（空闲 Vm 仍计数）");
+
+    drop(pools);
+    assert_eq!(kernel.active_vms(), 0, "drop 各池后 active_vms 应归零");
+    kernel.sweep_runner_forges();
+    drop(kernel);
+}
+
+/// 重建旋钮边界：旧 kernel 用阈值 4 的小配置，2 线程各建池大小 1 的池借出
+/// guard 并执行脚本，Barrier 对齐后回主线。builtin 初始化已 intern 大量键，
+/// 远超阈值，should_rebuild_perm 必触发且建议值为阈值取 2 的幂后加倍（4→8）。
+/// 重建流程：还 guard → drop 各池 → 断言旧 kernel 无存活 Vm → drop 旧 kernel
+/// Arc（KernelCore Drop 零存活兜底）→ 用建议值 8 新建 kernel。新 kernel 空
+/// interner 不触发，realm 计数器归零（首个编号 0）；intern 恰满阈值不触发、
+/// 超一个触发（8→16）；再建池借还一个 Vm 后 active_vms 归零，drop 收尾。
+#[test]
+fn test_shared_kernel_concurrency_rebuild_perm_knob() {
+    const REBUILD_THREADS: usize = 2;
+    let mut old_config = KernelConfig::minimal();
+    old_config.perm_interner_max_entries = Some(4);
+    let old_kernel = KernelCore::new(old_config);
+    assert_eq!(old_kernel.should_rebuild_perm(), None, "空 interner 不得触发重建建议");
+
+    let barrier = Arc::new(Barrier::new(REBUILD_THREADS));
+    let mut handles = Vec::with_capacity(REBUILD_THREADS);
+    for idx in 0..REBUILD_THREADS {
+        let kernel = Arc::clone(&old_kernel);
+        let barrier = Arc::clone(&barrier);
+        handles.push(thread::spawn(move || {
+            let pool = VmPool::new(Arc::clone(&kernel), Arc::new(DefaultCompilerService), 1, Some(1));
+            let mut guard = pool.spawn();
+            let src = format!("var rebuild_{idx} = {idx}; rebuild_{idx}");
+            let module = compile_script(&src);
+            let result = guard.vm_mut().run(&module).expect("借出态脚本执行失败");
+            assert_eq!(result, JsValue::int(idx as i32), "借出态执行结果必须正确");
+            barrier.wait();
+            (pool, guard)
+        }));
+    }
+
+    let held: Vec<(Arc<VmPool>, VmGuard)> = handles.into_iter().map(|h| h.join().expect("工作线程 panic")).collect();
+    assert_eq!(held.len(), REBUILD_THREADS);
+
+    // builtin 初始化 intern 的键数必然超过阈值 4，借出态查询即触发。
+    let builtin_entries = old_kernel.perm_interner().entry_count();
+    assert!(builtin_entries > 4, "builtin 初始化键数应超过阈值 4，实际 {builtin_entries}");
+    assert_eq!(old_kernel.should_rebuild_perm(), Some(8), "超阈值 4 的建议值应为阈值取 2 的幂后加倍");
+
+    // 重建流程：还 guard → drop 各池 → 旧 kernel 无存活 Vm → drop 旧 Arc。
+    let old_pools: Vec<Arc<VmPool>> = held
+        .into_iter()
+        .map(|(pool, guard)| {
+            drop(guard);
+            pool
+        })
+        .collect();
+    drop(old_pools);
+    assert_eq!(old_kernel.active_vms(), 0, "还 guard 并 drop 各池后旧 kernel 应无存活 Vm");
+    drop(old_kernel);
+
+    // 新 kernel 用建议值 8：空 interner 不触发，realm 计数器随重建归零。
+    let mut new_config = KernelConfig::minimal();
+    new_config.perm_interner_max_entries = Some(8);
+    let new_kernel = KernelCore::new(new_config);
+    assert_eq!(new_kernel.should_rebuild_perm(), None, "新 kernel 空 interner 不得触发");
+    assert_eq!(new_kernel.alloc_realm_id(), 0, "重建后 realm 计数器应归零");
+    for i in 0..8 {
+        new_kernel.perm_interner().intern(&format!("rebuild_new_{i}"));
+    }
+    assert_eq!(new_kernel.should_rebuild_perm(), None, "键数恰满阈值不得触发");
+    new_kernel.perm_interner().intern("rebuild_new_8");
+    assert_eq!(new_kernel.should_rebuild_perm(), Some(16), "超阈值 8 的建议值应为 16");
+
+    let pool = VmPool::new(Arc::clone(&new_kernel), Arc::new(DefaultCompilerService), 1, Some(1));
+    let mut guard = pool.spawn();
+    let module = compile_script("var rebuild_new = 1; rebuild_new");
+    let result = guard.vm_mut().run(&module).expect("新 kernel 脚本执行失败");
+    assert_eq!(result, JsValue::int(1), "新 kernel 脚本执行失败后的结果必须正确");
+    drop(guard);
+    drop(pool);
+    assert_eq!(new_kernel.active_vms(), 0, "新 kernel 借还后 active_vms 应归零");
+    drop(new_kernel);
 }
