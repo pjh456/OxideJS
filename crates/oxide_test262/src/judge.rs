@@ -282,8 +282,6 @@ pub(crate) fn categorize_fail(msg: &str) -> (String, String) {
         }
     } else if msg.contains("engine panic") {
         ("engine panic".into(), String::new())
-    } else if msg.contains("out-of-scope harness:") {
-        ("harness: blacklisted".into(), String::new())
     } else if msg.contains("unknown harness:") {
         ("harness: unknown".into(), String::new())
     } else if msg.contains("harness compile error:") {

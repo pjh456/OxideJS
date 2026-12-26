@@ -33,13 +33,18 @@ pub(crate) fn is_skipped(meta: &TestMeta) -> Option<String> {
         // noStrict 测试放行——很多在严格模式下仍可通过；运行时跳过逻辑会捕获失败。
     }
 
-    // 保持大范围已实现 feature tag 可运行；只排除真正未实现的子特性。
-    // 其余一切让测试实际运行，依赖运行时跳过逻辑
+    // 按实测能力放行：Atomics 与 Intl 十一构造器已落地（NumberFormat/DateTimeFormat/
+    // PluralRules/Collator 实测通过率不低于 50%），Intl 子特性只排除实测通过率
+    // 低于 25% 的三族；其余一切让测试实际运行，依赖运行时跳过逻辑
     // （"too many registers"、"not yet implemented" 等）判定失败。
-    let excluded_features = ["Intl", "Atomics", "cross-realm"];
+    let excluded_features = ["cross-realm"];
+    const EXCLUDED_INTL_PREFIXES: &[&str] = &["Intl.Locale", "Intl.DurationFormat", "Intl.Era-monthcode"];
 
     for feat in &meta.features {
-        if excluded_features.contains(&feat.as_str()) || feat.starts_with("Intl") {
+        if excluded_features.contains(&feat.as_str()) {
+            return Some(format!("excluded feature: {feat}"));
+        }
+        if feat.starts_with("Intl") && EXCLUDED_INTL_PREFIXES.iter().any(|p| feat.starts_with(p)) {
             return Some(format!("excluded feature: {feat}"));
         }
     }

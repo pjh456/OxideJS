@@ -1,4 +1,4 @@
-//! test262 harness 内嵌注册表与前缀拼接/缓存：`HarnessSources`（26 处 `include_str!`）、`HARNESS`、黑名单、
+//! test262 harness 内嵌注册表与前缀拼接/缓存：`HarnessSources`（31 处 `include_str!`）、`HARNESS`、
 //! 前缀拼接与缓存。全部 `include_str!` 路径相对上 3 级到仓库根，依赖本文件平铺 `src/` 一级，禁子目录。
 
 use crate::meta::TestMeta;
@@ -68,6 +68,14 @@ impl HarnessSources {
         );
         sources.insert("proxyTrapsHelper.js", include_str!("../../../tests/test262/harness/proxyTrapsHelper.js"));
         sources.insert("iteratorZipUtils.js", include_str!("../../../tests/test262/harness/iteratorZipUtils.js"));
+        sources.insert("testIntl.js", include_str!("../../../tests/test262/harness/testIntl.js"));
+        sources.insert("tcoHelper.js", include_str!("../../../tests/test262/harness/tcoHelper.js"));
+        sources.insert(
+            "byteConversionValues.js",
+            include_str!("../../../tests/test262/harness/byteConversionValues.js"),
+        );
+        sources.insert("compareIterator.js", include_str!("../../../tests/test262/harness/compareIterator.js"));
+        sources.insert("atomicsHelper.js", include_str!("../../../tests/test262/harness/atomicsHelper.js"));
         Self { sources }
     }
 
@@ -78,14 +86,6 @@ impl HarnessSources {
 }
 
 pub(crate) static HARNESS: OnceLock<HarnessSources> = OnceLock::new();
-
-/// 判断 harness 文件是否在支持范围之外（依赖 Intl/async 等未实现特性）。
-fn is_blacklisted_harness(name: &str) -> bool {
-    matches!(
-        name,
-        "testIntl.js" | "atomicsHelper.js" | "tcoHelper.js" | "byteConversionValues.js" | "compareIterator.js"
-    )
-}
 
 /// 生成 `Test262Error` 的 JS prelude（供测试脚本 `assert` 失败时抛出）。
 /// 向拼接源码追加一段带注释标记的 harness 代码块。
@@ -156,9 +156,6 @@ fn build_harness_source(meta: &TestMeta, harness: &HarnessSources, demote: bool)
             .ok_or_else(|| String::from("unknown harness: assert.js"))?,
     );
     for include in &meta.includes {
-        if is_blacklisted_harness(include) {
-            return Err(format!("out-of-scope harness: {include}"));
-        }
         let include_source = harness.get(include).ok_or_else(|| format!("unknown harness: {include}"))?;
         append_source_chunk(&mut source, include, include_source);
     }
