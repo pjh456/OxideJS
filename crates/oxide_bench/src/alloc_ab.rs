@@ -24,8 +24,8 @@ use oxide_types::object::JsObject;
 use oxide_types::value::JsValue;
 use oxide_vm::vm_pool::VmPool;
 
-use crate::bench::baseline::load_baseline;
-use crate::bench::BenchConfig;
+use crate::baseline::load_baseline;
+use crate::BenchConfig;
 
 /// 微基准固定分配次数：10 万对象，对象尺寸 136B，单轮总量约 13.6MB，
 /// 足以摊薄计时开销、测出逐次分配成本。

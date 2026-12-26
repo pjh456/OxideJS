@@ -11,9 +11,9 @@ use oxide_types::value::JsValue;
 use oxide_vm::vm::Vm;
 use oxide_vm::vm_pool::VmPool;
 
-use crate::bench::metrics::MetricCollection;
-use crate::bench::output::format_json;
-use crate::bench::BenchConfig;
+use crate::metrics::MetricCollection;
+use crate::output::format_json;
+use crate::BenchConfig;
 
 /// 滑动窗口采样器：对 `(iteration, value)` 序列做线性回归，
 /// 当斜率明显为正且拟合度 R² 高时判定为内存泄漏。

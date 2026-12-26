@@ -25,6 +25,10 @@ use oxide_vm::vm::Vm;
 use oxide_vm::vm_pool::{VmGuard, VmPool};
 use oxide_vm::JsValue;
 
+pub mod format_value;
+
+pub use format_value::format_js_value;
+
 /// 引擎便捷类型：持共享内核与 VM 池，提供 compile / eval / spawn / new_vm 面。
 ///
 /// 入口 crate（CLI、test262 runner）按进程或按 worker 各建一个，经其方法完成

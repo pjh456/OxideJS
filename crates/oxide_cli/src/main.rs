@@ -10,18 +10,12 @@ use std::time::{Duration, Instant};
 
 use ansi_term::Colour::Red;
 use clap::{Parser, Subcommand};
+use oxide_bench::profile::ProfileOutput;
+use oxide_bench::{run_benchmarks, BenchConfig};
 use oxide_bytecode::module::CompiledModule;
-use oxide_cli::format_js_value;
-use oxide_cli::server::cleanup::{well_known_cleanup, CleanupOutcome};
-use oxide_cli::server::client::send_control_request;
-use oxide_cli::server::log as server_log;
-use oxide_cli::server::protocol::{ForgeTarget, LookupResult, ServerRequest, ServerResponse};
-use oxide_cli::server::server::{run_server, run_server_rm, RmServerConfig, ServerConfig};
-use oxide_cli::server::sidecar;
-use oxide_cli::server::spawn;
-use oxide_cli::server::watchdog;
 use oxide_compiler::compiler::Compiler;
 use oxide_compiler::compiler_error;
+use oxide_engine::format_js_value;
 use oxide_engine::Engine;
 use oxide_kernel::kernel::KernelConfig;
 use oxide_kernel::shape_forge::ShapeForge;
@@ -30,11 +24,17 @@ use oxide_kernel::{kernel_error, kernel_info};
 use oxide_log::{Level, SUBSYSTEM_COUNT};
 use oxide_net::Endpoint;
 use oxide_runtime_api::VmHost;
+use oxide_server::server::cleanup::{well_known_cleanup, CleanupOutcome};
+use oxide_server::server::client::send_control_request;
+use oxide_server::server::log as server_log;
+use oxide_server::server::protocol::{ForgeTarget, LookupResult, ServerRequest, ServerResponse};
+use oxide_server::server::server::{run_server, run_server_rm, RmServerConfig, ServerConfig};
+use oxide_server::server::sidecar;
+use oxide_server::server::spawn;
+use oxide_server::server::watchdog;
 use oxide_vm::vm::Vm;
 use oxide_vm::vm_error;
 use oxide_vm::JsValue;
-
-mod bench;
 
 #[derive(Parser)]
 #[command(
@@ -283,7 +283,7 @@ fn main() -> ExitCode {
                 eprintln!("--sample period must be 0 (disabled) or a power of two, got {sample}");
                 return ExitCode::FAILURE;
             }
-            let config = bench::BenchConfig {
+            let config = BenchConfig {
                 mode: mode.unwrap_or_else(|| "js".to_string()),
                 filter,
                 warmup,
@@ -292,7 +292,7 @@ fn main() -> ExitCode {
                 sample_period: sample,
                 sample_top,
             };
-            bench::run_benchmarks(config, &engine)
+            run_benchmarks(config, &engine)
         }
         Some(Commands::Test { .. }) => not_implemented("test"),
         Some(Commands::Server { command }) => server_command(command),
@@ -627,7 +627,7 @@ fn log_command(follow: bool, level: Option<Level>, lines: Option<usize>) -> Exit
 }
 
 /// 启动结果到退出码：成功退 0，错误以红色打印到 stderr 后退 1。
-fn start_result(result: Result<(), oxide_cli::server::server::ServerError>) -> ExitCode {
+fn start_result(result: Result<(), oxide_server::server::server::ServerError>) -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
@@ -677,7 +677,7 @@ fn eval_compiled(
         Ok(result) => {
             // --profile 开启时聚合现有计数器，每指标一行输出到 stderr（stdout 保持纯结果）。
             if profile {
-                let p = bench::profile::ProfileOutput::collect(guard.vm(), exec_start.elapsed().as_micros() as u64);
+                let p = ProfileOutput::collect(guard.vm(), exec_start.elapsed().as_micros() as u64);
                 for (name, value) in p.iter_metrics() {
                     eprintln!("{name} = {value}");
                 }

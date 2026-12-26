@@ -1,4 +1,4 @@
-use crate::bench::metrics::MetricCollection;
+use crate::metrics::MetricCollection;
 
 /// 把结果序列化为美观 JSON 字符串。
 pub fn format_json(results: &[MetricCollection]) -> String {

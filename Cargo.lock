@@ -1705,6 +1705,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxide_bench"
+version = "0.21.86"
+dependencies = [
+ "bumpalo",
+ "oxide_compiler",
+ "oxide_engine",
+ "oxide_kernel",
+ "oxide_parser",
+ "oxide_types",
+ "oxide_vm",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "oxide_builtin_world"
 version = "0.21.86"
 dependencies = [
@@ -1936,27 +1951,19 @@ name = "oxide_cli"
 version = "0.21.86"
 dependencies = [
  "ansi_term",
- "bumpalo",
  "clap",
- "crossbeam-channel",
- "ctrlc",
- "libc",
- "oxide_async",
+ "oxide_bench",
  "oxide_builtins_host",
  "oxide_bytecode",
- "oxide_code_cache",
  "oxide_compiler",
  "oxide_engine",
  "oxide_kernel",
  "oxide_log",
  "oxide_net",
- "oxide_parser",
  "oxide_runtime_api",
- "oxide_types",
+ "oxide_server",
  "oxide_vm",
  "rustyline",
- "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -2205,6 +2212,24 @@ dependencies = [
  "oxide_types",
  "regex",
  "ryu",
+]
+
+[[package]]
+name = "oxide_server"
+version = "0.21.86"
+dependencies = [
+ "crossbeam-channel",
+ "ctrlc",
+ "libc",
+ "oxide_compiler",
+ "oxide_engine",
+ "oxide_kernel",
+ "oxide_log",
+ "oxide_net",
+ "oxide_parser",
+ "oxide_vm",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

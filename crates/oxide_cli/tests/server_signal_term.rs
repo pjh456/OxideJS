@@ -9,8 +9,8 @@ use std::process::Command;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use oxide_cli::server::server::{run_server, ServerConfig, ServerError};
 use oxide_net::Endpoint;
+use oxide_server::server::server::{run_server, ServerConfig, ServerError};
 
 /// 唯一临时路径（进程号加测试名）：单进程内唯一，进程间以进程号隔离。
 /// worker 数取小值 2：与既有单测同口径，大值徒增预热成本。

@@ -14,10 +14,10 @@ use std::process::{Command, Output};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use oxide_cli::server::client::send_control_request;
-use oxide_cli::server::protocol::{self, FrameReader, ServerRequest, ServerResponse};
-use oxide_cli::server::sidecar;
 use oxide_net::{Conn, Endpoint};
+use oxide_server::server::client::send_control_request;
+use oxide_server::server::protocol::{self, FrameReader, ServerRequest, ServerResponse};
+use oxide_server::server::sidecar;
 
 /// well-known 全局路径进程内互斥锁：同测试二进制内触碰全局路径的测试串行
 /// 执行（fcntl 锁以进程为单位，不覆盖同进程多线程）。

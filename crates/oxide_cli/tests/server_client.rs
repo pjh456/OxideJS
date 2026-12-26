@@ -8,10 +8,10 @@ use std::fs;
 use std::net::{IpAddr, Ipv4Addr};
 use std::time::{Duration, Instant};
 
-use oxide_cli::server::client::send_control_request_from;
-use oxide_cli::server::protocol::{ServerRequest, ServerResponse};
-use oxide_cli::server::server::{run_server, ServerConfig};
 use oxide_net::Endpoint;
+use oxide_server::server::client::send_control_request_from;
+use oxide_server::server::protocol::{ServerRequest, ServerResponse};
+use oxide_server::server::server::{run_server, ServerConfig};
 
 /// 临时路径配置：进程号加测试名唯一，worker 数 2，版本取构建期版本。
 fn test_config(test_name: &str) -> ServerConfig {
@@ -27,7 +27,9 @@ fn test_config(test_name: &str) -> ServerConfig {
 }
 
 /// 后台线程起真实 run_server，等 socket 文件出现（bind 成功即就绪）。
-fn start_server(config: ServerConfig) -> std::thread::JoinHandle<Result<(), oxide_cli::server::server::ServerError>> {
+fn start_server(
+    config: ServerConfig,
+) -> std::thread::JoinHandle<Result<(), oxide_server::server::server::ServerError>> {
     let server_config = config.clone();
     let handle = std::thread::spawn(move || run_server(&server_config));
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -134,7 +136,7 @@ fn control_client_tcp_arm_end_to_end() {
     let server_config = config.clone();
     let handle = std::thread::spawn(move || run_server(&server_config));
     let deadline = Instant::now() + Duration::from_secs(10);
-    while oxide_cli::server::sidecar::read_identity(&config.sidecar_path).is_none() {
+    while oxide_server::server::sidecar::read_identity(&config.sidecar_path).is_none() {
         assert!(Instant::now() < deadline, "sidecar 未出现");
         std::thread::sleep(Duration::from_millis(10));
     }

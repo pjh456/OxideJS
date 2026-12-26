@@ -1,0 +1,24 @@
+[package]
+name = "oxide_server"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+rust-version.workspace = true
+description = "OxideJS - persistent server subsystem (NDJSON control plane + eval worker)"
+
+[dependencies]
+oxide_compiler = { path = "../oxide_compiler" }
+oxide_engine = { path = "../oxide_engine" }
+oxide_kernel = { path = "../oxide_kernel" }
+oxide_log = { path = "../oxide_log" }
+oxide_net = { path = "../oxide_net" }
+oxide_parser = { path = "../oxide_parser" }
+oxide_vm = { path = "../oxide_vm" }
+crossbeam-channel.workspace = true
+ctrlc.workspace = true
+libc = "0.2"
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+
+[lints]
+workspace = true

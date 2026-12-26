@@ -11,28 +11,20 @@ name = "oxide"
 path = "src/main.rs"
 
 [dependencies]
-oxide_bytecode = { path = "../oxide_bytecode" }
+oxide_bench = { path = "../oxide_bench" }
 oxide_builtins_host = { path = "../oxide_builtins/host" }
-oxide_code_cache = { path = "../oxide_code_cache" }
-oxide_parser = { path = "../oxide_parser" }
-oxide_types = { path = "../oxide_types" }
+oxide_bytecode = { path = "../oxide_bytecode" }
 oxide_compiler = { path = "../oxide_compiler" }
-oxide_vm = { path = "../oxide_vm" }
-oxide_async = { path = "../oxide_async" }
-oxide_kernel = { path = "../oxide_kernel" }
 oxide_engine = { path = "../oxide_engine" }
+oxide_kernel = { path = "../oxide_kernel" }
+oxide_log = { path = "../oxide_log" }
 oxide_net = { path = "../oxide_net" }
 oxide_runtime_api = { path = "../oxide_runtime_api" }
-oxide_log = { path = "../oxide_log" }
-bumpalo.workspace = true
-clap.workspace = true
-crossbeam-channel.workspace = true
-libc = "0.2"
-ctrlc.workspace = true
-rustyline.workspace = true
+oxide_server = { path = "../oxide_server" }
+oxide_vm = { path = "../oxide_vm" }
 ansi_term.workspace = true
-serde_json.workspace = true
-serde = { workspace = true, features = ["derive"] }
+clap.workspace = true
+rustyline.workspace = true
 
 [lints]
 workspace = true

@@ -1,0 +1,21 @@
+[package]
+name = "oxide_bench"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+rust-version.workspace = true
+description = "OxideJS - benchmark subsystem (JS stress, native bench delegation, leak detection)"
+
+[dependencies]
+oxide_compiler = { path = "../oxide_compiler" }
+oxide_engine = { path = "../oxide_engine" }
+oxide_kernel = { path = "../oxide_kernel" }
+oxide_parser = { path = "../oxide_parser" }
+oxide_types = { path = "../oxide_types" }
+oxide_vm = { path = "../oxide_vm" }
+bumpalo.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+
+[lints]
+workspace = true

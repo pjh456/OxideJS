@@ -8,10 +8,10 @@ use oxide_kernel::kernel::KernelCore;
 use oxide_parser::Allocator;
 use oxide_vm::vm_pool::VmPool;
 
-use crate::bench::baseline::{compare_baseline, save_baseline};
-use crate::bench::metrics::MetricCollection;
-use crate::bench::output::{format_json, format_text_table};
-use crate::bench::BenchConfig;
+use crate::baseline::{compare_baseline, save_baseline};
+use crate::metrics::MetricCollection;
+use crate::output::{format_json, format_text_table};
+use crate::BenchConfig;
 
 /// 运行 `tests/stress/` 下全部（或 filter 匹配的）JS 压力测试：
 /// 预热后迭代执行并采集指标，输出 JSON + 表格；必要时保存/对比基线。

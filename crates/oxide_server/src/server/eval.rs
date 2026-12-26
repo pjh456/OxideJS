@@ -11,6 +11,7 @@
 use std::sync::Arc;
 
 use oxide_compiler::compiler::{compiled_module_cache_key, Compiler};
+use oxide_engine::format_js_value;
 use oxide_kernel::kernel::KernelCore;
 use oxide_vm::vm_pool::VmPool;
 
@@ -23,7 +24,7 @@ use super::protocol::ServerResponse;
 /// 2. compile：`Compiler` 加 `CodeForge` 源文本摘要缓存，失败以原文成错误帧。
 /// 3. spawn：从池取 `VmGuard`（闭包内创建，panic 时随展开被 drop）。
 /// 4. run：设每请求步数覆盖（含 None）后 `run`，`Err` 即错误帧。
-/// 5. format：成功值经 `crate::format_js_value` 渲染成完成值文本，`eval_ok` 封装。
+/// 5. format：成功值经 `oxide_engine::format_js_value` 渲染成完成值文本，`eval_ok` 封装。
 /// 6. drop：guard 在闭包出口 drop，干净 VM 经 `full_reset` 回池复用、被污染 VM 丢弃并新建替补。
 ///
 /// # 边界与前提
@@ -65,12 +66,8 @@ pub fn handle_eval(code: &str, max_steps: Option<u64>, kernel: &Arc<KernelCore>,
         // format：渲染完成值，`Err` 即错误帧。
         match result {
             Ok(value) => {
-                let text = crate::format_js_value(
-                    guard.vm(),
-                    kernel.perm_interner().as_ref(),
-                    kernel.shape_forge().as_ref(),
-                    value,
-                );
+                let text =
+                    format_js_value(guard.vm(), kernel.perm_interner().as_ref(), kernel.shape_forge().as_ref(), value);
                 ServerResponse::eval_ok(text)
             }
             Err(message) => ServerResponse::eval_err(message),

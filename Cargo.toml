@@ -40,6 +40,8 @@ members = [
     "crates/oxide_builtins/temporal",
     "crates/oxide_builtins/typed_arrays",
     "crates/oxide_engine",
+    "crates/oxide_server",
+    "crates/oxide_bench",
     "crates/oxide_cli",
     "crates/oxide_test262",
 ]
