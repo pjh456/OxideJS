@@ -526,7 +526,7 @@ fn parse_nf_options<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<ResolvedNf, Js
 }
 
 /// 去掉 locale 的 `-u-<key>-` 键值对；其余 -u- 键保留，空则去掉 -u- 段。
-fn strip_ext_key(locale: &str, key: &str) -> String {
+pub(crate) fn strip_ext_key(locale: &str, key: &str) -> String {
     let Some((prefix, ext)) = locale.split_once("-u-") else {
         return locale.to_string();
     };

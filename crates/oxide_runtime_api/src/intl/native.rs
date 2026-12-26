@@ -194,14 +194,6 @@ pub(crate) fn intl_ctor_pick<H: VmHost>(
     Ok((ptr, inst))
 }
 
-macro_rules! intl_ctor_legacy {
-    ($name:ident, $kind:ident) => {
-        pub fn $name<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-            intl_ctor_impl(vm, args, ProtoKind::$kind, true)
-        }
-    };
-}
-
 macro_rules! intl_ctor {
     ($name:ident, $kind:ident) => {
         pub fn $name<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
@@ -211,8 +203,7 @@ macro_rules! intl_ctor {
 }
 
 // legacy 构造器：可非构造调用（FallbackSymbol 语义）。
-intl_ctor_legacy!(date_time_format_constructor, DateTimeFormatProto);
-intl_ctor_legacy!(collator_constructor, CollatorProto);
+// DateTimeFormat 与 Collator 的构造器在各自模块实现（带选项解析）。
 // 非 legacy 构造器：NewTarget 为 undefined 时抛 TypeError。
 intl_ctor!(list_format_constructor, ListFormatProto);
 intl_ctor!(relative_time_format_constructor, RelativeTimeFormatProto);

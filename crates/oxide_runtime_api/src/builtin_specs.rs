@@ -2016,6 +2016,41 @@ pub fn build_builtin_specs<V: VmHost>() -> BuiltinRegistry {
             fn_ptr,
         ));
     }
+    // Intl.DateTimeFormat 原型：format 为 getter（返回绑定函数），其余为方法。
+    specs.push(BuiltinSpec::proto_accessor_getter(
+        "format",
+        BuiltinCtorSlot::IntlDateTimeFormatConstructor,
+        crate::intl::date_time_format_format_getter::<V> as *const (),
+    ));
+    for (name, fn_ptr, nargs) in [
+        ("formatRange", crate::intl::date_time_format_format_range::<V> as *const (), 2),
+        (
+            "formatRangeToParts",
+            crate::intl::date_time_format_format_range_to_parts::<V> as *const (),
+            2,
+        ),
+        ("formatToParts", crate::intl::date_time_format_format_to_parts::<V> as *const (), 1),
+        ("resolvedOptions", crate::intl::date_time_format_resolved_options::<V> as *const (), 0),
+    ] {
+        specs.push(BuiltinSpec::proto_method(
+            name,
+            BuiltinCtorSlot::IntlDateTimeFormatConstructor,
+            nargs,
+            fn_ptr,
+        ));
+    }
+    // Intl.Collator 原型：compare 为 getter（返回绑定函数），其余为方法。
+    specs.push(BuiltinSpec::proto_accessor_getter(
+        "compare",
+        BuiltinCtorSlot::IntlCollatorConstructor,
+        crate::intl::collator_compare_getter::<V> as *const (),
+    ));
+    specs.push(BuiltinSpec::proto_method(
+        "resolvedOptions",
+        BuiltinCtorSlot::IntlCollatorConstructor,
+        0,
+        crate::intl::collator_resolved_options::<V> as *const (),
+    ));
     // Event 族四组构造器（global 槽与构造器面 length 2，native 形参 2）。
     for (name, ctor_slot, ctor_fn) in [
         (

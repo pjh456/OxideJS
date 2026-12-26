@@ -1154,6 +1154,21 @@ pub(crate) fn tz_canonical_name(name: &str) -> Option<&'static str> {
         .map(|i| ZONE_TABLE.zones[i].0)
 }
 
+/// ASCII 大小写不敏感的 IANA 区名解析（Intl timeZone 选项的接受面）：
+/// 先按大小写不敏感解 legacy 别名，再在区表线性扫描规范名。
+pub(crate) fn tz_canonical_name_ci(name: &str) -> Option<&'static str> {
+    for (alias, target) in LEGACY_ALIASES.iter() {
+        if alias.eq_ignore_ascii_case(name) {
+            return ZONE_TABLE
+                .zones
+                .binary_search_by(|z| z.0.cmp(target))
+                .ok()
+                .map(|i| ZONE_TABLE.zones[i].0);
+        }
+    }
+    ZONE_TABLE.zones.iter().find(|z| z.0.eq_ignore_ascii_case(name)).map(|z| z.0)
+}
+
 /// 查某区在 `epoch_s`（纪元秒）生效的 UTC 偏移（秒）。
 ///
 /// # 步骤

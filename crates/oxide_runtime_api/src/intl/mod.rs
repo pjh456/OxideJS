@@ -6,11 +6,15 @@
 //! compare 等）由后续任务填充。
 
 mod cldr;
+mod collator;
 mod data;
+mod date_time_format;
 mod native;
 mod number_format;
 mod plural_rules;
 
+pub use collator::*;
+pub use date_time_format::*;
 pub use native::*;
 pub use number_format::*;
 pub use plural_rules::*;

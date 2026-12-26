@@ -253,6 +253,10 @@ impl JsObject {
     pub const OBJ_TYPE_NUMBER_FORMAT: u8 = 42;
     /// Intl.PluralRules 实例：解析后的选项对象存于 prop 0（品牌判定依据）。
     pub const OBJ_TYPE_PLURAL_RULES: u8 = 43;
+    /// Intl.DateTimeFormat 实例：解析后的选项对象存于命名键（品牌判定依据）。
+    pub const OBJ_TYPE_DATE_TIME_FORMAT: u8 = 44;
+    /// Intl.Collator 实例：解析后的选项对象存于命名键（品牌判定依据）。
+    pub const OBJ_TYPE_COLLATOR: u8 = 45;
     /// `is_session_epoch` 字段中的 session 标记位。
     pub const SESSION_EPOCH_BIT: u8 = 0x01;
     /// `is_session_epoch` 字段中的 GC 标记位。
