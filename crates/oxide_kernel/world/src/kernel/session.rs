@@ -8,9 +8,10 @@ use oxide_types::object::JsObject;
 use oxide_types::value::JsValue;
 
 use crate::builtin::{BindEnv, BuiltinWorld};
-use crate::shape_forge::EMPTY_SHAPE_ID;
+use oxide_forge::shape_forge::EMPTY_SHAPE_ID;
 
-use super::{BuiltinDirtySet, BuiltinId, BuiltinSnapshot, KernelCore};
+use super::{BuiltinDirtySet, BuiltinId, BuiltinSnapshot};
+use oxide_forge::KernelCore;
 /// 每会话可变状态：内置原型对象与全局对象。
 /// full_reset() 为宿主全隔离重置入口：清空全部执行状态与内存，内置对象
 /// 经下述选择性重建（未污染者保留原指针），并重新绑定被污染的内置对象

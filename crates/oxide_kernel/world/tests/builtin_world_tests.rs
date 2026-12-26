@@ -1,8 +1,8 @@
-use oxide_kernel::builtin::{BindEnv, BuiltinWorld};
-use oxide_kernel::kernel::BuiltinDirtySet;
-use oxide_kernel::shape_forge::{ShapeForge, EMPTY_SHAPE_ID};
-use oxide_kernel::string_forge::PermInterner;
+use oxide_builtin_world::builtin::{BindEnv, BuiltinWorld};
+use oxide_builtin_world::kernel::BuiltinDirtySet;
+use oxide_forge::shape_forge::{ShapeForge, EMPTY_SHAPE_ID};
 use oxide_types::object::JsObject;
+use oxide_types::string_forge::PermInterner;
 
 fn make_world() -> BuiltinWorld {
     let sf = PermInterner::new();

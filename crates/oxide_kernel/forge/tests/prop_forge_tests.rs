@@ -1,4 +1,4 @@
-use oxide_kernel::prop_forge::{PropForge, PropTemplate};
+use oxide_forge::prop_forge::{PropForge, PropTemplate};
 
 #[test]
 fn test_get_nonexistent() {

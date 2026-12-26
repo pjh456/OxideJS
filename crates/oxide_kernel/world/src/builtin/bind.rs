@@ -8,8 +8,8 @@ use oxide_types::value::JsValue;
 
 use super::{ArrayMethods, BuiltinWorld, ErrorMethods, FnWrapperKey, FunctionMethods, ObjectMethods, StringMethods};
 use crate::bind_methods;
-use crate::shape_forge::{ShapeForge, EMPTY_SHAPE_ID};
-use crate::string_forge::PermInterner;
+use oxide_forge::shape_forge::{ShapeForge, EMPTY_SHAPE_ID};
+use oxide_types::string_forge::PermInterner;
 
 /// 绑定环境：把绑定层三环境要素（builtin world、shape forge、string forge）
 /// 打包为单一首参，整体传入 `bind_method*` 家族与五家族函数。

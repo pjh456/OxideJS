@@ -7,14 +7,15 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use crate::code_forge::CodeForge;
+use oxide_code_cache::CodeForge;
+use oxide_concurrency::SharedBufferLedger;
+use oxide_types::string_forge::PermInterner;
+
 use crate::kernel_info;
 use crate::prop_forge::PropForge;
 use crate::shape_forge::ShapeForge;
-use crate::string_forge::PermInterner;
-use oxide_log;
 
-use super::KernelConfig;
+use crate::KernelConfig;
 
 /// 不可变、跨所有 VM 实例永久共享的状态。
 /// 构造后从不原地重建——forge 表为 append-only；宿主可经
@@ -36,9 +37,9 @@ pub struct KernelCore {
     /// 内创建满 512 个 Vm 前重建 kernel（重建即计数器归零）；test262 runner
     /// 经 kernel_batch 缺省值（不超 512）满足该约束。
     realm_counter: AtomicU32,
-    /// 共享字节缓冲账目：存活 `SharedBuffer` 的预分配真实上限之和。
-    /// `SharedBuffer` 构造加、`Drop` 减（同值），供宿主读取共享层内存占用。
-    shared_buffer_bytes: AtomicUsize,
+    /// 共享字节缓冲账本：存活 `SharedBuffer` 的预分配真实上限之和，与缓冲
+    /// 经 `Arc` 共持（账本本体在 `oxide_concurrency`）。
+    shared_buffer_ledger: Arc<SharedBufferLedger>,
 }
 
 impl KernelCore {
@@ -69,7 +70,7 @@ impl KernelCore {
             prop_forge,
             active_vms: AtomicUsize::new(0),
             realm_counter: AtomicU32::new(0),
-            shared_buffer_bytes: AtomicUsize::new(0),
+            shared_buffer_ledger: Arc::new(SharedBufferLedger::new()),
         });
         kernel_info!("KernelCore initialized: max_cached_modules={}, min_pool={}", max_cached, min_pool);
         core
@@ -197,17 +198,12 @@ impl KernelCore {
 
     /// 读取存活共享字节缓冲的预分配真实上限之和（字节）。
     pub fn shared_buffer_bytes(&self) -> usize {
-        self.shared_buffer_bytes.load(Ordering::Relaxed)
+        self.shared_buffer_ledger.bytes()
     }
 
-    /// 共享字节缓冲账目加账（`SharedBuffer` 构造调用；单位是预分配真实上限）。
-    pub(crate) fn shared_buffer_bytes_add(&self, bytes: usize) {
-        self.shared_buffer_bytes.fetch_add(bytes, Ordering::Relaxed);
-    }
-
-    /// 共享字节缓冲账目减账（`SharedBuffer` 析构调用；单位是预分配真实上限）。
-    pub(crate) fn shared_buffer_bytes_sub(&self, bytes: usize) {
-        self.shared_buffer_bytes.fetch_sub(bytes, Ordering::Relaxed);
+    /// 只读访问共享字节缓冲账本（`SharedBuffer` 构造时传入，账目经它加减）。
+    pub fn shared_buffer_ledger(&self) -> &Arc<SharedBufferLedger> {
+        &self.shared_buffer_ledger
     }
 
     /// 分配一个 realm 编号：取计数器当前值后自增，进程内单调递增。

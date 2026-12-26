@@ -1,0 +1,21 @@
+[package]
+name = "oxide_forge"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+rust-version.workspace = true
+description = "OxideJS - Shared kernel forges (CodeForge, ShapeForge, PropForge, StringForge) and KernelCore"
+
+[dependencies]
+oxide_code_cache = { path = "../../oxide_code_cache" }
+oxide_concurrency = { path = "../../oxide_concurrency" }
+oxide_types = { path = "../../oxide_types" }
+oxide_log = { path = "../../oxide_log" }
+dashmap.workspace = true
+parking_lot.workspace = true
+
+[dev-dependencies]
+oxide_log = { path = "../../oxide_log" }
+
+[lints]
+workspace = true

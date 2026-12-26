@@ -7,9 +7,9 @@ use oxide_types::object::{JsObject, PropAttributes};
 use oxide_types::value::JsValue;
 
 use super::BuiltinWorld;
-use crate::kernel_info;
-use crate::shape_forge::{ShapeForge, EMPTY_SHAPE_ID};
-use crate::string_forge::PermInterner;
+use oxide_forge::kernel_info;
+use oxide_forge::shape_forge::{ShapeForge, EMPTY_SHAPE_ID};
+use oxide_types::string_forge::PermInterner;
 
 fn intern_label(string_forge: &PermInterner, label: &str) -> u32 {
     string_forge.intern(label).0
@@ -117,7 +117,7 @@ pub(crate) fn tag_string_proto(proto: &P<JsObject>, string_forge: &PermInterner,
     // SAFETY: proto 是 make_named_pair 刚建的本进程对象，P 引用与裸指针同址。
     let obj = unsafe { &mut *ptr };
     obj.type_tag = JsObject::OBJ_TYPE_STRING_OBJ;
-    obj.set_boxed_value(JsValue::perm_string(crate::string_forge::empty_string_ptr()));
+    obj.set_boxed_value(JsValue::perm_string(oxide_types::string_forge::empty_string_ptr()));
     let length_si = string_forge.intern("length").0;
     let shape_id = shape_forge.make_shape(obj.shape_id(), length_si);
     obj.set_shape_id(shape_id);

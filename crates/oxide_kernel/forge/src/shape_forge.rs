@@ -9,7 +9,7 @@ use crate::{kernel_debug, kernel_trace};
 
 /// 隐藏类（shape）的整数标识符。
 pub type ShapeId = u32;
-/// 属性名在字符串 intern 表（[`crate::string_forge::PermInterner`]）中的 id。
+/// 属性名在字符串 intern 表（[`oxide_types::string_forge::PermInterner`]）中的 id。
 pub type StringIndex = u32;
 
 /// 空 shape 的保留 id：表示"无属性"的根节点，构造对象时以此为初始 shape。

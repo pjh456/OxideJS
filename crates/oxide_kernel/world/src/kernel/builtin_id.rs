@@ -477,7 +477,8 @@ mod tests {
         assert_eq!(BuiltinId::ALL[128], BuiltinId::TypedArrayConstructor);
 
         // 快照经 session 全量构造路径采集，generations 数组维度 = 槽数。
-        use crate::kernel::{KernelConfig, KernelCore, KernelSession};
+        use crate::kernel::KernelSession;
+        use oxide_forge::{KernelConfig, KernelCore};
         let core = KernelCore::new(KernelConfig::minimal());
         let session = KernelSession::new(&core);
         assert_eq!(session.builtin_snapshot.generations.len(), NUM_BUILTINS);

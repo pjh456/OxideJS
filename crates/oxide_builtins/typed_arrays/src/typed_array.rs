@@ -3054,7 +3054,7 @@ mod tests {
         let mut obj = JsObject::new_empty(EMPTY_SHAPE_ID, JsValue::undefined());
         obj.type_tag = JsObject::OBJ_TYPE_SHARED_ARRAY_BUFFER;
         let core = oxide_kernel::KernelCore::new(oxide_kernel::KernelConfig::minimal());
-        let buffer = Arc::new(SharedBuffer::new(core, data.unwrap_or_default()));
+        let buffer = Arc::new(SharedBuffer::new(core.shared_buffer_ledger().clone(), data.unwrap_or_default()));
         let payload = SharedArrayBufferPayload { buffer, growable: false };
         let payload_ptr = Arc::into_raw(Arc::new(payload));
         // SAFETY: 载荷盒形态与 new_shared_array_buffer 的 native_fn 槽存储一致，测试结束前恰好释放一次。

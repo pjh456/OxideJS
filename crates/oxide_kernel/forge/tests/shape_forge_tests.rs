@@ -1,4 +1,4 @@
-use oxide_kernel::shape_forge::{ShapeForge, StringIndex, EMPTY_SHAPE_ID};
+use oxide_forge::shape_forge::{ShapeForge, StringIndex, EMPTY_SHAPE_ID};
 use std::sync::{Arc, Barrier};
 
 #[test]

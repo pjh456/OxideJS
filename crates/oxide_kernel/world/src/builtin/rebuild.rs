@@ -13,7 +13,7 @@ use super::construct::{
 };
 use super::{BindEnv, BuiltinWorld};
 use crate::kernel::BuiltinDirtySet;
-use crate::shape_forge::EMPTY_SHAPE_ID;
+use oxide_forge::shape_forge::EMPTY_SHAPE_ID;
 
 impl BuiltinWorld {
     /// 选择性重建收尾：把保留对象的原型槽改写到新对象，并释放被替换旧对象的

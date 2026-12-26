@@ -756,14 +756,15 @@ impl BuiltinWorld {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shape_forge::EMPTY_SHAPE_ID;
+    use oxide_forge::shape_forge::EMPTY_SHAPE_ID;
 
     /// 选择性重建的释放 + 原型槽改写面动态自测：被替换旧 P 对象属性区恰好释放
     /// 一次（置空可断言，含经 `mem::forget` 抬升 Arc 计数的 Function 家族属性区、
     /// 本体永久保留），保留字段指针不变且 proto 槽改写到新指针，登记表并入新 world。
     #[test]
     fn selective_reset_releases_replaced_family_heap() {
-        use crate::kernel::{KernelConfig, KernelCore, KernelSession};
+        use crate::kernel::KernelSession;
+        use oxide_forge::{KernelConfig, KernelCore};
         let core = KernelCore::new(KernelConfig::minimal());
         let mut session = KernelSession::new(&core);
         // 持有旧 world Arc：被替换对象本体在断言期仍可读（属性区指针可检查）。
@@ -821,7 +822,8 @@ mod tests {
     /// ArrayBuffer 家族指针原样保留（钉 dirty_since_snapshot 家族线接线）。
     #[test]
     fn sab_family_selective_rebuild() {
-        use crate::kernel::{KernelConfig, KernelCore, KernelSession};
+        use crate::kernel::KernelSession;
+        use oxide_forge::{KernelConfig, KernelCore};
         let core = KernelCore::new(KernelConfig::minimal());
         let mut session = KernelSession::new(&core);
         let old_world = std::sync::Arc::clone(&session.builtin_world);
@@ -854,7 +856,8 @@ mod tests {
     /// 家族脏，ArrayBuffer 家族指针原样保留（钉 dirty_since_snapshot 家族线接线）。
     #[test]
     fn atomics_family_selective_rebuild() {
-        use crate::kernel::{KernelConfig, KernelCore, KernelSession};
+        use crate::kernel::KernelSession;
+        use oxide_forge::{KernelConfig, KernelCore};
         let core = KernelCore::new(KernelConfig::minimal());
         let mut session = KernelSession::new(&core);
         let old_world = std::sync::Arc::clone(&session.builtin_world);

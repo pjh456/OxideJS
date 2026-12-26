@@ -3,13 +3,11 @@
 //! 关键约定：
 //! - 字节区一次性预分配至真实上限并零填充，此后不再重分配；`grow` 只推进活长，O(1)。
 //! - `write_range` 经 `&self` 裸写（字节区归本结构独占，类型不暴露 `&mut [u8]`），多线程并发写安全。
-//! - 账目单位是预分配真实上限：构造时计入 `KernelCore::shared_buffer_bytes`，`Drop` 减同值。
+//! - 账目单位是预分配真实上限：构造时计入共享缓冲账本（`SharedBufferLedger`），`Drop` 减同值。
 
 use std::mem::size_of;
 use std::sync::atomic::{AtomicU16, AtomicU32, AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use std::sync::Arc;
-
-use crate::KernelCore;
 
 /// 共享字节缓冲操作的越界错误。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,10 +16,46 @@ pub enum SharedBufferError {
     OutOfRange,
 }
 
+/// 共享字节缓冲账本：存活 `SharedBuffer` 的预分配真实上限之和。
+///
+/// 核（`KernelCore`）与各 `SharedBuffer` 经 `Arc` 共持同一账本：构造加账、
+/// `Drop` 减账都落在账本上，缓冲本体不依赖核类型。
+pub struct SharedBufferLedger {
+    bytes: AtomicUsize,
+}
+
+impl SharedBufferLedger {
+    /// 新建空账本（计数从 0 起）。
+    pub fn new() -> Self {
+        Self { bytes: AtomicUsize::new(0) }
+    }
+
+    /// 读取存活共享缓冲的预分配真实上限之和（字节）。
+    pub fn bytes(&self) -> usize {
+        self.bytes.load(Ordering::Relaxed)
+    }
+
+    /// 加账（`SharedBuffer` 构造调用；单位是预分配真实上限）。
+    pub fn add(&self, bytes: usize) {
+        self.bytes.fetch_add(bytes, Ordering::Relaxed);
+    }
+
+    /// 减账（`SharedBuffer` 析构调用；单位是预分配真实上限）。
+    pub fn sub(&self, bytes: usize) {
+        self.bytes.fetch_sub(bytes, Ordering::Relaxed);
+    }
+}
+
+impl Default for SharedBufferLedger {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// 跨线程共享字节缓冲：预分配至真实上限，活长经原子推进。
 ///
 /// 全部字段 `Send + Sync`，可经 `Arc` 跨线程共享；账目入口是结构持有的
-/// `Arc<KernelCore>`，`Drop` 时从核的 `shared_buffer_bytes` 减预分配真实上限。
+/// `Arc<SharedBufferLedger>`，`Drop` 时从账本减预分配真实上限。
 pub struct SharedBuffer {
     /// 共享字节区，预分配至真实上限并零填充。
     bytes: Arc<Vec<u8>>,
@@ -30,7 +64,7 @@ pub struct SharedBuffer {
     /// 预分配真实上限。
     max_length: usize,
     /// 账目入口。
-    core: Arc<KernelCore>,
+    ledger: Arc<SharedBufferLedger>,
 }
 
 // 九操作乘四宽度 SeqCst 原子方法生成宏。
@@ -120,16 +154,16 @@ impl SharedBuffer {
     /// 定长构造：字节序列即活内容，上限即字节序列长度。
     ///
     /// # 副作用
-    /// - 核的 `shared_buffer_bytes` 加字节序列长度（真实上限）。
-    pub fn new(core: Arc<KernelCore>, bytes: Vec<u8>) -> Self {
+    /// - 账本加字节序列长度（真实上限）。
+    pub fn new(ledger: Arc<SharedBufferLedger>, bytes: Vec<u8>) -> Self {
         let bytes = Arc::new(bytes);
         let len = bytes.len();
-        core.shared_buffer_bytes_add(len);
+        ledger.add(len);
         Self {
             bytes,
             length: AtomicUsize::new(len),
             max_length: len,
-            core,
+            ledger,
         }
     }
 
@@ -139,16 +173,16 @@ impl SharedBuffer {
     /// - `initial_len` 不得超过 `max_len`（debug 构建 fail-fast）。
     ///
     /// # 副作用
-    /// - 核的 `shared_buffer_bytes` 加 `max_len`（真实上限），而非 `initial_len`。
-    pub fn new_growable(core: Arc<KernelCore>, initial_len: usize, max_len: usize) -> Self {
+    /// - 账本加 `max_len`（真实上限），而非 `initial_len`。
+    pub fn new_growable(ledger: Arc<SharedBufferLedger>, initial_len: usize, max_len: usize) -> Self {
         debug_assert!(initial_len <= max_len, "initial_len must not exceed max_len");
         let bytes = Arc::new(vec![0u8; max_len]);
-        core.shared_buffer_bytes_add(max_len);
+        ledger.add(max_len);
         Self {
             bytes,
             length: AtomicUsize::new(initial_len),
             max_length: max_len,
-            core,
+            ledger,
         }
     }
 
@@ -278,17 +312,16 @@ impl SharedBuffer {
 impl Drop for SharedBuffer {
     fn drop(&mut self) {
         // 账目单位与构造时加账一致：预分配真实上限。
-        self.core.shared_buffer_bytes_sub(self.bytes.len());
+        self.ledger.sub(self.bytes.len());
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::KernelConfig;
 
-    fn new_core() -> Arc<KernelCore> {
-        KernelCore::new(KernelConfig::minimal())
+    fn new_ledger() -> Arc<SharedBufferLedger> {
+        Arc::new(SharedBufferLedger::new())
     }
 
     #[test]
@@ -299,29 +332,29 @@ mod tests {
 
     #[test]
     fn new_fixed_size_len_and_accounting() {
-        let core = new_core();
-        let buf = SharedBuffer::new(core.clone(), vec![1, 2, 3, 4]);
+        let ledger = new_ledger();
+        let buf = SharedBuffer::new(ledger.clone(), vec![1, 2, 3, 4]);
         assert_eq!(buf.len(), 4);
         assert_eq!(buf.max_len(), 4);
         assert_eq!(buf.as_slice(), &[1, 2, 3, 4]);
-        assert_eq!(core.shared_buffer_bytes(), 4);
+        assert_eq!(ledger.bytes(), 4);
     }
 
     #[test]
     fn new_growable_preallocates_to_max() {
-        let core = new_core();
-        let buf = SharedBuffer::new_growable(core.clone(), 2, 8);
+        let ledger = new_ledger();
+        let buf = SharedBuffer::new_growable(ledger.clone(), 2, 8);
         assert_eq!(buf.len(), 2);
         assert_eq!(buf.max_len(), 8);
         assert_eq!(buf.as_slice(), &[0, 0]);
         // 账目单位是预分配真实上限，而非初始活长。
-        assert_eq!(core.shared_buffer_bytes(), 8);
+        assert_eq!(ledger.bytes(), 8);
     }
 
     #[test]
     fn write_range_updates_live_region() {
-        let core = new_core();
-        let buf = SharedBuffer::new(core, vec![0u8; 8]);
+        let ledger = new_ledger();
+        let buf = SharedBuffer::new(ledger, vec![0u8; 8]);
         buf.write_range(2, &[9, 8, 7]).unwrap();
         assert_eq!(buf.as_slice(), &[0, 0, 9, 8, 7, 0, 0, 0]);
         assert_eq!(buf.len(), 8);
@@ -329,8 +362,8 @@ mod tests {
 
     #[test]
     fn write_range_rejects_out_of_range() {
-        let core = new_core();
-        let buf = SharedBuffer::new(core, vec![0u8; 4]);
+        let ledger = new_ledger();
+        let buf = SharedBuffer::new(ledger, vec![0u8; 4]);
         assert_eq!(buf.write_range(3, &[1, 2]), Err(SharedBufferError::OutOfRange));
         // offset 溢出加法同样按越界处理。
         assert_eq!(buf.write_range(usize::MAX, &[1]), Err(SharedBufferError::OutOfRange));
@@ -340,8 +373,8 @@ mod tests {
 
     #[test]
     fn grow_only_increases_and_caps_at_max() {
-        let core = new_core();
-        let buf = SharedBuffer::new_growable(core, 2, 8);
+        let ledger = new_ledger();
+        let buf = SharedBuffer::new_growable(ledger, 2, 8);
         assert_eq!(buf.grow(5), 5);
         assert_eq!(buf.as_slice(), &[0, 0, 0, 0, 0]);
         // 缩长被拒绝，活长不变。
@@ -354,22 +387,22 @@ mod tests {
 
     #[test]
     fn drop_returns_accounting_to_zero() {
-        let core = new_core();
+        let ledger = new_ledger();
         {
-            let fixed = SharedBuffer::new(core.clone(), vec![0u8; 4]);
+            let fixed = SharedBuffer::new(ledger.clone(), vec![0u8; 4]);
             // 作用域末隐式析构，验证减账归零。
-            let _growable = SharedBuffer::new_growable(core.clone(), 0, 16);
-            assert_eq!(core.shared_buffer_bytes(), 20);
+            let _growable = SharedBuffer::new_growable(ledger.clone(), 0, 16);
+            assert_eq!(ledger.bytes(), 20);
             drop(fixed);
-            assert_eq!(core.shared_buffer_bytes(), 16);
+            assert_eq!(ledger.bytes(), 16);
         }
-        assert_eq!(core.shared_buffer_bytes(), 0);
+        assert_eq!(ledger.bytes(), 0);
     }
 
     #[test]
     fn arc_shared_across_threads() {
-        let core = new_core();
-        let buf = Arc::new(SharedBuffer::new_growable(core, 0, 16));
+        let ledger = new_ledger();
+        let buf = Arc::new(SharedBuffer::new_growable(ledger, 0, 16));
         let child = {
             let buf = Arc::clone(&buf);
             std::thread::spawn(move || {
@@ -385,8 +418,8 @@ mod tests {
 
     #[test]
     fn fetch_add_atomicity_8_threads() {
-        let core = new_core();
-        let buf = Arc::new(SharedBuffer::new(core, vec![0u8; 4]));
+        let ledger = new_ledger();
+        let buf = Arc::new(SharedBuffer::new(ledger, vec![0u8; 4]));
         let handles: Vec<_> = (0..8)
             .map(|_| {
                 let buf = Arc::clone(&buf);
@@ -406,8 +439,8 @@ mod tests {
 
     #[test]
     fn compare_exchange_contention_exactly_one_wins() {
-        let core = new_core();
-        let buf = Arc::new(SharedBuffer::new(core, vec![0u8; 4]));
+        let ledger = new_ledger();
+        let buf = Arc::new(SharedBuffer::new(ledger, vec![0u8; 4]));
         let handles: Vec<_> = (0..2)
             .map(|_| {
                 let buf = Arc::clone(&buf);
@@ -421,8 +454,8 @@ mod tests {
 
     #[test]
     fn load_store_cross_thread_visibility() {
-        let core = new_core();
-        let buf = Arc::new(SharedBuffer::new(core, vec![0u8; 8]));
+        let ledger = new_ledger();
+        let buf = Arc::new(SharedBuffer::new(ledger, vec![0u8; 8]));
         let child = {
             let buf = Arc::clone(&buf);
             std::thread::spawn(move || {
@@ -435,8 +468,8 @@ mod tests {
 
     #[test]
     fn fetch_add_wraps_u8() {
-        let core = new_core();
-        let buf = SharedBuffer::new(core, vec![255u8; 1]);
+        let ledger = new_ledger();
+        let buf = SharedBuffer::new(ledger, vec![255u8; 1]);
         // 255 + 255 环绕：返回操作前旧值 255，槽值 254。
         let old = buf.fetch_add_u8(0, 255);
         assert_eq!(old, 255);
@@ -445,8 +478,8 @@ mod tests {
 
     #[test]
     fn fetch_add_all_widths() {
-        let core = new_core();
-        let buf = SharedBuffer::new(core, vec![0u8; 16]);
+        let ledger = new_ledger();
+        let buf = SharedBuffer::new(ledger, vec![0u8; 16]);
         assert_eq!(buf.fetch_add_u8(0, 5), 0);
         assert_eq!(buf.fetch_add_u16(2, 7), 0);
         assert_eq!(buf.fetch_add_u32(4, 9), 0);

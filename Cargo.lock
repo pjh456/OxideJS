@@ -1705,6 +1705,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxide_builtin_world"
+version = "0.21.86"
+dependencies = [
+ "oxide_forge",
+ "oxide_log",
+ "oxide_types",
+]
+
+[[package]]
 name = "oxide_builtins"
 version = "0.21.86"
 dependencies = [
@@ -1990,6 +1999,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxide_concurrency"
+version = "0.21.86"
+dependencies = [
+ "crossbeam-channel",
+ "parking_lot",
+]
+
+[[package]]
 name = "oxide_dce"
 version = "0.21.86"
 dependencies = [
@@ -2058,6 +2075,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxide_forge"
+version = "0.21.86"
+dependencies = [
+ "dashmap",
+ "oxide_code_cache",
+ "oxide_concurrency",
+ "oxide_log",
+ "oxide_types",
+ "parking_lot",
+]
+
+[[package]]
 name = "oxide_host"
 version = "0.21.86"
 dependencies = [
@@ -2087,16 +2116,11 @@ dependencies = [
 name = "oxide_kernel"
 version = "0.21.86"
 dependencies = [
- "bumpalo",
- "crossbeam-channel",
- "dashmap",
- "hashbrown 0.14.5",
- "oxide_bytecode",
+ "oxide_builtin_world",
  "oxide_code_cache",
- "oxide_log",
+ "oxide_concurrency",
+ "oxide_forge",
  "oxide_types",
- "parking_lot",
- "rustc-hash",
 ]
 
 [[package]]

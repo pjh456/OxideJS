@@ -225,11 +225,11 @@ pub(crate) fn new_shared_array_buffer<H: VmHost>(
 ) -> *mut JsObject {
     let mut obj = JsObject::new_empty(EMPTY_SHAPE_ID, proto);
     obj.type_tag = JsObject::OBJ_TYPE_SHARED_ARRAY_BUFFER;
-    let core = vm.kernel_core().clone();
+    let ledger = vm.kernel_core().shared_buffer_ledger().clone();
     let buffer = if max_byte_length == 0 {
-        SharedBuffer::new(core, data)
+        SharedBuffer::new(ledger, data)
     } else {
-        SharedBuffer::new_growable(core, data.len(), max_byte_length - 1)
+        SharedBuffer::new_growable(ledger, data.len(), max_byte_length - 1)
     };
     let payload = SharedArrayBufferPayload {
         buffer: Arc::new(buffer),
