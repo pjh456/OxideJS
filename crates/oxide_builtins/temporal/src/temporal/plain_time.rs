@@ -368,35 +368,39 @@ fn plain_time_get<H: VmHost>(vm: &mut H, args: &[u8], select: fn(u32, u32, u32, 
     NativeResult::Ok(JsValue::float(select(h, m, s, ms, us, ns) as f64))
 }
 
-/// `Temporal.PlainTime.prototype.hour` getter。
-pub fn plain_time_hour<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    plain_time_get(vm, args, |h, _, _, _, _, _| h)
+/// 生成时间分量 getter：读 prop 0 的纳秒后按 select 取六分量之一。
+macro_rules! plain_time_getter {
+    ($name:ident, $doc:expr, $select:expr) => {
+        #[doc = $doc]
+        pub fn $name<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+            plain_time_get(vm, args, $select)
+        }
+    };
 }
 
-/// `Temporal.PlainTime.prototype.minute` getter。
-pub fn plain_time_minute<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    plain_time_get(vm, args, |_, m, _, _, _, _| m)
-}
+plain_time_getter!(plain_time_hour, "`Temporal.PlainTime.prototype.hour` getter。", |h, _, _, _, _, _| h);
 
-/// `Temporal.PlainTime.prototype.second` getter。
-pub fn plain_time_second<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    plain_time_get(vm, args, |_, _, s, _, _, _| s)
-}
+plain_time_getter!(plain_time_minute, "`Temporal.PlainTime.prototype.minute` getter。", |_, m, _, _, _, _| m);
 
-/// `Temporal.PlainTime.prototype.millisecond` getter。
-pub fn plain_time_millisecond<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    plain_time_get(vm, args, |_, _, _, ms, _, _| ms)
-}
+plain_time_getter!(plain_time_second, "`Temporal.PlainTime.prototype.second` getter。", |_, _, s, _, _, _| s);
 
-/// `Temporal.PlainTime.prototype.microsecond` getter。
-pub fn plain_time_microsecond<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    plain_time_get(vm, args, |_, _, _, _, us, _| us)
-}
+plain_time_getter!(
+    plain_time_millisecond,
+    "`Temporal.PlainTime.prototype.millisecond` getter。",
+    |_, _, _, ms, _, _| ms
+);
 
-/// `Temporal.PlainTime.prototype.nanosecond` getter。
-pub fn plain_time_nanosecond<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    plain_time_get(vm, args, |_, _, _, _, _, ns| ns)
-}
+plain_time_getter!(
+    plain_time_microsecond,
+    "`Temporal.PlainTime.prototype.microsecond` getter。",
+    |_, _, _, _, us, _| us
+);
+
+plain_time_getter!(
+    plain_time_nanosecond,
+    "`Temporal.PlainTime.prototype.nanosecond` getter。",
+    |_, _, _, _, _, ns| ns
+);
 
 /// `Temporal.PlainTime.prototype.with(temporalTimeLike [, options])`：替换
 /// receiver 的指定时间分量，返回新 PlainTime。

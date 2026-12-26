@@ -487,35 +487,51 @@ fn plain_date_time_time_get<H: VmHost>(
     NativeResult::Ok(JsValue::float(select(hour, minute, second, millisecond, microsecond, nanosecond) as f64))
 }
 
-/// `Temporal.PlainDateTime.prototype.hour` getter。
-pub fn plain_date_time_hour<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    plain_date_time_time_get(vm, args, |hour, _, _, _, _, _| hour)
+/// 生成时间分量 getter：读 parts 后按 select 取六分量之一。
+macro_rules! plain_date_time_time_getter {
+    ($name:ident, $doc:expr, $select:expr) => {
+        #[doc = $doc]
+        pub fn $name<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+            plain_date_time_time_get(vm, args, $select)
+        }
+    };
 }
 
-/// `Temporal.PlainDateTime.prototype.minute` getter。
-pub fn plain_date_time_minute<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    plain_date_time_time_get(vm, args, |_, minute, _, _, _, _| minute)
-}
+plain_date_time_time_getter!(
+    plain_date_time_hour,
+    "`Temporal.PlainDateTime.prototype.hour` getter。",
+    |hour, _, _, _, _, _| hour
+);
 
-/// `Temporal.PlainDateTime.prototype.second` getter。
-pub fn plain_date_time_second<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    plain_date_time_time_get(vm, args, |_, _, second, _, _, _| second)
-}
+plain_date_time_time_getter!(
+    plain_date_time_minute,
+    "`Temporal.PlainDateTime.prototype.minute` getter。",
+    |_, minute, _, _, _, _| minute
+);
 
-/// `Temporal.PlainDateTime.prototype.millisecond` getter。
-pub fn plain_date_time_millisecond<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    plain_date_time_time_get(vm, args, |_, _, _, millisecond, _, _| millisecond)
-}
+plain_date_time_time_getter!(
+    plain_date_time_second,
+    "`Temporal.PlainDateTime.prototype.second` getter。",
+    |_, _, second, _, _, _| second
+);
 
-/// `Temporal.PlainDateTime.prototype.microsecond` getter。
-pub fn plain_date_time_microsecond<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    plain_date_time_time_get(vm, args, |_, _, _, _, microsecond, _| microsecond)
-}
+plain_date_time_time_getter!(
+    plain_date_time_millisecond,
+    "`Temporal.PlainDateTime.prototype.millisecond` getter。",
+    |_, _, _, millisecond, _, _| millisecond
+);
 
-/// `Temporal.PlainDateTime.prototype.nanosecond` getter。
-pub fn plain_date_time_nanosecond<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    plain_date_time_time_get(vm, args, |_, _, _, _, _, nanosecond| nanosecond)
-}
+plain_date_time_time_getter!(
+    plain_date_time_microsecond,
+    "`Temporal.PlainDateTime.prototype.microsecond` getter。",
+    |_, _, _, _, microsecond, _| microsecond
+);
+
+plain_date_time_time_getter!(
+    plain_date_time_nanosecond,
+    "`Temporal.PlainDateTime.prototype.nanosecond` getter。",
+    |_, _, _, _, _, nanosecond| nanosecond
+);
 
 /// `Temporal.PlainDateTime.prototype.calendarId`：读日历槽，兜底 ISO 8601。
 pub fn plain_date_time_calendar_id<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {

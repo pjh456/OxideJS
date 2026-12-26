@@ -67,47 +67,26 @@ pub(crate) fn get_instant_epoch_ns(obj: &JsObject) -> Option<i128> {
     None
 }
 
-pub(crate) fn ensure_instant<H: VmHost>(vm: &mut H, obj: &JsObject) -> Result<(), JsValue> {
-    if !obj.is_instant_obj() {
-        return Err(oxide_runtime_api::error::create_type_error(vm, "called on incompatible receiver"));
-    }
-    Ok(())
+/// 生成 Temporal 类的 receiver 校验：类型谓词不命中抛 TypeError。
+macro_rules! ensure_temporal {
+    ($name:ident, $check:ident) => {
+        pub(crate) fn $name<H: VmHost>(vm: &mut H, obj: &JsObject) -> Result<(), JsValue> {
+            if !obj.$check() {
+                return Err(oxide_runtime_api::error::create_type_error(vm, "called on incompatible receiver"));
+            }
+            Ok(())
+        }
+    };
 }
 
-pub(crate) fn ensure_plain_date<H: VmHost>(vm: &mut H, obj: &JsObject) -> Result<(), JsValue> {
-    if !obj.is_plain_date_obj() {
-        return Err(oxide_runtime_api::error::create_type_error(vm, "called on incompatible receiver"));
-    }
-    Ok(())
-}
-
-pub(crate) fn ensure_plain_time<H: VmHost>(vm: &mut H, obj: &JsObject) -> Result<(), JsValue> {
-    if !obj.is_plain_time_obj() {
-        return Err(oxide_runtime_api::error::create_type_error(vm, "called on incompatible receiver"));
-    }
-    Ok(())
-}
-
-pub(crate) fn ensure_plain_date_time<H: VmHost>(vm: &mut H, obj: &JsObject) -> Result<(), JsValue> {
-    if !obj.is_plain_date_time_obj() {
-        return Err(oxide_runtime_api::error::create_type_error(vm, "called on incompatible receiver"));
-    }
-    Ok(())
-}
-
-pub(crate) fn ensure_duration<H: VmHost>(vm: &mut H, obj: &JsObject) -> Result<(), JsValue> {
-    if !obj.is_duration_obj() {
-        return Err(oxide_runtime_api::error::create_type_error(vm, "called on incompatible receiver"));
-    }
-    Ok(())
-}
-
-pub(crate) fn ensure_zoned_date_time<H: VmHost>(vm: &mut H, obj: &JsObject) -> Result<(), JsValue> {
-    if !obj.is_zoned_date_time_obj() {
-        return Err(oxide_runtime_api::error::create_type_error(vm, "called on incompatible receiver"));
-    }
-    Ok(())
-}
+ensure_temporal!(ensure_instant, is_instant_obj);
+ensure_temporal!(ensure_plain_date, is_plain_date_obj);
+ensure_temporal!(ensure_plain_time, is_plain_time_obj);
+ensure_temporal!(ensure_plain_date_time, is_plain_date_time_obj);
+ensure_temporal!(ensure_duration, is_duration_obj);
+ensure_temporal!(ensure_zoned_date_time, is_zoned_date_time_obj);
+ensure_temporal!(ensure_plain_month_day, is_plain_month_day_obj);
+ensure_temporal!(ensure_plain_year_month, is_plain_year_month_obj);
 
 pub(crate) fn receiver_obj<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<*mut JsObject, JsValue> {
     let raw = recv_reg(vm, args);
@@ -1575,18 +1554,4 @@ pub(crate) fn make_plain_year_month<H: VmHost>(
     obj.set_prop_at(2, JsValue::float(ref_day as f64));
     obj.set_prop_at(3, vm.new_string(calendar));
     NativeResult::Ok(JsValue::from_js_object(vm.alloc_object(obj)))
-}
-
-pub(crate) fn ensure_plain_month_day<H: VmHost>(vm: &mut H, obj: &JsObject) -> Result<(), JsValue> {
-    if !obj.is_plain_month_day_obj() {
-        return Err(oxide_runtime_api::error::create_type_error(vm, "called on incompatible receiver"));
-    }
-    Ok(())
-}
-
-pub(crate) fn ensure_plain_year_month<H: VmHost>(vm: &mut H, obj: &JsObject) -> Result<(), JsValue> {
-    if !obj.is_plain_year_month_obj() {
-        return Err(oxide_runtime_api::error::create_type_error(vm, "called on incompatible receiver"));
-    }
-    Ok(())
 }

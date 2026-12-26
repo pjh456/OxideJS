@@ -547,18 +547,7 @@ pub fn instant_subtract<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     instant_add_duration(vm, args, -1)
 }
 
-#[derive(Clone, Copy)]
-pub(crate) enum InstantRoundingMode {
-    Ceil,
-    Expand,
-    Floor,
-    HalfCeil,
-    HalfEven,
-    HalfExpand,
-    HalfFloor,
-    HalfTrunc,
-    Trunc,
-}
+pub(crate) use temporal::options::RoundingMode as InstantRoundingMode;
 
 pub(crate) fn instant_rounding_mode(value: &str) -> Option<InstantRoundingMode> {
     match value {

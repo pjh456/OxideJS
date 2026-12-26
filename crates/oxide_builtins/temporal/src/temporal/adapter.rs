@@ -7,9 +7,7 @@
 
 use oxide_runtime_api::VmHost;
 use oxide_types::value::JsValue;
-use temporal::options::{
-    DifferenceSettings as TemporalDifferenceSettings, RoundingIncrement, RoundingMode, RoundingOptions, Unit,
-};
+use temporal::options::{DifferenceSettings as TemporalDifferenceSettings, RoundingIncrement, RoundingOptions, Unit};
 use temporal::{Calendar, Duration, Instant, PlainDate, PlainDateTime, PlainTime, PlainYearMonth, TemporalResult};
 
 use super::difference::DifferenceSettings;
@@ -55,20 +53,6 @@ pub(crate) fn instant_unit_from_index(index: usize) -> Option<Unit> {
     unit_from_index(index + 4)
 }
 
-pub(crate) fn rounding_mode_from(mode: InstantRoundingMode) -> RoundingMode {
-    match mode {
-        InstantRoundingMode::Ceil => RoundingMode::Ceil,
-        InstantRoundingMode::Expand => RoundingMode::Expand,
-        InstantRoundingMode::Floor => RoundingMode::Floor,
-        InstantRoundingMode::HalfCeil => RoundingMode::HalfCeil,
-        InstantRoundingMode::HalfEven => RoundingMode::HalfEven,
-        InstantRoundingMode::HalfExpand => RoundingMode::HalfExpand,
-        InstantRoundingMode::HalfFloor => RoundingMode::HalfFloor,
-        InstantRoundingMode::HalfTrunc => RoundingMode::HalfTrunc,
-        InstantRoundingMode::Trunc => RoundingMode::Trunc,
-    }
-}
-
 /// 差值设置转 temporal：单位、增量与模式都已由调用方校验归一。
 pub(crate) fn difference_settings(
     settings: &DifferenceSettings, unit_map: fn(usize) -> Option<Unit>,
@@ -77,7 +61,7 @@ pub(crate) fn difference_settings(
     out.largest_unit = unit_map(settings.largest_index);
     out.smallest_unit = unit_map(settings.smallest_index);
     out.increment = RoundingIncrement::try_new(settings.increment as u32).ok();
-    out.rounding_mode = Some(rounding_mode_from(settings.mode));
+    out.rounding_mode = Some(settings.mode);
     out
 }
 
@@ -88,7 +72,7 @@ pub(crate) fn rounding_options(
     let mut options = RoundingOptions::default();
     options.largest_unit = largest;
     options.smallest_unit = Some(smallest);
-    options.rounding_mode = Some(rounding_mode_from(mode));
+    options.rounding_mode = Some(mode);
     options.increment = RoundingIncrement::try_new(increment as u32).ok();
     options
 }
