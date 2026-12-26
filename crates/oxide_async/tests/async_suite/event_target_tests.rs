@@ -6,7 +6,7 @@
 //! 目标对象一律用 MessagePort（EventTarget 实例）——普通对象原型链上没有
 //! EventTarget.prototype，DOM 语义下 addEventListener 也只存在于 EventTarget 实例。
 
-use oxide_vm::vm::Vm;
+use oxide_async::vm::Vm;
 
 use crate::support;
 

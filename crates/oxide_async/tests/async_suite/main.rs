@@ -1,5 +1,5 @@
 //! async_suite：异步与事件相关语义测试。async/await、异步生成器、
-//! EventTarget 与异常值通道；promise 语义测试在 oxide_async crate。
+//! EventTarget 与异常值通道；promise 语义测试在 promise_tests.rs。
 
 #[path = "../support/mod.rs"]
 mod support;

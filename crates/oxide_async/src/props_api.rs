@@ -1,6 +1,6 @@
-//! 属性操作接口与写路径契约：trait [`PropOps`] 的方法体在 `oxide_props`
-//! 的五个模块里实现（`impl PropOps for Vm`），oxide_vm 只定义接口。
-//! [`SetContract`] 是写路径三布尔调用契约，随接口放在这里供两个 crate 共用。
+//! 属性操作接口与写路径契约：trait [`PropOps`] 的方法体在本 crate 的五个
+//! 模块里实现（`impl PropOps for Vm`），props_api 只定义接口。
+//! [`SetContract`] 是写路径三布尔调用契约，随接口放在这里供各模块共用。
 
 use oxide_bytecode::opcode::{Instr, OpCode};
 use oxide_types::arguments_map::ArgumentsMapState;
@@ -49,8 +49,8 @@ impl SetContract {
     }
 }
 
-/// Vm 属性操作接口：方法体在 `oxide_props`（vm_props / props / property /
-/// ic_helper / proxy 五模块），oxide_vm 的分发、GC 钩子与 vmhost 经此调用。
+/// Vm 属性操作接口：方法体在本 crate（vm_props / props / property /
+/// ic_helper / proxy 五模块），分发、GC 钩子与 vmhost 经此调用。
 pub trait PropOps {
     // vm_props：ordinary get/set、defineProperty、setter 压帧、代理不变量。
     fn arguments_mapping_alive(&self, state: &ArgumentsMapState) -> bool;

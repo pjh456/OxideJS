@@ -3,7 +3,7 @@
 //! return/throw 转发与失败路径（拒绝替换、TypeError 抛入 body 可 catch）。
 
 use oxide_async::promise_settled_value;
-use oxide_vm::vm::Vm;
+use oxide_async::vm::Vm;
 
 use crate::support;
 
@@ -16,7 +16,7 @@ fn eval(source: &str) -> String {
     }
 }
 
-fn format_value(vm: &Vm, val: oxide_vm::JsValue) -> String {
+fn format_value(vm: &Vm, val: oxide_async::JsValue) -> String {
     if val.is_string() {
         format!("\"{}\"", vm.lookup_str(val).unwrap_or_default())
     } else if val.is_object() {

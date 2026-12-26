@@ -1,5 +1,5 @@
-//! Promise 状态盒与微任务类型：执行核心（oxide_props）与 Promise 运行时
-//! （oxide_async）共用的数据本体。状态盒存于 Promise 对象 `native_data`，
+//! Promise 状态盒与微任务类型：oxide_async 的执行核心与 Promise 运行时
+//! 共用的数据本体。状态盒存于 Promise 对象 `native_data`，
 //! 盒内 JsValue 全部由 session GC 按 Promise 对象边追踪。
 
 use crate::native_result::NativeResult;
@@ -158,8 +158,8 @@ pub fn for_each_job_value<G: Copy>(job: &Microtask, group: G, mut f: impl FnMut(
     }
 }
 
-/// Promise 运行时挂到 Vm 上的四个入口。执行核心（oxide_props）经此 trait 调用
-/// oxide_async 的实现，避免 oxide_props ↔ oxide_async 的包级循环依赖。
+/// Promise 运行时挂到 Vm 上的四个入口。执行核心（oxide_async）经此 trait 调用
+/// 本文件的实现，避免 oxide_async ↔ oxide_types 的包级循环依赖。
 pub trait PromiseVmExt {
     /// 安装 %Promise% 内建（构造器、原型方法与静态方法），VM 创建与 full_reset 后调用。
     fn init_promise_intrinsics(&mut self);

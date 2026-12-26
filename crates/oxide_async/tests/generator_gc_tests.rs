@@ -6,9 +6,9 @@
 
 use std::sync::Arc;
 
+use oxide_async::vm::Vm;
 use oxide_compiler::compiler::Compiler;
 use oxide_parser::Allocator;
-use oxide_vm::vm::Vm;
 
 fn compile(source: &str) -> oxide_bytecode::module::CompiledModule {
     let allocator = Allocator::default();
