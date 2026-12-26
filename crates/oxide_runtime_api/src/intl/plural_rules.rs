@@ -110,11 +110,11 @@ fn parse_pr_options<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<ResolvedPr, Js
         to_object(options_arg, vm).map_err(|e| engine_error(vm, &e))?
     };
 
-    // 选项读取序：localeMatcher、type、numberingSystem、notation、compactDisplay、
+    // 选项读取序：localeMatcher、numberingSystem、type、notation、compactDisplay、
     // 各 digit 选项、roundingIncrement、roundingMode、roundingPriority、trailingZeroDisplay。
     let _locale_matcher = get_option_enum(vm, options, "localeMatcher", &["best fit", "lookup"], "best fit")?;
-    let kind_str = get_option_enum(vm, options, "type", &["cardinal", "ordinal"], "cardinal")?;
     let numbering_system_opt = get_option(vm, options, "numberingSystem")?;
+    let kind_str = get_option_enum(vm, options, "type", &["cardinal", "ordinal"], "cardinal")?;
     let notation_str =
         get_option_enum(vm, options, "notation", &["standard", "compact", "engineering", "scientific"], "standard")?;
     let compact_display_opt = get_option_enum(vm, options, "compactDisplay", &["short", "long"], "short")?;

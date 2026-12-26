@@ -616,8 +616,8 @@ pub(crate) fn locale_nu_extension(locale: &str) -> String {
     String::new()
 }
 
-/// useGrouping 决议：紧凑默认 min2，其余默认 auto；字符串枚举保留，布尔与
-/// falsy 折算，其余 RangeError。
+/// useGrouping 决议：紧凑默认 min2，其余默认 auto；字符串枚举与 true/false 保留，
+/// 布尔与 0 折算，空串、null 与其余值 RangeError。
 pub(crate) fn resolve_use_grouping<H: VmHost>(
     vm: &mut H, value: JsValue, compact: bool,
 ) -> Result<UseGrouping, JsValue> {
@@ -632,15 +632,11 @@ pub(crate) fn resolve_use_grouping<H: VmHost>(
             "min2" => Ok(UseGrouping::Min2),
             "always" => Ok(UseGrouping::Always),
             "true" | "false" => Ok(default),
-            "" => Ok(UseGrouping::False),
             _ => Err(crate::error::create_range_error(vm, "invalid useGrouping")),
         };
     }
     if value.is_bool() {
         return Ok(if value.as_bool() { UseGrouping::Always } else { UseGrouping::False });
-    }
-    if value.is_null() {
-        return Ok(UseGrouping::False);
     }
     if value.is_double() || value.is_int() {
         let n = if value.is_int() { value.as_int() as f64 } else { value.as_double() };
