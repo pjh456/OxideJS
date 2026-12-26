@@ -48,14 +48,14 @@ fn active_vms_count_roundtrip() {
     drop(core);
 }
 
-/// 守卫判别：持活 VM 调 sweep 触发 debug_assert。VM 声明在 kernel 之后，
-/// panic unwind 时先注销计数再 drop kernel，drop 断言不受干扰。
+/// 守卫判别：持活 VM 调 sweep 不再 panic（崩溃测试遗留的僵尸 VM 容忍），
+/// id 空间复位只影响僵尸，runner 批内直接复位。
 #[test]
-#[cfg_attr(debug_assertions, should_panic(expected = "no live VMs"))]
-fn sweep_runner_forges_rejects_live_vm() {
+fn sweep_runner_forges_accepts_live_vm() {
     let core = KernelCore::new(KernelConfig::minimal());
     let _vm = Vm::with_kernel_core(Arc::clone(&core));
     core.sweep_runner_forges();
+    assert_eq!(core.active_vms(), 1);
 }
 
 #[test]
