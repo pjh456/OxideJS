@@ -1,6 +1,6 @@
 # oxide_cli — command-line frontend and persistent server host
 
-`crates/oxide_cli` (layer 7; normal dependencies: `oxide_bytecode`, `oxide_code_cache`, `oxide_compiler`, `oxide_engine`, `oxide_kernel`, `oxide_log`, `oxide_net`, `oxide_parser`, `oxide_types`, `oxide_vm`)
+`crates/oxide_cli` (layer 14; normal dependencies: `oxide_async`, `oxide_builtins_host`, `oxide_bytecode`, `oxide_code_cache`, `oxide_compiler`, `oxide_engine`, `oxide_kernel`, `oxide_log`, `oxide_net`, `oxide_parser`, `oxide_runtime_api`, `oxide_types`, `oxide_vm`)
 
 ## Responsibilities and boundaries
 

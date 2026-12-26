@@ -1,6 +1,6 @@
 # Architecture Documentation
 
-OxideJS is a Rust workspace of 21 crates that implements a JavaScript engine: an oxc-based parser, an AST-to-IR compiler with analysis and optimization passes, a shared bytecode protocol, a register-based virtual machine, a cross-VM runtime kernel, native ECMAScript built-ins, a CLI with a persistent server, and a test262 runner. This directory documents the architecture as one system: how the crates fit together, which contracts cross crate boundaries, and where each piece lives.
+OxideJS is a Rust workspace of 36 crates that implements a JavaScript engine: an oxc-based parser, an AST-to-IR compiler with analysis and optimization passes, a shared bytecode protocol, a register-based virtual machine, a cross-VM runtime kernel, native ECMAScript built-ins, a CLI with a persistent server, and a test262 runner. This directory documents the architecture as one system: how the crates fit together, which contracts cross crate boundaries, and where each piece lives.
 
 ## How to read this
 
@@ -51,16 +51,19 @@ The layer column follows the longest-path layer calculation in [generated/deps.m
 |---|---:|---|---|
 | `oxide_kernel` | 2 | [oxide_kernel.md](./oxide_kernel.md) | Shared runtime kernel: `KernelConfig`, `KernelCore`, `KernelSession`, shared forges, and built-in world construction and rebuild. |
 | `oxide_runtime_api` | 3 | [oxide_runtime_api.md](./oxide_runtime_api.md) | `VmHost` and `CompilerService` interfaces plus shared coercion helpers that decouple built-ins from the VM. |
-| `oxide_builtins` | 4 | [oxide_builtins.md](./oxide_builtins.md) | ECMAScript built-in objects and native functions implemented generically over `VmHost`. |
-| `oxide_vm` | 5 | [oxide_vm.md](./oxide_vm.md) | Register-based bytecode VM, per-VM realm and session state, session GC, `VmPool`, and the `VmHost` implementation. |
-| `oxide_engine` | 6 | [oxide_engine.md](./oxide_engine.md) | `Engine`, the convenience layer that binds a shared `KernelCore`, a `VmPool`, compilation, and evaluation. |
+| `oxide_builtins` | 9 | [oxide_builtins.md](./oxide_builtins.md) | ECMAScript built-in objects and native functions implemented generically over `VmHost`; the 12 domain subcrates live under `crates/oxide_builtins/` and share this document. |
+| `oxide_async` | 9 | [oxide_async.md](./oxide_async.md) | Register-based VM body: dispatch, session GC, property/IC/proxy subsystems, Promise runtime, `VmPool`, and the `VmHost` implementation. |
+| `oxide_props` | 10 | [oxide_props.md](./oxide_props.md) | Public-path shell that re-exports `oxide_async`. |
+| `oxide_vm` | 11 | [oxide_vm.md](./oxide_vm.md) | Public-path shell for the VM: re-exports `oxide_props`, which re-exports `oxide_async`. |
+| `oxide_host` | 12 | [oxide_host.md](./oxide_host.md) | Worker-thread runtime: worker event loop, message delivery, and Worker global bindings, injected by `oxide_engine` through the `host` feature. |
+| `oxide_engine` | 13 | [oxide_engine.md](./oxide_engine.md) | `Engine`, the convenience layer that binds a shared `KernelCore`, a `VmPool`, compilation, and evaluation. |
 
 ### Entry points
 
 | Crate | Layer | Document | Role |
 |---|---:|---|---|
-| `oxide_cli` | 7 | [oxide_cli.md](./oxide_cli.md) | The `oxide` binary (eval, run, compile, bench, REPL, persistent server) and the server library. |
-| `oxide_test262` | 7 | [oxide_test262.md](./oxide_test262.md) | The `test262-runner` conformance runner with harness handling, parallel execution, and supervised and worker modes. |
+| `oxide_cli` | 14 | [oxide_cli.md](./oxide_cli.md) | The `oxide` binary (eval, run, compile, bench, REPL, persistent server) and the server library. |
+| `oxide_test262` | 14 | [oxide_test262.md](./oxide_test262.md) | The `test262-runner` conformance runner with harness handling, parallel execution, and supervised and worker modes. |
 
 ## How to update these docs
 

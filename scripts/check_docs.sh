@@ -12,8 +12,9 @@
 #   4. 工具链：edition / rust-version 与 STACK 一致；
 #   5. 测试命令：STACK 用 nextest，不写日常 cargo test；
 #   6. lints：每个 crate 继承 workspace lints，STACK 有说明；
-#   7. 依赖方向：builtins / 分析 pass 不依赖 oxide_vm，oxide_vm 常规依赖不含
-#      oxide_builtins（dev-dependency 除外）；
+#   7. 依赖方向：builtins（含嵌套子 crate）与 oxide_props / oxide_async 不依赖
+#      oxide_vm，oxide_vm 与 oxide_async 常规依赖不含 oxide_builtins 伞 crate
+#      （dev-dependency 除外）；
 #   8. STRUCTURE 覆盖全部 crate，CONVENTIONS 不含已证伪的错误处理说法；
 #   9. 工作区不引入 thiserror / anyhow。
 #
@@ -68,10 +69,30 @@ for pair in "STACK:$stack" "STRUCTURE:$structure"; do
 done
 
 # ---------- 2. 模块文档与注册表 ----------
+# 嵌套 builtins 子 crate 的模块文档按 INDEX 映射（统一指向 oxide_builtins.md）。
+doc_for() {
+  if [ -f "$docdir/$1.md" ]; then
+    printf '%s.md' "$1"
+  else
+    awk -F'|' -v c="$1" '
+      { gsub(/^ +| +$/, "", $2); gsub(/^ +| +$/, "", $3) }
+      $2 == c { print $3; exit }
+    ' "$index"
+  fi
+}
+
+crate_name() {
+  awk -F'"' '/^name *=/{print $2; exit}' "$1"
+}
+
+manifests=(crates/*/Cargo.toml crates/*/*/Cargo.toml)
+
 missing_docs=()
-for manifest in crates/*/Cargo.toml; do
-  c="$(basename "$(dirname "$manifest")")"
-  [ -f "$docdir/$c.md" ] || missing_docs+=("$c")
+for manifest in "${manifests[@]}"; do
+  c="$(crate_name "$manifest")"
+  [ -n "$c" ] || continue
+  doc="$(doc_for "$c")"
+  [ -n "$doc" ] && [ -f "$docdir/$doc" ] || missing_docs+=("$c")
 done
 if [ ${#missing_docs[@]} -eq 0 ]; then
   ok module-docs "$actual_crates/$actual_crates"
@@ -97,8 +118,9 @@ else
   fail index-registry "注册表 $registry_rows 行，实际 $actual_crates 个 crate"
 fi
 
-for manifest in crates/*/Cargo.toml; do
-  c="$(basename "$(dirname "$manifest")")"
+for manifest in "${manifests[@]}"; do
+  c="$(crate_name "$manifest")"
+  [ -n "$c" ] || continue
   grep -qE "^\| $c \|" "$index" || fail index-entry "注册表缺 $c"
 done
 
@@ -152,11 +174,11 @@ fi
 
 # ---------- 6. lints 继承 ----------
 lints_ok=0
-for manifest in crates/*/Cargo.toml; do
+for manifest in "${manifests[@]}"; do
   if awk '/^\[lints\]/{f=1;next}/^\[/{f=0}f && /^workspace *= *true/{found=1}END{exit found?0:1}' "$manifest"; then
     lints_ok=$((lints_ok + 1))
   else
-    fail lints "$(basename "$(dirname "$manifest")") 未继承 workspace lints"
+    fail lints "$(crate_name "$manifest") 未继承 workspace lints"
   fi
 done
 # shellcheck disable=SC2016  # 反引号是字面量，不做命令替换
@@ -182,9 +204,12 @@ forbidden = {
     "oxide_liveness": "oxide_vm",
     "oxide_dce": "oxide_vm",
     "oxide_regalloc": "oxide_vm",
+    "oxide_props": "oxide_vm",
+    "oxide_async": "oxide_vm",
+    "oxide_async": "oxide_builtins",
 }
 edges = 0
-for path in sorted(glob.glob("crates/*/Cargo.toml")):
+for path in sorted(glob.glob("crates/*/Cargo.toml") + glob.glob("crates/*/*/Cargo.toml")):
     data = tomllib.load(open(path, "rb"))
     name = data["package"]["name"]
     deps = data.get("dependencies", {})
@@ -192,6 +217,8 @@ for path in sorted(glob.glob("crates/*/Cargo.toml")):
     bad = forbidden.get(name)
     if bad and bad in deps:
         fail(f"{name} 的 [dependencies] 含 {bad}（只允许 dev-dependency）")
+    if name.startswith("oxide_builtins") and "oxide_vm" in deps:
+        fail(f"{name} 的 [dependencies] 含 oxide_vm（只允许 dev-dependency）")
     for k in deps:
         if k in ("thiserror", "anyhow"):
             fail(f"{name} 引入禁用依赖 {k}")
@@ -206,8 +233,9 @@ fi
 
 # ---------- 8. STRUCTURE 覆盖与 CONVENTIONS 口径 ----------
 missing_struct=()
-for manifest in crates/*/Cargo.toml; do
-  c="$(basename "$(dirname "$manifest")")"
+for manifest in "${manifests[@]}"; do
+  c="$(crate_name "$manifest")"
+  [ -n "$c" ] || continue
   grep -qF "$c" "$structure" || missing_struct+=("$c")
 done
 if [ ${#missing_struct[@]} -eq 0 ]; then

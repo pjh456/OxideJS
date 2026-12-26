@@ -1,6 +1,10 @@
 # oxide_vm — register-based bytecode virtual machine and session runtime
 
-`crates/oxide_vm` (layer 5; normal dependencies: `oxide_builtins`, `oxide_bytecode`, `oxide_kernel`, `oxide_log`, `oxide_runtime_api`, `oxide_types`)
+`crates/oxide_vm` (layer 11; normal dependencies: `oxide_async`, `oxide_props`)
+
+The VM body lives in `oxide_async` (see [oxide_async.md](./oxide_async.md)). `oxide_vm` is
+a public-path shell: it re-exports `oxide_props`, which re-exports `oxide_async`. All
+`src/` paths below are under `crates/oxide_async/src/`.
 
 ## Responsibilities and boundaries
 

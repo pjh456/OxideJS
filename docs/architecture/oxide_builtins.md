@@ -1,6 +1,6 @@
 # oxide_builtins — native ECMAScript built-in objects and host features
 
-`crates/oxide_builtins` (layer 4; normal dependencies: `oxide_kernel`, `oxide_log`, `oxide_runtime_api`, `oxide_types`)
+`crates/oxide_builtins` (layer 9; normal dependencies: `oxide_builtins_array`, `oxide_builtins_collections`, `oxide_builtins_core`, `oxide_builtins_host`, `oxide_builtins_intl`, `oxide_builtins_iterators`, `oxide_builtins_json`, `oxide_builtins_module`, `oxide_builtins_primitives`, `oxide_builtins_string`, `oxide_builtins_temporal`, `oxide_builtins_typed_arrays`, `oxide_kernel`, `oxide_log`, `oxide_runtime_api`, `oxide_types`)
 
 ## Responsibilities and boundaries
 

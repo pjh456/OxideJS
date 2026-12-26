@@ -1,6 +1,6 @@
 # oxide_test262 — test262 conformance runner
 
-`crates/oxide_test262` (layer 7; normal dependencies: `oxide_bytecode`, `oxide_compiler`, `oxide_emit`, `oxide_engine`, `oxide_kernel`, `oxide_log`, `oxide_net`, `oxide_parser`, `oxide_types`, `oxide_vm`)
+`crates/oxide_test262` (layer 14; normal dependencies: `oxide_builtins_module`, `oxide_builtins_typed_arrays`, `oxide_bytecode`, `oxide_compiler`, `oxide_emit`, `oxide_engine`, `oxide_kernel`, `oxide_log`, `oxide_net`, `oxide_parser`, `oxide_runtime_api`, `oxide_types`, `oxide_vm`)
 
 ## Responsibilities and boundaries
 

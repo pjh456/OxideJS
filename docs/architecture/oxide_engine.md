@@ -1,6 +1,6 @@
 # oxide_engine — compile-and-run convenience layer
 
-`crates/oxide_engine` (layer 6; normal dependencies: `oxide_bytecode`, `oxide_compiler`, `oxide_emit`, `oxide_kernel`, `oxide_parser`, `oxide_types`, `oxide_vm`)
+`crates/oxide_engine` (layer 13; normal dependencies: `oxide_builtins`, `oxide_builtins_primitives`, `oxide_bytecode`, `oxide_compiler`, `oxide_emit`, `oxide_host`, `oxide_kernel`, `oxide_parser`, `oxide_runtime_api`, `oxide_types`, `oxide_vm`)
 
 ## Responsibilities and boundaries
 
