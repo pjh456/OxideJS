@@ -5,7 +5,7 @@ use oxide_types::object::{JsObject, PropAttributes};
 use oxide_types::private_key::{int_key_value, is_int_key, make_int_key};
 use oxide_types::value::JsValue;
 
-use crate::object::walk_own_keys;
+use oxide_builtins_core::object::walk_own_keys;
 
 use oxide_runtime_api::{NativeResult, ProtoKind, VmHost};
 
@@ -149,6 +149,53 @@ pub fn json_is_raw_json<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         !p.is_null() && unsafe { (*p).is_raw_json_obj() }
     };
     NativeResult::Ok(JsValue::bool(is_raw))
+}
+
+fn type_error<H: VmHost>(vm: &mut H, msg: &str) -> NativeResult {
+    NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, msg))
+}
+
+/// `__moduleData(kind, content)`：构造数据模块命名空间（json/text；bytes 未支持）。
+///
+/// # 副作用
+/// - 同 `__moduleObject`：标记 module namespace exotic 并置 non-extensible。
+pub fn module_data<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+    if args.len() < 3 {
+        return type_error(vm, "__moduleData: 2 arguments required");
+    }
+    let kind_val = vm.reg(args[1]);
+    let content_val = vm.reg(args[2]);
+    if !kind_val.is_string() || !content_val.is_string() {
+        return type_error(vm, "__moduleData: kind/content must be strings");
+    }
+    let kind = oxide_runtime_api::to_string(kind_val);
+    let default_val = match kind.as_str() {
+        "json" => {
+            // 复用 JSON.parse 的 serde 管线：args[1] 即内容字符串。
+            let parse_result = json_parse(vm, &[args[0], args[2]]);
+            match parse_result {
+                NativeResult::Ok(v) => v,
+                NativeResult::Err(e) => return NativeResult::Err(e),
+                NativeResult::TailCall { .. } => return type_error(vm, "__moduleData: unexpected tail call"),
+            }
+        }
+        "text" => {
+            // lossy 文本拷贝出 owned String 再入堆（模块数据文本桥接，131.2 边界）。
+            let text = vm.lookup_str(content_val).unwrap_or_default();
+            vm.new_string_owned(text)
+        }
+        _ => return type_error(vm, "__moduleData: unsupported data kind"),
+    };
+    let obj = vm.alloc_object(JsObject::new_empty(EMPTY_SHAPE_ID, JsValue::null()));
+    let default_si = vm.perm_intern("default");
+    let obj_ref = unsafe { &mut *obj };
+    if let Err(e) = vm.define_data_property(obj_ref, default_si, default_val, oxide_runtime_api::module_ns::ns_attrs())
+    {
+        return NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e));
+    }
+    obj_ref.set_module_namespace(true);
+    obj_ref.set_extensible(false);
+    NativeResult::Ok(JsValue::from_js_object(obj))
 }
 
 /// 解析后的 JSON 节点：值 + 精确源文本切片（仅原始值携带）。
@@ -564,7 +611,7 @@ fn walk_reviver<H: VmHost>(
     let context = build_context(vm, val, node);
 
     // 对当前值调用 reviver，返回值上抛由父级施加。
-    let key_val = crate::object::key_si_to_js_value(vm, key_si);
+    let key_val = oxide_builtins_core::object::key_si_to_js_value(vm, key_si);
     match vm.call_function_sync(reviver, holder_val, &[key_val, val, context]) {
         Ok(new_val) => Ok(new_val),
         Err(msg) => {
@@ -635,7 +682,7 @@ fn apply_child_result<H: VmHost>(vm: &mut H, child_ptr: *mut JsObject, child_si:
     if new_val.is_undefined() {
         // 子节点为 JSON.parse 新建的 plain 对象（非 deferred namespace），触发
         // 恒 no-op；删除失败静默不抛（规范明注）。
-        let _ = crate::object::delete_own_property(vm, unsafe { &mut *child_ptr }, child_si);
+        let _ = oxide_builtins_core::object::delete_own_property(vm, unsafe { &mut *child_ptr }, child_si);
     } else {
         let _ = vm.define_data_property(
             unsafe { &mut *child_ptr },

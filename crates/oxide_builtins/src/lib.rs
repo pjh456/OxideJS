@@ -4,8 +4,9 @@
 //! spec 表落嵌套 crate `oxide_builtins_primitives`；String 与 RegExp 落嵌套
 //! crate `oxide_builtins_string`；Array 落嵌套 crate `oxide_builtins_array`；
 //! Map、Set、WeakMap、WeakSet 落嵌套 crate `oxide_builtins_collections`；
-//! Object、Reflect、Function、Error 构造器与原型方法、Proxy、Console、全局
-//! 函数、占位 stub、JSON、模块命名空间 native 组与 toSource 落嵌套 crate
+//! JSON 落嵌套 crate `oxide_builtins_json`；Object、Reflect、Function、Error 构造器与原型方法、
+//! Proxy、Console、全局
+//! 函数、占位 stub、模块命名空间 native 组与 toSource 落嵌套 crate
 //! `oxide_builtins_core`；Iterator 落嵌套 crate `oxide_builtins_iterators`；
 //! Event 族、MessageChannel/MessageValue/
 //! BroadcastChannel、structuredClone 与 DisposableStack 落嵌套 crate
@@ -16,13 +17,12 @@
 
 pub use oxide_builtins_array::array;
 pub use oxide_builtins_collections::{map, set, weak_map, weak_set};
-pub use oxide_builtins_core::{
-    console, error, function, global, json, module, object, proxy, reflect, stubs, to_source,
-};
+pub use oxide_builtins_core::{console, error, function, global, module, object, proxy, reflect, stubs, to_source};
 pub use oxide_builtins_host::{
     broadcast_channel, disposable_stack, event, event_target, host, message_channel, message_value, structured_clone,
 };
 pub use oxide_builtins_iterators::iterator;
+pub use oxide_builtins_json::json;
 pub use oxide_builtins_primitives::{boolean, builtin_specs, data_view, date, math, number, symbol, typed_array};
 pub use oxide_builtins_string::{regexp, string};
 pub use oxide_runtime_api::{array_buffer, atomics, bigint, builtins_log, intl, ta_codec, temporal};

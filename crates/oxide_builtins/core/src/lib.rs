@@ -1,7 +1,6 @@
 //! OxideJS 核心域内置实现：Object、Reflect、Function、Error 构造器与原型方法、
 //! Proxy、Console、全局函数（URI 编解码与 Annex B escape/unescape）、占位 stub、
-//! JSON parse/stringify、模块命名空间 `__module*`
-//! native 组与 toSource 遗留扩展。
+//! 模块命名空间 `__module*` native 组与 toSource 遗留扩展。
 //!
 //! 存储与共享结构常驻 `oxide_runtime_api`：`MapInner` 在 `map` 模块、
 //! `SetKey`/`SetInner` 在 `set` 模块、TypedArray vtable 在 `ta_view`、
@@ -13,7 +12,6 @@ pub mod console;
 pub mod error;
 pub mod function;
 pub mod global;
-pub mod json;
 pub mod module;
 pub mod object;
 pub mod proxy;

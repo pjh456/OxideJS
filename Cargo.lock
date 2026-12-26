@@ -1676,6 +1676,7 @@ dependencies = [
  "oxide_builtins_core",
  "oxide_builtins_host",
  "oxide_builtins_iterators",
+ "oxide_builtins_json",
  "oxide_builtins_primitives",
  "oxide_builtins_string",
  "oxide_compiler",
@@ -1750,6 +1751,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxide_builtins_json"
+version = "0.21.86"
+dependencies = [
+ "oxide_builtins_core",
+ "oxide_kernel",
+ "oxide_runtime_api",
+ "oxide_types",
+]
+
+[[package]]
 name = "oxide_builtins_primitives"
 version = "0.21.86"
 dependencies = [
@@ -1763,6 +1774,7 @@ dependencies = [
  "oxide_builtins_core",
  "oxide_builtins_host",
  "oxide_builtins_iterators",
+ "oxide_builtins_json",
  "oxide_builtins_string",
  "oxide_kernel",
  "oxide_runtime_api",

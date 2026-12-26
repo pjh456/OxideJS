@@ -64,7 +64,7 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
             oxide_builtins_core::module::module_defer_object::<V> as *const (),
             3,
         ),
-        ("__moduleData", oxide_builtins_core::module::module_data::<V> as *const (), 2),
+        ("__moduleData", oxide_builtins_json::json::module_data::<V> as *const (), 2),
         (
             "__moduleSourceObject",
             oxide_builtins_core::module::module_source_object::<V> as *const (),
@@ -555,10 +555,10 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
     // JSON 单例：全局槽与方法。
     specs.push(BuiltinSpec::global_value("JSON", BuiltinCtorSlot::JsonObject));
     for (name, fn_ptr, nargs) in [
-        ("parse", oxide_builtins_core::json::json_parse::<V> as *const (), 2),
-        ("stringify", oxide_builtins_core::json::json_stringify::<V> as *const (), 3),
-        ("rawJSON", oxide_builtins_core::json::json_raw_json::<V> as *const (), 1),
-        ("isRawJSON", oxide_builtins_core::json::json_is_raw_json::<V> as *const (), 1),
+        ("parse", oxide_builtins_json::json::json_parse::<V> as *const (), 2),
+        ("stringify", oxide_builtins_json::json::json_stringify::<V> as *const (), 3),
+        ("rawJSON", oxide_builtins_json::json::json_raw_json::<V> as *const (), 1),
+        ("isRawJSON", oxide_builtins_json::json::json_is_raw_json::<V> as *const (), 1),
     ] {
         specs.push(BuiltinSpec::ctor_method(name, BuiltinCtorSlot::JsonObject, nargs, fn_ptr));
     }

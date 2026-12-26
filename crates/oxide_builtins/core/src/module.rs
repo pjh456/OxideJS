@@ -679,48 +679,6 @@ pub fn module_defer_object<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     NativeResult::Ok(JsValue::from_js_object(obj))
 }
 
-/// `__moduleData(kind, content)`：构造数据模块命名空间（json/text；bytes 未支持）。
-///
-/// # 副作用
-/// - 同 `__moduleObject`：标记 module namespace exotic 并置 non-extensible。
-pub fn module_data<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    if args.len() < 3 {
-        return type_error(vm, "__moduleData: 2 arguments required");
-    }
-    let kind_val = vm.reg(args[1]);
-    let content_val = vm.reg(args[2]);
-    if !kind_val.is_string() || !content_val.is_string() {
-        return type_error(vm, "__moduleData: kind/content must be strings");
-    }
-    let kind = oxide_runtime_api::to_string(kind_val);
-    let default_val = match kind.as_str() {
-        "json" => {
-            // 复用 JSON.parse 的 serde 管线：args[1] 即内容字符串。
-            let parse_result = crate::json::json_parse(vm, &[args[0], args[2]]);
-            match parse_result {
-                NativeResult::Ok(v) => v,
-                NativeResult::Err(e) => return NativeResult::Err(e),
-                NativeResult::TailCall { .. } => return type_error(vm, "__moduleData: unexpected tail call"),
-            }
-        }
-        "text" => {
-            // lossy 文本拷贝出 owned String 再入堆（模块数据文本桥接，131.2 边界）。
-            let text = vm.lookup_str(content_val).unwrap_or_default();
-            vm.new_string_owned(text)
-        }
-        _ => return type_error(vm, "__moduleData: unsupported data kind"),
-    };
-    let obj = vm.alloc_object(JsObject::new_empty(EMPTY_SHAPE_ID, JsValue::null()));
-    let default_si = vm.perm_intern("default");
-    let obj_ref = unsafe { &mut *obj };
-    if let Err(e) = vm.define_data_property(obj_ref, default_si, default_val, ns_attrs()) {
-        return NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e));
-    }
-    obj_ref.set_module_namespace(true);
-    obj_ref.set_extensible(false);
-    NativeResult::Ok(JsValue::from_js_object(obj))
-}
-
 /// `%AbstractModuleSource%` 构造器入口：被调用（含 `new`）恒抛 TypeError。
 ///
 /// 规范 28.1.1.1：该内建不可被构造，实例只能由宿主（source-phase 导入的
