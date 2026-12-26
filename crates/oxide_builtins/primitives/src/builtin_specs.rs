@@ -793,30 +793,30 @@ pub fn build_builtin_specs<V: VmHost>() -> BuiltinRegistry {
         BuiltinCtorSlot::MapConstructor,
         0,
         0,
-        oxide_runtime_api::map::map_constructor::<V> as *const (),
+        oxide_builtins_collections::map::map_constructor::<V> as *const (),
     ));
     specs.push(BuiltinSpec::ctor_method(
         "groupBy",
         BuiltinCtorSlot::MapConstructor,
         2,
-        oxide_runtime_api::map::map_group_by::<V> as *const (),
+        oxide_builtins_collections::map::map_group_by::<V> as *const (),
     ));
     for (name, fn_ptr, nargs) in [
-        ("set", oxide_runtime_api::map::map_set::<V> as *const (), 2),
-        ("get", oxide_runtime_api::map::map_get::<V> as *const (), 1),
-        ("getOrInsert", oxide_runtime_api::map::map_get_or_insert::<V> as *const (), 2),
+        ("set", oxide_builtins_collections::map::map_set::<V> as *const (), 2),
+        ("get", oxide_builtins_collections::map::map_get::<V> as *const (), 1),
+        ("getOrInsert", oxide_builtins_collections::map::map_get_or_insert::<V> as *const (), 2),
         (
             "getOrInsertComputed",
-            oxide_runtime_api::map::map_get_or_insert_computed::<V> as *const (),
+            oxide_builtins_collections::map::map_get_or_insert_computed::<V> as *const (),
             2,
         ),
-        ("has", oxide_runtime_api::map::map_has::<V> as *const (), 1),
-        ("delete", oxide_runtime_api::map::map_delete::<V> as *const (), 1),
-        ("clear", oxide_runtime_api::map::map_clear::<V> as *const (), 0),
-        ("forEach", oxide_runtime_api::map::map_for_each::<V> as *const (), 1),
-        ("entries", oxide_runtime_api::map::map_entries::<V> as *const (), 0),
-        ("values", oxide_runtime_api::map::map_values::<V> as *const (), 0),
-        ("keys", oxide_runtime_api::map::map_keys::<V> as *const (), 0),
+        ("has", oxide_builtins_collections::map::map_has::<V> as *const (), 1),
+        ("delete", oxide_builtins_collections::map::map_delete::<V> as *const (), 1),
+        ("clear", oxide_builtins_collections::map::map_clear::<V> as *const (), 0),
+        ("forEach", oxide_builtins_collections::map::map_for_each::<V> as *const (), 1),
+        ("entries", oxide_builtins_collections::map::map_entries::<V> as *const (), 0),
+        ("values", oxide_builtins_collections::map::map_values::<V> as *const (), 0),
+        ("keys", oxide_builtins_collections::map::map_keys::<V> as *const (), 0),
     ] {
         specs.push(BuiltinSpec::map_proto_method(name, nargs, fn_ptr));
     }
@@ -827,14 +827,14 @@ pub fn build_builtin_specs<V: VmHost>() -> BuiltinRegistry {
             BuiltinCtorSlot::MapConstructor,
             oxide_types::private_key::WELL_KNOWN_SYMBOL_ITERATOR,
             0,
-            oxide_runtime_api::map::map_entries::<V> as *const (),
+            oxide_builtins_collections::map::map_entries::<V> as *const (),
         )
         .with_alias("entries"),
     );
     specs.push(BuiltinSpec::proto_accessor_getter(
         "size",
         BuiltinCtorSlot::MapConstructor,
-        oxide_runtime_api::map::map_size::<V> as *const (),
+        oxide_builtins_collections::map::map_size::<V> as *const (),
     ));
     specs.push(BuiltinSpec::ctor_symbol_getter(
         "get [Symbol.species]",
@@ -849,28 +849,32 @@ pub fn build_builtin_specs<V: VmHost>() -> BuiltinRegistry {
         BuiltinCtorSlot::SetConstructor,
         0,
         0,
-        oxide_runtime_api::set::set_constructor::<V> as *const (),
+        oxide_builtins_collections::set::set_constructor::<V> as *const (),
     ));
     for (name, fn_ptr, nargs) in [
-        ("add", oxide_runtime_api::set::set_add::<V> as *const (), 1),
-        ("has", oxide_runtime_api::set::set_has::<V> as *const (), 1),
-        ("delete", oxide_runtime_api::set::set_delete::<V> as *const (), 1),
-        ("clear", oxide_runtime_api::set::set_clear::<V> as *const (), 0),
-        ("forEach", oxide_runtime_api::set::set_for_each::<V> as *const (), 1),
-        ("entries", oxide_runtime_api::set::set_entries::<V> as *const (), 0),
-        ("values", oxide_runtime_api::set::set_values::<V> as *const (), 0),
-        ("union", oxide_runtime_api::set::set_union::<V> as *const (), 1),
-        ("intersection", oxide_runtime_api::set::set_intersection::<V> as *const (), 1),
-        ("difference", oxide_runtime_api::set::set_difference::<V> as *const (), 1),
+        ("add", oxide_builtins_collections::set::set_add::<V> as *const (), 1),
+        ("has", oxide_builtins_collections::set::set_has::<V> as *const (), 1),
+        ("delete", oxide_builtins_collections::set::set_delete::<V> as *const (), 1),
+        ("clear", oxide_builtins_collections::set::set_clear::<V> as *const (), 0),
+        ("forEach", oxide_builtins_collections::set::set_for_each::<V> as *const (), 1),
+        ("entries", oxide_builtins_collections::set::set_entries::<V> as *const (), 0),
+        ("values", oxide_builtins_collections::set::set_values::<V> as *const (), 0),
+        ("union", oxide_builtins_collections::set::set_union::<V> as *const (), 1),
+        ("intersection", oxide_builtins_collections::set::set_intersection::<V> as *const (), 1),
+        ("difference", oxide_builtins_collections::set::set_difference::<V> as *const (), 1),
         (
             "symmetricDifference",
-            oxide_runtime_api::set::set_symmetric_difference::<V> as *const (),
+            oxide_builtins_collections::set::set_symmetric_difference::<V> as *const (),
             1,
         ),
-        ("isSubsetOf", oxide_runtime_api::set::set_is_subset_of::<V> as *const (), 1),
-        ("isSupersetOf", oxide_runtime_api::set::set_is_superset_of::<V> as *const (), 1),
-        ("isDisjointFrom", oxide_runtime_api::set::set_is_disjoint_from::<V> as *const (), 1),
-        ("keys", oxide_runtime_api::set::set_values::<V> as *const (), 0),
+        ("isSubsetOf", oxide_builtins_collections::set::set_is_subset_of::<V> as *const (), 1),
+        ("isSupersetOf", oxide_builtins_collections::set::set_is_superset_of::<V> as *const (), 1),
+        (
+            "isDisjointFrom",
+            oxide_builtins_collections::set::set_is_disjoint_from::<V> as *const (),
+            1,
+        ),
+        ("keys", oxide_builtins_collections::set::set_values::<V> as *const (), 0),
     ] {
         specs.push(BuiltinSpec::set_proto_method(name, nargs, fn_ptr).with_alias(if name == "keys" {
             "values"
@@ -885,14 +889,14 @@ pub fn build_builtin_specs<V: VmHost>() -> BuiltinRegistry {
             BuiltinCtorSlot::SetConstructor,
             oxide_types::private_key::WELL_KNOWN_SYMBOL_ITERATOR,
             0,
-            oxide_runtime_api::set::set_values::<V> as *const (),
+            oxide_builtins_collections::set::set_values::<V> as *const (),
         )
         .with_alias("values"),
     );
     specs.push(BuiltinSpec::proto_accessor_getter(
         "size",
         BuiltinCtorSlot::SetConstructor,
-        oxide_runtime_api::set::set_size::<V> as *const (),
+        oxide_builtins_collections::set::set_size::<V> as *const (),
     ));
     specs.push(BuiltinSpec::ctor_symbol_getter(
         "get [Symbol.species]",
@@ -906,7 +910,7 @@ pub fn build_builtin_specs<V: VmHost>() -> BuiltinRegistry {
         BuiltinCtorSlot::WeakSetConstructor,
         0,
         0,
-        oxide_runtime_api::weak_set::weak_set_constructor::<V> as *const (),
+        oxide_builtins_collections::weak_set::weak_set_constructor::<V> as *const (),
     ));
     for (name, nargs) in [
         ("add", 1),
@@ -918,13 +922,13 @@ pub fn build_builtin_specs<V: VmHost>() -> BuiltinRegistry {
         ("values", 0),
     ] {
         let fn_ptr = match name {
-            "add" => oxide_runtime_api::weak_set::weak_set_add::<V> as *const (),
-            "has" => oxide_runtime_api::weak_set::weak_set_has::<V> as *const (),
-            "delete" => oxide_runtime_api::weak_set::weak_set_delete::<V> as *const (),
-            "getOrInsert" => oxide_runtime_api::weak_set::weak_set_get_or_insert::<V> as *const (),
-            "entries" => oxide_runtime_api::weak_set::weak_set_entries::<V> as *const (),
-            "keys" => oxide_runtime_api::weak_set::weak_set_keys::<V> as *const (),
-            _ => oxide_runtime_api::weak_set::weak_set_values::<V> as *const (),
+            "add" => oxide_builtins_collections::weak_set::weak_set_add::<V> as *const (),
+            "has" => oxide_builtins_collections::weak_set::weak_set_has::<V> as *const (),
+            "delete" => oxide_builtins_collections::weak_set::weak_set_delete::<V> as *const (),
+            "getOrInsert" => oxide_builtins_collections::weak_set::weak_set_get_or_insert::<V> as *const (),
+            "entries" => oxide_builtins_collections::weak_set::weak_set_entries::<V> as *const (),
+            "keys" => oxide_builtins_collections::weak_set::weak_set_keys::<V> as *const (),
+            _ => oxide_builtins_collections::weak_set::weak_set_values::<V> as *const (),
         };
         specs.push(BuiltinSpec::weak_set_proto_method(name, "WeakSet", nargs, fn_ptr));
     }
@@ -934,7 +938,7 @@ pub fn build_builtin_specs<V: VmHost>() -> BuiltinRegistry {
         BuiltinCtorSlot::WeakMapConstructor,
         0,
         0,
-        oxide_runtime_api::weak_map::weak_map_constructor::<V> as *const (),
+        oxide_builtins_collections::weak_map::weak_map_constructor::<V> as *const (),
     ));
     for (name, nargs) in [
         ("set", 2),
@@ -948,15 +952,17 @@ pub fn build_builtin_specs<V: VmHost>() -> BuiltinRegistry {
         ("values", 0),
     ] {
         let fn_ptr = match name {
-            "set" => oxide_runtime_api::weak_map::weak_map_set::<V> as *const (),
-            "get" => oxide_runtime_api::weak_map::weak_map_get::<V> as *const (),
-            "has" => oxide_runtime_api::weak_map::weak_map_has::<V> as *const (),
-            "delete" => oxide_runtime_api::weak_map::weak_map_delete::<V> as *const (),
-            "getOrInsert" => oxide_runtime_api::weak_map::weak_map_get_or_insert::<V> as *const (),
-            "getOrInsertComputed" => oxide_runtime_api::weak_map::weak_map_get_or_insert_computed::<V> as *const (),
-            "entries" => oxide_runtime_api::weak_map::weak_map_entries::<V> as *const (),
-            "keys" => oxide_runtime_api::weak_map::weak_map_keys::<V> as *const (),
-            _ => oxide_runtime_api::weak_map::weak_map_values::<V> as *const (),
+            "set" => oxide_builtins_collections::weak_map::weak_map_set::<V> as *const (),
+            "get" => oxide_builtins_collections::weak_map::weak_map_get::<V> as *const (),
+            "has" => oxide_builtins_collections::weak_map::weak_map_has::<V> as *const (),
+            "delete" => oxide_builtins_collections::weak_map::weak_map_delete::<V> as *const (),
+            "getOrInsert" => oxide_builtins_collections::weak_map::weak_map_get_or_insert::<V> as *const (),
+            "getOrInsertComputed" => {
+                oxide_builtins_collections::weak_map::weak_map_get_or_insert_computed::<V> as *const ()
+            }
+            "entries" => oxide_builtins_collections::weak_map::weak_map_entries::<V> as *const (),
+            "keys" => oxide_builtins_collections::weak_map::weak_map_keys::<V> as *const (),
+            _ => oxide_builtins_collections::weak_map::weak_map_values::<V> as *const (),
         };
         specs.push(BuiltinSpec::weak_map_proto_method(name, "WeakMap", nargs, fn_ptr));
     }

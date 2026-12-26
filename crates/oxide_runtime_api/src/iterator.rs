@@ -3001,7 +3001,7 @@ pub fn engine_error<
 
 /// IteratorClose：异常退出时调用迭代器包装器的 `return()`（转发给内层迭代器），
 /// 丢弃 return 自身抛出的错误，保留在途异常。
-pub(crate) fn close_iterator<H: VmHost>(vm: &mut H, iterator: JsValue) {
+pub fn close_iterator<H: VmHost>(vm: &mut H, iterator: JsValue) {
     if !iterator.is_object() {
         return;
     }
@@ -3112,7 +3112,7 @@ fn make_map_set_pair<
 /// 分发不依赖具体原型）。判别值稳定，改动须同步 `from_i32`。
 #[derive(Clone, Copy, PartialEq)]
 #[repr(i32)]
-pub(crate) enum MapSetMode {
+pub enum MapSetMode {
     MapEntries = 0,
     MapValues = 1,
     MapKeys = 2,
@@ -3252,7 +3252,7 @@ pub fn map_set_iterator_next<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult
 ///
 /// `next` 不挂实例 own——由 %MapIteratorPrototype%/%SetIteratorPrototype% 上的
 /// 单一 next（读 `__mode__` 分发）经原型链提供，符合规范原型形状。
-pub(crate) fn make_collection_iterator<H: VmHost>(
+pub fn make_collection_iterator<H: VmHost>(
     vm: &mut H, inner: JsValue, proto_val: JsValue, mode: MapSetMode,
 ) -> JsValue {
     let proto_ptr = if proto_val.is_object() {

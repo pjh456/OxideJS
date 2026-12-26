@@ -869,12 +869,12 @@ fn bind_stub_globals(env: BindEnv<'_>, global: &mut JsObject) {
         ),
         (
             "WeakSet",
-            oxide_runtime_api::weak_set::weak_set_constructor::<crate::vm::Vm> as *const (),
+            oxide_builtins_collections::weak_set::weak_set_constructor::<crate::vm::Vm> as *const (),
             0,
         ),
         (
             "WeakMap",
-            oxide_runtime_api::weak_map::weak_map_constructor::<crate::vm::Vm> as *const (),
+            oxide_builtins_collections::weak_map::weak_map_constructor::<crate::vm::Vm> as *const (),
             0,
         ),
         ("Proxy", oxide_runtime_api::proxy::proxy_constructor::<crate::vm::Vm> as *const (), 2),
@@ -1021,12 +1021,12 @@ pub fn bind_global_builtin_slots(
     );
     configure_existing_ctor(
         &world.set_constructor,
-        oxide_runtime_api::set::set_constructor::<crate::vm::Vm> as *const (),
+        oxide_builtins_collections::set::set_constructor::<crate::vm::Vm> as *const (),
         1,
     );
     configure_existing_ctor(
         &world.map_constructor,
-        oxide_runtime_api::map::map_constructor::<crate::vm::Vm> as *const (),
+        oxide_builtins_collections::map::map_constructor::<crate::vm::Vm> as *const (),
         1,
     );
     configure_existing_ctor(

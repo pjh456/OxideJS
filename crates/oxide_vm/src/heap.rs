@@ -7,7 +7,7 @@
 //! 「对象头 + 堆数据」与单 run 分配包络（轻层 / 全量）都收在本接口，调用点
 //! 不再内联同一算式。
 
-use oxide_runtime_api::weak_map;
+use oxide_builtins_collections::weak_map;
 use oxide_types::object::{Cell, JsObject, JsString};
 use oxide_types::value::JsValue;
 

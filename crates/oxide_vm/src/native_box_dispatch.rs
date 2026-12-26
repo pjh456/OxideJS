@@ -10,8 +10,9 @@
 //! - 注册面集中在 `ops_for` 的家族表，mark/size/drop/clone/rewrite 各链
 //!   由同一张表驱动，新增家族只在此登记。
 
+use oxide_builtins_collections::{map, set, weak_map, weak_set};
 use oxide_builtins_primitives::{data_view, typed_array};
-use oxide_runtime_api::{disposable_stack, event, map, message_channel, module, proxy, set, weak_map, weak_set};
+use oxide_runtime_api::{disposable_stack, event, message_channel, module, proxy};
 use oxide_types::object::{Cell, JsObject, JsString};
 use oxide_types::value::JsValue;
 

@@ -51,7 +51,8 @@ pub mod intl;
 pub mod iterator;
 /// JSON 内置对象实现（parse/stringify）。
 pub mod json;
-/// Map 内置对象实现（键值集合与 entries/keys/values 迭代）。
+/// Map 存储结构常驻模块（`MapInner` 槽表与容量访问器）；Map 内置方法与 GC
+/// 接线函数族在 `oxide_builtins_collections::map`。
 pub mod map;
 /// MessagePort 载荷盒（mpsc 双端与对端端口边，GC 三自由函数族）。
 pub mod message_channel;
@@ -66,7 +67,8 @@ pub mod object;
 pub mod proxy;
 /// Reflect 内置对象实现（属性操作镜像）。
 pub mod reflect;
-/// Set 内置对象实现（值集合与 entries/values/keys 迭代）。
+/// Set 存储结构常驻模块（`SetKey` 键包装与 `SetInner` 类型别名）；Set 内置
+/// 方法在 `oxide_builtins_collections::set`。
 pub mod set;
 /// 结构化克隆核（递归遍历加 seen 映射保共享引用、逐类型分派、DataCloneError 报错路径）。
 pub mod structured_clone;
@@ -81,10 +83,6 @@ pub mod ta_view;
 pub mod temporal;
 /// toSource 遗留扩展（九原型 own 方法与 null/undefined this 门禁）。
 pub mod to_source;
-/// WeakMap 条目表实现（弱键 → 强值盒与 GC 六站点接线函数族）。
-pub mod weak_map;
-/// WeakSet 条目表实现（弱键集合盒与 GC 四站点接线函数族）。
-pub mod weak_set;
 
 /// 内置绑定声明式注册表（`BuiltinSpec` / `BuiltinRegistry` 与静态注入钩子）。
 pub mod builtin_registry;

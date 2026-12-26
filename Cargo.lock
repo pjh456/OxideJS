@@ -1672,6 +1672,7 @@ dependencies = [
  "num-integer",
  "num-traits",
  "oxide_builtins_array",
+ "oxide_builtins_collections",
  "oxide_builtins_primitives",
  "oxide_builtins_string",
  "oxide_compiler",
@@ -1698,6 +1699,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxide_builtins_collections"
+version = "0.21.86"
+dependencies = [
+ "indexmap",
+ "num-bigint",
+ "oxide_kernel",
+ "oxide_log",
+ "oxide_runtime_api",
+ "oxide_types",
+]
+
+[[package]]
 name = "oxide_builtins_primitives"
 version = "0.21.86"
 dependencies = [
@@ -1707,6 +1720,7 @@ dependencies = [
  "num-integer",
  "num-traits",
  "oxide_builtins_array",
+ "oxide_builtins_collections",
  "oxide_builtins_string",
  "oxide_kernel",
  "oxide_runtime_api",
@@ -2034,6 +2048,7 @@ dependencies = [
  "num-traits",
  "oxide_builtins",
  "oxide_builtins_array",
+ "oxide_builtins_collections",
  "oxide_builtins_primitives",
  "oxide_builtins_string",
  "oxide_bytecode",

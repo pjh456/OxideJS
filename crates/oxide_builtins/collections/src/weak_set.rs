@@ -191,18 +191,18 @@ fn weak_set_proto_ptr<H: VmHost>(vm: &mut H) -> Result<*const JsObject, JsValue>
     let si_weakset = vm.perm_intern("WeakSet");
     let ctor_val = vm
         .ordinary_get(global, si_weakset, global_val)
-        .map_err(|e| crate::iterator::engine_error(vm, &e))?;
+        .map_err(|e| oxide_runtime_api::iterator::engine_error(vm, &e))?;
     let ctor_ptr = ctor_val.as_js_object_ptr();
     if ctor_ptr.is_null() {
-        return Err(crate::error::create_type_error(vm, "WeakSet constructor unavailable"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "WeakSet constructor unavailable"));
     }
     let si_prototype = vm.perm_intern("prototype");
     let proto_val = vm
         .ordinary_get(unsafe { &*ctor_ptr }, si_prototype, ctor_val)
-        .map_err(|e| crate::iterator::engine_error(vm, &e))?;
+        .map_err(|e| oxide_runtime_api::iterator::engine_error(vm, &e))?;
     let proto_ptr = proto_val.as_js_object_ptr();
     if proto_ptr.is_null() {
-        return Err(crate::error::create_type_error(vm, "WeakSet prototype unavailable"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "WeakSet prototype unavailable"));
     }
     Ok(proto_ptr as *const JsObject)
 }
@@ -261,7 +261,10 @@ pub fn weak_set_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
 
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     if !is_new_target_this(this_val, proto_ptr) {
-        return NativeResult::Err(crate::error::create_type_error(vm, "WeakSet constructor requires 'new'"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "WeakSet constructor requires 'new'",
+        ));
     }
 
     let mut obj = JsObject::new_empty(EMPTY_SHAPE_ID, JsValue::from_js_object(proto_ptr as *mut JsObject));
@@ -277,15 +280,18 @@ pub fn weak_set_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
             let add_si = vm.perm_intern("add");
             let adder = match vm.ordinary_get(set_ref, add_si, set_val) {
                 Ok(v) => v,
-                Err(err) => return NativeResult::Err(crate::iterator::engine_error(vm, &err)),
+                Err(err) => return NativeResult::Err(oxide_runtime_api::iterator::engine_error(vm, &err)),
             };
-            if !crate::iterator::is_callable(adder) {
-                return NativeResult::Err(crate::error::create_type_error(vm, "WeakSet.add is not callable"));
+            if !oxide_runtime_api::iterator::is_callable(adder) {
+                return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+                    vm,
+                    "WeakSet.add is not callable",
+                ));
             }
-            if let Err(err) = crate::iterator::iterate_elements(vm, iterable, |vm, item| {
+            if let Err(err) = oxide_runtime_api::iterator::iterate_elements(vm, iterable, |vm, item| {
                 match vm.call_function_sync(adder, set_val, &[item]) {
                     Ok(_) => Ok(()),
-                    Err(err) => Err(crate::iterator::engine_error(vm, &err)),
+                    Err(err) => Err(oxide_runtime_api::iterator::engine_error(vm, &err)),
                 }
             }) {
                 return NativeResult::Err(err);
@@ -324,14 +330,14 @@ fn weak_set_brand_inner(this_val: JsValue) -> Option<*mut WeakSetInner> {
 pub fn weak_set_add<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     let Some(inner) = weak_set_brand_inner(this_val) else {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "WeakSet.prototype.add called on non-WeakSet object",
         ));
     };
     let value = vm.reg(if args.len() > 1 { args[1] } else { 0 });
     let Some(key) = held_weak_key(vm, value) else {
-        return NativeResult::Err(crate::error::create_type_error(vm, "WeakSet value must be an object"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "WeakSet value must be an object"));
     };
     // SAFETY: 盒指针由构造路径写入，本调用内独占。
     unsafe { (*inner).insert(key) };
@@ -343,7 +349,7 @@ pub fn weak_set_add<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 pub fn weak_set_has<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     let Some(inner) = weak_set_brand_inner(this_val) else {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "WeakSet.prototype.has called on non-WeakSet object",
         ));
@@ -361,7 +367,7 @@ pub fn weak_set_has<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 pub fn weak_set_delete<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     let Some(inner) = weak_set_brand_inner(this_val) else {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "WeakSet.prototype.delete called on non-WeakSet object",
         ));
@@ -393,21 +399,21 @@ pub fn weak_set_delete<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 pub fn weak_set_get_or_insert<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     let Some(inner) = weak_set_brand_inner(this_val) else {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "WeakSet.prototype.getOrInsert called on non-WeakSet object",
         ));
     };
     let value = vm.reg(if args.len() > 1 { args[1] } else { 0 });
     let callbackfn = vm.reg(if args.len() > 2 { args[2] } else { 0 });
-    if !crate::iterator::is_callable(callbackfn) {
-        return NativeResult::Err(crate::error::create_type_error(
+    if !oxide_runtime_api::iterator::is_callable(callbackfn) {
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "WeakSet.prototype.getOrInsert callbackfn is not callable",
         ));
     }
     let Some(value_key) = held_weak_key(vm, value) else {
-        return NativeResult::Err(crate::error::create_type_error(vm, "WeakSet value must be an object"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "WeakSet value must be an object"));
     };
     // SAFETY: 盒指针由构造路径写入，本调用内独占。
     unsafe {
@@ -417,10 +423,10 @@ pub fn weak_set_get_or_insert<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResul
     }
     let new_value = match vm.call_function_sync(callbackfn, JsValue::undefined(), &[value]) {
         Ok(v) => v,
-        Err(err) => return NativeResult::Err(crate::iterator::engine_error(vm, &err)),
+        Err(err) => return NativeResult::Err(oxide_runtime_api::iterator::engine_error(vm, &err)),
     };
     let Some(new_key) = held_weak_key(vm, new_value) else {
-        return NativeResult::Err(crate::error::create_type_error(vm, "WeakSet value must be an object"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "WeakSet value must be an object"));
     };
     // 二次扫描：回调若已 add 同值则替换为 newValue，否则追加；insert 本身即
     // 两态（命中覆写、缺失追加），无需分支。
@@ -436,11 +442,11 @@ pub fn weak_set_get_or_insert<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResul
 /// `{ value: undefined, done: true }`。弱族不可迭代，无实际元素产出。
 fn weak_empty_iterator<H: VmHost>(vm: &mut H, this_val: JsValue) -> JsValue {
     let proto_ptr = vm.builtin_proto(ProtoKind::MapIteratorProto);
-    crate::iterator::make_collection_iterator(
+    oxide_runtime_api::iterator::make_collection_iterator(
         vm,
         this_val,
         JsValue::from_js_object(proto_ptr),
-        crate::iterator::MapSetMode::WeakEmpty,
+        oxide_runtime_api::iterator::MapSetMode::WeakEmpty,
     )
 }
 
@@ -448,7 +454,7 @@ fn weak_empty_iterator<H: VmHost>(vm: &mut H, this_val: JsValue) -> JsValue {
 pub fn weak_set_entries<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     let Some(_inner) = weak_set_brand_inner(this_val) else {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "WeakSet.prototype.entries called on non-WeakSet object",
         ));
@@ -460,7 +466,7 @@ pub fn weak_set_entries<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 pub fn weak_set_values<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     let Some(_inner) = weak_set_brand_inner(this_val) else {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "WeakSet.prototype.values called on non-WeakSet object",
         ));
@@ -472,7 +478,7 @@ pub fn weak_set_values<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 pub fn weak_set_keys<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     let Some(_inner) = weak_set_brand_inner(this_val) else {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "WeakSet.prototype.keys called on non-WeakSet object",
         ));

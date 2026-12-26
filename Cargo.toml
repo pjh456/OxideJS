@@ -21,6 +21,7 @@ members = [
     "crates/oxide_runtime_api",
     "crates/oxide_builtins",
     "crates/oxide_builtins/array",
+    "crates/oxide_builtins/collections",
     "crates/oxide_builtins/primitives",
     "crates/oxide_builtins/string",
     "crates/oxide_engine",
