@@ -222,8 +222,13 @@ impl Emitter {
             AssignmentOperator::ShiftLeft => OpCode::SHL,
             AssignmentOperator::ShiftRight => OpCode::SHR,
             AssignmentOperator::ShiftRightZeroFill => OpCode::USHR,
-            _ => return Err(format!("compound assignment operator {:?} not supported", op)),
+            _ => return Err(Self::compound_assign_unsupported(op)),
         })
+    }
+
+    /// 复合赋值不支持运算符的错误文案（全部复合路径共用）。
+    fn compound_assign_unsupported(op: AssignmentOperator) -> String {
+        format!("compound assignment operator {:?} not supported", op)
     }
 
     pub(crate) fn emit_assignment_expression(
@@ -305,21 +310,7 @@ impl Emitter {
                 ctx.inst(Inst::new(OpCode::LOAD_VAR, Operand::Reg(val_reg), Operand::Reg(obj_reg), Operand::None));
                 ctx.inst(Inst::ic_get(Operand::Reg(val_reg), Operand::Reg(key_reg)));
                 let rhs = self.emit_expression(&assign.right, ctx)?;
-                let op = match assign.operator {
-                    AssignmentOperator::Addition => OpCode::ADD,
-                    AssignmentOperator::Subtraction => OpCode::SUB,
-                    AssignmentOperator::Multiplication => OpCode::MUL,
-                    AssignmentOperator::Division => OpCode::DIV,
-                    AssignmentOperator::Remainder => OpCode::MOD,
-                    AssignmentOperator::Exponential => OpCode::COMPOUND_EXP,
-                    AssignmentOperator::BitwiseAnd => OpCode::BIT_AND,
-                    AssignmentOperator::BitwiseOR => OpCode::BIT_OR,
-                    AssignmentOperator::BitwiseXOR => OpCode::BIT_XOR,
-                    AssignmentOperator::ShiftLeft => OpCode::SHL,
-                    AssignmentOperator::ShiftRight => OpCode::SHR,
-                    AssignmentOperator::ShiftRightZeroFill => OpCode::USHR,
-                    _ => return Err(format!("compound assignment operator {:?} not supported", assign.operator)),
-                };
+                let op = self.super_compound_op(assign.operator)?;
                 if assign.operator == AssignmentOperator::Exponential {
                     // 指数无独立二元指令，COMPOUND_EXP 语义 rd=rd^a：rhs 放 a 操作数槽
                     // （指令的三个操作数槽依次为 rd、a、b，a 槽紧随 rd）。
@@ -407,21 +398,7 @@ impl Emitter {
                     ctx.inst(Inst::new(OpCode::LOAD_VAR, Operand::Reg(val_reg), Operand::Reg(obj_reg), Operand::None));
                     ctx.inst(Inst::ic_get(Operand::Reg(val_reg), Operand::Reg(key_reg)));
                     let rhs = self.emit_expression(&assign.right, ctx)?;
-                    let op = match assign.operator {
-                        AssignmentOperator::Addition => OpCode::ADD,
-                        AssignmentOperator::Subtraction => OpCode::SUB,
-                        AssignmentOperator::Multiplication => OpCode::MUL,
-                        AssignmentOperator::Division => OpCode::DIV,
-                        AssignmentOperator::Remainder => OpCode::MOD,
-                        AssignmentOperator::Exponential => OpCode::COMPOUND_EXP,
-                        AssignmentOperator::BitwiseAnd => OpCode::BIT_AND,
-                        AssignmentOperator::BitwiseOR => OpCode::BIT_OR,
-                        AssignmentOperator::BitwiseXOR => OpCode::BIT_XOR,
-                        AssignmentOperator::ShiftLeft => OpCode::SHL,
-                        AssignmentOperator::ShiftRight => OpCode::SHR,
-                        AssignmentOperator::ShiftRightZeroFill => OpCode::USHR,
-                        _ => return Err(format!("compound assignment operator {:?} not supported", assign.operator)),
-                    };
+                    let op = self.super_compound_op(assign.operator)?;
                     if assign.operator == AssignmentOperator::Exponential {
                         // 指数无独立二元指令，COMPOUND_EXP 语义 rd=rd^a：rhs 放 a 操作数槽
                         // （指令的三个操作数槽依次为 rd、a、b，a 槽紧随 rd）。
@@ -491,21 +468,7 @@ impl Emitter {
                     brand_id,
                 ));
                 let rhs = self.emit_expression(&assign.right, ctx)?;
-                let op = match assign.operator {
-                    AssignmentOperator::Addition => OpCode::ADD,
-                    AssignmentOperator::Subtraction => OpCode::SUB,
-                    AssignmentOperator::Multiplication => OpCode::MUL,
-                    AssignmentOperator::Division => OpCode::DIV,
-                    AssignmentOperator::Remainder => OpCode::MOD,
-                    AssignmentOperator::Exponential => OpCode::COMPOUND_EXP,
-                    AssignmentOperator::BitwiseAnd => OpCode::BIT_AND,
-                    AssignmentOperator::BitwiseOR => OpCode::BIT_OR,
-                    AssignmentOperator::BitwiseXOR => OpCode::BIT_XOR,
-                    AssignmentOperator::ShiftLeft => OpCode::SHL,
-                    AssignmentOperator::ShiftRight => OpCode::SHR,
-                    AssignmentOperator::ShiftRightZeroFill => OpCode::USHR,
-                    _ => return Err(format!("compound assignment operator {:?} not supported", assign.operator)),
-                };
+                let op = self.super_compound_op(assign.operator)?;
                 if assign.operator == AssignmentOperator::Exponential {
                     // 指数无独立二元指令，COMPOUND_EXP 语义 rd=rd^a：rhs 放 a 操作数槽
                     // （指令的三个操作数槽依次为 rd、a、b，a 槽紧随 rd）。
@@ -741,7 +704,7 @@ impl Emitter {
                         AssignmentOperator::ShiftLeft => OpCode::COMPOUND_SHL,
                         AssignmentOperator::ShiftRight => OpCode::COMPOUND_SHR,
                         AssignmentOperator::ShiftRightZeroFill => OpCode::COMPOUND_USHR,
-                        _ => return Err(format!("compound assignment operator {:?} not supported", assign.operator)),
+                        _ => return Err(Self::compound_assign_unsupported(assign.operator)),
                     };
                     // with 体内自由标识符的复合赋值走动态路径：先解析引用（WITH_HAS
                     // 与 IN 复查），再读对象属性、求值 RHS、运算、写回对象（写前再
@@ -827,7 +790,7 @@ impl Emitter {
                     }
                     self.emit_compound_identifier_static(name, op, &assign.right, ctx)
                 } else {
-                    Err(format!("compound assignment operator {:?} not supported", assign.operator))
+                    Err(Self::compound_assign_unsupported(assign.operator))
                 }
             } else {
                 let name = id_ref.name.as_str();
@@ -944,7 +907,7 @@ impl Emitter {
                 AssignmentOperator::ShiftLeft => OpCode::SHL,
                 AssignmentOperator::ShiftRight => OpCode::SHR,
                 AssignmentOperator::ShiftRightZeroFill => OpCode::USHR,
-                _ => return Err(format!("compound assignment operator {:?} not supported", assign.operator)),
+                _ => return Err(Self::compound_assign_unsupported(assign.operator)),
             };
             ctx.inst(Inst::new(op, Operand::Reg(val_reg), Operand::Reg(val_reg), Operand::Reg(rhs)));
             ctx.inst(Inst::new(
