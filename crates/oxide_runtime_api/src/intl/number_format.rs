@@ -723,10 +723,6 @@ fn store_resolved<H: VmHost>(vm: &mut H, r: &ResolvedNf) -> JsValue {
             set_prop(vm, obj, "unitDisplay", v);
         }
     }
-    {
-        let v = r.use_grouping.stored(vm);
-        set_prop(vm, obj, "useGrouping", v);
-    }
     set_prop(vm, obj, "minimumIntegerDigits", JsValue::float(f64::from(r.min_integer_digits)));
     set_prop(vm, obj, "minimumFractionDigits", JsValue::float(f64::from(r.min_fraction_digits)));
     set_prop(vm, obj, "maximumFractionDigits", JsValue::float(f64::from(r.max_fraction_digits)));
@@ -735,6 +731,10 @@ fn store_resolved<H: VmHost>(vm: &mut H, r: &ResolvedNf) -> JsValue {
     }
     if let Some(xsd) = r.max_sig_digits {
         set_prop(vm, obj, "maximumSignificantDigits", JsValue::float(f64::from(xsd)));
+    }
+    {
+        let v = r.use_grouping.stored(vm);
+        set_prop(vm, obj, "useGrouping", v);
     }
     let notation = match r.notation {
         Notation::Standard => "standard",
@@ -752,6 +752,17 @@ fn store_resolved<H: VmHost>(vm: &mut H, r: &ResolvedNf) -> JsValue {
             let v = vm.new_string(cd);
             set_prop(vm, obj, "compactDisplay", v);
         }
+    }
+    let sd = match r.sign_display {
+        SignDisplay::Auto => "auto",
+        SignDisplay::Never => "never",
+        SignDisplay::Always => "always",
+        SignDisplay::ExceptZero => "exceptZero",
+        SignDisplay::Negative => "negative",
+    };
+    {
+        let v = vm.new_string(sd);
+        set_prop(vm, obj, "signDisplay", v);
     }
     set_prop(vm, obj, "roundingIncrement", JsValue::float(f64::from(r.rounding_increment)));
     let rm = match r.rounding_mode {
@@ -777,17 +788,6 @@ fn store_resolved<H: VmHost>(vm: &mut H, r: &ResolvedNf) -> JsValue {
     {
         let v = vm.new_string(rp);
         set_prop(vm, obj, "roundingPriority", v);
-    }
-    let sd = match r.sign_display {
-        SignDisplay::Auto => "auto",
-        SignDisplay::Never => "never",
-        SignDisplay::Always => "always",
-        SignDisplay::ExceptZero => "exceptZero",
-        SignDisplay::Negative => "negative",
-    };
-    {
-        let v = vm.new_string(sd);
-        set_prop(vm, obj, "signDisplay", v);
     }
     let tz = if r.trailing_zero == TrailingZero::StripIfInteger {
         "stripIfInteger"
@@ -1087,7 +1087,7 @@ fn format_number(r: &ResolvedNf, x: f64) -> String {
     };
     apply_digits(r, &mut dec, ax);
     dec.sign = sign;
-    let mut out = data::with_blob(|p| render(r, p, &dec));
+    let mut out = data::with_blob(|p| render(r, &p, &dec, ax));
     if r.trailing_zero == TrailingZero::StripIfInteger && ax.fract() == 0.0 {
         if let Some(pos) = out.find('.') {
             out.truncate(pos);
@@ -1159,7 +1159,7 @@ fn sig_digit_count(ud: &UnsignedDecimal) -> i16 {
     if ud.is_zero() {
         return 1;
     }
-    ud.nonzero_magnitude_end() - ud.nonzero_magnitude_start() + 1
+    ud.nonzero_magnitude_start() - ud.nonzero_magnitude_end() + 1
 }
 
 /// roundingIncrement（正整数）映射 fixed_decimal 增量：n = m * 10^k，m ∈ {1,2,5,25}。
@@ -1176,14 +1176,16 @@ pub(crate) fn increment_for(n: u32) -> RoundingIncrement {
     }
 }
 
-/// 按 style/notation 渲染（在 blob provider 上下文内）。
-fn render(r: &ResolvedNf, dp: BlobRef<'_>, dec: &Decimal) -> String {
-    let locale = parse_locale(&r.locale);
-    let prefs = locale_to_prefs(&r.locale, &r.numbering_system);
+/// 按 style/notation 渲染（在 blob provider 上下文内）。`ax` 为未截位的绝对值，
+/// 科学/工程记数据此算指数，避免小数值被 mxfd 截成零。
+fn render(r: &ResolvedNf, dp: &BlobRef<'_>, dec: &Decimal, ax: f64) -> String {
+    let locale_str = data::blob_locale(&r.locale);
+    let locale = parse_locale(&locale_str);
+    let prefs = locale_to_prefs(&locale_str, &r.numbering_system);
     match r.notation {
         Notation::Standard => render_standard(r, dp, &locale, &prefs, dec),
-        Notation::Compact => render_compact(r, &dp, &prefs, dec),
-        Notation::Scientific | Notation::Engineering => render_sci(r, &dp, &prefs, dec),
+        Notation::Compact => render_compact(r, dp, &prefs, dec),
+        Notation::Scientific | Notation::Engineering => render_sci(r, dp, &prefs, dec, ax),
     }
 }
 
@@ -1202,12 +1204,12 @@ fn locale_to_prefs(locale: &str, nu: &str) -> DecimalFormatterPreferences {
 }
 
 fn render_standard(
-    r: &ResolvedNf, dp: BlobRef<'_>, locale: &Locale, prefs: &DecimalFormatterPreferences, dec: &Decimal,
+    r: &ResolvedNf, dp: &BlobRef<'_>, locale: &Locale, prefs: &DecimalFormatterPreferences, dec: &Decimal,
 ) -> String {
     match r.style {
         Style::Percent => {
             let fmt = PercentFormatter::try_new_unstable(
-                &dp,
+                dp,
                 PercentFormatterPreferences::from(locale),
                 PercentFormatterOptions::default(),
             );
@@ -1222,7 +1224,7 @@ fn render_standard(
         }
         Style::Currency => render_currency(r, dp, prefs, dec),
         _ => {
-            let fmt = DecimalFormatter::try_new_unstable(&dp, *prefs, decimal_options(r.use_grouping));
+            let fmt = DecimalFormatter::try_new_unstable(dp, *prefs, decimal_options(r.use_grouping));
             match fmt {
                 Ok(f) => {
                     let mut s = String::new();
@@ -1239,7 +1241,7 @@ fn decimal_options(g: UseGrouping) -> DecimalFormatterOptions {
     g.strategy().into()
 }
 
-fn render_currency(r: &ResolvedNf, dp: BlobRef<'_>, prefs: &DecimalFormatterPreferences, dec: &Decimal) -> String {
+fn render_currency(r: &ResolvedNf, dp: &BlobRef<'_>, prefs: &DecimalFormatterPreferences, dec: &Decimal) -> String {
     let Ok(code) = CurrencyType::try_from_str(&r.currency) else {
         return dec.to_string();
     };
@@ -1270,7 +1272,7 @@ fn render_currency(r: &ResolvedNf, dp: BlobRef<'_>, prefs: &DecimalFormatterPref
     let ends_letter = symbol.as_ref().map(|s| s.get().ends_with_letter()).unwrap_or(false);
     let currency_str = match r.currency_display {
         CurrencyDisplay::Code => r.currency.clone(),
-        CurrencyDisplay::Name => currency_name(&dp, &dl, &r.currency),
+        CurrencyDisplay::Name => currency_name(dp, &dl, &r.currency),
         _ => symbol
             .as_ref()
             .map(|s| s.get().as_str().to_string())
@@ -1299,14 +1301,16 @@ fn render_currency(r: &ResolvedNf, dp: BlobRef<'_>, prefs: &DecimalFormatterPref
     let _ = interpolated.write_to(&mut s);
     if negative && !explicit_neg {
         s = format!("-{s}");
+    } else if dec.sign == Sign::Positive {
+        s = format!("+{s}");
     }
     s
 }
 
 /// 货币数字部分：无符号纯数字（分组按 useGrouping）。
-fn format_number_part(r: &ResolvedNf, dp: BlobRef<'_>, dec: &Decimal) -> String {
+fn format_number_part(r: &ResolvedNf, dp: &BlobRef<'_>, dec: &Decimal) -> String {
     let prefs = locale_to_prefs(&r.locale, &r.numbering_system);
-    let fmt = DecimalFormatter::try_new_unstable(&dp, prefs, decimal_options(r.use_grouping));
+    let fmt = DecimalFormatter::try_new_unstable(dp, prefs, decimal_options(r.use_grouping));
     match fmt {
         Ok(f) => {
             let mut s = String::new();
@@ -1351,33 +1355,76 @@ fn render_compact(r: &ResolvedNf, dp: &BlobRef<'_>, prefs: &DecimalFormatterPref
     }
 }
 
-fn render_sci(r: &ResolvedNf, dp: &BlobRef<'_>, prefs: &DecimalFormatterPreferences, dec: &Decimal) -> String {
-    if dec.absolute.is_zero() {
+/// 科学/工程记数的尾数与指数：指数由未截位的绝对值算出，避免小数值被 mxfd 截零。
+/// 科学记数 mag≥0 时指数取 mag、尾数保留小数；mag<0 时尾数为有效数字整串。
+/// 工程记数指数取 mag（mag 为 1 或 2 时归零），尾数一位整数。
+fn sci_scaled(r: &ResolvedNf, ax: f64) -> (i16, UnsignedDecimal) {
+    let d = Decimal::try_from_f64(ax, FloatPrecision::SignificantDigits(17))
+        .map(|d| d.absolute)
+        .unwrap_or_default();
+    if d.is_zero() {
+        return (0, d);
+    }
+    let mag = d.nonzero_magnitude_start();
+    let sig = sig_digit_count(&d);
+    let e = match r.notation {
+        Notation::Scientific => {
+            if mag >= 0 {
+                mag
+            } else {
+                mag - (sig - 1)
+            }
+        }
+        _ => {
+            if (1..=2).contains(&mag) {
+                0
+            } else {
+                mag
+            }
+        }
+    };
+    let mut mant = d;
+    mant.multiply_pow10(-e);
+    (e, mant)
+}
+
+fn render_sci(r: &ResolvedNf, dp: &BlobRef<'_>, prefs: &DecimalFormatterPreferences, dec: &Decimal, ax: f64) -> String {
+    let (e, mant) = sci_scaled(r, ax);
+    if mant.is_zero() {
         return "0E0".to_string();
     }
-    let d = dec.absolute.nonzero_magnitude_start() + 1;
-    let exp = if r.notation == Notation::Scientific { d - 1 } else { ((d - 1) / 3) * 3 };
-    let mut mant = dec.absolute.clone();
-    mant.multiply_pow10(-exp);
-    let fmt = DecimalFormatter::try_new_unstable(&dp, *prefs, decimal_options(r.use_grouping));
+    let mut mdec = Decimal::new(Sign::None, mant);
+    apply_digits(r, &mut mdec, ax);
+    let fmt = DecimalFormatter::try_new_unstable(dp, *prefs, decimal_options(r.use_grouping));
     let mant_str = match fmt {
         Ok(f) => {
             let mut s = String::new();
-            let _ = f.format(&Decimal::new(Sign::None, mant)).write_to(&mut s);
+            let _ = f.format(&mdec).write_to(&mut s);
             s
         }
-        Err(_) => mant.to_string(),
+        Err(_) => mdec.to_string(),
     };
-    format!("{mant_str}E{exp}")
+    let sign = match dec.sign {
+        Sign::Negative => "-",
+        Sign::Positive => "+",
+        Sign::None => "",
+    };
+    let exp_sign = if e < 0 { "-" } else { "" };
+    format!("{sign}{mant_str}E{exp_sign}{}", e.unsigned_abs())
 }
 
-/// formatToParts 的分段渲染：标准小数走 ICU parts，其余按字符串切分。
+/// formatToParts 的分段渲染：标准小数走 ICU parts，百分数/货币按前后缀切分，
+/// 紧凑按数字串与后缀切分，科学/工程按尾数与指数切分。
 fn format_parts(r: &ResolvedNf, x: f64) -> Vec<(&'static str, String)> {
     if x.is_nan() {
-        return vec![("nan", "NaN".to_string())];
+        let mut parts = sign_parts(r, x);
+        parts.push(("nan", "NaN".to_string()));
+        return parts;
     }
     if x.is_infinite() {
-        return vec![("infinity", if x < 0.0 { "-∞".to_string() } else { "∞".to_string() })];
+        let mut parts = sign_parts(r, x);
+        parts.push(("infinity", if x < 0.0 { "-∞".to_string() } else { "∞".to_string() }));
+        return parts;
     }
     let sign = pick_sign(r, x);
     let mut ax = x.abs();
@@ -1392,17 +1439,250 @@ fn format_parts(r: &ResolvedNf, x: f64) -> Vec<(&'static str, String)> {
     dec.sign = sign;
     data::with_blob(|p| {
         let prefs = locale_to_prefs(&r.locale, &r.numbering_system);
-        if r.style == Style::Decimal && r.notation == Notation::Standard {
-            let fmt = DecimalFormatter::try_new_unstable(&p, prefs, decimal_options(r.use_grouping));
+        match (r.style, r.notation) {
+            (Style::Decimal, Notation::Standard) => decimal_parts(&p, r, &prefs, &dec),
+            (Style::Decimal, Notation::Compact) => compact_parts(&p, r, &prefs, &dec, ax),
+            (Style::Decimal, Notation::Scientific) | (Style::Decimal, Notation::Engineering) => {
+                sci_parts(&p, r, &prefs, &dec, ax)
+            }
+            (Style::Percent, Notation::Standard) => percent_parts(&p, r, &dec, ax),
+            (Style::Currency, _) => currency_parts(&p, r, &dec, ax),
+            _ => vec![("literal", render(r, &p, &dec, ax))],
+        }
+    })
+}
+
+/// signDisplay 决议出的前置符号分段。
+fn sign_parts(r: &ResolvedNf, x: f64) -> Vec<(&'static str, String)> {
+    match pick_sign(r, x) {
+        Sign::Negative => vec![("minusSign", "-".to_string())],
+        Sign::Positive => vec![("plusSign", "+".to_string())],
+        Sign::None => vec![],
+    }
+}
+
+/// 标准小数的 ICU 原生分段。
+fn decimal_parts(
+    p: &BlobRef<'_>, r: &ResolvedNf, prefs: &DecimalFormatterPreferences, dec: &Decimal,
+) -> Vec<(&'static str, String)> {
+    let fmt = DecimalFormatter::try_new_unstable(p, *prefs, decimal_options(r.use_grouping));
+    match fmt {
+        Ok(f) => {
+            let mut collector = PartCollector::default();
+            let _ = f.format(dec).write_to_parts(&mut collector);
+            collector.parts
+        }
+        Err(_) => vec![("literal", dec.to_string())],
+    }
+}
+
+/// 把数字串前后的装饰串（符号、会计括号、货币/百分号）切成类型分段。
+fn split_deco(deco: &str, token: &str, token_type: &'static str) -> Vec<(&'static str, String)> {
+    let mut parts = Vec::new();
+    let mut rest = deco;
+    let mut close: Option<&str> = None;
+    if rest.ends_with(')') {
+        close = Some(")");
+        rest = &rest[..rest.len() - 1];
+    }
+    while !rest.is_empty() {
+        if rest.starts_with('(') {
+            parts.push(("literal", "(".to_string()));
+            rest = &rest[1..];
+        } else if rest.starts_with('+') {
+            parts.push(("plusSign", "+".to_string()));
+            rest = &rest[1..];
+        } else if rest.starts_with('-') {
+            parts.push(("minusSign", "-".to_string()));
+            rest = &rest[1..];
+        } else {
+            break;
+        }
+    }
+    if !rest.is_empty() {
+        if rest == token {
+            parts.push((token_type, token.to_string()));
+        } else if let Some(head) = rest.strip_suffix(token) {
+            if !head.is_empty() {
+                parts.push(("literal", head.to_string()));
+            }
+            parts.push((token_type, token.to_string()));
+        } else if let Some(tail) = rest.strip_prefix(token) {
+            parts.push((token_type, token.to_string()));
+            if !tail.is_empty() {
+                parts.push(("literal", tail.to_string()));
+            }
+        } else {
+            parts.push(("literal", rest.to_string()));
+        }
+    }
+    if let Some(c) = close {
+        parts.push(("literal", c.to_string()));
+    }
+    parts
+}
+
+/// 百分数分段：符号 + 数字 + 百分号。数字串与整串对齐切分前后缀。
+fn percent_parts(p: &BlobRef<'_>, r: &ResolvedNf, dec: &Decimal, ax: f64) -> Vec<(&'static str, String)> {
+    let locale_str = data::blob_locale(&r.locale);
+    let prefs = locale_to_prefs(&locale_str, &r.numbering_system);
+    let unsigned = Decimal::new(Sign::None, dec.absolute.clone());
+    let num = decimal_parts(p, r, &prefs, &unsigned);
+    let n_str: String = num.iter().map(|(_, v)| v.as_str()).collect();
+    let full = render(r, p, dec, ax);
+    let pos = full.find(n_str.as_str()).unwrap_or(0);
+    let mut parts = split_deco(&full[..pos], "%", "percentSign");
+    parts.extend(num);
+    parts.extend(split_deco(&full[pos + n_str.len()..], "%", "percentSign"));
+    parts
+}
+
+/// 货币分段：符号/代码/名称 + 数字 + 会计括号。
+fn currency_parts(p: &BlobRef<'_>, r: &ResolvedNf, dec: &Decimal, ax: f64) -> Vec<(&'static str, String)> {
+    let locale_str = data::blob_locale(&r.locale);
+    let prefs = locale_to_prefs(&locale_str, &r.numbering_system);
+    let dl = CurrencyEssentialsV1::make_locale(prefs.locale_preferences);
+    let token = currency_str(r, p, &dl);
+    let unsigned = Decimal::new(Sign::None, dec.absolute.clone());
+    let num = decimal_parts(p, r, &prefs, &unsigned);
+    let n_str: String = num.iter().map(|(_, v)| v.as_str()).collect();
+    let full = render(r, p, dec, ax);
+    let pos = full.find(n_str.as_str()).unwrap_or(0);
+    let mut parts = split_deco(&full[..pos], &token, "currency");
+    parts.extend(num);
+    parts.extend(split_deco(&full[pos + n_str.len()..], &token, "currency"));
+    parts
+}
+
+/// 货币显示串（符号/代码/名称），与 render_currency 的取法一致。
+fn currency_str(r: &ResolvedNf, dp: &BlobRef<'_>, dl: &icu_provider::prelude::DataLocale) -> String {
+    let Ok(code) = CurrencyType::try_from_str(&r.currency) else {
+        return r.currency.clone();
+    };
+    let width = if r.currency_display == CurrencyDisplay::NarrowSymbol {
+        CurrencySymbolWidth::Narrow
+    } else {
+        CurrencySymbolWidth::Short
+    };
+    let mut buf = tinystr::TinyAsciiStr::<4>::default();
+    let attrs = CurrencySymbolsV1::make_attributes(code, width, &mut buf);
+    let symbol: Option<DataPayload<CurrencySymbolsV1>> = dp
+        .load(DataRequest {
+            id: DataIdentifierBorrowed::for_marker_attributes_and_locale(attrs, dl),
+            ..Default::default()
+        })
+        .ok()
+        .map(|rsp| rsp.payload);
+    match r.currency_display {
+        CurrencyDisplay::Code => r.currency.clone(),
+        CurrencyDisplay::Name => currency_name(dp, dl, &r.currency),
+        _ => symbol
+            .as_ref()
+            .map(|s| s.get().as_str().to_string())
+            .unwrap_or_else(|| r.currency.clone()),
+    }
+}
+
+/// 紧凑分段：符号 + 数字串 + 紧凑后缀（可选空格 literal + 符号）。
+fn compact_parts(
+    p: &BlobRef<'_>, r: &ResolvedNf, prefs: &DecimalFormatterPreferences, dec: &Decimal, ax: f64,
+) -> Vec<(&'static str, String)> {
+    let full = render(r, p, dec, ax);
+    let mut parts = Vec::new();
+    let mut rest = full.as_str();
+    if let Some(s) = rest.strip_prefix('-') {
+        parts.push(("minusSign", "-".to_string()));
+        rest = s;
+    } else if let Some(s) = rest.strip_prefix('+') {
+        parts.push(("plusSign", "+".to_string()));
+        rest = s;
+    }
+    let num_end = rest
+        .find(|c: char| !c.is_ascii_digit() && !matches!(c, ',' | '.' | '\u{200e}' | '\u{200f}'))
+        .unwrap_or(rest.len());
+    let num_str = &rest[..num_end];
+    let suffix = &rest[num_end..];
+    if !num_str.is_empty() {
+        if let Some(d) = parse_compact_number(num_str) {
+            let fmt = DecimalFormatter::try_new_unstable(p, *prefs, decimal_options(r.use_grouping));
             if let Ok(f) = fmt {
                 let mut collector = PartCollector::default();
-                let _ = f.format(&dec).write_to_parts(&mut collector);
-                return collector.parts;
+                let _ = f.format(&Decimal::new(Sign::None, d)).write_to_parts(&mut collector);
+                parts.extend(collector.parts);
             }
         }
-        let s = render(r, p, &dec);
-        vec![("literal", s)]
-    })
+    }
+    if !suffix.is_empty() {
+        let ws = suffix.len() - suffix.trim_start_matches([' ', '\u{a0}', '\u{202f}', '\u{2009}']).len();
+        if ws > 0 {
+            parts.push(("literal", suffix[..ws].to_string()));
+        }
+        parts.push(("compact", suffix[ws..].to_string()));
+    }
+    parts
+}
+
+/// 把紧凑数字串解析回 Decimal：分组符剔除，小数点归一为 `.`。两种分隔符并存时
+/// 最后一个为小数点（de 的 `1.234,56`），单一类型即该类型。
+fn parse_compact_number(s: &str) -> Option<UnsignedDecimal> {
+    let dots = s.matches('.').count();
+    let commas = s.matches(',').count();
+    let decimal_char = if dots > 0 && commas > 0 {
+        s.chars().rev().find(|&c| matches!(c, '.' | ','))
+    } else if dots > 0 {
+        Some('.')
+    } else if commas > 0 {
+        Some(',')
+    } else {
+        None
+    };
+    let mut canonical = String::with_capacity(s.len());
+    for c in s.chars() {
+        if Some(c) == decimal_char {
+            canonical.push('.');
+        } else if matches!(c, '.' | ',') {
+            // 分组符，丢弃
+        } else {
+            canonical.push(c);
+        }
+    }
+    canonical.parse::<UnsignedDecimal>().ok()
+}
+
+/// 科学/工程分段：符号 + 尾数 + E + 指数符号 + 指数。
+fn sci_parts(
+    p: &BlobRef<'_>, r: &ResolvedNf, prefs: &DecimalFormatterPreferences, dec: &Decimal, ax: f64,
+) -> Vec<(&'static str, String)> {
+    let mut parts = match dec.sign {
+        Sign::Negative => vec![("minusSign", "-".to_string())],
+        Sign::Positive => vec![("plusSign", "+".to_string())],
+        Sign::None => vec![],
+    };
+    let (e, mant) = sci_scaled(r, ax);
+    if mant.is_zero() {
+        parts.push(("integer", "0".to_string()));
+        parts.push(("exponentSeparator", "E".to_string()));
+        parts.push(("exponentInteger", "0".to_string()));
+        return parts;
+    }
+    let mut mdec = Decimal::new(Sign::None, mant);
+    apply_digits(r, &mut mdec, ax);
+    let fmt = DecimalFormatter::try_new_unstable(p, *prefs, decimal_options(r.use_grouping));
+    let mant_parts = match fmt {
+        Ok(f) => {
+            let mut collector = PartCollector::default();
+            let _ = f.format(&mdec).write_to_parts(&mut collector);
+            collector.parts
+        }
+        Err(_) => vec![("integer", mdec.to_string())],
+    };
+    parts.extend(mant_parts);
+    parts.push(("exponentSeparator", "E".to_string()));
+    if e < 0 {
+        parts.push(("exponentMinusSign", "-".to_string()));
+    }
+    parts.push(("exponentInteger", e.unsigned_abs().to_string()));
+    parts
 }
 
 /// writeable parts 收集器：栈式帧，嵌套 part 开始前先冲刷父帧，保证分段顺序。
