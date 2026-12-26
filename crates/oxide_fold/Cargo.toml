@@ -9,7 +9,7 @@ description = "OxideJS - forward constant propagation and constant folding pass 
 [dependencies]
 oxide_ir = { path = "../oxide_ir" }
 oxide_bytecode = { path = "../oxide_bytecode" }
-oxide_runtime_api = { path = "../oxide_runtime_api" }
+oxide_ecma_ops = { path = "../oxide_ecma_ops" }
 oxide_types = { path = "../oxide_types" }
 oxide_log = { path = "../oxide_log" }
 num-bigint = "0.4"

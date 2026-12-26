@@ -1,0 +1,13 @@
+[package]
+name = "oxide_compiler_api"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+rust-version.workspace = true
+description = "OxideJS - dynamic compile service traits shared by VM and compiler"
+
+[dependencies]
+oxide_bytecode = { path = "../oxide_bytecode" }
+
+[lints]
+workspace = true

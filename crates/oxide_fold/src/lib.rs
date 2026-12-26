@@ -16,7 +16,7 @@
 //! - 池溢出守卫：常量池满（`u16::MAX`）时 A 组与 C 组改写禁用（不新增常量），
 //!   B 组（MOV）不受影响；`const_overflow` 已被 emit 层置位时整个 pass 跳过。
 //!
-//! 折值计算复用 `oxide_runtime_api::coercion` 的纯函数族（`to_number` /
+//! 折值计算复用 `oxide_ecma_ops::coercion` 的纯函数族（`to_number` /
 //! `to_int32` / `to_uint32` / `to_boolean` / `relational_compare` /
 //! `abstract_eq_primitives` / `strict_equality`），与 emit 层字面量折叠同源，
 //! 杜绝两层折叠各自镜像运行时语义的漂移风险。

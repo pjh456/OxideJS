@@ -1,5 +1,8 @@
 //! 动态编译服务接口：`Vm` 经它把源码编译为 `CompiledModule`，
 //! 解耦 `oxide_vm` 对 `oxide_compiler` / `oxide_parser` 的直接依赖。
+//!
+//! 默认实现 `DefaultCompilerService` 在 `oxide_compiler`；VM 侧
+//! （`oxide_async`）只依赖本 crate 的 trait 面。
 
 use oxide_bytecode::module::CompiledModule;
 

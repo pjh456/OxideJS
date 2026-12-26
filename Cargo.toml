@@ -15,6 +15,8 @@ members = [
     "crates/oxide_liveness",
     "crates/oxide_regalloc",
     "crates/oxide_types",
+    "crates/oxide_ecma_ops",
+    "crates/oxide_compiler_api",
     "crates/oxide_vm",
     "crates/oxide_props",
     "crates/oxide_async",

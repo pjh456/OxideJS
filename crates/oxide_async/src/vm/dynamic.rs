@@ -7,7 +7,8 @@ use std::sync::{Arc, OnceLock};
 
 use oxide_bytecode::module::CompiledModule;
 use oxide_bytecode::opcode::{self, OpCode};
-use oxide_runtime_api::{CompilerService, EvalCallForm, ModuleSourceLoader};
+use oxide_compiler_api::{CompilerService, ModuleSourceLoader};
+use oxide_runtime_api::EvalCallForm;
 use oxide_types::object::PropAttributes;
 use oxide_types::value::JsValue;
 

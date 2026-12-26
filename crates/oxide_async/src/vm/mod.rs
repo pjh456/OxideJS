@@ -235,7 +235,7 @@ pub struct Vm {
     /// points 与动态编译测试经 `set_compiler_service` 注入真实实现。
     /// `Arc<dyn CompilerService>` 因 trait `Send + Sync` 而 Send + Sync，
     /// 不破坏 `unsafe impl Send for Vm`。
-    pub compiler: Arc<dyn oxide_runtime_api::CompilerService>,
+    pub compiler: Arc<dyn oxide_compiler_api::CompilerService>,
     /// 每 VM 的 realm 组合：内核会话（builtin world 与 global 对象）、
     /// session GC 簿记与 10 个内建原型槽（见 `realm` 模块）。以 `Arc` 持有：
     /// 可变组经 `RefCell` 内部可变性在 `&Arc<Realm>` 下改写，teardown 归
@@ -753,7 +753,7 @@ impl Vm {
     ///
     /// # 副作用
     /// - 替换 `compiler` 句柄（`Arc` 克隆，无其他状态变更）。
-    pub fn set_compiler_service(&mut self, service: Arc<dyn oxide_runtime_api::CompilerService>) {
+    pub fn set_compiler_service(&mut self, service: Arc<dyn oxide_compiler_api::CompilerService>) {
         self.compiler = service;
     }
 

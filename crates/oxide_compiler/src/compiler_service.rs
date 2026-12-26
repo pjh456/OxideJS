@@ -2,8 +2,8 @@
 //! parse 错误映射的唯一实现源。
 
 use oxide_bytecode::module::CompiledModule;
+use oxide_compiler_api::{CompilerService, ModuleSourceLoader};
 use oxide_parser::Program;
-use oxide_runtime_api::{CompilerService, ModuleSourceLoader};
 
 use crate::compiler::Compiler;
 
@@ -52,7 +52,7 @@ impl CompilerService for DefaultCompilerService {
         // 模块源按磁盘文件读入（非 source_encoded 形态），故不设 source_encoded。
         oxide_parser::with_parse_allocator(|allocator| {
             let program = parse_module_program(allocator, source)?;
-            // 适配 runtime_api 加载器到 emit 层加载器（依赖解析回调）。
+            // 适配编译服务 API 加载器到 emit 层加载器（依赖解析回调）。
             let mut emit_loader = EmitLoaderAdapter { inner: loader };
             Compiler::new().compile_module(&program, module_path, &mut emit_loader)
         })
@@ -65,7 +65,7 @@ fn parse_module_program<'a>(allocator: &'a oxide_parser::Allocator, source: &'a 
         .map_err(|errs| errs.into_iter().map(|e| e.message).collect::<Vec<_>>().join("\n"))
 }
 
-/// 把 `runtime_api` 的模块加载器适配为 `oxide_emit` 的加载器：
+/// 把 `oxide_compiler_api` 的模块加载器适配为 `oxide_emit` 的加载器：
 /// 依赖解析回调的桥接，种类恒为 JS（数据模块种类由 emit 层按需判定）。
 struct EmitLoaderAdapter<'a> {
     inner: &'a mut dyn ModuleSourceLoader,

@@ -10,6 +10,10 @@
 //! trait 面向泛型而非对象安全：单态化 `H = Vm` 使每个 `host.*()` 调用内联，
 //! 相对 builtins 直接位于 `oxide_vm` 内部没有运行时开销。
 //!
+//! 纯强转与比较（ToNumber/ToString/ToBoolean、等值与比较、Number 格式化）在
+//! `oxide_ecma_ops`，动态编译服务 trait 在 `oxide_compiler_api`；本 crate 整体
+//! 再导出两者，`oxide_runtime_api::*` 路径不变。
+//!
 //! Error 的 `create_*` 助手、Map/Set 存储结构、TypedArray vtable 与模块命名空间
 //! 条目表机制留本 crate；Object、Reflect、Function、Error 构造器与原型方法、
 //! Proxy、Console、全局函数（URI 编解码与 Annex B escape/unescape）、占位 stub、
@@ -51,10 +55,8 @@ pub mod ta_view;
 
 /// 内置绑定声明式注册表（`BuiltinSpec` / `BuiltinRegistry` 与静态注入钩子）。
 pub mod builtin_registry;
-/// ECMAScript 强转函数族。
+/// ECMAScript 对象完整强转与宿主入口；纯强转与比较在 `oxide_ecma_ops`。
 mod coercion;
-/// 动态编译服务接口（`Vm` 经它解耦对编译器的直接依赖）。
-pub mod compiler_service;
 /// builtins 依赖的 `VmHost` 能力面：门面组合各能力子 trait。
 mod host;
 /// builtin native 函数的三态返回值。
@@ -66,18 +68,20 @@ pub use builtin_registry::{
     BuiltinTarget,
 };
 pub use coercion::{
-    abstract_eq, abstract_eq_primitives, bigint_data, bigint_to_f64, bigint_to_string, format_error_message,
-    js_number_to_string, materialize_string_box, push_to_string, push_units_to, relational_compare, same_value,
-    same_value_zero, strict_equality, string_concat, string_value_eq, to_bigint_full, to_boolean, to_int32,
-    to_integer_or_infinity, to_integer_or_infinity_bounded, to_length, to_number, to_number_full, to_object,
-    to_primitive, to_string, to_string_for_string_constructor, to_string_full, to_string_value_full, to_uint32,
-    to_units_full, well_known_symbol_name, write_number_into, ToPrimitiveHint,
+    abstract_eq, materialize_string_box, to_bigint_full, to_integer_or_infinity_bounded, to_number_full, to_object,
+    to_primitive, to_string_for_string_constructor, to_string_full, to_string_value_full, to_units_full,
 };
-pub use compiler_service::{CompilerService, ModuleSourceLoader};
 pub use host::{
     EvalCallForm, HostAtomics, HostBroadcast, HostCalls, HostCoercion, HostDynamicCompile, HostErrors, HostKernel,
     HostProperties, HostRegisters, HostSymbols, HostValues, ModuleEvalState, ProtoKind, ShapeNode, VmHost,
 };
 pub use native_result::{
     arraylike_get, create_new_array, engine_error, from_engine_error, is_callable, is_constructor_value, NativeResult,
+};
+pub use oxide_compiler_api::{CompilerService, ModuleSourceLoader};
+pub use oxide_ecma_ops::coercion::{
+    abstract_eq_primitives, bigint_data, bigint_to_f64, bigint_to_string, format_error_message, js_number_to_string,
+    push_to_string, push_units_to, relational_compare, same_value, same_value_zero, strict_equality, string_concat,
+    string_value_eq, to_boolean, to_int32, to_integer_or_infinity, to_length, to_number, to_string, to_uint32,
+    well_known_symbol_name, write_number_into, ToPrimitiveHint,
 };

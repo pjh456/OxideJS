@@ -2,7 +2,7 @@
 //! 选支（B 组）。
 //!
 //! 折值编码逐运算符镜像运行时产物编码，保证物化后与运行时执行结果逐字节
-//! 一致：折值计算复用 `oxide_runtime_api::coercion` 的纯函数族（`to_number` /
+//! 一致：折值计算复用 `oxide_ecma_ops::coercion` 的纯函数族（`to_number` /
 //! `to_int32` / `to_uint32` / `to_boolean` / `relational_compare` /
 //! `abstract_eq_primitives` / `strict_equality`），与 emit 层字面量折叠同源，
 //! 杜绝两层折叠各自镜像运行时语义的漂移风险。
@@ -26,7 +26,7 @@
 
 use oxide_bytecode::module::Constant;
 use oxide_bytecode::opcode::OpCode;
-use oxide_runtime_api::{
+use oxide_ecma_ops::coercion::{
     abstract_eq_primitives, relational_compare, strict_equality, to_boolean, to_int32, to_number, to_uint32,
 };
 use oxide_types::string_forge::encode_key;

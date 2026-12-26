@@ -6,8 +6,8 @@ use parking_lot::{Condvar, Mutex};
 
 use crate::vm::Vm;
 use crate::{vm_debug, vm_trace, vm_warn};
+use oxide_compiler_api::CompilerService;
 use oxide_kernel::kernel::KernelCore;
-use oxide_runtime_api::CompilerService;
 
 struct VmPoolInner {
     available: Vec<Vm>,

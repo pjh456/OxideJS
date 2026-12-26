@@ -10,6 +10,8 @@ description = "OxideJS - VmHost trait: the abstract Vm interface builtins are wr
 oxide_bytecode = { path = "../oxide_bytecode" }
 oxide_types = { path = "../oxide_types" }
 oxide_kernel = { path = "../oxide_kernel" }
+oxide_ecma_ops = { path = "../oxide_ecma_ops" }
+oxide_compiler_api = { path = "../oxide_compiler_api" }
 num-bigint = "0.4"
 num-traits = "0.2"
 num-integer = "0.1"

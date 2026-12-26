@@ -16,6 +16,7 @@ host = []
 oxide_types = { path = "../oxide_types" }
 oxide_kernel = { path = "../oxide_kernel" }
 oxide_runtime_api = { path = "../oxide_runtime_api" }
+oxide_compiler_api = { path = "../oxide_compiler_api" }
 oxide_builtins_array = { path = "../oxide_builtins/array" }
 oxide_builtins_collections = { path = "../oxide_builtins/collections" }
 oxide_builtins_core = { path = "../oxide_builtins/core" }

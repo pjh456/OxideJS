@@ -17,11 +17,11 @@
 //! TypeError，保持运行时指令为该异常的唯一来源）。
 
 use oxide_bytecode::module::Constant;
-use oxide_parser::{BinaryOperator, Expression, LogicalOperator, UnaryOperator};
-use oxide_runtime_api::{
+use oxide_ecma_ops::coercion::{
     abstract_eq_primitives, bigint_to_string, js_number_to_string, relational_compare, strict_equality, to_boolean,
     to_int32, to_number, to_uint32,
 };
+use oxide_parser::{BinaryOperator, Expression, LogicalOperator, UnaryOperator};
 use oxide_types::string_forge::{decode_key, encode_key};
 use oxide_types::value::JsValue;
 

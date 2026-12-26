@@ -550,7 +550,7 @@ fn shadow_realm_prototype_value(vm: &mut Vm) -> JsValue {
 /// importValue 的模块加载器：以 `base_dir` 为基准解析相对导入，读磁盘 fixture 源码。
 struct ImportValueLoader;
 
-impl oxide_runtime_api::ModuleSourceLoader for ImportValueLoader {
+impl oxide_compiler_api::ModuleSourceLoader for ImportValueLoader {
     fn resolve(&mut self, base_dir: &str, specifier: &str) -> Result<(String, String), String> {
         let base = std::path::Path::new(base_dir);
         let full = if specifier.starts_with('/') {

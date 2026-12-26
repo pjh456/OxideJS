@@ -1683,6 +1683,7 @@ dependencies = [
  "oxide_builtins_typed_arrays",
  "oxide_bytecode",
  "oxide_compiler",
+ "oxide_compiler_api",
  "oxide_emit",
  "oxide_host",
  "oxide_ir",
@@ -1968,6 +1969,7 @@ dependencies = [
  "oxide_bytecode",
  "oxide_cfg",
  "oxide_code_cache",
+ "oxide_compiler_api",
  "oxide_dce",
  "oxide_emit",
  "oxide_fold",
@@ -1976,9 +1978,15 @@ dependencies = [
  "oxide_log",
  "oxide_parser",
  "oxide_regalloc",
- "oxide_runtime_api",
  "rustc-hash",
  "serde",
+]
+
+[[package]]
+name = "oxide_compiler_api"
+version = "0.21.86"
+dependencies = [
+ "oxide_bytecode",
 ]
 
 [[package]]
@@ -1996,16 +2004,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxide_ecma_ops"
+version = "0.21.86"
+dependencies = [
+ "num-bigint",
+ "num-traits",
+ "oxide_types",
+ "ryu",
+]
+
+[[package]]
 name = "oxide_emit"
 version = "0.21.86"
 dependencies = [
  "num-bigint",
  "oxc_allocator",
  "oxide_bytecode",
+ "oxide_ecma_ops",
  "oxide_ir",
  "oxide_log",
  "oxide_parser",
- "oxide_runtime_api",
  "oxide_types",
  "regress",
 ]
@@ -2033,9 +2051,9 @@ version = "0.21.86"
 dependencies = [
  "num-bigint",
  "oxide_bytecode",
+ "oxide_ecma_ops",
  "oxide_ir",
  "oxide_log",
- "oxide_runtime_api",
  "oxide_types",
 ]
 
@@ -2047,6 +2065,7 @@ dependencies = [
  "oxide_builtins_primitives",
  "oxide_bytecode",
  "oxide_compiler",
+ "oxide_compiler_api",
  "oxide_kernel",
  "oxide_log",
  "oxide_parser",
@@ -2154,6 +2173,8 @@ dependencies = [
  "num-integer",
  "num-traits",
  "oxide_bytecode",
+ "oxide_compiler_api",
+ "oxide_ecma_ops",
  "oxide_engine",
  "oxide_kernel",
  "oxide_log",

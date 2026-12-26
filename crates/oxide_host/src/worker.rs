@@ -16,9 +16,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use oxide_builtins_host::message_value::{rehydrate_message, MessageValue};
+use oxide_compiler_api::CompilerService;
 use oxide_kernel::kernel::KernelCore;
 use oxide_kernel::message_queue::{channel, Receiver, Sender, Timeout};
-use oxide_runtime_api::{CompilerService, NativeResult};
+use oxide_runtime_api::NativeResult;
 use oxide_types::object::JsObject;
 use oxide_types::value::JsValue;
 use oxide_vm::vm::{Vm, WorkerHandle};

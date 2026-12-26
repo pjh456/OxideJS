@@ -13,6 +13,7 @@ oxide_builtins_primitives = { path = "../oxide_builtins/primitives" }
 oxide_kernel = { path = "../oxide_kernel" }
 oxide_log = { path = "../oxide_log" }
 oxide_runtime_api = { path = "../oxide_runtime_api" }
+oxide_compiler_api = { path = "../oxide_compiler_api" }
 oxide_types = { path = "../oxide_types" }
 oxide_vm = { path = "../oxide_vm" }
 

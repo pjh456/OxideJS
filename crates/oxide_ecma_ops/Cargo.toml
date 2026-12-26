@@ -1,0 +1,16 @@
+[package]
+name = "oxide_ecma_ops"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+rust-version.workspace = true
+description = "OxideJS - ECMA-262 pure coercion and comparison abstract operations"
+
+[dependencies]
+oxide_types = { path = "../oxide_types" }
+num-bigint = "0.4"
+num-traits = "0.2"
+ryu.workspace = true
+
+[lints]
+workspace = true
