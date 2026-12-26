@@ -14,12 +14,7 @@ use oxide_liveness::LiveInfo;
 /// 单遍死指令标记：就地改写 `keep`（保活/删除标记），f 只读。
 pub(super) fn pass_dead_with_liveness(f: &IRFunction, live: &LiveInfo, keep: &mut [bool]) {
     // label 目标位图：label_pos 指向的 Inst 下标；越界槽防御性忽略（label_pos 由 emit 回填，可能未填或失效）。
-    let mut label_target = vec![false; f.insts.len()];
-    for pos in f.label_pos.iter().flatten() {
-        if let Some(t) = label_target.get_mut(*pos) {
-            *t = true;
-        }
-    }
+    let label_target = oxide_ir::label_targets(f);
     // escaped 槽位图：nested 树 LOAD_VAR.a / STORE_VAR.rd 直引的父槽（父 liveness 看不到
     // 跨函数读，删 STORE_VAR 后子模块会读陈旧/undefined 槽）
     let mut max_reg: usize = 0;

@@ -376,13 +376,13 @@ pub(super) fn spilled_builtin_bindings(f: &IRFunction, map: &AllocMap) -> Vec<(S
 fn collect_escaped(nested: &[IRFunction], out: &mut Vec<u32>) {
     for sub in nested {
         for inst in &sub.insts {
-            let slot = match inst.op {
-                OpCode::LOAD_VAR => inst.a,
-                OpCode::STORE_VAR => inst.rd,
-                _ => Operand::None,
+            let slot = match oxide_ir::var_slot(inst.op) {
+                Some(oxide_ir::VarSlot::A) => &inst.a,
+                Some(oxide_ir::VarSlot::Rd) => &inst.rd,
+                None => continue,
             };
             if let Operand::Reg(r) = slot {
-                out.push(r);
+                out.push(*r);
             }
         }
         collect_escaped(&sub.nested, out);
@@ -397,14 +397,14 @@ fn collect_own_escaped(f: &IRFunction, out: &mut Vec<u32>) {
         return;
     }
     for inst in &f.insts {
-        let slot = match inst.op {
-            OpCode::LOAD_VAR => inst.a,
-            OpCode::STORE_VAR => inst.rd,
-            _ => Operand::None,
+        let slot = match oxide_ir::var_slot(inst.op) {
+            Some(oxide_ir::VarSlot::A) => &inst.a,
+            Some(oxide_ir::VarSlot::Rd) => &inst.rd,
+            None => continue,
         };
         if let Operand::Reg(r) = slot {
-            if r < base {
-                out.push(r);
+            if *r < base {
+                out.push(*r);
             }
         }
     }

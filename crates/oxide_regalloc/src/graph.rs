@@ -1,6 +1,6 @@
 //! 干涉图构建 + 预着色 + 可分配色集。
 //!
-//! - 真实 vreg：字面 `Operand::Reg(r)`（rd/a/b）+ CALL 系参数连续区间 [first, first+nargs)
+//! - 真实 vreg：字面 `Operand::Reg(r)`（rd/a/b）+ 语义表 uses 槽位序解析 ext 族
 //! - 干涉边：逐指令 `live_before[i]` 中同时 live 的真实 vreg 两两加边（fresh vreg 按 at==i 并入）
 //! - 预着色：参数段 [param_base, base+count) 钉死原号（VM 调用契约）；escaped vreg
 //!   （nested `LOAD_VAR.a`/`STORE_VAR.rd` 直引父槽）钉死原槽号且排除 spill
@@ -11,7 +11,6 @@
 
 use std::collections::BTreeMap;
 
-use oxide_bytecode::opcode::OpCode;
 use oxide_ir::operand::Operand;
 use oxide_ir::IRFunction;
 use oxide_liveness::LiveInfo;
@@ -34,14 +33,16 @@ pub(super) struct InterferenceGraph {
     pub arg_window_base: u32,
 }
 
-/// 收集全部真实 vreg（Vec 排序去重保确定性）：
-/// 字面 `Operand::Reg(r)`（rd/a/b 三槽）+ CALL/CALL_NATIVE/NEW_EXPRESSION b 槽参数区间
-/// + SUPER_CALL a 槽参数区间。0 无条件排除（reg 0 永非真实——emit 分配寄存器从 ≥1 起）。
+/// 收集全部真实 vreg（Vec 排序去重保确定性）：字面 `Operand::Reg(r)`（rd/a/b 三槽，
+/// 含 def 槽）+ 语义表 uses 槽位序逐项解析 ext 族（Range 连续参数区、SpreadArgs、
+/// TemplateExprs、BrandReg、ExtReg）。0 无条件排除（reg 0 永非真实——emit 分配
+/// 寄存器从 ≥1 起）。
 ///
 /// 254/255 的过近似规则：live bitset 中位 254/255 无法区分 This/NewTarget 占用与
 /// 真实 vreg 活度，若函数存在该号真实 vreg（大函数场景）则按真实 vreg 建节点染色——
 /// 多出的边只造成过度约束（安全方向），缺失边才会错值。
 pub(super) fn collect_real_vregs(f: &IRFunction) -> Vec<u32> {
+    use oxide_bytecode::opcode::SlotSpec;
     let mut real: Vec<u32> = Vec::new();
     for inst in &f.insts {
         for o in [&inst.rd, &inst.a, &inst.b] {
@@ -51,48 +52,48 @@ pub(super) fn collect_real_vregs(f: &IRFunction) -> Vec<u32> {
                 }
             }
         }
-        let nargs = inst.ext.first().copied().unwrap_or(0);
-        let first = match inst.op {
-            OpCode::CALL | OpCode::CALL_NATIVE | OpCode::NEW_EXPRESSION => match inst.b {
-                Operand::Reg(fr) => Some(fr),
-                _ => None,
-            },
-            OpCode::SUPER_CALL => match inst.a {
-                Operand::Reg(fr) => Some(fr),
-                _ => None,
-            },
-            _ => None,
-        };
-        if let Some(fr) = first {
-            for r in fr..fr + nargs {
-                if r != 0 {
-                    real.push(r);
+        for &spec in inst.op.semantics().uses {
+            match spec {
+                SlotSpec::Slot(_) | SlotSpec::Reg0 => {}
+                SlotSpec::Range(slot) => {
+                    let nargs = inst.ext.first().copied().unwrap_or(0);
+                    if let Operand::Reg(first) = oxide_ir::contract::slot_operand(slot, inst) {
+                        for r in *first..*first + nargs {
+                            if r != 0 {
+                                real.push(r);
+                            }
+                        }
+                    }
                 }
-            }
-        }
-        // spread 调用系：ext 首字之后每个有序实参字是寄存器号（spread 源带高位标记）
-        if matches!(inst.op, OpCode::CALL_SPREAD | OpCode::NEW_EXPRESSION_SPREAD | OpCode::SUPER_CALL_SPREAD) {
-            for &w in inst.ext.iter().skip(1) {
-                let r = w & 0x7FFF_FFFF;
-                if r != 0 {
-                    real.push(r);
+                SlotSpec::SpreadArgs => {
+                    for &w in inst.ext.iter().skip(1) {
+                        let r = w & 0x7FFF_FFFF;
+                        if r != 0 {
+                            real.push(r);
+                        }
+                    }
                 }
-            }
-        }
-        // 计算键访问器：ext[0] 是 key 寄存器（高位标记 `0x8000_0000 | vreg`）。
-        if matches!(inst.op, OpCode::DEFINE_ACCESSOR_DYNAMIC | OpCode::DEFINE_ACCESSOR_ATTRS_DYNAMIC) {
-            let r = inst.ext.first().copied().unwrap_or(0) & 0x7FFF_FFFF;
-            if r != 0 {
-                real.push(r);
-            }
-        }
-        // CONCAT_N：ext[1..] 每个字是完整操作数 vreg（无高位标记）——漏收集则
-        // RegAlloc 不分配该 vreg，物理号冲突 → 错值。
-        if inst.op == OpCode::CONCAT_N {
-            for &w in inst.ext.iter().skip(1) {
-                let r = w & 0x7FFF_FFFF;
-                if r != 0 {
-                    real.push(r);
+                SlotSpec::TemplateExprs => {
+                    for seg in inst.ext.iter().skip(1) {
+                        if seg >> 31 == 1 {
+                            let r = seg & 0x7FFF_FFFF;
+                            if r != 0 {
+                                real.push(r);
+                            }
+                        }
+                    }
+                }
+                SlotSpec::BrandReg => {
+                    let r = inst.ext.first().copied().unwrap_or(0);
+                    if r != 0 {
+                        real.push(r);
+                    }
+                }
+                SlotSpec::ExtReg => {
+                    let r = inst.ext.first().copied().unwrap_or(0) & 0x7FFF_FFFF;
+                    if r != 0 {
+                        real.push(r);
+                    }
                 }
             }
         }
@@ -342,14 +343,14 @@ pub(super) fn build(f: &IRFunction, live: &LiveInfo, spill_set: &[u32], fresh: &
 fn collect_escaped(nested: &[IRFunction], out: &mut Vec<u32>) {
     for sub in nested {
         for inst in &sub.insts {
-            let slot = match inst.op {
-                OpCode::LOAD_VAR => inst.a,
-                OpCode::STORE_VAR => inst.rd,
-                _ => Operand::None,
+            let slot = match oxide_ir::var_slot(inst.op) {
+                Some(oxide_ir::VarSlot::A) => &inst.a,
+                Some(oxide_ir::VarSlot::Rd) => &inst.rd,
+                None => continue,
             };
             if let Operand::Reg(r) = slot {
-                if !out.contains(&r) {
-                    out.push(r);
+                if !out.contains(r) {
+                    out.push(*r);
                 }
             }
         }
@@ -368,16 +369,16 @@ fn collect_own_escaped(f: &IRFunction, pre_colors: &mut BTreeMap<u32, u32>, out:
         return; // 顶层/无父槽场景无分界，跳过
     }
     for inst in &f.insts {
-        let slot = match inst.op {
-            OpCode::LOAD_VAR => inst.a,
-            OpCode::STORE_VAR => inst.rd,
-            _ => Operand::None,
+        let slot = match oxide_ir::var_slot(inst.op) {
+            Some(oxide_ir::VarSlot::A) => &inst.a,
+            Some(oxide_ir::VarSlot::Rd) => &inst.rd,
+            None => continue,
         };
         if let Operand::Reg(r) = slot {
-            if r < base {
-                pre_colors.entry(r).or_insert(r);
-                if !out.contains(&r) {
-                    out.push(r);
+            if *r < base {
+                pre_colors.entry(*r).or_insert(*r);
+                if !out.contains(r) {
+                    out.push(*r);
                 }
             }
         }
@@ -388,6 +389,7 @@ fn collect_own_escaped(f: &IRFunction, pre_colors: &mut BTreeMap<u32, u32>, out:
 #[cfg(test)]
 mod tests {
     use super::*;
+    use oxide_bytecode::opcode::OpCode;
     use oxide_ir::inst::Inst;
     use oxide_ir::operand::Operand;
 

@@ -65,9 +65,9 @@ impl Default for Cfg {
 /// terminator 判定：块尾指令决定出边。
 ///
 /// 注意与 `oxide_ir::lower.rs::is_jump_op` 的差异：lowering 需要为 TRY_BEGIN /
-/// TRY_FINALLY_BEGIN 回填偏移所以把它们并列进 is_jump_op；但 CFG 里它们是**块内
-/// 标记**（异常边起点，见 Pass 3），不是控制流终结——抄用 is_jump_op 会导致 try 体
-/// 被切块、异常边爆炸。
+/// TRY_FINALLY_BEGIN 回填偏移所以把它们并列进 is_jump_op（单表 `FlowKind::BlockMarker`：
+/// label 回填但不终结）；CFG 里它们是**块内标记**（异常边起点，见 Pass 3），不是控制流
+/// 终结——抄用 is_jump_op 会导致 try 体被切块、异常边爆炸。
 fn is_terminator(op: OpCode) -> bool {
     op.is_terminator()
 }

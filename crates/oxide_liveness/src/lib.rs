@@ -32,3 +32,11 @@ pub fn liveness(f: &IRFunction, cfg: &Cfg) -> LiveInfo {
         words: (reg_count + 1).div_ceil(64),
     }
 }
+
+/// LiveInfo 与指令数维度对齐守卫：拍平后外层长度 = N×words，空 LiveInfo 的
+/// words 为 0（0==N*0 会误判对齐），须同时判 words > 0 与非空指令流。
+/// `flat_len` 是消费方实际读取的拍平活集长度（before 或 after，二者同容量）。
+/// 不对齐即过期，消费方须重算或拒用（各 pass 的重算纪律同源此守卫）。
+pub fn live_info_aligned(f: &IRFunction, live: &LiveInfo, flat_len: usize) -> bool {
+    !f.insts.is_empty() && live.words > 0 && flat_len == f.insts.len() * live.words
+}

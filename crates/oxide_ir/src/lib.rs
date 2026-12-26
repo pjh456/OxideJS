@@ -20,6 +20,7 @@ pub mod operand;
 use oxide_bytecode::module::{Constant, UpvalueCapture};
 
 use crate::inst::Inst;
+use crate::operand::Operand;
 
 /// 参数段布局：base 起 count 个寄存器连续（VM 调用契约），RegAlloc 输入。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -116,4 +117,46 @@ impl Default for IRFunction {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// 变量槽引用承载的操作数槽：LOAD_VAR 经 a 槽读槽、STORE_VAR 经 rd 槽写槽。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VarSlot {
+    /// rd 槽（STORE_VAR 写槽）。
+    Rd,
+    /// a 槽（LOAD_VAR 读槽）。
+    A,
+}
+
+/// 变量槽引用的槽位归属；非变量指令返回 None。
+pub fn var_slot(op: oxide_bytecode::opcode::OpCode) -> Option<VarSlot> {
+    use oxide_bytecode::opcode::OpCode;
+    match op {
+        OpCode::LOAD_VAR => Some(VarSlot::A),
+        OpCode::STORE_VAR => Some(VarSlot::Rd),
+        _ => None,
+    }
+}
+
+/// 变量槽引用的可变操作数（RegAlloc 改写用）；非变量指令返回 None。
+pub fn var_slot_mut<'a>(
+    op: oxide_bytecode::opcode::OpCode, rd: &'a mut Operand, a: &'a mut Operand,
+) -> Option<&'a mut Operand> {
+    match var_slot(op) {
+        Some(VarSlot::A) => Some(a),
+        Some(VarSlot::Rd) => Some(rd),
+        None => None,
+    }
+}
+
+/// label 目标位图：`label_pos` 指向的 Inst 下标置真；越界槽防御性忽略
+/// （label_pos 由 emit 回填，可能未填或失效）。
+pub fn label_targets(f: &IRFunction) -> Vec<bool> {
+    let mut targets = vec![false; f.insts.len()];
+    for &pos in f.label_pos.iter().flatten() {
+        if let Some(slot) = targets.get_mut(pos) {
+            *slot = true;
+        }
+    }
+    targets
 }

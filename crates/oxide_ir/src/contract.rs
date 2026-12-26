@@ -127,37 +127,41 @@ impl Inst {
 /// 调用点参数窗口基址：`254 − max_nargs`，与 RegAlloc 干涉图同源。
 ///
 /// # 步骤
-/// 取连续参数调用族（CALL/CALL_NATIVE/NEW_EXPRESSION/SUPER_CALL）的 ext[0]
-/// 低 8 位 nargs 与 spread 调用族（CALL_SPREAD/NEW_EXPRESSION_SPREAD/
-/// SUPER_CALL_SPREAD）的 ext[0] 低 8 位 nstatic 的最大值，回推窗口基址。
+/// 取调用窗口编码族（[`CallWindow`](oxide_bytecode::opcode::CallWindow) 非
+/// None 的连续参数与 spread 调用指令）的 ext[0] 低 8 位 nargs/nstatic 的最大值，
+/// 回推窗口基址。
 ///
 /// # 边界与前提
 /// 无参数调用时返回 254（窗口带为空）。spread 的 nspread 不计入：展开实参
 /// 物化为值序列，不占连续参数窗口。
 pub fn call_arg_window_base(f: &IRFunction) -> u32 {
+    use oxide_bytecode::opcode::CallWindow;
     let max_nargs = f
         .insts
         .iter()
-        .filter(|i| {
-            matches!(
-                i.op,
-                OpCode::CALL
-                    | OpCode::CALL_NATIVE
-                    | OpCode::NEW_EXPRESSION
-                    | OpCode::SUPER_CALL
-                    | OpCode::CALL_SPREAD
-                    | OpCode::NEW_EXPRESSION_SPREAD
-                    | OpCode::SUPER_CALL_SPREAD
-            )
-        })
+        .filter(|i| i.op.semantics().callwin != CallWindow::None)
         .map(|i| i.ext.first().copied().unwrap_or(0) & 0xFF)
         .max()
         .unwrap_or(0);
     254u32.saturating_sub(max_nargs)
 }
 
+/// 函数内 def/use 寄存器号最大值（known 表与槽位图的容量上界）。
+pub fn max_reg(f: &IRFunction) -> u32 {
+    f.insts.iter().fold(0u32, |m, inst| {
+        let mut mx = m;
+        if let Some(r) = inst.def_reg() {
+            mx = mx.max(r);
+        }
+        for r in inst.use_regs() {
+            mx = mx.max(r);
+        }
+        mx
+    })
+}
+
 /// 槽位 → 对应操作数（表解析用；Const/Imm/Label 由 reg_of 过滤）。
-fn slot_operand(slot: Slot, i: &Inst) -> &Operand {
+pub fn slot_operand(slot: Slot, i: &Inst) -> &Operand {
     match slot {
         Slot::Rd => &i.rd,
         Slot::A => &i.a,

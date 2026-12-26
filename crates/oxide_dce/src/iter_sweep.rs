@@ -59,12 +59,7 @@ pub(super) fn pass_b_dead_code(f: &IRFunction, keep: &mut [bool]) {
     }
 
     // label 目标指令位图：label_pos 指向的 Inst 下标（越界防御性忽略）
-    let mut label_target = vec![false; f.insts.len()];
-    for pos in f.label_pos.iter().flatten() {
-        if let Some(t) = label_target.get_mut(*pos) {
-            *t = true;
-        }
-    }
+    let label_target = oxide_ir::label_targets(f);
 
     // nested 树引用的变量槽位图：闭包可跨函数读外层变量槽（LOAD_VAR.a 读槽 / STORE_VAR.rd 写槽
     // 以寄存器号编码）。不递归删除 nested，但跨函数引用必须保活当前函数内写该槽的
@@ -142,13 +137,13 @@ pub(super) fn pass_b_dead_code(f: &IRFunction, keep: &mut [bool]) {
 pub(crate) fn collect_escaped_slots(nested: &[IRFunction], out: &mut Vec<bool>) {
     for sub in nested {
         for inst in &sub.insts {
-            let slot = match inst.op {
-                OpCode::LOAD_VAR => inst.a,
-                OpCode::STORE_VAR => inst.rd,
-                _ => Operand::None,
+            let slot = match oxide_ir::var_slot(inst.op) {
+                Some(oxide_ir::VarSlot::A) => &inst.a,
+                Some(oxide_ir::VarSlot::Rd) => &inst.rd,
+                None => continue,
             };
             if let Operand::Reg(r) = slot {
-                let idx = r as usize;
+                let idx = *r as usize;
                 if idx >= out.len() {
                     out.resize(idx + 1, false);
                 }

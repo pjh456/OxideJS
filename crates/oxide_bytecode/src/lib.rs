@@ -11,4 +11,4 @@ pub mod opcode;
 /// 重导出 [`module`] 的编译产物与常量池类型。
 pub use module::{CompiledModule, Constant};
 /// 重导出 [`opcode`] 的操作码与指令类型。
-pub use opcode::{Instr, OpCode};
+pub use opcode::{Instr, OpCode, ALL_OPCODES};

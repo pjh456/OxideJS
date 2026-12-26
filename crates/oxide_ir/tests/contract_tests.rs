@@ -639,7 +639,7 @@ fn opcode_semantics_golden_table() {
     assert_contract(OpCode::GET_PRIVATE, Some(1), &[2, 3, 7], false);
     assert_contract(OpCode::SET_PRIVATE, None, &[1, 2, 3, 7], false);
     assert_contract(OpCode::INIT_PRIVATE, None, &[1, 2, 3], false);
-    assert_contract(OpCode::PRIVATE_BRAND_IN, Some(1), &[2, 3], false);
+    assert_contract(OpCode::PRIVATE_BRAND_IN, Some(1), &[2, 3, 7], false);
     // 生成器 / 异步：恢复值经 reg 0
     assert_group(&[OpCode::YIELD, OpCode::YIELD_STAR, OpCode::AWAIT], Some(0), &[1], false);
     assert_contract(OpCode::FOR_AWAIT_OF_CLOSE, None, &[], false);
@@ -649,4 +649,205 @@ fn opcode_semantics_golden_table() {
     assert_eq!(Inst::new(OpCode::NOP, Operand::None, Operand::None, Operand::None).def_reg(), Some(0));
     assert_contract(OpCode::NOP, Some(1), &[], true);
     assert_contract(OpCode::VOID, Some(1), &[], true);
+    // 幂运算（与 SUB/MUL 同族）
+    assert_contract(OpCode::EXP, Some(1), &[2, 3], false);
+    // using/await using 释放栈
+    assert_contract(OpCode::DISPOSE_REGISTER, None, &[1], false);
+    assert_contract(OpCode::DISPOSE_MARK, None, &[], false);
+    assert_contract(OpCode::DISPOSE_POP, None, &[], false);
+    // 标签模板对象 / 宽容 upvalue 读
+    assert_contract(OpCode::GET_TEMPLATE_OBJECT, Some(1), &[], false);
+    assert_contract(OpCode::LOAD_UPVALUE_TOLERANT, Some(1), &[], true);
+    // super 属性写 / 全局词法镜像读写
+    assert_contract(OpCode::SUPER_PUT_PROP, None, &[1, 2, 3], false);
+    assert_contract(OpCode::LOAD_GLOBAL_LEX, Some(1), &[], false);
+    assert_contract(OpCode::STORE_GLOBAL_LEX, None, &[2], false);
+    // with 阻塞判定 / 严格全局写变体
+    assert_contract(OpCode::WITH_HAS, Some(1), &[2, 3], false);
+    assert_contract(OpCode::DEFINE_GLOBAL_FUNC_BIND_C, None, &[2], false);
+    assert_contract(OpCode::DEFINE_GLOBAL_PROP_C_STRICT, None, &[2], false);
+    assert_contract(OpCode::SET_PROP_DYNAMIC_STRICT, None, &[1, 2, 3], false);
+    // eval 声明检查与删除保护探测
+    assert_contract(OpCode::CHECK_VAR_LEX_COLLISION, None, &[], false);
+    assert_contract(OpCode::CHECK_VAR_LEX_COLLISION_ENV, None, &[1], false);
+    assert_contract(OpCode::CHECK_EVAL_NO_DEL, Some(1), &[2, 3], false);
+    assert_contract(OpCode::CHECK_VAR_LEX_MIRROR_MEMBER, Some(1), &[], false);
+    assert_contract(OpCode::CHECK_VAR_LEX_ENV_MEMBER, Some(1), &[2, 3], false);
+}
+
+/// golden 覆盖断言：全表每个 opcode 都有 def/use/pure 断言；新增 opcode 未进
+/// golden 时此测试失败，倒逼补断言（占位 opcode 同样要登记，契约字段照填）。
+#[test]
+fn golden_covers_all_opcodes() {
+    let covered: Vec<OpCode> = vec![
+        OpCode::ADD,
+        OpCode::SUB,
+        OpCode::MUL,
+        OpCode::DIV,
+        OpCode::MOD,
+        OpCode::EXP,
+        OpCode::NEG,
+        OpCode::COMPOUND_ADD,
+        OpCode::COMPOUND_SUB,
+        OpCode::COMPOUND_MUL,
+        OpCode::COMPOUND_DIV,
+        OpCode::COMPOUND_MOD,
+        OpCode::COMPOUND_EXP,
+        OpCode::COMPOUND_AND,
+        OpCode::COMPOUND_OR,
+        OpCode::COMPOUND_XOR,
+        OpCode::COMPOUND_SHL,
+        OpCode::COMPOUND_SHR,
+        OpCode::COMPOUND_USHR,
+        OpCode::MOV,
+        OpCode::SPILL,
+        OpCode::UNSPILL,
+        OpCode::SPREAD_OBJECT,
+        OpCode::EQ,
+        OpCode::NEQ,
+        OpCode::LT,
+        OpCode::GT,
+        OpCode::LTE,
+        OpCode::GTE,
+        OpCode::IN,
+        OpCode::NOT,
+        OpCode::AND,
+        OpCode::OR,
+        OpCode::STRICT_EQ,
+        OpCode::STRICT_NEQ,
+        OpCode::UNARY_PLUS,
+        OpCode::BREAK,
+        OpCode::CONTINUE,
+        OpCode::JMP,
+        OpCode::JMP_IF_FALSE,
+        OpCode::JMP_IF_TRUE,
+        OpCode::FOR_OF_INIT,
+        OpCode::FOR_OF_NEXT,
+        OpCode::INC_PRE,
+        OpCode::INC_POST,
+        OpCode::DEC_PRE,
+        OpCode::DEC_POST,
+        OpCode::FOR_IN_INIT,
+        OpCode::FOR_IN_NEXT,
+        OpCode::FOR_IN_DONE,
+        OpCode::DISPOSE_REGISTER,
+        OpCode::FOR_IN_CLEANUP,
+        OpCode::THROW,
+        OpCode::TRY_BEGIN,
+        OpCode::TRY_END,
+        OpCode::TRY_FINALLY_BEGIN,
+        OpCode::TRY_FINALLY_ENTER,
+        OpCode::TRY_FINALLY_END,
+        OpCode::FOR_OF_DONE,
+        OpCode::FOR_OF_CLOSE,
+        OpCode::TEMPLATE_STR,
+        OpCode::GET_TEMPLATE_OBJECT,
+        OpCode::DELETE_PROP_STATIC,
+        OpCode::DELETE_PROP_DYNAMIC,
+        OpCode::INSTANCEOF,
+        OpCode::MAKE_CELL,
+        OpCode::CELL_GET,
+        OpCode::REST_OBJECT,
+        OpCode::CELL_SET,
+        OpCode::LOAD_VAR,
+        OpCode::STORE_VAR,
+        OpCode::LOAD_CONST,
+        OpCode::LOAD_GLOBAL,
+        OpCode::LOAD_GLOBAL_TYPEOF,
+        OpCode::CALL,
+        OpCode::RETURN,
+        OpCode::CALL_NATIVE,
+        OpCode::NEW_EXPRESSION,
+        OpCode::SUPER_CALL,
+        OpCode::SUPER_GET_PROP,
+        OpCode::SUPER_STATIC_GET_PROP,
+        OpCode::SET_HOME_OBJECT,
+        OpCode::DEFINE_ACCESSOR,
+        OpCode::LOAD_UPVALUE,
+        OpCode::CREATE_CLOSURE,
+        OpCode::CREATE_REGEXP,
+        OpCode::STORE_UPVALUE,
+        OpCode::CALL_SPREAD,
+        OpCode::NEW_EXPRESSION_SPREAD,
+        OpCode::SUPER_CALL_SPREAD,
+        OpCode::IC_GET_PROP,
+        OpCode::IC_SET_PROP,
+        OpCode::GET_PROP,
+        OpCode::GET_PROP_DYNAMIC,
+        OpCode::SET_PROP,
+        OpCode::SET_PROP_DYNAMIC,
+        OpCode::NEW_OBJECT,
+        OpCode::NEW_ARRAY,
+        OpCode::SET_ELEM,
+        OpCode::SET_PROP_BATCH,
+        OpCode::CONCAT_N,
+        OpCode::MEMBER_INC,
+        OpCode::MEMBER_DEC,
+        OpCode::DYN_MEMBER_INC,
+        OpCode::DYN_MEMBER_DEC,
+        OpCode::LOAD_UPVALUE_TOLERANT,
+        OpCode::CELL_GET_TOLERANT,
+        OpCode::CREATE_ARGUMENTS,
+        OpCode::CREATE_REST_ARRAY,
+        OpCode::DISPOSE_MARK,
+        OpCode::DISPOSE_POP,
+        OpCode::SUPER_PUT_PROP,
+        OpCode::DEFINE_PROP,
+        OpCode::DEFINE_GLOBAL_PROP,
+        OpCode::DEFINE_PROP_ATTRS,
+        OpCode::DEFINE_ACCESSOR_ATTRS,
+        OpCode::DEFINE_GLOBAL_PROP_C,
+        OpCode::DEFINE_GLOBAL_PROP_IF_ABSENT,
+        OpCode::DEFINE_GLOBAL_PROP_C_IF_ABSENT,
+        OpCode::NEW_SESSION_OBJECT,
+        OpCode::DELETE_GLOBAL_PROP_C,
+        OpCode::CAN_DECLARE_GLOBAL_FUNC,
+        OpCode::DEFINE_GLOBAL_FUNC_BIND,
+        OpCode::DEFINE_ACCESSOR_ATTRS_DYNAMIC,
+        OpCode::LOAD_GLOBAL_LEX,
+        OpCode::STORE_GLOBAL_LEX,
+        OpCode::WITH_HAS,
+        OpCode::DEFINE_GLOBAL_FUNC_BIND_C,
+        OpCode::GET_PRIVATE,
+        OpCode::SET_PRIVATE,
+        OpCode::INIT_PRIVATE,
+        OpCode::PRIVATE_BRAND_IN,
+        OpCode::YIELD,
+        OpCode::SUSPEND_BODY,
+        OpCode::YIELD_STAR,
+        OpCode::AWAIT,
+        OpCode::FOR_AWAIT_OF_INIT,
+        OpCode::FOR_AWAIT_OF_NEXT,
+        OpCode::FOR_AWAIT_OF_DONE,
+        OpCode::FOR_AWAIT_OF_CLOSE,
+        OpCode::MAKE_CELL_FRESH,
+        OpCode::DEFINE_ACCESSOR_DYNAMIC,
+        OpCode::BIT_AND,
+        OpCode::BIT_OR,
+        OpCode::BIT_XOR,
+        OpCode::SHL,
+        OpCode::SHR,
+        OpCode::USHR,
+        OpCode::BIT_NOT,
+        OpCode::TO_OBJECT,
+        OpCode::NULLISH,
+        OpCode::JMP_IF_NULLISH,
+        OpCode::NOP,
+        OpCode::HALT,
+        OpCode::TYPEOF,
+        OpCode::VOID,
+        OpCode::SET_PROP_DYNAMIC_STRICT,
+        OpCode::CHECK_VAR_LEX_COLLISION,
+        OpCode::CHECK_VAR_LEX_COLLISION_ENV,
+        OpCode::CHECK_EVAL_NO_DEL,
+        OpCode::CHECK_VAR_LEX_MIRROR_MEMBER,
+        OpCode::CHECK_VAR_LEX_ENV_MEMBER,
+        OpCode::DEFINE_GLOBAL_PROP_C_STRICT,
+    ];
+    let mut covered = covered;
+    covered.sort_unstable_by_key(|op| *op as u8);
+    covered.dedup();
+    let mut all = oxide_bytecode::opcode::ALL_OPCODES.to_vec();
+    all.sort_unstable_by_key(|op| *op as u8);
+    assert_eq!(covered, all, "golden 覆盖与全表不一致：新增 opcode 须补 def/use/pure 断言");
 }

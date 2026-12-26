@@ -35,10 +35,9 @@ pub fn encode_call_window(f: &mut IRFunction, live: &LiveInfo) {
         .insts
         .iter()
         .any(|i| matches!(i.op, OpCode::TRY_BEGIN | OpCode::TRY_FINALLY_BEGIN));
-    // LiveInfo 维度守卫：与 alloc 相同纪律，过期则重算。拍平后外层长度 = N×words，
-    // 空 LiveInfo 的 words 为 0（0==N*0 会误判对齐），须同时判 words > 0。
-    // 维度匹配时借用而非复制（LiveInfo 稠密矩阵全量 clone 只读数据无收益）。
-    let live = if live.inst_live_before.len() == f.insts.len() * live.words && live.words > 0 && !f.insts.is_empty() {
+    // LiveInfo 维度守卫：与 alloc 相同纪律，过期则重算。维度匹配时借用而非
+    // 复制（LiveInfo 稠密矩阵全量 clone 只读数据无收益）。
+    let live = if oxide_liveness::live_info_aligned(f, live, live.inst_live_before.len()) {
         Cow::Borrowed(live)
     } else {
         let cfg = oxide_cfg::build_cfg(f);
@@ -47,19 +46,10 @@ pub fn encode_call_window(f: &mut IRFunction, live: &LiveInfo) {
     // 生成器 / 异步函数体 + 含 try 的函数：调用点保持全量窗口（挂起恢复按全量
     // 寄存器快照搬移；异常 handler 存活集经截断窗口会丢值）。
     if !has_try && !f.is_generator && !f.is_async {
+        use oxide_bytecode::opcode::CallWindow;
         for (i, inst) in f.insts.iter_mut().enumerate() {
-            let is_spread =
-                matches!(inst.op, OpCode::CALL_SPREAD | OpCode::NEW_EXPRESSION_SPREAD | OpCode::SUPER_CALL_SPREAD);
-            if !matches!(
-                inst.op,
-                OpCode::CALL
-                    | OpCode::CALL_NATIVE
-                    | OpCode::NEW_EXPRESSION
-                    | OpCode::SUPER_CALL
-                    | OpCode::CALL_SPREAD
-                    | OpCode::NEW_EXPRESSION_SPREAD
-                    | OpCode::SUPER_CALL_SPREAD
-            ) {
+            let callwin = inst.op.semantics().callwin;
+            if callwin == CallWindow::None {
                 continue;
             }
             let after = &live.inst_live_after[i * live.words..(i + 1) * live.words];
@@ -86,14 +76,16 @@ pub fn encode_call_window(f: &mut IRFunction, live: &LiveInfo) {
                     upper = upper.max((first + nargs).min(254));
                 }
             }
+            // 上界 0 = 未编码哨兵：运行时回退调用方全量窗口。
             if upper == 0 {
                 continue;
             }
-            if is_spread {
-                // spread 头低 16 位是 nstatic|nspread，存活上界写入位 16..23。
-                inst.ext[0] = (inst.ext[0] & 0xFFFF) | (upper << 16);
-            } else {
-                inst.ext[0] = (inst.ext[0] & 0xFF) | (upper << 8);
+            match callwin {
+                // 连续参数族：ext[0] = nargs(低 8 位) | 存活上界(高 8 位)。
+                CallWindow::Contig8 => inst.ext[0] = (inst.ext[0] & 0xFF) | (upper << 8),
+                // spread 族：低 16 位是 nstatic|nspread 头，存活上界写入位 16..23。
+                CallWindow::Spread16 => inst.ext[0] = (inst.ext[0] & 0xFFFF) | (upper << 16),
+                CallWindow::None => unreachable!("callwin 已过滤"),
             }
         }
     }

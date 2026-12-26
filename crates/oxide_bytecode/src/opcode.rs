@@ -47,11 +47,82 @@ pub enum SlotSpec {
     ExtReg,
 }
 
-/// 单张语义表行：一个 opcode 的 def/uses/pure/跳转/终结/IC 扩展字声明。
+/// 控制流分类：`is_jump` / `is_terminator` 的唯一来源。
 ///
-/// 字段语义与各消费方判定集合一致：`is_jump` = lower.rs 跳转族（label
-/// 回填），`is_terminator` = CFG 块尾终结，`ic_ext` = VM 的 IC 扩展字。`pure`
-/// 是静态可删判定，LOAD_VAR 的上下文例外留在 `oxide_ir::contract::is_pure`。
+/// 各消费方判定：`is_jump()` = [`FlowKind::Jump`] 加 [`FlowKind::BlockMarker`]
+/// （lower.rs label 回填族），`is_terminator()` = [`FlowKind::Jump`] 加
+/// [`FlowKind::Terminator`]（CFG 块尾）。TRY_BEGIN / TRY_FINALLY_BEGIN 是
+/// [`FlowKind::BlockMarker`]：lowering 回填偏移，CFG 里是块内标记（异常边起点），
+/// 不切块不终结——抄用 Jump 会让 try 体被切块、异常边爆炸。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FlowKind {
+    /// 无控制流：顺序执行。
+    Straight,
+    /// 跳转族：label 回填且块尾终结（JMP/BREAK/CONTINUE/JMP_IF_*）。
+    Jump,
+    /// 块内标记：label 回填但不终结（TRY_BEGIN/TRY_FINALLY_BEGIN）。
+    BlockMarker,
+    /// 块尾终结、无 label 回填（THROW/RETURN/HALT）。
+    Terminator,
+}
+
+/// 扩展字宽度：`ext_word_count` 的唯一来源，反汇编、IC 清零扫描与字节码扫描
+/// 助手共用同一张表。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExtSpec {
+    /// 无扩展字。
+    None,
+    /// 定长 1 字。
+    One,
+    /// 定长 2 字。
+    Two,
+    /// BREAK/CONTINUE/RETURN 恒带 2 个逃出计数字（逃出层数打包 + dispose_count）。
+    Escape2,
+    /// IC 系固定 `IC_EXT_WORDS` 字（多态槽组）。
+    Ic,
+    /// spread 调用系：首字低 8 位 nstatic、次 8 位 nspread，共 1+nstatic+nspread 字。
+    SpreadVar,
+    /// TEMPLATE_STR：首字高 16 位段数，共 1+段数 字。
+    TemplateVar,
+    /// GET_TEMPLATE_OBJECT：首字 quasis 段数 n，共 2+2n 字。
+    TemplateObjectVar,
+    /// CONCAT_N：首字 n=操作数总数，共 n 字。
+    ConcatVar,
+    /// NEW_OBJECT：a 槽属性数，共 a 槽值 字。
+    NewObjectVar,
+}
+
+/// 折叠分类：oxide_fold 传播与折叠表分派的唯一来源。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FoldKind {
+    /// 不折叠。
+    None,
+    /// 一元折叠（a 槽操作数；VOID 无操作数恒折 Undefined）。
+    Unary,
+    /// 二元算术折叠（a/b 槽操作数）。
+    Binary,
+    /// 位运算与比较折叠（a/b 槽操作数，四变体域守卫在表内）。
+    CGroup,
+    /// 逻辑短路选支（仅左操作数已知）。
+    ShortCircuit,
+}
+
+/// 调用窗口编码：regalloc 存活上界的写入位与运行时消费口径。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CallWindow {
+    /// 非调用指令，不编码。
+    None,
+    /// 连续参数族：`ext[0] = nargs(低 8 位) | 存活上界(高 8 位)`。
+    Contig8,
+    /// spread 族：`ext[0]` 低 16 位是 nstatic|nspread 头，存活上界写入位 16..23。
+    Spread16,
+}
+
+/// 单张语义表行：一个 opcode 的 def/uses/pure/控制流/扩展字宽度/折叠/调用窗口声明。
+///
+/// 字段语义与各消费方判定集合一致：`is_jump()` = FlowKind 跳转族（label
+/// 回填），`is_terminator()` = CFG 块尾终结，`ExtSpec::Ic` = VM 的 IC 扩展字。
+/// `pure` 是静态可删判定，LOAD_VAR 的上下文例外留在 `oxide_ir::contract::is_pure`。
 pub struct OpSemantics {
     /// 写入的寄存器（恒为单个，无 Range）。
     pub def: Option<SlotSpec>,
@@ -59,12 +130,14 @@ pub struct OpSemantics {
     pub uses: &'static [SlotSpec],
     /// 静态可删判定（LOAD_VAR 例外在 oxide_ir 侧）。
     pub pure: bool,
-    /// 带 Label 槽、需偏移回填（= lower.rs is_jump_op）。
-    pub is_jump: bool,
-    /// CFG 块尾终结（= cfg is_terminator）。
-    pub is_terminator: bool,
-    /// IC 扩展字（= has_ic_ext_words）：每条 IC 指令带 IC_EXT_WORDS 个扩展字。
-    pub ic_ext: bool,
+    /// 控制流分类（is_jump / is_terminator 的来源）。
+    pub flow: FlowKind,
+    /// 扩展字宽度（ext_word_count 的来源）。
+    pub ext: ExtSpec,
+    /// 折叠分类（oxide_fold 分派的来源）。
+    pub fold: FoldKind,
+    /// 调用窗口编码（regalloc 存活上界写入位的来源）。
+    pub callwin: CallWindow,
 }
 
 /// IC 每站点的缓存槽数：多态化支持同一访问点最多缓存该数量的 shape。
@@ -84,10 +157,11 @@ pub const STORE_GLOBAL_LEX_UNINIT_BIT: u32 = 1 << 16;
 /// 未初始化标记（第 16 位）、键常量池下标（低 16 位）互不重叠。
 pub const STORE_GLOBAL_LEX_CONST_BIT: u32 = 1 << 17;
 
-/// 从单张表生成 [`OpCode`] 枚举、`TryFrom<u8>`、`Display` 与语义访问器。
+/// 从单张表生成 [`OpCode`] 枚举、`TryFrom<u8>`、`Display`、语义访问器与
+/// [`ALL_OPCODES`] 全序数组。
 ///
 /// 每行同时提供枚举判别值、`TryFrom` 分支、`Display` 名称与语义字段
-/// （def/uses/pure/jump/term/ic）七份信息，保证多表永不漂移；新增操作码只需
+/// （def/uses/pure/flow/ext/fold/callwin）七份信息，保证多表永不漂移；新增操作码只需
 /// 加一行。`semantics()` 的 match 无 `_` 臂——漏填语义即编译错误。
 ///
 /// # 注意事项
@@ -96,7 +170,7 @@ macro_rules! define_opcodes {
     ( $(
         $name:ident = $val:literal => $disp:literal,
         def = $def:expr, uses = [$($u:expr),*],
-        pure = $pure:literal, jump = $jump:literal, term = $term:literal, ic = $ic:literal
+        pure = $pure:literal, flow = $flow:expr, ext = $ext:expr, fold = $fold:expr, callwin = $callwin:expr
     ),+ $(,)? ) => {
         /// 寄存器字节码虚拟机的操作码。
         ///
@@ -108,6 +182,9 @@ macro_rules! define_opcodes {
         pub enum OpCode {
             $( $name = $val, )+
         }
+
+        /// 全表操作码（表行序）。golden 遍历与覆盖断言的唯一全序来源。
+        pub const ALL_OPCODES: &[OpCode] = &[ $( OpCode::$name, )+ ];
 
         impl TryFrom<u8> for OpCode {
             type Error = ();
@@ -141,26 +218,27 @@ macro_rules! define_opcodes {
                         def: $def,
                         uses: &[$($u),*],
                         pure: $pure,
-                        is_jump: $jump,
-                        is_terminator: $term,
-                        ic_ext: $ic,
+                        flow: $flow,
+                        ext: $ext,
+                        fold: $fold,
+                        callwin: $callwin,
                     }, )+
                 }
             }
 
             /// 便捷访问器：跳转族（label 偏移回填）。
             pub fn is_jump(&self) -> bool {
-                self.semantics().is_jump
+                matches!(self.semantics().flow, FlowKind::Jump | FlowKind::BlockMarker)
             }
 
             /// 便捷访问器：CFG 块尾终结。
             pub fn is_terminator(&self) -> bool {
-                self.semantics().is_terminator
+                matches!(self.semantics().flow, FlowKind::Jump | FlowKind::Terminator)
             }
 
             /// 便捷访问器：IC 扩展字。
             pub fn has_ic_ext_words(&self) -> bool {
-                self.semantics().ic_ext
+                self.semantics().ext == ExtSpec::Ic
             }
         }
     };
@@ -170,184 +248,184 @@ define_opcodes! {
     // ── Arithmetic (0x00-0x0F) ──
     ADD = 0x00 => "ADD",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::Binary, callwin = CallWindow::None,
     SUB = 0x01 => "SUB",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::Binary, callwin = CallWindow::None,
     MUL = 0x02 => "MUL",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::Binary, callwin = CallWindow::None,
     DIV = 0x03 => "DIV",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::Binary, callwin = CallWindow::None,
     MOD = 0x04 => "MOD",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::Binary, callwin = CallWindow::None,
     NEG = 0x05 => "NEG",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::A)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::Unary, callwin = CallWindow::None,
     COMPOUND_ADD = 0x06 => "COMPOUND_ADD",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::Rd), SlotSpec::Slot(Slot::A)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     COMPOUND_SUB = 0x07 => "COMPOUND_SUB",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::Rd), SlotSpec::Slot(Slot::A)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     COMPOUND_MUL = 0x08 => "COMPOUND_MUL",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::Rd), SlotSpec::Slot(Slot::A)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     COMPOUND_DIV = 0x09 => "COMPOUND_DIV",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::Rd), SlotSpec::Slot(Slot::A)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     COMPOUND_MOD = 0x0A => "COMPOUND_MOD",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::Rd), SlotSpec::Slot(Slot::A)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     COMPOUND_EXP = 0x0B => "COMPOUND_EXP",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::Rd), SlotSpec::Slot(Slot::A)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     // 二元幂运算 `a ** b`（三寄存器，与 SUB/MUL 同族；0x00-0x0F 已满，值用空闲槽 0x94）。
     EXP = 0x94 => "EXP",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::Binary, callwin = CallWindow::None,
     MOV = 0x0C => "MOV", // rd=dst, a=src（寄存器复制，区间拆分搬值）
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::A)],
-        pure = true, jump = false, term = false, ic = false,
+        pure = true, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     SPILL = 0x0D => "SPILL", // rd=src, ext=[slot u16]（寄存器值写 VM spill 栈）
         def = None, uses = [SlotSpec::Slot(Slot::Rd)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::One, fold = FoldKind::None, callwin = CallWindow::None,
     UNSPILL = 0x0E => "UNSPILL", // rd=dst, ext=[slot u16]（从 VM spill 栈恢复寄存器）
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::One, fold = FoldKind::None, callwin = CallWindow::None,
     SPREAD_OBJECT = 0x0F => "SPREAD_OBJECT", // rd=目标对象, a=源（对象字面量 ... 展开，原地写目标）
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::Rd), SlotSpec::Slot(Slot::A)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
 
     // ── 比较 (0x10-0x1F) ──
     EQ = 0x10 => "EQ",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::CGroup, callwin = CallWindow::None,
     NEQ = 0x11 => "NEQ",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::CGroup, callwin = CallWindow::None,
     LT = 0x12 => "LT",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::CGroup, callwin = CallWindow::None,
     GT = 0x13 => "GT",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::CGroup, callwin = CallWindow::None,
     LTE = 0x14 => "LTE",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::CGroup, callwin = CallWindow::None,
     GTE = 0x15 => "GTE",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::CGroup, callwin = CallWindow::None,
     IN = 0x16 => "IN",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     NOT = 0x17 => "NOT",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::A)],
-        pure = true, jump = false, term = false, ic = false,
+        pure = true, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::Unary, callwin = CallWindow::None,
     AND = 0x18 => "AND",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
-        pure = true, jump = false, term = false, ic = false,
+        pure = true, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::ShortCircuit, callwin = CallWindow::None,
     OR = 0x19 => "OR",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
-        pure = true, jump = false, term = false, ic = false,
+        pure = true, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::ShortCircuit, callwin = CallWindow::None,
     STRICT_EQ = 0x1A => "STRICT_EQ",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
-        pure = true, jump = false, term = false, ic = false,
+        pure = true, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::CGroup, callwin = CallWindow::None,
     STRICT_NEQ = 0x1C => "STRICT_NEQ",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
-        pure = true, jump = false, term = false, ic = false,
+        pure = true, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::CGroup, callwin = CallWindow::None,
     UNARY_PLUS = 0x1D => "UNARY_PLUS",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::A)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::Unary, callwin = CallWindow::None,
 
     // ── 控制流 (0x1E-0x2F) ──
     BREAK = 0x1E => "BREAK",
         def = None, uses = [],
-        pure = false, jump = true, term = true, ic = false,
+        pure = false, flow = FlowKind::Jump, ext = ExtSpec::Escape2, fold = FoldKind::None, callwin = CallWindow::None,
     CONTINUE = 0x1F => "CONTINUE",
         def = None, uses = [],
-        pure = false, jump = true, term = true, ic = false,
+        pure = false, flow = FlowKind::Jump, ext = ExtSpec::Escape2, fold = FoldKind::None, callwin = CallWindow::None,
     JMP = 0x20 => "JMP",
         def = None, uses = [],
-        pure = false, jump = true, term = true, ic = false,
+        pure = false, flow = FlowKind::Jump, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     JMP_IF_FALSE = 0x21 => "JMP_IF_FALSE",
         def = None, uses = [SlotSpec::Slot(Slot::Rd)],
-        pure = false, jump = true, term = true, ic = false,
+        pure = false, flow = FlowKind::Jump, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     JMP_IF_TRUE = 0x22 => "JMP_IF_TRUE",
         def = None, uses = [SlotSpec::Slot(Slot::Rd)],
-        pure = false, jump = true, term = true, ic = false,
+        pure = false, flow = FlowKind::Jump, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     FOR_OF_INIT = 0x23 => "FOR_OF_INIT",
         def = None, uses = [SlotSpec::Slot(Slot::A)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     FOR_OF_NEXT = 0x24 => "FOR_OF_NEXT",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
 
     // ── 更新 (0x25-0x28) ──
     INC_PRE = 0x25 => "INC_PRE",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::Rd)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     INC_POST = 0x26 => "INC_POST",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::Rd)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     DEC_PRE = 0x27 => "DEC_PRE",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::Rd)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     DEC_POST = 0x28 => "DEC_POST",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::Rd)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
 
     FOR_IN_INIT = 0x29 => "FOR_IN_INIT",
         def = None, uses = [SlotSpec::Slot(Slot::A)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     FOR_IN_NEXT = 0x2A => "FOR_IN_NEXT",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     FOR_IN_DONE = 0x2B => "FOR_IN_DONE",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     // using/await using 声明登记：rd = 资源值寄存器，a = 释放提示（0 = 同步、1 = 异步）。
     // 无寄存器 def（值压入 VM 释放栈，释放时机由作用域出口点决定）；
     // pure = false 防 DCE 删除压栈副作用。
     DISPOSE_REGISTER = 0x2C => "DISPOSE_REGISTER",
         def = None, uses = [SlotSpec::Slot(Slot::Rd)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     FOR_IN_CLEANUP = 0x2D => "FOR_IN_CLEANUP",
         def = None, uses = [],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
 
     // ── 异常 (0x2E-0x2F, 0x33-0x35；TRY_FINALLY_ENTER 用 0x1B 空槽) ──
     THROW = 0x2E => "THROW",
         def = None, uses = [SlotSpec::Slot(Slot::Rd)],
-        pure = false, jump = false, term = true, ic = false,
+        pure = false, flow = FlowKind::Terminator, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     TRY_BEGIN = 0x2F => "TRY_BEGIN",
         def = None, uses = [],
-        pure = false, jump = true, term = false, ic = false,
+        pure = false, flow = FlowKind::BlockMarker, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     TRY_END = 0x33 => "TRY_END",
         def = None, uses = [],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     TRY_FINALLY_BEGIN = 0x34 => "TRY_FINALLY_BEGIN",
         def = None, uses = [],
-        pure = false, jump = true, term = false, ic = false,
+        pure = false, flow = FlowKind::BlockMarker, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     TRY_FINALLY_ENTER = 0x1B => "TRY_FINALLY_ENTER",
         def = None, uses = [],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     TRY_FINALLY_END = 0x35 => "TRY_FINALLY_END",
         def = None, uses = [],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     FOR_OF_DONE = 0x36 => "FOR_OF_DONE",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     FOR_OF_CLOSE = 0x37 => "FOR_OF_CLOSE",
         def = None, uses = [],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
 
     // ── 模板字符串 (0x38) ──
     TEMPLATE_STR = 0x38 => "TEMPLATE_STR",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::TemplateExprs],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::TemplateVar, fold = FoldKind::None, callwin = CallWindow::None,
 
     // ── 标签模板对象 (0x97) ──
     // GetTemplateObject：按 site 缓存模板对象（同一编译树同 site 恒返回同一对象），
@@ -355,159 +433,159 @@ define_opcodes! {
     // `Inst::get_template_object`；无寄存器 use（quasis 全为常量池下标）。
     GET_TEMPLATE_OBJECT = 0x97 => "GET_TEMPLATE_OBJECT",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::TemplateObjectVar, fold = FoldKind::None, callwin = CallWindow::None,
 
     // ── 小语言特性 (0x39-0x3B) ──
     DELETE_PROP_STATIC = 0x39 => "DELETE_PROP_STATIC",
         def = None, uses = [SlotSpec::Slot(Slot::Rd)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::One, fold = FoldKind::None, callwin = CallWindow::None,
     DELETE_PROP_DYNAMIC = 0x3A => "DELETE_PROP_DYNAMIC",
         def = None, uses = [SlotSpec::Slot(Slot::Rd), SlotSpec::Slot(Slot::B)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     INSTANCEOF = 0x3B => "INSTANCEOF",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     MAKE_CELL = 0x3C => "MAKE_CELL",
         def = None, uses = [SlotSpec::Slot(Slot::Rd)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     CELL_GET = 0x3D => "CELL_GET",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::A)],
-        pure = true, jump = false, term = false, ic = false,
+        pure = true, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     REST_OBJECT = 0x3E => "REST_OBJECT",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::One, fold = FoldKind::None, callwin = CallWindow::None,
     CELL_SET = 0x3F => "CELL_SET",
         def = None, uses = [SlotSpec::Slot(Slot::A)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
 
     // ── 变量 (0x30-0x32) ──
     LOAD_VAR = 0x30 => "LOAD_VAR",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::A)],
-        pure = true, jump = false, term = false, ic = false,
+        pure = true, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     STORE_VAR = 0x31 => "STORE_VAR",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::A)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     LOAD_CONST = 0x32 => "LOAD_CONST",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [],
-        pure = true, jump = false, term = false, ic = false,
+        pure = true, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     // 未声明/已删标识符读：rd=目标，a/b=常量池 key 下标（imm16，与 LOAD_CONST 同构），
     // 运行期查 global object 属性存在性，缺失抛 ReferenceError（未声明名与已知 builtin
     // 名非局部遮蔽读均命中本指令：delete 后 A 侧缺失须经属性在位判定，镜像槽无法
     // 自区分缺位与在位 undefined）。
     LOAD_GLOBAL = 0x95 => "LOAD_GLOBAL",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     // typeof 未声明标识符特判：同 LOAD_GLOBAL 查 global object 属性，但缺失时
     // 求值为 undefined 而非抛 ReferenceError（IsUnresolvableReference 语义）。
     LOAD_GLOBAL_TYPEOF = 0x96 => "LOAD_GLOBAL_TYPEOF",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
 
     // ── 调用 (0x40-0x4F) ──
     CALL = 0x40 => "CALL", // 结果隐式写 reg 0；rd=callee, a=this, b=首参, ext[0]=nargs
         def = Some(SlotSpec::Reg0), uses = [SlotSpec::Slot(Slot::Rd), SlotSpec::Slot(Slot::A), SlotSpec::Range(Slot::B)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::One, fold = FoldKind::None, callwin = CallWindow::Contig8,
     RETURN = 0x41 => "RETURN",
         def = None, uses = [SlotSpec::Slot(Slot::Rd)],
-        pure = false, jump = false, term = true, ic = false,
+        pure = false, flow = FlowKind::Terminator, ext = ExtSpec::Escape2, fold = FoldKind::None, callwin = CallWindow::None,
     CALL_NATIVE = 0x42 => "CALL_NATIVE",
         def = Some(SlotSpec::Reg0), uses = [SlotSpec::Slot(Slot::Rd), SlotSpec::Slot(Slot::A), SlotSpec::Range(Slot::B)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::One, fold = FoldKind::None, callwin = CallWindow::Contig8,
     NEW_EXPRESSION = 0x43 => "NEW_EXPRESSION", // a=ctor, b..b+nargs
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::A), SlotSpec::Range(Slot::B)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::One, fold = FoldKind::None, callwin = CallWindow::Contig8,
     SUPER_CALL = 0x44 => "SUPER_CALL", // a..a+nargs，无 callee/this 槽
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Range(Slot::A)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::One, fold = FoldKind::None, callwin = CallWindow::Contig8,
     SUPER_GET_PROP = 0x45 => "SUPER_GET_PROP",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     SUPER_STATIC_GET_PROP = 0x46 => "SUPER_STATIC_GET_PROP",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     SET_HOME_OBJECT = 0x47 => "SET_HOME_OBJECT",
         def = None, uses = [SlotSpec::Slot(Slot::Rd), SlotSpec::Slot(Slot::A)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     DEFINE_ACCESSOR = 0x48 => "DEFINE_ACCESSOR",
         def = None, uses = [SlotSpec::Slot(Slot::Rd), SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::One, fold = FoldKind::None, callwin = CallWindow::None,
     LOAD_UPVALUE = 0x49 => "LOAD_UPVALUE",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [],
-        pure = true, jump = false, term = false, ic = false,
+        pure = true, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     CREATE_CLOSURE = 0x4A => "CREATE_CLOSURE",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [],
-        pure = true, jump = false, term = false, ic = false,
+        pure = true, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     CREATE_REGEXP = 0x4B => "CREATE_REGEXP",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     STORE_UPVALUE = 0x4C => "STORE_UPVALUE",
         def = None, uses = [SlotSpec::Slot(Slot::A)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     CALL_SPREAD = 0x4D => "CALL_SPREAD", // 结果经 reg 0；ext[1..] 有序实参字
         def = Some(SlotSpec::Reg0), uses = [SlotSpec::Slot(Slot::Rd), SlotSpec::Slot(Slot::A), SlotSpec::SpreadArgs],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::SpreadVar, fold = FoldKind::None, callwin = CallWindow::Spread16,
     NEW_EXPRESSION_SPREAD = 0x4E => "NEW_EXPRESSION_SPREAD",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::A), SlotSpec::SpreadArgs],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::SpreadVar, fold = FoldKind::None, callwin = CallWindow::Spread16,
     SUPER_CALL_SPREAD = 0x4F => "SUPER_CALL_SPREAD",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::SpreadArgs],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::SpreadVar, fold = FoldKind::None, callwin = CallWindow::Spread16,
 
     // ── Object Property (0x50-0x5F) ──
     IC_GET_PROP = 0x50 => "IC_GET_PROP", // a 槽既是对象 use 又写回结果，rd 忽略
         def = Some(SlotSpec::Slot(Slot::A)), uses = [SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
-        pure = false, jump = false, term = false, ic = true,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::Ic, fold = FoldKind::None, callwin = CallWindow::None,
     IC_SET_PROP = 0x51 => "IC_SET_PROP",
         def = None, uses = [SlotSpec::Slot(Slot::Rd), SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
-        pure = false, jump = false, term = false, ic = true,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::Ic, fold = FoldKind::None, callwin = CallWindow::None,
     GET_PROP = 0x52 => "GET_PROP", // 结果写 a 槽，rd=obj 是 use
         def = Some(SlotSpec::Slot(Slot::A)), uses = [SlotSpec::Slot(Slot::Rd), SlotSpec::Slot(Slot::B)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     GET_PROP_DYNAMIC = 0x53 => "GET_PROP_DYNAMIC", // 结果写 b 槽
         def = Some(SlotSpec::Slot(Slot::B)), uses = [SlotSpec::Slot(Slot::Rd), SlotSpec::Slot(Slot::A)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     SET_PROP = 0x54 => "SET_PROP",
         def = None, uses = [SlotSpec::Slot(Slot::Rd), SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     SET_PROP_DYNAMIC = 0x55 => "SET_PROP_DYNAMIC",
         def = None, uses = [SlotSpec::Slot(Slot::Rd), SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     // a 槽编码纯静态数据键前缀的属性数（≤255），ext 为每键的常量池下标；
     // 运行时按键序链式预建 shape，后续 SET_PROP_BATCH 纯槽写。
     NEW_OBJECT = 0x56 => "NEW_OBJECT",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [],
-        pure = true, jump = false, term = false, ic = false,
+        pure = true, flow = FlowKind::Straight, ext = ExtSpec::NewObjectVar, fold = FoldKind::None, callwin = CallWindow::None,
     NEW_ARRAY = 0x57 => "NEW_ARRAY",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [],
-        pure = true, jump = false, term = false, ic = false,
+        pure = true, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     SET_ELEM = 0x58 => "SET_ELEM",
         def = None, uses = [SlotSpec::Slot(Slot::Rd), SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     // 对象字面量批量构造的纯槽写：rd=对象，a=值，b=Imm(slot)。键序预建的 shape 槽，
     // 不做任何键解析/形状变更，仅写数据槽。
     SET_PROP_BATCH = 0x92 => "SET_PROP_BATCH",
         def = None, uses = [SlotSpec::Slot(Slot::Rd), SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     // 多操作数拼接（连续 `+` 左结合链摊平）：rd=结果，a=首操作数，ext=[n, op2..opn]，
     // n=操作数总数，ext 字数 = 1+(n-1) = n；op 字无高位标记（纯 vreg，≤255），
     // SpreadArgs 直接解析。含 ToPrimitive 副作用，不可删。
     CONCAT_N = 0x93 => "CONCAT_N",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::A), SlotSpec::SpreadArgs],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::ConcatVar, fold = FoldKind::None, callwin = CallWindow::None,
 
     // ── 成员更新 (0x59-0x5C) ──
     MEMBER_INC = 0x59 => "MEMBER_INC", // 结果写 a 槽（val 槽原地更新）
         def = Some(SlotSpec::Slot(Slot::A)), uses = [SlotSpec::Slot(Slot::Rd), SlotSpec::Slot(Slot::B)],
-        pure = false, jump = false, term = false, ic = true,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::Ic, fold = FoldKind::None, callwin = CallWindow::None,
     MEMBER_DEC = 0x5A => "MEMBER_DEC",
         def = Some(SlotSpec::Slot(Slot::A)), uses = [SlotSpec::Slot(Slot::Rd), SlotSpec::Slot(Slot::B)],
-        pure = false, jump = false, term = false, ic = true,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::Ic, fold = FoldKind::None, callwin = CallWindow::None,
     DYN_MEMBER_INC = 0x5B => "DYN_MEMBER_INC", // 结果写 b 槽
         def = Some(SlotSpec::Slot(Slot::B)), uses = [SlotSpec::Slot(Slot::Rd), SlotSpec::Slot(Slot::A)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     DYN_MEMBER_DEC = 0x5C => "DYN_MEMBER_DEC",
         def = Some(SlotSpec::Slot(Slot::B)), uses = [SlotSpec::Slot(Slot::Rd), SlotSpec::Slot(Slot::A)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     // 宽容版 upvalue 读：rd = 目标寄存器，imm16 = upvalue 下标。与 LOAD_UPVALUE 同形，
     // 差别仅在 cell 未初始化（TDZ）时不抛 ReferenceError 而落 EVAL_TDZ_SENTINEL 哨兵串：
     // 直接 eval 环境物化对继承条目（编译期 TDZ 的跨帧词法名）用本臂，未引用的 TDZ 名
@@ -515,7 +593,7 @@ define_opcodes! {
     // cell 缺失时同 LOAD_UPVALUE 走惰性建 cell。
     LOAD_UPVALUE_TOLERANT = 0x5D => "LOAD_UPVALUE_TOLERANT",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [],
-        pure = true, jump = false, term = false, ic = false,
+        pure = true, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     // 宽容版本帧 cell 读：rd=结果，a=初值寄存器，b=cell 下标（imm16 高位）。与 CELL_GET 同形，
     // 差别仅在 cell 未初始化（TDZ）时不抛 ReferenceError 而落 EVAL_TDZ_SENTINEL 哨兵串：
     // 直接 eval 环境物化对非继承 cell 条目（switch 跳 case 等发射在声明点后、运行在
@@ -523,118 +601,118 @@ define_opcodes! {
     // 引用的由 eval 帧动态读按 TDZ 语义抛错；空槽惰性建 cell 与 CELL_GET 一致。
     CELL_GET_TOLERANT = 0x5E => "CELL_GET_TOLERANT",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::A)],
-        pure = true, jump = false, term = false, ic = false,
+        pure = true, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
 
     // ── 对象 (0x63) ──
     CREATE_ARGUMENTS = 0x63 => "CREATE_ARGUMENTS",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     // rest 参数数组：rd=目标寄存器，b=固定形参数（rest 之前的形参个数）。
     CREATE_REST_ARRAY = 0x6E => "CREATE_REST_ARRAY",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
 
     // ── using/await using 释放 (0x6A, 0x6B) ──
     // 作用域入口水位：把当前释放栈深度压入水位栈（DISPOSE_REGISTER 的配对出口），
     // 无寄存器 def/use；pure = false 防 DCE 删除水位副作用。
     DISPOSE_MARK = 0x6A => "DISPOSE_MARK",
         def = None, uses = [],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     // 作用域出口：弹出水位，逆序释放水位以上资源并截断释放栈（规范
     // DisposeResources），无寄存器 def/use。
     DISPOSE_POP = 0x6B => "DISPOSE_POP",
         def = None, uses = [],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     // super 属性写：rd=值、a=this（receiver）、b=键。运行期 GetSuperBase 先于
     // ToPropertyKey（与 SUPER_GET_PROP 同步序），基非对象抛 TypeError，写经
     // ordinary_set（strict 由 current_strict 判定，失败抛 TypeError）。
     SUPER_PUT_PROP = 0x6C => "SUPER_PUT_PROP",
         def = None, uses = [SlotSpec::Slot(Slot::Rd), SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
 
     // ── define 语义属性写入 (0x6D, 0x6F) ──
     DEFINE_PROP = 0x6D => "DEFINE_PROP",
         def = None, uses = [SlotSpec::Slot(Slot::Rd), SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     // 全局 var 绑定属性定义：rd=目标对象、a=值、b=键，数据属性可写/可枚举/不可配置
     // （脚本顶层 var/function 声明同步到 globalThis 用，属性描述符与规范一致）。
     DEFINE_GLOBAL_PROP = 0x6F => "DEFINE_GLOBAL_PROP",
         def = None, uses = [SlotSpec::Slot(Slot::Rd), SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
 
     // define 数据/访问器属性并指定描述符：ext 字存放 attrs（bit0=writable, bit1=enumerable, bit2=configurable，与 PropAttributes 位一致）。
     // class 方法/constructor/prototype 需要非枚举或不可写描述符，普通 SET_PROP/DEFINE_PROP 无法表达。
     DEFINE_PROP_ATTRS = 0x90 => "DEFINE_PROP_ATTRS",
         def = None, uses = [SlotSpec::Slot(Slot::Rd), SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::One, fold = FoldKind::None, callwin = CallWindow::None,
     DEFINE_ACCESSOR_ATTRS = 0x91 => "DEFINE_ACCESSOR_ATTRS",
         def = None, uses = [SlotSpec::Slot(Slot::Rd), SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::Two, fold = FoldKind::None, callwin = CallWindow::None,
     // 隐式全局写：ext 字 = 键常量池下标（u16）、a 槽 = 值寄存器；全局对象由 VM 运行期
     // 从 session 取（不依赖 this——函数体内隐式全局写时 regs[254] 不一定是全局对象）。
     // 数据属性可写/可枚举/可配置（未声明标识符 PutValue 与 eval 脚本声明共用）；
     // 全局对象不可扩展时 strict/sloppy 均抛 TypeError。
     DEFINE_GLOBAL_PROP_C = 0x98 => "DEFINE_GLOBAL_PROP_C",
         def = None, uses = [SlotSpec::Slot(Slot::A)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::One, fold = FoldKind::None, callwin = CallWindow::None,
     // 顶层 var 声明的全局属性 define-if-absent（GDI 序言）：rd=目标对象（顶层
     // This=全局对象）、a=值、b=键。既有属性（数据或 accessor）零动作——
     // CreateGlobalVarBinding 对既有数据描述符零修改（可写/不可写/配置位均不更新）；
     // 缺失新建可写/可枚举/不可配置数据属性（脚本 var 的 c:false 描述符）。
     DEFINE_GLOBAL_PROP_IF_ABSENT = 0x99 => "DEFINE_GLOBAL_PROP_IF_ABSENT",
         def = None, uses = [SlotSpec::Slot(Slot::Rd), SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     // eval 脚本顶层 var 声明的全局属性 define-if-absent：ext 字 = 键常量池下标
     // （u16）、a 槽 = 值寄存器；全局对象由 session 解析（不依赖 this）。既有属性
     // 零动作，缺失新建可写/可枚举/可配置（eval 传 deterministic=true）。
     DEFINE_GLOBAL_PROP_C_IF_ABSENT = 0x9A => "DEFINE_GLOBAL_PROP_C_IF_ABSENT",
         def = None, uses = [SlotSpec::Slot(Slot::A)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::One, fold = FoldKind::None, callwin = CallWindow::None,
     // session 直分普通对象：寿命 session 级（session GC mark/sweep 回收），逃逸写
     // 不触发晋升克隆。类原型等内建形对象要求与构造器 prototype 属性两侧 identity
     // 一致——epoch 分配会在逃逸写晋升时克隆出第二份分裂 identity（同函数
     // prototype 子对象的 session 分配同因）。
     NEW_SESSION_OBJECT = 0x9B => "NEW_SESSION_OBJECT",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [],
-        pure = true, jump = false, term = false, ic = false,
+        pure = true, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     // 删除全局内置数据属性（delete 标识符）：ext 字 = 键常量池下标（u16）、
     // rd = 布尔结果槽、a 槽 = 内置镜像槽寄存器（删除成功时该槽写 undefined；
     // 0 = 无槽）。全局对象由 VM 运行期从 session 取（不依赖 this 寄存器）。
     DELETE_GLOBAL_PROP_C = 0x9C => "DELETE_GLOBAL_PROP_C",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::A)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::One, fold = FoldKind::None, callwin = CallWindow::None,
     // 全局函数绑定声明检查（GDI step 9，脚本顶层函数声明）：rd=目标对象（顶层
     // This=全局对象）、b=键寄存器。CanDeclareGlobalFunction 三臂：缺失 →
     // IsExtensible、c:true → 过、data{w:true,e:true} → 过，余抛 TypeError。
     // 检查阶段发射于任何绑定创建之前（先于 GDI var 序言），失败即无部分绑定。
     CAN_DECLARE_GLOBAL_FUNC = 0x9D => "CAN_DECLARE_GLOBAL_FUNC",
         def = None, uses = [SlotSpec::Slot(Slot::Rd), SlotSpec::Slot(Slot::B)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     // 创建全局函数绑定（CreateGlobalFunctionBinding，脚本面 deletable=false）：
     // rd=目标对象、a=值、b=键，与 DEFINE_GLOBAL_PROP 同形。缺失或既有 c:true →
     // 定义可写/可枚举/不可配置数据属性；既有 c:false 可写数据 → 仅更新值保描述符。
     DEFINE_GLOBAL_FUNC_BIND = 0x9E => "DEFINE_GLOBAL_FUNC_BIND",
         def = None, uses = [SlotSpec::Slot(Slot::Rd), SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     // 计算键访问器并指定描述符：同形 DEFINE_ACCESSOR_ATTRS，但 ext[0] 为高位标记
     // 键寄存器（`0x8000_0000 | key_reg`，键值运行期从寄存器读取）、ext[1] = attrs。
     // 发射方仅 class 体计算 get/set（规范 DefineMethod，enumerable=false）。
     DEFINE_ACCESSOR_ATTRS_DYNAMIC = 0x9F => "DEFINE_ACCESSOR_ATTRS_DYNAMIC",
         def = None, uses = [SlotSpec::Slot(Slot::Rd), SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B), SlotSpec::ExtReg],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::Two, fold = FoldKind::None, callwin = CallWindow::None,
 
     // 全局词法环境读：imm16 常量池 key（标识符名字符串）。先查 session 全局词法
     // 环境镜像（顶层 let/const 真源），命中取值；未命中回退全局对象属性读，
     // 缺失抛 ReferenceError（未声明名与 known builtin 名同形 LOAD_GLOBAL）。
     LOAD_GLOBAL_LEX = 0xA0 => "LOAD_GLOBAL_LEX",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     // 全局词法环境写：ext 字 = 键常量池下标（u16）、a 槽 = 值寄存器。镜像对象
     // 由 session 解析（不依赖 this）。顶层 let/const 声明与赋值双写镜像，
     // 使跨脚本（间接 eval / 宿主 evalScript）读经镜像可见。
     STORE_GLOBAL_LEX = 0xA1 => "STORE_GLOBAL_LEX",
         def = None, uses = [SlotSpec::Slot(Slot::A)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::One, fold = FoldKind::None, callwin = CallWindow::None,
     // with 对象读判定：rd 写布尔结果、a 是名字寄存器、b 是 with 对象寄存器，
     // 操作数与 `IN` 相同。先做 HasProperty，命中后读 `Get(对象, @@unscopables)`，
     // 值为对象且 `ToBoolean(Get(unscopables, 名字))` 为真时判为阻塞。未命中与被
@@ -642,7 +720,7 @@ define_opcodes! {
     // 不带 ext 字，`ext_word_count` 不用登记。
     WITH_HAS = 0xA2 => "WITH_HAS",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     // eval 脚本顶层函数声明的全局函数绑定（CreateGlobalFunctionBinding，eval 传
     // deterministic=true）：ext 字 = 键常量池下标（u16）、a 槽 = 值寄存器；全局对象
     // 由 session 解析（不依赖 this）。缺失或既有 c:true → 定义可写/可枚举/可配置
@@ -650,145 +728,145 @@ define_opcodes! {
     // 既有 c:false 不可写数据或 accessor → TypeError。
     DEFINE_GLOBAL_FUNC_BIND_C = 0xA3 => "DEFINE_GLOBAL_FUNC_BIND_C",
         def = None, uses = [SlotSpec::Slot(Slot::A)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::One, fold = FoldKind::None, callwin = CallWindow::None,
 
     // ── 私有 (0x72-0x75) ──
     GET_PRIVATE = 0x72 => "GET_PRIVATE", // ext[0]=brand_reg，非 0 才产生 use
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B), SlotSpec::BrandReg],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::Two, fold = FoldKind::None, callwin = CallWindow::None,
     SET_PRIVATE = 0x73 => "SET_PRIVATE",
         def = None, uses = [SlotSpec::Slot(Slot::Rd), SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B), SlotSpec::BrandReg],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::Two, fold = FoldKind::None, callwin = CallWindow::None,
     INIT_PRIVATE = 0x74 => "INIT_PRIVATE",
         def = None, uses = [SlotSpec::Slot(Slot::Rd), SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::One, fold = FoldKind::None, callwin = CallWindow::None,
     PRIVATE_BRAND_IN = 0x75 => "PRIVATE_BRAND_IN",
-        def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
-        pure = false, jump = false, term = false, ic = false,
+        def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B), SlotSpec::BrandReg],
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::Two, fold = FoldKind::None, callwin = CallWindow::None,
 
     // ── 生成器 (0x76-0x78) ──
     YIELD = 0x76 => "YIELD", // rd=被让出的值（结果经 reg 0 交付，见 contract.rs）
         def = Some(SlotSpec::Reg0), uses = [SlotSpec::Slot(Slot::Rd)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     // 生成器 body 起点标记：调用时参数初始化完成后挂起于此，首次 next() 从这继续。
     SUSPEND_BODY = 0x77 => "SUSPEND_BODY",
         def = None, uses = [],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     // `yield*` 委托：rd=内层可迭代对象；委托完成值经 reg 0 交付（与 YIELD 同协议）。
     YIELD_STAR = 0x78 => "YIELD_STAR",
         def = Some(SlotSpec::Reg0), uses = [SlotSpec::Slot(Slot::Rd)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     // `await`：rd=被等待的值（PromiseResolve 包装）；挂起异步帧，恢复值经 reg 0 交付。
     AWAIT = 0x79 => "AWAIT",
         def = Some(SlotSpec::Reg0), uses = [SlotSpec::Slot(Slot::Rd)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     // for-await-of 步进：INIT(a=可迭代值) 取异步迭代器；NEXT 调用迭代器 next()，
     // 结果写 rd（随后由 AWAIT 等待）；DONE 读取 AWAIT 恢复值（a 槽）的 done 写 rd；
     // CLOSE 执行异步 IteratorClose（return() 结果 await 后继续）。
     FOR_AWAIT_OF_INIT = 0x7A => "FOR_AWAIT_OF_INIT",
         def = None, uses = [SlotSpec::Slot(Slot::A)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     FOR_AWAIT_OF_NEXT = 0x7B => "FOR_AWAIT_OF_NEXT",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     FOR_AWAIT_OF_DONE = 0x7C => "FOR_AWAIT_OF_DONE",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::A)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     FOR_AWAIT_OF_CLOSE = 0x7D => "FOR_AWAIT_OF_CLOSE",
         def = None, uses = [],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     // 无条件新建 cell 并替换 cell_stack[cell_idx]，值为 regs[rd]——循环每迭代绑定
     // 把当前值拷入新 cell，本迭代闭包捕获新 cell（旧闭包仍指向旧 cell）。
     MAKE_CELL_FRESH = 0x7E => "MAKE_CELL_FRESH",
         def = None, uses = [SlotSpec::Slot(Slot::Rd)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     // 计算键访问器：ext[0]=key 寄存器（`0x8000_0000 | vreg`，低 31 位是 vreg）。
     DEFINE_ACCESSOR_DYNAMIC = 0x7F => "DEFINE_ACCESSOR_DYNAMIC",
         def = None, uses = [SlotSpec::Slot(Slot::Rd), SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B), SlotSpec::ExtReg],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::One, fold = FoldKind::None, callwin = CallWindow::None,
 
     // ── 位运算 (0x80-0x8F) ──
     BIT_AND = 0x80 => "BIT_AND",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::CGroup, callwin = CallWindow::None,
     BIT_OR = 0x81 => "BIT_OR",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::CGroup, callwin = CallWindow::None,
     BIT_XOR = 0x82 => "BIT_XOR",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::CGroup, callwin = CallWindow::None,
     SHL = 0x83 => "SHL",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::CGroup, callwin = CallWindow::None,
     SHR = 0x84 => "SHR",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::CGroup, callwin = CallWindow::None,
     USHR = 0x85 => "USHR",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::CGroup, callwin = CallWindow::None,
     BIT_NOT = 0x86 => "BIT_NOT",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::A)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::Unary, callwin = CallWindow::None,
     TO_OBJECT = 0x87 => "TO_OBJECT", // rd 原地转换（读且写）
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::Rd)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     COMPOUND_AND = 0x88 => "COMPOUND_AND",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::Rd), SlotSpec::Slot(Slot::A)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     COMPOUND_OR = 0x89 => "COMPOUND_OR",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::Rd), SlotSpec::Slot(Slot::A)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     COMPOUND_XOR = 0x8A => "COMPOUND_XOR",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::Rd), SlotSpec::Slot(Slot::A)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     COMPOUND_SHL = 0x8B => "COMPOUND_SHL",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::Rd), SlotSpec::Slot(Slot::A)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     COMPOUND_SHR = 0x8C => "COMPOUND_SHR",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::Rd), SlotSpec::Slot(Slot::A)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     COMPOUND_USHR = 0x8D => "COMPOUND_USHR",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::Rd), SlotSpec::Slot(Slot::A)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     NULLISH = 0x8E => "NULLISH",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
-        pure = true, jump = false, term = false, ic = false,
+        pure = true, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::ShortCircuit, callwin = CallWindow::None,
     JMP_IF_NULLISH = 0x8F => "JMP_IF_NULLISH",
         def = None, uses = [SlotSpec::Slot(Slot::Rd)],
-        pure = false, jump = true, term = true, ic = false,
+        pure = false, flow = FlowKind::Jump, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
 
     // ── 杂项 (0xF0-0xFF) ──
     NOP = 0xF0 => "NOP", // 保持 def=Rd：catch-all 使 NOP(rd=None) 的 def_reg=Some(0)
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [],
-        pure = true, jump = false, term = false, ic = false,
+        pure = true, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     HALT = 0xF1 => "HALT", // 隐式读 reg 0（顶层返回值）
         def = None, uses = [SlotSpec::Reg0],
-        pure = false, jump = false, term = true, ic = false,
+        pure = false, flow = FlowKind::Terminator, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     TYPEOF = 0xF2 => "TYPEOF",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::A)],
-        pure = true, jump = false, term = false, ic = false,
+        pure = true, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::Unary, callwin = CallWindow::None,
     VOID = 0xF3 => "VOID",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [],
-        pure = true, jump = false, term = false, ic = false,
+        pure = true, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::Unary, callwin = CallWindow::None,
     // 严格模式隐式全局写：ext 字 = 键常量池下标（u16）、a 槽 = 值寄存器；
     // 先 HasProperty 检查（全局环境记录 SetMutableBinding 语义），属性缺失抛
     // ReferenceError；存在时按 DEFINE_GLOBAL_PROP_C 同形定义。
     DEFINE_GLOBAL_PROP_C_STRICT = 0xF5 => "DEFINE_GLOBAL_PROP_C_STRICT",
         def = None, uses = [SlotSpec::Slot(Slot::A)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::One, fold = FoldKind::None, callwin = CallWindow::None,
     // 严格 PutValue 属性写（with 对象引用写回）：rd = 基对象、a = 键、b = 值；
     // 写时点 HasProperty 检查（含原型链），属性缺失抛 ReferenceError（读侧
     // getter 副作用可能已删除属性）；存在时按 SET_PROP_DYNAMIC 同形 Set。
     SET_PROP_DYNAMIC_STRICT = 0xF4 => "SET_PROP_DYNAMIC_STRICT",
         def = None, uses = [SlotSpec::Slot(Slot::Rd), SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     // sloppy eval 声明实例化 HasLexicalDeclaration 检查：imm16 = 键常量池下标。
     // 运行期查全局词法镜像（顶层 let/const/class 真源）自有属性，命中抛 SyntaxError
     // 「Identifier '{name}' has already been declared」（var/函数声明名撞全局词法绑定，
     // 规范 EvalDeclarationInstantiation 的 HasLexicalDeclaration 检查）。
     CHECK_VAR_LEX_COLLISION = 0xF6 => "CHECK_VAR_LEX_COLLISION",
         def = None, uses = [],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     // 带调用方词法环境的直接 eval HasLexicalDeclaration 检查：rd = 环境对象寄存器，
     // imm16 = 键常量池下标。运行期读环境对象隐藏属性 @@eval_lexical 的名字集数组，
     // 线性扫描键名，命中抛 SyntaxError「Identifier '{name}' has already been declared」
@@ -796,7 +874,7 @@ define_opcodes! {
     // 属性缺失（旧编译产物的环境对象）宽容放行。
     CHECK_VAR_LEX_COLLISION_ENV = 0xF7 => "CHECK_VAR_LEX_COLLISION_ENV",
         def = None, uses = [SlotSpec::Slot(Slot::Rd)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     // 直接 eval 删除保护检查：rd = 结果寄存器，a = 环境对象寄存器，b = 键寄存器。
     // 运行期读环境对象隐藏属性 @@eval_no_del 的名字集数组（调用方帧绑定的物化快照），
     // 线性扫描键名，命中写 true——eval 帧内 delete 命中名集时空操作返回 false 且属性
@@ -804,7 +882,7 @@ define_opcodes! {
     // 非对象、属性缺失（用户 with 对象或旧编译产物）与非数组值宽容写 false。
     CHECK_EVAL_NO_DEL = 0xF8 => "CHECK_EVAL_NO_DEL",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     // 全局词法镜像成员探测：rd = 结果寄存器（布尔），imm16 = 键常量池下标。运行期
     // resolve_own_property 查镜像自有属性（顶层 let/const/class 真源），命中写 true
     // 未命中写 false（镜像原型是 Object.prototype，走原型链会让方法名假命中）。
@@ -812,7 +890,7 @@ define_opcodes! {
     // 镜像保留调用方词法值（node 的共享绑定语义）。
     CHECK_VAR_LEX_MIRROR_MEMBER = 0xF9 => "CHECK_VAR_LEX_MIRROR_MEMBER",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     // 调用方词法快照成员探测：rd = 结果寄存器（布尔），a = 环境对象寄存器，b = 键寄存器。
     // 运行期读环境对象 @@eval_lexical 名字集数组（调用方帧词法绑定的物化快照），线性
     // 扫描键名，命中写 true 未命中写 false。泄漏名撞调用方词法的探测：命中时声明写
@@ -820,7 +898,7 @@ define_opcodes! {
     // 属性缺失（旧编译产物的环境对象）与非数组值宽容写 false（与 0xF7 同宽容）。
     CHECK_VAR_LEX_ENV_MEMBER = 0xFA => "CHECK_VAR_LEX_ENV_MEMBER",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
-        pure = false, jump = false, term = false, ic = false,
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
 }
 
 /// 直接 eval 环境对象的词法名集隐藏属性键（[`OpCode::CHECK_VAR_LEX_COLLISION_ENV`]
@@ -932,57 +1010,28 @@ pub fn offset16(instr: Instr) -> i16 {
 /// 另立宽度表，否则扫描会与派发错位。
 pub fn ext_word_count(bytecode: &[Instr], pc: usize) -> usize {
     let op = opcode(bytecode[pc]);
-    // IC 系固定 IC_EXT_WORDS 扩展字（多态槽组）。
-    if op.has_ic_ext_words() {
-        return IC_EXT_WORDS;
-    }
-    match op {
-        OpCode::SPILL
-        | OpCode::UNSPILL
-        | OpCode::CALL
-        | OpCode::CALL_NATIVE
-        | OpCode::NEW_EXPRESSION
-        | OpCode::SUPER_CALL
-        | OpCode::DEFINE_ACCESSOR
-        | OpCode::DEFINE_ACCESSOR_DYNAMIC
-        | OpCode::DEFINE_PROP_ATTRS
-        | OpCode::DEFINE_GLOBAL_PROP_C
-        | OpCode::DEFINE_GLOBAL_PROP_C_STRICT
-        | OpCode::DEFINE_GLOBAL_FUNC_BIND_C
-        | OpCode::DEFINE_GLOBAL_PROP_C_IF_ABSENT
-        | OpCode::DELETE_GLOBAL_PROP_C
-        | OpCode::DELETE_PROP_STATIC
-        | OpCode::REST_OBJECT
-        | OpCode::INIT_PRIVATE
-        | OpCode::STORE_GLOBAL_LEX => 1,
-        OpCode::DEFINE_ACCESSOR_ATTRS
-        | OpCode::DEFINE_ACCESSOR_ATTRS_DYNAMIC
-        | OpCode::GET_PRIVATE
-        | OpCode::SET_PRIVATE
-        | OpCode::PRIVATE_BRAND_IN => 2,
-        // 逃出计数 ext：BREAK/CONTINUE/RETURN 恒带 2 个字——第一字
-        // pack_escape_counts（for-of/for-in 逃出层数打包），第二字 dispose_count
-        // （逃出资源条数）；lower 对这三条无条件落 ext 字，dispatch 经
-        // read_escape_counts 消费，扫描必须同步跳过以免错位。
-        OpCode::BREAK | OpCode::CONTINUE | OpCode::RETURN => 2,
-        OpCode::CALL_SPREAD | OpCode::NEW_EXPRESSION_SPREAD | OpCode::SUPER_CALL_SPREAD => {
+    match op.semantics().ext {
+        ExtSpec::None => 0,
+        ExtSpec::One => 1,
+        ExtSpec::Two | ExtSpec::Escape2 => 2,
+        ExtSpec::Ic => IC_EXT_WORDS,
+        ExtSpec::SpreadVar => {
             let header = bytecode.get(pc + 1).copied().unwrap_or(0);
             1 + (header & 0xFF) as usize + ((header >> 8) & 0xFF) as usize
         }
-        OpCode::TEMPLATE_STR => {
+        ExtSpec::TemplateVar => {
             let header = bytecode.get(pc + 1).copied().unwrap_or(0);
             1 + ((header >> 16) & 0xFFFF) as usize
         }
         // GET_TEMPLATE_OBJECT：ext[0]=quasis 段数 n，随后 2n 个交错 cooked/raw 字，
         // 末尾 1 个 site 序号——总 ext 字数 = 2+2n，与 dispatch 逐字消费一致。
-        OpCode::GET_TEMPLATE_OBJECT => {
+        ExtSpec::TemplateObjectVar => {
             let n = bytecode.get(pc + 1).copied().unwrap_or(0) as usize;
             2 + 2 * n
         }
         // CONCAT_N：ext[0]=n=操作数总数，ext 字数 = 1+(n-1) = n。
-        OpCode::CONCAT_N => bytecode.get(pc + 1).copied().unwrap_or(0) as usize,
-        OpCode::NEW_OBJECT => a(bytecode[pc]) as usize,
-        _ => 0,
+        ExtSpec::ConcatVar => bytecode.get(pc + 1).copied().unwrap_or(0) as usize,
+        ExtSpec::NewObjectVar => a(bytecode[pc]) as usize,
     }
 }
 
@@ -1032,9 +1081,9 @@ pub fn encode_try_finally_begin(offset: i16) -> Instr {
 mod tests {
     use super::*;
 
-    /// 遍历全部有效 opcode（枚举字节序）。
+    /// 遍历全部有效 opcode（表行序）。
     fn all_opcodes() -> impl Iterator<Item = OpCode> {
-        (0u8..=u8::MAX).filter_map(|b| OpCode::try_from(b).ok())
+        ALL_OPCODES.iter().copied()
     }
 
     #[test]

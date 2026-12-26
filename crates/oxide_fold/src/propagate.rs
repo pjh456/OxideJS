@@ -32,29 +32,12 @@ pub fn fold_function(f: &mut IRFunction) -> bool {
         return false;
     }
 
+    // 预计算 label 目标位图（控制流汇合点）与 known 表上界（可变借用前先取）。
+    let label_targets = oxide_ir::label_targets(f);
+    let max_reg = oxide_ir::contract::max_reg(f);
+
     let insts = &mut f.insts;
     let constants = &mut f.constants;
-    let label_pos = &f.label_pos;
-
-    // 预计算 label 目标位图（控制流汇合点）。
-    let mut label_targets = vec![false; insts.len()];
-    for &pos in label_pos.iter().flatten() {
-        if pos < insts.len() {
-            label_targets[pos] = true;
-        }
-    }
-
-    // known 表上界 = 函数内 def/use 寄存器号最大值加一。
-    let max_reg = insts.iter().fold(0u32, |m, inst| {
-        let mut mx = m;
-        if let Some(r) = inst.def_reg() {
-            mx = mx.max(r);
-        }
-        for r in inst.use_regs() {
-            mx = mx.max(r);
-        }
-        mx
-    });
 
     let mut known: Vec<Option<Constant>> = vec![None; (max_reg + 1) as usize];
     let mut changed = false;
@@ -89,12 +72,14 @@ pub fn fold_function(f: &mut IRFunction) -> bool {
             _ => {}
         }
 
-        // A 组：常量折叠（操作数均已知）→ 改写为 LOAD_CONST。
-        let folded = match inst.op {
+        // A 组：常量折叠（操作数均已知）→ 改写为 LOAD_CONST。分类来自单表 fold 列。
+        use oxide_bytecode::opcode::FoldKind;
+        let folded = match inst.op.semantics().fold {
+            FoldKind::None => None,
             // VOID 无操作数，恒折 Undefined。
-            OpCode::VOID => Some(Constant::Undefined),
-            // 其余一元：操作数须为已知寄存器。
-            OpCode::NOT | OpCode::TYPEOF | OpCode::NEG | OpCode::UNARY_PLUS | OpCode::BIT_NOT => match inst.a {
+            FoldKind::Unary if inst.op == OpCode::VOID => Some(Constant::Undefined),
+            // 一元：操作数须为已知寄存器。
+            FoldKind::Unary => match inst.a {
                 Operand::Reg(x) => known
                     .get(x as usize)
                     .and_then(|c| c.as_ref())
@@ -102,34 +87,19 @@ pub fn fold_function(f: &mut IRFunction) -> bool {
                 _ => None,
             },
             // 二元算术：两操作数须为已知寄存器。
-            OpCode::ADD | OpCode::SUB | OpCode::MUL | OpCode::DIV | OpCode::MOD | OpCode::EXP => {
-                match (inst.a, inst.b) {
-                    (Operand::Reg(x), Operand::Reg(y)) => match (
-                        known.get(x as usize).and_then(|c| c.as_ref()),
-                        known.get(y as usize).and_then(|c| c.as_ref()),
-                    ) {
-                        (Some(l), Some(r)) => fold_table::fold_binary(inst.op, l, r),
-                        _ => None,
-                    },
+            FoldKind::Binary => match (inst.a, inst.b) {
+                (Operand::Reg(x), Operand::Reg(y)) => match (
+                    known.get(x as usize).and_then(|c| c.as_ref()),
+                    known.get(y as usize).and_then(|c| c.as_ref()),
+                ) {
+                    (Some(l), Some(r)) => fold_table::fold_binary(inst.op, l, r),
                     _ => None,
-                }
-            }
+                },
+                _ => None,
+            },
             // C 组位运算与比较：两操作数须为已知寄存器且均在四变体域
             // （BigInt/String/Undefined 操作数由表内守卫不折）。
-            OpCode::BIT_AND
-            | OpCode::BIT_OR
-            | OpCode::BIT_XOR
-            | OpCode::SHL
-            | OpCode::SHR
-            | OpCode::USHR
-            | OpCode::LT
-            | OpCode::GT
-            | OpCode::LTE
-            | OpCode::GTE
-            | OpCode::EQ
-            | OpCode::NEQ
-            | OpCode::STRICT_EQ
-            | OpCode::STRICT_NEQ => match (inst.a, inst.b) {
+            FoldKind::CGroup => match (inst.a, inst.b) {
                 (Operand::Reg(x), Operand::Reg(y)) => match (
                     known.get(x as usize).and_then(|c| c.as_ref()),
                     known.get(y as usize).and_then(|c| c.as_ref()),
@@ -139,7 +109,8 @@ pub fn fold_function(f: &mut IRFunction) -> bool {
                 },
                 _ => None,
             },
-            _ => None,
+            // B 组短路在下方独立处理（改写为 MOV，不是 LOAD_CONST）。
+            FoldKind::ShortCircuit => None,
         };
 
         if let Some(value) = folded {
@@ -155,8 +126,8 @@ pub fn fold_function(f: &mut IRFunction) -> bool {
             }
         } else {
             // B 组：逻辑短路（左操作数已知）→ 改写为 MOV。
-            let select_left = match (inst.op, inst.a) {
-                (OpCode::AND | OpCode::OR | OpCode::NULLISH, Operand::Reg(x)) => known
+            let select_left = match (inst.op.semantics().fold, inst.a) {
+                (FoldKind::ShortCircuit, Operand::Reg(x)) => known
                     .get(x as usize)
                     .and_then(|c| c.as_ref())
                     .and_then(|c| fold_table::short_circuit(inst.op, c)),
