@@ -22,6 +22,8 @@ mod dispatch;
 /// eval 全局函数 VM 本地实现（动态编译执行脚本/表达式；直接调用形态由 dispatch 收口）。
 mod eval;
 mod generator;
+/// session 堆能力接口：分配入口、堆统计与收集入口（[`heap::Heap`]）。
+pub mod heap;
 mod ic_helper;
 /// 通用消息队列：`crossbeam_channel` 的薄封装，提供命名发送端/接收端类型与统一入口
 /// （本体在 `oxide_kernel`，此处再导出保持既有路径有效）。
