@@ -65,6 +65,7 @@ icu_provider_blob = { version = "2.4", features = ["alloc"] }
 icu_provider = "2.4"
 icu_locale_fallback = { version = "2.4", features = ["serde"] }
 fixed_decimal = { version = "0.7", features = ["ryu"] }
+fixedbitset = "0.4.2"
 writeable = "0.6"
 tinystr = "0.8"
 memchr = "2"

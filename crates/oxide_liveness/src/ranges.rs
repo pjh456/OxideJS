@@ -6,66 +6,74 @@
 //! live_before 错误剔除。Exception 目标块入口 reg 0 隐式 def 在此截断，并以
 //! `debug_assert_eq!(live, block_live_in[b])` 校验与 dataflow 一致性。
 //!
-//! 位集为 `u64` 压缩（与 dataflow 同 words 布局），逐指令集拍平为单一 `Vec<u64>`
-//! （长度 N×words）经 `copy_from_slice` 落地。
+//! 内部位集用 `fixedbitset::FixedBitSet`，逐指令集拍平为单一 `Vec<u64>`
+//! （长度 N×words）落地，u32 块拼字复用 dataflow 的导出 helper。
 
+use fixedbitset::FixedBitSet;
 use oxide_cfg::Cfg;
 use oxide_ir::IRFunction;
-
-use crate::live_info::{bitset_clear, bitset_set};
 
 /// 逐指令 liveness：返回 (inst_live_before, inst_live_after)，拍平为单一 `Vec<u64>`，
 /// 长度 = insts.len() × words。
 pub(super) fn inst_liveness(
     f: &IRFunction, cfg: &Cfg, block_live_out: &[Vec<u64>], block_live_in: &[Vec<u64>], reg_count: usize,
 ) -> (Vec<u64>, Vec<u64>) {
-    let words = (reg_count + 1).div_ceil(64);
+    let capacity = reg_count + 1;
+    let words = capacity.div_ceil(64);
     let n = f.insts.len();
     let mut before = vec![0u64; n * words];
     let mut after = vec![0u64; n * words];
     let exc_targets = crate::dataflow::exception_target_blocks(cfg);
     for (b, block) in cfg.blocks.iter().enumerate() {
-        let mut live = block_live_out[b].clone(); // 从块级 liveOut 出发（非 liveIn）
-                                                  // 异常目标块 live-in 寄存器：异常可在 try 体任意指令点发生，handler 读异常点
-                                                  // 时刻的值。块级 liveOut 只覆盖块出口点，块内重 def（如写回 MOV）会沿反向扫描
-                                                  // 杀掉更早 def 值的活度，使临时寄存器与绑定同色、异常路径覆写绑定。
-                                                  // 反向扫过这类寄存器的 def 后将其 armed，armed 寄存器在块内保持活到入口。
-        let mut exc_keep = vec![0u64; words];
-        let mut armed = vec![0u64; words];
+        let mut live = fixedbitset_from_u64(&block_live_out[b], capacity); // 从块级 liveOut 出发（非 liveIn）
+        let block_in = fixedbitset_from_u64(&block_live_in[b], capacity);
+        // 异常目标块 live-in 寄存器：异常可在 try 体任意指令点发生，handler 读异常点
+        // 时刻的值。块级 liveOut 只覆盖块出口点，块内重 def（如写回 MOV）会沿反向扫描
+        // 杀掉更早 def 值的活度，使临时寄存器与绑定同色、异常路径覆写绑定。
+        // 反向扫过这类寄存器的 def 后将其 armed，armed 寄存器在块内保持活到入口。
+        let mut exc_keep = FixedBitSet::with_capacity(capacity);
+        let mut armed = FixedBitSet::with_capacity(capacity);
         for &(succ, kind) in &block.succs {
             if kind == oxide_cfg::EdgeKind::Exception {
-                let si = &block_live_in[succ];
-                for w in 0..words {
-                    exc_keep[w] |= si[w];
-                }
+                exc_keep.union_with(&fixedbitset_from_u64(&block_live_in[succ], capacity));
             }
         }
         for i in block.inst_range.clone().rev() {
-            after[i * words..(i + 1) * words].copy_from_slice(&live);
+            crate::dataflow::write_u32_blocks_to_u64_words(
+                live.as_slice(),
+                words,
+                &mut after[i * words..(i + 1) * words],
+            );
             // kill 先于 gen：本指令先写后读。COMPOUND_ADD 等读-写同寄存器指令的
             // uses 含 Rd，见 oxide_ir::contract 的 def/use 约定。
             if let Some(d) = f.insts[i].def_reg() {
-                bitset_clear(&mut live, d as usize);
-                if crate::live_info::bitset_get(&exc_keep, d as usize) {
-                    bitset_set(&mut armed, d as usize);
+                live.set(d as usize, false);
+                if exc_keep.contains(d as usize) {
+                    armed.insert(d as usize);
                 }
             }
             for u in f.insts[i].use_regs() {
-                bitset_set(&mut live, u as usize);
+                live.insert(u as usize);
             }
-            for w in 0..words {
-                live[w] |= armed[w];
-            }
-            before[i * words..(i + 1) * words].copy_from_slice(&live);
+            live.union_with(&armed);
+            crate::dataflow::write_u32_blocks_to_u64_words(
+                live.as_slice(),
+                words,
+                &mut before[i * words..(i + 1) * words],
+            );
         }
         // Exception 目标块：入口 reg 0 隐式 def（异常展开写 regs[0]）截断无 def use。
         // preds 是 Vec<BBId>（无 EdgeKind），从源块 succs 侧检测 Exception 边。
         if exc_targets[b] {
-            bitset_clear(&mut live, 0);
+            live.set(0, false);
         }
-        debug_assert_eq!(live, block_live_in[b], "ranges 反向扫描与 dataflow liveIn 不一致，块 {b}");
+        debug_assert_eq!(live, block_in, "ranges 反向扫描与 dataflow liveIn 不一致，块 {b}");
     }
     (before, after)
+}
+
+fn fixedbitset_from_u64(bits: &[u64], capacity: usize) -> FixedBitSet {
+    FixedBitSet::with_capacity_and_blocks(capacity, bits.iter().flat_map(|&word| [word as u32, (word >> 32) as u32]))
 }
 
 #[cfg(test)]

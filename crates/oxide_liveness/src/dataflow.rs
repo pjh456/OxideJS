@@ -5,13 +5,12 @@
 //! Exception 边当普通边参与迭代；Exception 目标块入口 reg 0 隐式 def
 //! （异常展开由 VM 派发循环写入 regs[0]）在此建模：gen.remove(0)+kill.insert(0)。
 //!
-//! 位集为 `u64` 压缩（1 字 64 位，密度为 `Vec<bool>` 的 8 倍）；不动点迭代
-//! 复用 out/input 两块缓冲（clear + 覆盖），不逐块逐迭代分配。
+//! 内部位集用 `fixedbitset::FixedBitSet`；导出时把 u32 块拼成 `u64` 字。
+//! 不动点迭代复用 out/input/exc_floor 三块缓冲（clear + 覆盖），不逐块逐迭代分配。
 
+use fixedbitset::FixedBitSet;
 use oxide_cfg::{Cfg, EdgeKind};
 use oxide_ir::IRFunction;
-
-use crate::live_info::{bitset_clear, bitset_set};
 
 /// 块级 liveness：返回 (block_live_in, block_live_out, reg_count)。
 /// reg_count = 全部 def/use 最大 reg 号（bitset 容量 = reg_count+1）。
@@ -27,24 +26,25 @@ pub(super) fn block_liveness(f: &IRFunction, cfg: &Cfg) -> (Vec<Vec<u64>>, Vec<V
         }
     }
 
-    let words = (reg_count + 1).div_ceil(64);
+    let capacity = reg_count + 1;
+    let words = capacity.div_ceil(64);
     let n = cfg.blocks.len();
 
     // 每块 gen/kill：先算块内反向扫描的 gen，再算正向扫描的 kill。
-    let mut gen: Vec<Vec<u64>> = vec![vec![0u64; words]; n];
-    let mut kill: Vec<Vec<u64>> = vec![vec![0u64; words]; n];
+    let mut gen: Vec<FixedBitSet> = vec![FixedBitSet::with_capacity(capacity); n];
+    let mut kill: Vec<FixedBitSet> = vec![FixedBitSet::with_capacity(capacity); n];
     let exc_targets = exception_target_blocks(cfg);
     for (b, block) in cfg.blocks.iter().enumerate() {
         // gen：块内反向扫描，kill 先于 gen（`live = (live − def) ∪ use`）。
         // 顺序理由：COMPOUND_ADD 等读-写同寄存器指令的 uses 含 Rd（见 oxide_ir::contract 的 def/use 约定），
         // gen 先于 kill 会把 rd 旧值从 live_before 错误剔除。
-        let mut live = vec![0u64; words];
+        let mut live = FixedBitSet::with_capacity(capacity);
         for i in block.inst_range.clone().rev() {
             if let Some(d) = f.insts[i].def_reg() {
-                bitset_clear(&mut live, d as usize);
+                live.set(d as usize, false);
             }
             for u in f.insts[i].use_regs() {
-                bitset_set(&mut live, u as usize);
+                live.insert(u as usize);
             }
         }
         gen[b] = live;
@@ -52,7 +52,7 @@ pub(super) fn block_liveness(f: &IRFunction, cfg: &Cfg) -> (Vec<Vec<u64>>, Vec<V
         // kill：块内正向扫描，def_reg 非 None 即插入
         for i in block.inst_range.clone() {
             if let Some(d) = f.insts[i].def_reg() {
-                bitset_set(&mut kill[b], d as usize);
+                kill[b].insert(d as usize);
             }
         }
 
@@ -60,51 +60,48 @@ pub(super) fn block_liveness(f: &IRFunction, cfg: &Cfg) -> (Vec<Vec<u64>>, Vec<V
         // gen 去 0 防"无 def use"把活度污染到函数入口；kill 插 0 防 0 从任何 pred 流入。
         // 注：preds 是 Vec<BBId>（无 EdgeKind），须从源块 succs 侧检测 Exception 边。
         if exc_targets[b] {
-            bitset_clear(&mut gen[b], 0);
-            bitset_set(&mut kill[b], 0);
+            gen[b].set(0, false);
+            kill[b].insert(0);
         }
     }
 
     // reverse_postorder：从 entry 沿 succs 存储序 DFS，保证确定性（禁 HashMap 迭代序）。
     let rpo = reverse_postorder(cfg);
 
-    // 不动点迭代：out/input 缓冲在循环外分配复用，clear + 覆盖，免逐迭代分配。
-    let mut live_in = vec![vec![0u64; words]; n];
-    let mut live_out = vec![vec![0u64; words]; n];
-    let mut out = vec![0u64; words];
-    let mut input = vec![0u64; words];
+    // 不动点迭代：out/input/exc_floor 缓冲在循环外分配复用，clear + 覆盖，免逐迭代分配。
+    let mut live_in: Vec<FixedBitSet> = vec![FixedBitSet::with_capacity(capacity); n];
+    let mut live_out: Vec<FixedBitSet> = vec![FixedBitSet::with_capacity(capacity); n];
+    let mut out = FixedBitSet::with_capacity(capacity);
+    let mut input = FixedBitSet::with_capacity(capacity);
+    let mut exc_floor = FixedBitSet::with_capacity(capacity);
     let mut iters = 0usize;
     loop {
         let mut changed = false;
         for &b in &rpo {
             // live_out[b] = ∪ live_in[s]（全部 succs，含 Exception 边当普通边）
-            out.fill(0);
+            out.clear();
             for &(succ, _kind) in &cfg.blocks[b].succs {
-                let si = &live_in[succ];
-                for (w, word) in out.iter_mut().enumerate() {
-                    *word |= si[w];
-                }
+                out.union_with(&live_in[succ]);
             }
             // 异常目标块的 live-in 并入本块 live_in：异常可在 try 体任意指令点发生，
             // handler 读取的是异常点时刻的寄存器值；块内 def 若按 kill 截断，会把
             // 异常路径上仍需读取的寄存器（值来自块内更早的 def）从入口活集剔除。
-            let mut exc_floor = vec![0u64; words];
+            exc_floor.clear();
             for &(succ, kind) in &cfg.blocks[b].succs {
                 if kind == EdgeKind::Exception {
-                    let si = &live_in[succ];
-                    for w in 0..words {
-                        exc_floor[w] |= si[w];
-                    }
+                    exc_floor.union_with(&live_in[succ]);
                 }
             }
             // live_in[b] = gen[b] | (live_out[b] − kill[b]) | exc_floor
-            for w in 0..words {
-                input[w] = gen[b][w] | (out[w] & !kill[b][w]) | exc_floor[w];
-            }
+            input.clear();
+            input.union_with(&out);
+            input.difference_with(&kill[b]);
+            input.union_with(&gen[b]);
+            input.union_with(&exc_floor);
             if input != live_in[b] || out != live_out[b] {
                 changed = true;
-                live_in[b].copy_from_slice(&input);
-                live_out[b].copy_from_slice(&out);
+                live_in[b].as_mut_slice().copy_from_slice(input.as_slice());
+                live_out[b].as_mut_slice().copy_from_slice(out.as_slice());
             }
         }
         if !changed {
@@ -114,7 +111,27 @@ pub(super) fn block_liveness(f: &IRFunction, cfg: &Cfg) -> (Vec<Vec<u64>>, Vec<V
         debug_assert!(iters < cfg.blocks.len() * 2 + 16, "liveness 不动点疑似不收敛");
     }
 
-    (live_in, live_out, reg_count)
+    (
+        live_in.into_iter().map(|set| fixedbitset_to_u64_words(&set, words)).collect(),
+        live_out.into_iter().map(|set| fixedbitset_to_u64_words(&set, words)).collect(),
+        reg_count,
+    )
+}
+
+/// 把 fixedbitset 0.4.2 的 u32 块拼成 liveness 对外契约的 u64 字。
+pub(super) fn write_u32_blocks_to_u64_words(blocks: &[u32], words: usize, out: &mut [u64]) {
+    debug_assert_eq!(out.len(), words);
+    for (i, word) in out.iter_mut().enumerate() {
+        let low = blocks.get(2 * i).copied().unwrap_or(0) as u64;
+        let high = blocks.get(2 * i + 1).copied().unwrap_or(0) as u64;
+        *word = low | (high << 32);
+    }
+}
+
+fn fixedbitset_to_u64_words(set: &FixedBitSet, words: usize) -> Vec<u64> {
+    let mut out = vec![0u64; words];
+    write_u32_blocks_to_u64_words(set.as_slice(), words, &mut out);
+    out
 }
 
 /// 异常目标块标记：一次全边遍历（O(E)）预计算哪些块是 Exception 边目标，
@@ -188,6 +205,18 @@ mod tests {
         let exit = cfg.exit;
         assert!(live_in[exit].iter().all(|&w| w == 0));
         assert!(live_out[exit].iter().all(|&w| w == 0));
+
+        let blocks = [0x0000_0001u32, 0x8000_0000, 0x1234_5678];
+        let mut words = [0u64; 2];
+        write_u32_blocks_to_u64_words(&blocks, 2, &mut words);
+        assert_eq!(words, [0x8000_0000_0000_0001, 0x0000_0000_1234_5678]);
+
+        let mut blocks = [0u32; 8];
+        blocks[7] = 1 << 30;
+        let mut words = [0u64; 4];
+        write_u32_blocks_to_u64_words(&blocks, 4, &mut words);
+        assert!(crate::live_info::bitset_get(&words, 254));
+        assert!(!crate::live_info::bitset_get(&words, 255));
     }
 
     #[test]

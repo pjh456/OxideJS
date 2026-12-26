@@ -43,16 +43,6 @@ pub fn bitset_get(bitset: &[u64], r: usize) -> bool {
     bitset.get(r >> 6).is_some_and(|w| (w >> (r & 63)) & 1 == 1)
 }
 
-/// 置位：位 r 写 1。调用方须保证 r 在位集容量内（def/use reg 号 ≤ reg_count 上界）。
-pub(crate) fn bitset_set(bitset: &mut [u64], r: usize) {
-    bitset[r >> 6] |= 1u64 << (r & 63);
-}
-
-/// 清位：位 r 写 0。调用方须保证 r 在位集容量内。
-pub(crate) fn bitset_clear(bitset: &mut [u64], r: usize) {
-    bitset[r >> 6] &= !(1u64 << (r & 63));
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

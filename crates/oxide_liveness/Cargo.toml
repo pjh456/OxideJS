@@ -7,6 +7,7 @@ rust-version.workspace = true
 description = "OxideJS - liveness analysis pass over IR (CFG dataflow + per-instruction live ranges)"
 
 [dependencies]
+fixedbitset = { workspace = true }
 oxide_ir = { path = "../oxide_ir" }
 oxide_cfg = { path = "../oxide_cfg" }
 oxide_log = { path = "../oxide_log" }
