@@ -32,11 +32,36 @@ impl Emitter {
     fn emit_binary_expression(
         &self, bin: &oxide_parser::BinaryExpression, ctx: &mut CompileCtx,
     ) -> Result<u32, String> {
+        // 运算符到指令的单表映射：折叠分派与指令发射共用同一操作码。
+        let op = match bin.operator {
+            BinaryOperator::Addition => OpCode::ADD,
+            BinaryOperator::Subtraction => OpCode::SUB,
+            BinaryOperator::Multiplication => OpCode::MUL,
+            BinaryOperator::Division => OpCode::DIV,
+            BinaryOperator::Remainder => OpCode::MOD,
+            BinaryOperator::Exponential => OpCode::EXP,
+            BinaryOperator::BitwiseAnd => OpCode::BIT_AND,
+            BinaryOperator::BitwiseOR => OpCode::BIT_OR,
+            BinaryOperator::BitwiseXOR => OpCode::BIT_XOR,
+            BinaryOperator::ShiftLeft => OpCode::SHL,
+            BinaryOperator::ShiftRight => OpCode::SHR,
+            BinaryOperator::ShiftRightZeroFill => OpCode::USHR,
+            BinaryOperator::Equality => OpCode::EQ,
+            BinaryOperator::Inequality => OpCode::NEQ,
+            BinaryOperator::LessThan => OpCode::LT,
+            BinaryOperator::GreaterThan => OpCode::GT,
+            BinaryOperator::LessEqualThan => OpCode::LTE,
+            BinaryOperator::GreaterEqualThan => OpCode::GTE,
+            BinaryOperator::In => OpCode::IN,
+            BinaryOperator::Instanceof => OpCode::INSTANCEOF,
+            BinaryOperator::StrictEquality => OpCode::STRICT_EQ,
+            BinaryOperator::StrictInequality => OpCode::STRICT_NEQ,
+        };
         // 双常量折叠：两操作数均为字面量且通过语义守卫时，编译期折单常量，
         // 发射单条 LOAD_CONST（编码镜像运行时指令产物，见 fold.rs）。
         // 置于 CONCAT_N 摊平之前，命中即提前返回。
         if let (Some(l), Some(r)) = (fold::literal_constant(&bin.left), fold::literal_constant(&bin.right)) {
-            if let Some(folded) = fold::fold_binary(bin.operator, &l, &r) {
+            if let Some(folded) = fold::fold_binary(op, &l, &r) {
                 let idx = ctx.add_constant(folded);
                 let r = ctx.alloc_reg();
                 ctx.inst(Inst::load_const(Operand::Reg(r), idx));
@@ -72,30 +97,6 @@ impl Emitter {
         }
         let left = self.emit_expression(&bin.left, ctx)?;
         let right = self.emit_expression(&bin.right, ctx)?;
-        let op = match bin.operator {
-            BinaryOperator::Addition => OpCode::ADD,
-            BinaryOperator::Subtraction => OpCode::SUB,
-            BinaryOperator::Multiplication => OpCode::MUL,
-            BinaryOperator::Division => OpCode::DIV,
-            BinaryOperator::Remainder => OpCode::MOD,
-            BinaryOperator::Exponential => OpCode::EXP,
-            BinaryOperator::BitwiseAnd => OpCode::BIT_AND,
-            BinaryOperator::BitwiseOR => OpCode::BIT_OR,
-            BinaryOperator::BitwiseXOR => OpCode::BIT_XOR,
-            BinaryOperator::ShiftLeft => OpCode::SHL,
-            BinaryOperator::ShiftRight => OpCode::SHR,
-            BinaryOperator::ShiftRightZeroFill => OpCode::USHR,
-            BinaryOperator::Equality => OpCode::EQ,
-            BinaryOperator::Inequality => OpCode::NEQ,
-            BinaryOperator::LessThan => OpCode::LT,
-            BinaryOperator::GreaterThan => OpCode::GT,
-            BinaryOperator::LessEqualThan => OpCode::LTE,
-            BinaryOperator::GreaterEqualThan => OpCode::GTE,
-            BinaryOperator::In => OpCode::IN,
-            BinaryOperator::Instanceof => OpCode::INSTANCEOF,
-            BinaryOperator::StrictEquality => OpCode::STRICT_EQ,
-            BinaryOperator::StrictInequality => OpCode::STRICT_NEQ,
-        };
         ctx.inst(Inst::new(op, Operand::Reg(left), Operand::Reg(left), Operand::Reg(right)));
         Ok(left)
     }

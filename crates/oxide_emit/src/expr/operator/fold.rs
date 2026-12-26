@@ -17,11 +17,12 @@
 //! TypeError，保持运行时指令为该异常的唯一来源）。
 
 use oxide_bytecode::module::Constant;
+use oxide_bytecode::opcode::OpCode;
 use oxide_ecma_ops::coercion::{
     abstract_eq_primitives, bigint_to_string, js_number_to_string, relational_compare, strict_equality, to_boolean,
     to_int32, to_number, to_uint32,
 };
-use oxide_parser::{BinaryOperator, Expression, LogicalOperator, UnaryOperator};
+use oxide_parser::{Expression, LogicalOperator, UnaryOperator};
 use oxide_types::string_forge::{decode_key, encode_key};
 use oxide_types::value::JsValue;
 
@@ -162,9 +163,9 @@ fn const_to_boolean(c: &Constant) -> bool {
 ///
 /// 守卫：`DIV`/`MOD` 除数为零（`Int(0)` 与 `Number(±0.0)` 均判零）、`EXP`
 /// 指数为负（`Int`/`Number` 负值均判负）返回 `None`，落回运行时路径。
-pub(crate) fn fold_binary(op: BinaryOperator, l: &Constant, r: &Constant) -> Option<Constant> {
+pub(crate) fn fold_binary(op: OpCode, l: &Constant, r: &Constant) -> Option<Constant> {
     match op {
-        BinaryOperator::Addition => {
+        OpCode::ADD => {
             // int+int：checked_add 在 i32 内保 Int，溢出升 f64（镜像 int_add）。
             if let (Constant::Int(a), Constant::Int(b)) = (l, r) {
                 return a
@@ -174,24 +175,21 @@ pub(crate) fn fold_binary(op: BinaryOperator, l: &Constant, r: &Constant) -> Opt
             }
             Some(Constant::Number(const_to_number(l) + const_to_number(r)))
         }
-        BinaryOperator::Subtraction
-        | BinaryOperator::Multiplication
-        | BinaryOperator::Division
-        | BinaryOperator::Remainder => {
+        OpCode::SUB | OpCode::MUL | OpCode::DIV | OpCode::MOD => {
             // 除零守卫：Int(0) 与 Number(±0.0) 均判零（v == 0.0 对 -0.0 亦真）。
-            if matches!(op, BinaryOperator::Division | BinaryOperator::Remainder) && const_to_number(r) == 0.0 {
+            if matches!(op, OpCode::DIV | OpCode::MOD) && const_to_number(r) == 0.0 {
                 return None;
             }
             // 恒 f64（镜像 binary_arith! 宏的 as f64）。
             let (ln, rn) = (const_to_number(l), const_to_number(r));
             Some(match op {
-                BinaryOperator::Subtraction => Constant::Number(ln - rn),
-                BinaryOperator::Multiplication => Constant::Number(ln * rn),
-                BinaryOperator::Division => Constant::Number(ln / rn),
+                OpCode::SUB => Constant::Number(ln - rn),
+                OpCode::MUL => Constant::Number(ln * rn),
+                OpCode::DIV => Constant::Number(ln / rn),
                 _ => Constant::Number(ln % rn),
             })
         }
-        BinaryOperator::Exponential => {
+        OpCode::EXP => {
             // 负指数守卫：Int 与 Number 负值均判负。
             if const_to_number(r) < 0.0 {
                 return None;
@@ -199,23 +197,23 @@ pub(crate) fn fold_binary(op: BinaryOperator, l: &Constant, r: &Constant) -> Opt
             // 恒 f64 powf（镜像 exp_result）。
             Some(Constant::Number(const_to_number(l).powf(const_to_number(r))))
         }
-        BinaryOperator::BitwiseAnd | BinaryOperator::BitwiseOR | BinaryOperator::BitwiseXOR => {
+        OpCode::BIT_AND | OpCode::BIT_OR | OpCode::BIT_XOR => {
             let (a, b) = (to_int32(const_to_jsvalue(l)), to_int32(const_to_jsvalue(r)));
             Some(match op {
-                BinaryOperator::BitwiseAnd => Constant::Int(a & b),
-                BinaryOperator::BitwiseOR => Constant::Int(a | b),
+                OpCode::BIT_AND => Constant::Int(a & b),
+                OpCode::BIT_OR => Constant::Int(a | b),
                 _ => Constant::Int(a ^ b),
             })
         }
-        BinaryOperator::ShiftLeft | BinaryOperator::ShiftRight => {
+        OpCode::SHL | OpCode::SHR => {
             let a = to_int32(const_to_jsvalue(l));
             let shift = to_uint32(const_to_jsvalue(r)) & 0x1F;
             Some(match op {
-                BinaryOperator::ShiftLeft => Constant::Int(a << shift),
+                OpCode::SHL => Constant::Int(a << shift),
                 _ => Constant::Int(a >> shift),
             })
         }
-        BinaryOperator::ShiftRightZeroFill => {
+        OpCode::USHR => {
             let a = to_int32(const_to_jsvalue(l)) as u32;
             let shift = to_uint32(const_to_jsvalue(r)) & 0x1F;
             let result = a >> shift;
@@ -226,24 +224,16 @@ pub(crate) fn fold_binary(op: BinaryOperator, l: &Constant, r: &Constant) -> Opt
                 Some(Constant::Number(result as f64))
             }
         }
-        BinaryOperator::LessThan => relational(l, r, false, false),
-        BinaryOperator::GreaterThan => relational(l, r, true, false),
-        BinaryOperator::LessEqualThan => relational(l, r, true, true),
-        BinaryOperator::GreaterEqualThan => relational(l, r, false, true),
-        BinaryOperator::Equality => {
-            Some(Constant::Boolean(abstract_eq_primitives(const_to_jsvalue(l), const_to_jsvalue(r))))
-        }
-        BinaryOperator::Inequality => {
-            Some(Constant::Boolean(!abstract_eq_primitives(const_to_jsvalue(l), const_to_jsvalue(r))))
-        }
-        BinaryOperator::StrictEquality => {
-            Some(Constant::Boolean(strict_equality(const_to_jsvalue(l), const_to_jsvalue(r))))
-        }
-        BinaryOperator::StrictInequality => {
-            Some(Constant::Boolean(!strict_equality(const_to_jsvalue(l), const_to_jsvalue(r))))
-        }
+        OpCode::LT => relational(l, r, false, false),
+        OpCode::GT => relational(l, r, true, false),
+        OpCode::LTE => relational(l, r, true, true),
+        OpCode::GTE => relational(l, r, false, true),
+        OpCode::EQ => Some(Constant::Boolean(abstract_eq_primitives(const_to_jsvalue(l), const_to_jsvalue(r)))),
+        OpCode::NEQ => Some(Constant::Boolean(!abstract_eq_primitives(const_to_jsvalue(l), const_to_jsvalue(r)))),
+        OpCode::STRICT_EQ => Some(Constant::Boolean(strict_equality(const_to_jsvalue(l), const_to_jsvalue(r)))),
+        OpCode::STRICT_NEQ => Some(Constant::Boolean(!strict_equality(const_to_jsvalue(l), const_to_jsvalue(r)))),
         // IN/INSTANCEOF 是对象操作，不折。
-        BinaryOperator::In | BinaryOperator::Instanceof => None,
+        _ => None,
     }
 }
 
