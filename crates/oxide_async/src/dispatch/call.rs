@@ -229,7 +229,7 @@ impl Vm {
         &mut self, obj: &JsObject, callee: JsValue, this_reg: u8, first_arg_reg: u8, arg_count: usize,
     ) -> Result<(), String> {
         if self.native_call_depth >= self.kernel_core.config.max_call_depth {
-            return self.raise_error_kind("RangeError", "Maximum call stack size exceeded");
+            return self.raise_range_error("Maximum call stack size exceeded");
         }
         // 直接 eval 调用由编译器在实参末尾追加环境寄存器与标记寄存器：实参数量 +2
         // 且末两位是环境与标记。运行期据此把调用形态定为直接调用，实参域剥掉两个
@@ -1185,14 +1185,14 @@ impl Vm {
                     };
                     args.push(val);
                     if args.len() > u16::MAX as usize {
-                        self.raise_error_kind("RangeError", "Too many arguments in function call")?;
+                        self.raise_range_error("Too many arguments in function call")?;
                         return Ok(None);
                     }
                 }
             } else {
                 args.push(self.regs[w]);
                 if args.len() > u16::MAX as usize {
-                    self.raise_error_kind("RangeError", "Too many arguments in function call")?;
+                    self.raise_range_error("Too many arguments in function call")?;
                     return Ok(None);
                 }
             }

@@ -501,12 +501,7 @@ impl Vm {
         // 慢路径（has_prop_meta / miss）才解析键并拦截 __proto__ 赋值，须先于写槽，
         // 防 __proto__ 落入数据槽。
         let prop_name_si = PropOps::property_key_si(self, self.regs[b])?;
-        if self.kernel_core.perm_interner().lookup(prop_name_si) == Some("__proto__") {
-            if self.is_object_prototype(obj_ptr) && !value.is_null() {
-                self.raise_type_error("Object.prototype.__proto__ is immutable")?;
-                return Ok(());
-            }
-            obj.set_proto(value).map_err(|e| e.to_string())?;
+        if self.proto_assign_guard(obj_ptr, prop_name_si, value)? {
             return Ok(());
         }
 
@@ -568,20 +563,30 @@ impl Vm {
         self.regs[a] = val;
         Ok(())
     }
+    /// __proto__ 慢路径守卫：命中时拦截赋值。接收者为 Object.prototype 且值
+    /// 非 null 抛 TypeError，其余换原型。已处理返回 true，调用方直接返回。
+    fn proto_assign_guard(
+        &mut self, obj_ptr: *mut JsObject, prop_name_si: u32, proto_value: JsValue,
+    ) -> Result<bool, String> {
+        if self.kernel_core.perm_interner().lookup(prop_name_si) != Some("__proto__") {
+            return Ok(false);
+        }
+        if self.is_object_prototype(obj_ptr) && !proto_value.is_null() {
+            self.raise_type_error("Object.prototype.__proto__ is immutable")?;
+            return Ok(true);
+        }
+        let obj = unsafe { &mut *obj_ptr };
+        obj.set_proto(proto_value).map_err(|e| e.to_string())?;
+        Ok(true)
+    }
+
     pub fn dispatch_set_prop(&mut self, rd: usize, a: usize, b: usize) -> Result<(), String> {
         vm_trace!("SET_PROP rd={} a={} b={}", rd, a, b);
         let Some(obj_ptr) = self.set_prop_base(self.regs[rd])? else {
             return Ok(());
         };
         let prop_name_si = PropOps::property_key_si(self, self.regs[b])?;
-        if self.kernel_core.perm_interner().lookup(prop_name_si) == Some("__proto__") {
-            let proto_value = self.regs[a];
-            if self.is_object_prototype(obj_ptr) && !proto_value.is_null() {
-                self.raise_type_error("Object.prototype.__proto__ is immutable")?;
-                return Ok(());
-            }
-            let obj = unsafe { &mut *obj_ptr };
-            obj.set_proto(proto_value).map_err(|e| e.to_string())?;
+        if self.proto_assign_guard(obj_ptr, prop_name_si, self.regs[a])? {
             return Ok(());
         }
         let value = self.regs[a];
@@ -689,14 +694,7 @@ impl Vm {
         }
         // 整数键恒不可能等于 "__proto__"（字符串 intern id 远小于整数键区间），
         // 短路免去每次 set 的 RwLock 查询。
-        if !is_int_key(prop_name_si) && self.kernel_core.perm_interner().lookup(prop_name_si) == Some("__proto__") {
-            let proto_value = self.regs[b];
-            if self.is_object_prototype(obj_ptr) && !proto_value.is_null() {
-                self.raise_type_error("Object.prototype.__proto__ is immutable")?;
-                return Ok(());
-            }
-            let obj = unsafe { &mut *obj_ptr };
-            obj.set_proto(proto_value).map_err(|e| e.to_string())?;
+        if !is_int_key(prop_name_si) && self.proto_assign_guard(obj_ptr, prop_name_si, self.regs[b])? {
             return Ok(());
         }
         let value = self.regs[b];

@@ -279,6 +279,12 @@ impl Vm {
         self.raise_error_kind("TypeError", msg)
     }
 
+    /// 抛 `RangeError` 的便捷入口，等价于以 kind 名 `"RangeError"` 调
+    /// `raise_error_kind`。
+    pub fn raise_range_error(&mut self, msg: &str) -> Result<(), String> {
+        self.raise_error_kind("RangeError", msg)
+    }
+
     /// 格式化错误文本，供原生 builtin 调用边界恢复异常时使用。
     pub fn error_message_text(&self, kind: &str, msg: &str) -> String {
         format_error_message(kind, msg)

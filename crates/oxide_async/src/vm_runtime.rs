@@ -440,11 +440,11 @@ impl Vm {
             ));
         }
         if self.frames.len() >= self.kernel_core.config.max_call_depth {
-            self.raise_error_kind("RangeError", "Maximum call stack size exceeded")?;
+            self.raise_range_error("Maximum call stack size exceeded")?;
             return Ok(JsValue::undefined());
         }
         if self.native_call_depth >= self.kernel_core.config.max_call_depth {
-            self.raise_error_kind("RangeError", "Maximum call stack size exceeded")?;
+            self.raise_range_error("Maximum call stack size exceeded")?;
             return Ok(JsValue::undefined());
         }
         // 被调模块取 Arc 克隆（与调用方共享同一编译产物）：后续 &mut self

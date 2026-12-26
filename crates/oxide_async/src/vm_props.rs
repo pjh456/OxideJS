@@ -542,7 +542,7 @@ impl Vm {
             if builtin {
                 return Err(self.error_message_text("RangeError", "Invalid array length"));
             }
-            return self.raise_error_kind("RangeError", "Invalid array length");
+            return self.raise_range_error("Invalid array length");
         }
 
         // 两次强转后重新判定：强转期间用户代码可能已把 length 收窄为不可写。
@@ -1072,9 +1072,9 @@ impl Vm {
 
         dense_highest.max(named_highest)
     }
-    pub fn named_int_keys_in_range(&self, obj: &JsObject, from: u32, to: u32) -> Vec<(u32, Option<PropMetaEntry>)> {
-        // 走 shape 链收集全部命名属性（pos 计数含符号键，与物理存储对齐）：
-        // 链首为最新属性，物理下标自根部起算，故先收集再反转。
+    /// shape 链命名槽定位：收集全部命名属性键表（根→叶序，即插入序；
+    /// pos 计数含符号键，与物理存储对齐）。命名整数键范围查询与删除重建共用。
+    fn named_prop_names(&self, obj: &JsObject) -> Vec<u32> {
         let mut names: Vec<u32> = Vec::new();
         let mut cursor = Some(obj.shape_id());
         while let Some(id) = cursor {
@@ -1090,6 +1090,10 @@ impl Vm {
             }
         }
         names.reverse();
+        names
+    }
+    pub fn named_int_keys_in_range(&self, obj: &JsObject, from: u32, to: u32) -> Vec<(u32, Option<PropMetaEntry>)> {
+        let names = self.named_prop_names(obj);
         let count = obj.array_prop_count as usize;
         names
             .iter()
@@ -1102,22 +1106,7 @@ impl Vm {
             .collect()
     }
     pub fn delete_named_int_keys_in_range(&mut self, obj: &mut JsObject, from: u32, to: u32) {
-        // 走 shape 链收集全部命名属性（pos 计数含符号键，与物理存储对齐）。
-        let mut names: Vec<u32> = Vec::new();
-        let mut cursor = Some(obj.shape_id());
-        while let Some(id) = cursor {
-            if id == EMPTY_SHAPE_ID {
-                break;
-            }
-            let Some(shape) = self.kernel_core.shape_forge().get_shape(id) else {
-                break;
-            };
-            cursor = shape.parent;
-            if shape.property_name != u32::MAX {
-                names.push(shape.property_name);
-            }
-        }
-        names.reverse();
+        let names = self.named_prop_names(obj);
         let in_range = |name: u32| self.array_index_from_property_key(name).is_some_and(|i| i >= from && i < to);
         // 无命中键时零重建。
         if !names.iter().any(|&name| in_range(name)) {

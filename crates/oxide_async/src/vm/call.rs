@@ -114,7 +114,7 @@ impl Vm {
 
         if let Some(native_fn) = callee_obj.native_fn() {
             if self.native_call_depth >= self.kernel_core.config.max_call_depth {
-                self.raise_error_kind("RangeError", "Maximum call stack size exceeded")?;
+                self.raise_range_error("Maximum call stack size exceeded")?;
                 return Ok(JsValue::undefined());
             }
             // 大实参集（超过寄存器窗口）：窗口外的实参转存 spill 栈溢出区（GC 根），
@@ -269,7 +269,7 @@ impl Vm {
             return Err(format!("CALL: sub_module_index {} out of bounds (max {})", sub_idx, table.modules.len()));
         }
         if self.frames.len() >= self.kernel_core.config.max_call_depth {
-            return self.raise_error_kind("RangeError", "Maximum call stack size exceeded");
+            return self.raise_range_error("Maximum call stack size exceeded");
         }
 
         // 被调模块取 Arc 克隆（与调用方共享同一编译产物）：后续 activate_immutables
