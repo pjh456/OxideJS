@@ -615,6 +615,12 @@ impl BuiltinRegistry {
     pub fn by_target(&self, target: BuiltinTarget) -> impl Iterator<Item = &BuiltinSpec> {
         self.specs.iter().filter(move |spec| spec.target == target)
     }
+    /// 按 (安装目标, 构造器槽位) 过滤的 spec 迭代器。
+    pub fn specs_for(&self, target: BuiltinTarget, slot: BuiltinCtorSlot) -> impl Iterator<Item = &BuiltinSpec> {
+        self.specs
+            .iter()
+            .filter(move |spec| spec.target == target && spec.ctor_slot == slot)
+    }
 }
 
 static REGISTRY: OnceLock<&'static BuiltinRegistry> = OnceLock::new();

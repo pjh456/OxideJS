@@ -10,7 +10,7 @@
 //! VM 池与 worker）读到同一份表。
 
 use oxide_kernel::builtin::FnWrapperKey;
-use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
+use oxide_kernel::shape_forge::{ShapeForge, EMPTY_SHAPE_ID};
 use oxide_runtime_api::{
     builtin_registry, register_builtin_registry, BuiltinConstValue, BuiltinCtorSlot, BuiltinRegistry, BuiltinSpec,
     BuiltinTarget, NativeResult,
@@ -26,6 +26,38 @@ use crate::bindings::{
     bind_well_known_method, bind_well_known_method_alias, configure_native_constructor, kernel_env,
 };
 use crate::vm::Vm;
+
+/// 数据属性追加：扩展 shape、写值入属性区并设描述符，返回槽位。
+/// `hash` 选属性区：true 写 hash_props（构造器 length/常量区），
+/// false 写 shape 属性区（global/原型命名属性区）。
+pub(crate) fn append_data_prop(
+    obj: &mut JsObject, shape_forge: &ShapeForge, si: u32, value: JsValue, attrs: PropAttributes, hash: bool,
+) -> u32 {
+    let shape = shape_forge.make_shape(obj.shape_id(), si);
+    obj.set_shape_id(shape);
+    let pos = if hash {
+        obj.ensure_hash_props().push(value);
+        obj.hash_props_vec().map_or(0, |v| v.len() as u32).saturating_sub(1)
+    } else {
+        obj.push_prop(value);
+        obj.prop_vec_len().saturating_sub(1) as u32
+    };
+    obj.set_data_meta(pos, attrs);
+    pos
+}
+
+/// 命名槽 upsert：既有槽原位更新，无槽追加新槽。返回是否新开槽
+/// （global 区新开槽后须 bump_generation，原型 constructor 区不需要）。
+pub(crate) fn upsert_named_value(
+    obj: &mut JsObject, shape_forge: &ShapeForge, si: u32, value: JsValue, attrs: PropAttributes, hash: bool,
+) -> bool {
+    if let Some(pos) = shape_forge.lookup_position(obj.shape_id(), si) {
+        obj.set_prop_at(pos, value);
+        return false;
+    }
+    append_data_prop(obj, shape_forge, si, value, attrs, hash);
+    true
+}
 
 /// `__moduleWaitAll` 原生入口：委托 `Vm::module_wait_all`（聚合 gate，见 promise 模块）。
 fn module_wait_all(vm: &mut Vm, args: &[u8]) -> NativeResult {
@@ -195,49 +227,30 @@ pub fn install_error_proto_specs(env: BindEnv<'_>, proto: &mut JsObject) {
 /// 无槽新开（描述符 { writable:true, enumerable:false, configurable:true }），
 /// 构造器面装 native 函数项、形参个数与 `length`（描述符 {f,f,t}）。
 pub fn install_core_ctor_slot(env: BindEnv<'_>, global: &mut JsObject, slot: BuiltinCtorSlot) {
-    let world = env.world();
     for spec in vm_builtin_registry().by_target(BuiltinTarget::GlobalConstructor) {
         if spec.ctor_slot != slot {
             continue;
         }
-        let ctor_ptr = match spec.ctor_slot {
-            BuiltinCtorSlot::ObjectConstructor => world.object_constructor.as_ptr() as *mut JsObject,
-            BuiltinCtorSlot::FunctionConstructor => world.function_constructor.as_ptr() as *mut JsObject,
-            BuiltinCtorSlot::ErrorConstructor => world.error_constructor.as_ptr() as *mut JsObject,
-            BuiltinCtorSlot::ArrayConstructor => world.array_constructor.as_ptr() as *mut JsObject,
-            BuiltinCtorSlot::MapConstructor => world.map_constructor.as_ptr() as *mut JsObject,
-            BuiltinCtorSlot::SetConstructor => world.set_constructor.as_ptr() as *mut JsObject,
-            BuiltinCtorSlot::DateConstructor => world.date_constructor.as_ptr() as *mut JsObject,
-            BuiltinCtorSlot::EventConstructor => world.event_constructor.as_ptr() as *mut JsObject,
-            BuiltinCtorSlot::MessageEventConstructor => world.message_event_constructor.as_ptr() as *mut JsObject,
-            BuiltinCtorSlot::ErrorEventConstructor => world.error_event_constructor.as_ptr() as *mut JsObject,
-            BuiltinCtorSlot::CustomEventConstructor => world.custom_event_constructor.as_ptr() as *mut JsObject,
-            BuiltinCtorSlot::MessageChannelConstructor => world.message_channel_constructor.as_ptr() as *mut JsObject,
-            BuiltinCtorSlot::BroadcastChannelConstructor => {
-                world.broadcast_channel_constructor.as_ptr() as *mut JsObject
-            }
-            _ => continue,
-        };
+        if !CORE_CTOR_SLOTS.contains(&spec.ctor_slot) {
+            continue;
+        }
+        let ctor_ptr = domain_ptrs(env, spec.ctor_slot).0;
         let si = env.string_forge().intern(spec.name).0;
         let val = JsValue::from_js_object(ctor_ptr);
-        if let Some(pos) = env.shape_forge().lookup_position(global.shape_id(), si) {
-            global.set_prop_at(pos, val);
-        } else {
-            let shape = env.shape_forge().make_shape(global.shape_id(), si);
-            global.set_shape_id(shape);
-            global.push_prop(val);
-            let global_pos = global.prop_vec_len().saturating_sub(1) as u32;
-            global.set_data_meta(global_pos, PropAttributes::new(true, false, true));
+        if upsert_named_value(global, env.shape_forge(), si, val, PropAttributes::new(true, false, true), false) {
             global.bump_generation();
         }
         let ctor = unsafe { &mut *ctor_ptr };
         configure_native_constructor(ctor, spec.fn_ptr, spec.nargs);
         let length_si = env.string_forge().intern("length").0;
-        let length_shape = env.shape_forge().make_shape(ctor.shape_id(), length_si);
-        ctor.set_shape_id(length_shape);
-        ctor.ensure_hash_props().push(JsValue::int(spec.nargs as i32));
-        let length_pos = ctor.hash_props_vec().map_or(0, |v| v.len() as u32).saturating_sub(1);
-        ctor.set_data_meta(length_pos, PropAttributes::new(false, false, true));
+        append_data_prop(
+            ctor,
+            env.shape_forge(),
+            length_si,
+            JsValue::int(spec.nargs as i32),
+            PropAttributes::new(false, false, true),
+            true,
+        );
     }
 }
 
@@ -253,16 +266,10 @@ pub fn install_error_subtype_ctor_specs(env: BindEnv<'_>, global: &mut JsObject)
     let sf = env.string_forge();
     let sh = env.shape_forge();
     for spec in vm_builtin_registry().by_target(BuiltinTarget::GlobalConstructor) {
-        let proto_ptr: *mut JsObject = match spec.ctor_slot {
-            BuiltinCtorSlot::TypeErrorConstructor => world.type_error_proto.as_ptr() as *mut JsObject,
-            BuiltinCtorSlot::ReferenceErrorConstructor => world.reference_error_proto.as_ptr() as *mut JsObject,
-            BuiltinCtorSlot::RangeErrorConstructor => world.range_error_proto.as_ptr() as *mut JsObject,
-            BuiltinCtorSlot::SyntaxErrorConstructor => world.syntax_error_proto.as_ptr() as *mut JsObject,
-            BuiltinCtorSlot::URIErrorConstructor => world.uri_error_proto.as_ptr() as *mut JsObject,
-            BuiltinCtorSlot::EvalErrorConstructor => world.eval_error_proto.as_ptr() as *mut JsObject,
-            BuiltinCtorSlot::SuppressedErrorConstructor => world.suppressed_error_proto.as_ptr() as *mut JsObject,
-            _ => continue,
-        };
+        if !ERROR_SUBTYPE_SLOTS.contains(&spec.ctor_slot) {
+            continue;
+        }
+        let proto_ptr = domain_ptrs(env, spec.ctor_slot).1;
         let name_si = sf.intern(spec.name).0;
         let si_prototype = sf.intern("prototype").0;
         let si_constructor = sf.intern("constructor").0;
@@ -317,24 +324,9 @@ pub fn install_error_subtype_ctor_specs(env: BindEnv<'_>, global: &mut JsObject)
         let ctor_val = JsValue::from_js_object(ctor_ptr);
         // 原型上的 constructor 既有槽原位更新，无槽时开新槽（重建原型无既有槽）。
         let proto = unsafe { &mut *proto_ptr };
-        if let Some(pos) = sh.lookup_position(proto.shape_id(), si_constructor) {
-            proto.set_prop_at(pos, ctor_val);
-        } else {
-            let proto_ctor_shape = sh.make_shape(proto.shape_id(), si_constructor);
-            proto.set_shape_id(proto_ctor_shape);
-            proto.ensure_hash_props().push(ctor_val);
-            let ctor_pos = proto.hash_props_vec().map_or(0, |v| v.len() as u32).saturating_sub(1);
-            proto.set_data_meta(ctor_pos, PropAttributes::new(true, false, true));
-        }
+        upsert_named_value(proto, sh, si_constructor, ctor_val, PropAttributes::new(true, false, true), true);
         // 全局子类型构造器槽位既有槽原位更新，无槽时开新槽；描述符非枚举。
-        if let Some(pos) = sh.lookup_position(global.shape_id(), name_si) {
-            global.set_prop_at(pos, ctor_val);
-        } else {
-            let global_shape = sh.make_shape(global.shape_id(), name_si);
-            global.set_shape_id(global_shape);
-            global.ensure_hash_props().push(ctor_val);
-            let global_pos = global.prop_vec_len().saturating_sub(1) as u32;
-            global.set_data_meta(global_pos, PropAttributes::new(true, false, true));
+        if upsert_named_value(global, sh, name_si, ctor_val, PropAttributes::new(true, false, true), true) {
             global.bump_generation();
         }
     }
@@ -367,247 +359,474 @@ pub fn install_console_methods(env: BindEnv<'_>, console: &mut JsObject) {
     apply_binding_table(env, console, &bindings);
 }
 
+/// 核心构造器槽位名单（install_core_ctor_slot 消费；其余 GlobalConstructor
+/// spec 槽位不在本表，跳过）。
+const CORE_CTOR_SLOTS: [BuiltinCtorSlot; 13] = [
+    BuiltinCtorSlot::ObjectConstructor,
+    BuiltinCtorSlot::FunctionConstructor,
+    BuiltinCtorSlot::ErrorConstructor,
+    BuiltinCtorSlot::ArrayConstructor,
+    BuiltinCtorSlot::MapConstructor,
+    BuiltinCtorSlot::SetConstructor,
+    BuiltinCtorSlot::DateConstructor,
+    BuiltinCtorSlot::EventConstructor,
+    BuiltinCtorSlot::MessageEventConstructor,
+    BuiltinCtorSlot::ErrorEventConstructor,
+    BuiltinCtorSlot::CustomEventConstructor,
+    BuiltinCtorSlot::MessageChannelConstructor,
+    BuiltinCtorSlot::BroadcastChannelConstructor,
+];
+
+/// Error 子类型槽位名单（install_error_subtype_ctor_specs 消费，原型槽经
+/// ctor_domain_rows 查询）。
+const ERROR_SUBTYPE_SLOTS: [BuiltinCtorSlot; 7] = [
+    BuiltinCtorSlot::TypeErrorConstructor,
+    BuiltinCtorSlot::ReferenceErrorConstructor,
+    BuiltinCtorSlot::RangeErrorConstructor,
+    BuiltinCtorSlot::SyntaxErrorConstructor,
+    BuiltinCtorSlot::URIErrorConstructor,
+    BuiltinCtorSlot::EvalErrorConstructor,
+    BuiltinCtorSlot::SuppressedErrorConstructor,
+];
+
+/// 构造器域单表：(槽位, 构造器/对象槽, 原型槽, global 名)。域指针、global 名、
+/// 核心构造器与 Error 子类型槽位查询都从本表生成；不在表内的槽位不属于
+/// 构造器/原型域。单例（Math/JSON/Atomics/Temporal/Intl）无原型面，原型槽置 null。
+macro_rules! ctor_domain_rows {
+    ($world:expr) => {
+        [
+            (
+                BuiltinCtorSlot::ObjectConstructor,
+                $world.object_constructor.as_ptr() as *mut JsObject,
+                $world.object_proto.as_ptr() as *mut JsObject,
+                None,
+            ),
+            (
+                BuiltinCtorSlot::FunctionConstructor,
+                $world.function_constructor.as_ptr() as *mut JsObject,
+                $world.function_proto.as_ptr() as *mut JsObject,
+                None,
+            ),
+            (
+                BuiltinCtorSlot::ErrorConstructor,
+                $world.error_constructor.as_ptr() as *mut JsObject,
+                $world.error_proto.as_ptr() as *mut JsObject,
+                None,
+            ),
+            (
+                BuiltinCtorSlot::TypeErrorConstructor,
+                std::ptr::null_mut(),
+                $world.type_error_proto.as_ptr() as *mut JsObject,
+                None,
+            ),
+            (
+                BuiltinCtorSlot::ReferenceErrorConstructor,
+                std::ptr::null_mut(),
+                $world.reference_error_proto.as_ptr() as *mut JsObject,
+                None,
+            ),
+            (
+                BuiltinCtorSlot::RangeErrorConstructor,
+                std::ptr::null_mut(),
+                $world.range_error_proto.as_ptr() as *mut JsObject,
+                None,
+            ),
+            (
+                BuiltinCtorSlot::SyntaxErrorConstructor,
+                std::ptr::null_mut(),
+                $world.syntax_error_proto.as_ptr() as *mut JsObject,
+                None,
+            ),
+            (
+                BuiltinCtorSlot::URIErrorConstructor,
+                std::ptr::null_mut(),
+                $world.uri_error_proto.as_ptr() as *mut JsObject,
+                None,
+            ),
+            (
+                BuiltinCtorSlot::EvalErrorConstructor,
+                std::ptr::null_mut(),
+                $world.eval_error_proto.as_ptr() as *mut JsObject,
+                None,
+            ),
+            (
+                BuiltinCtorSlot::SuppressedErrorConstructor,
+                std::ptr::null_mut(),
+                $world.suppressed_error_proto.as_ptr() as *mut JsObject,
+                None,
+            ),
+            (
+                BuiltinCtorSlot::ArrayConstructor,
+                $world.array_constructor.as_ptr() as *mut JsObject,
+                $world.array_proto.as_ptr() as *mut JsObject,
+                None,
+            ),
+            (
+                BuiltinCtorSlot::MapConstructor,
+                $world.map_constructor.as_ptr() as *mut JsObject,
+                $world.map_proto.as_ptr() as *mut JsObject,
+                None,
+            ),
+            (
+                BuiltinCtorSlot::SetConstructor,
+                $world.set_constructor.as_ptr() as *mut JsObject,
+                $world.set_proto.as_ptr() as *mut JsObject,
+                None,
+            ),
+            (
+                BuiltinCtorSlot::NumberConstructor,
+                $world.number_constructor.as_ptr() as *mut JsObject,
+                $world.number_proto.as_ptr() as *mut JsObject,
+                Some("Number"),
+            ),
+            (
+                BuiltinCtorSlot::BigIntConstructor,
+                $world.bigint_constructor.as_ptr() as *mut JsObject,
+                $world.bigint_proto.as_ptr() as *mut JsObject,
+                Some("BigInt"),
+            ),
+            (
+                BuiltinCtorSlot::BooleanConstructor,
+                $world.boolean_constructor.as_ptr() as *mut JsObject,
+                $world.boolean_proto.as_ptr() as *mut JsObject,
+                Some("Boolean"),
+            ),
+            (
+                BuiltinCtorSlot::SymbolConstructor,
+                $world.symbol_constructor.as_ptr() as *mut JsObject,
+                $world.symbol_proto.as_ptr() as *mut JsObject,
+                Some("Symbol"),
+            ),
+            (
+                BuiltinCtorSlot::StringConstructor,
+                $world.string_constructor.as_ptr() as *mut JsObject,
+                $world.string_proto.as_ptr() as *mut JsObject,
+                Some("String"),
+            ),
+            (
+                BuiltinCtorSlot::RegExpConstructor,
+                $world.regexp_constructor.as_ptr() as *mut JsObject,
+                $world.regexp_proto.as_ptr() as *mut JsObject,
+                Some("RegExp"),
+            ),
+            (
+                BuiltinCtorSlot::DateConstructor,
+                $world.date_constructor.as_ptr() as *mut JsObject,
+                $world.date_proto.as_ptr() as *mut JsObject,
+                Some("Date"),
+            ),
+            (
+                BuiltinCtorSlot::ArrayBufferConstructor,
+                $world.array_buffer_constructor.as_ptr() as *mut JsObject,
+                $world.array_buffer_proto.as_ptr() as *mut JsObject,
+                Some("ArrayBuffer"),
+            ),
+            (
+                BuiltinCtorSlot::SharedArrayBufferConstructor,
+                $world.shared_array_buffer_constructor.as_ptr() as *mut JsObject,
+                $world.shared_array_buffer_proto.as_ptr() as *mut JsObject,
+                Some("SharedArrayBuffer"),
+            ),
+            (
+                BuiltinCtorSlot::DataViewConstructor,
+                $world.data_view_constructor.as_ptr() as *mut JsObject,
+                $world.data_view_proto.as_ptr() as *mut JsObject,
+                Some("DataView"),
+            ),
+            (
+                BuiltinCtorSlot::TypedArrayAbstractConstructor,
+                $world.typed_array_constructor.as_ptr() as *mut JsObject,
+                $world.typed_array_proto.as_ptr() as *mut JsObject,
+                Some("TypedArray"),
+            ),
+            (
+                BuiltinCtorSlot::Int8ArrayConstructor,
+                $world.int8array_constructor.as_ptr() as *mut JsObject,
+                $world.int8array_proto.as_ptr() as *mut JsObject,
+                Some("Int8Array"),
+            ),
+            (
+                BuiltinCtorSlot::Uint8ArrayConstructor,
+                $world.uint8array_constructor.as_ptr() as *mut JsObject,
+                $world.uint8array_proto.as_ptr() as *mut JsObject,
+                Some("Uint8Array"),
+            ),
+            (
+                BuiltinCtorSlot::Uint8ClampedArrayConstructor,
+                $world.uint8clampedarray_constructor.as_ptr() as *mut JsObject,
+                $world.uint8clampedarray_proto.as_ptr() as *mut JsObject,
+                Some("Uint8ClampedArray"),
+            ),
+            (
+                BuiltinCtorSlot::Int16ArrayConstructor,
+                $world.int16array_constructor.as_ptr() as *mut JsObject,
+                $world.int16array_proto.as_ptr() as *mut JsObject,
+                Some("Int16Array"),
+            ),
+            (
+                BuiltinCtorSlot::Uint16ArrayConstructor,
+                $world.uint16array_constructor.as_ptr() as *mut JsObject,
+                $world.uint16array_proto.as_ptr() as *mut JsObject,
+                Some("Uint16Array"),
+            ),
+            (
+                BuiltinCtorSlot::Int32ArrayConstructor,
+                $world.int32array_constructor.as_ptr() as *mut JsObject,
+                $world.int32array_proto.as_ptr() as *mut JsObject,
+                Some("Int32Array"),
+            ),
+            (
+                BuiltinCtorSlot::Uint32ArrayConstructor,
+                $world.uint32array_constructor.as_ptr() as *mut JsObject,
+                $world.uint32array_proto.as_ptr() as *mut JsObject,
+                Some("Uint32Array"),
+            ),
+            (
+                BuiltinCtorSlot::Float32ArrayConstructor,
+                $world.float32array_constructor.as_ptr() as *mut JsObject,
+                $world.float32array_proto.as_ptr() as *mut JsObject,
+                Some("Float32Array"),
+            ),
+            (
+                BuiltinCtorSlot::Float64ArrayConstructor,
+                $world.float64array_constructor.as_ptr() as *mut JsObject,
+                $world.float64array_proto.as_ptr() as *mut JsObject,
+                Some("Float64Array"),
+            ),
+            (
+                BuiltinCtorSlot::BigInt64ArrayConstructor,
+                $world.bigint64array_constructor.as_ptr() as *mut JsObject,
+                $world.bigint64array_proto.as_ptr() as *mut JsObject,
+                Some("BigInt64Array"),
+            ),
+            (
+                BuiltinCtorSlot::BigUint64ArrayConstructor,
+                $world.biguint64array_constructor.as_ptr() as *mut JsObject,
+                $world.biguint64array_proto.as_ptr() as *mut JsObject,
+                Some("BigUint64Array"),
+            ),
+            (
+                BuiltinCtorSlot::MathObject,
+                $world.math_object.as_ptr() as *mut JsObject,
+                std::ptr::null_mut(),
+                None,
+            ),
+            (
+                BuiltinCtorSlot::JsonObject,
+                $world.json_object.as_ptr() as *mut JsObject,
+                std::ptr::null_mut(),
+                None,
+            ),
+            (
+                BuiltinCtorSlot::AtomicsObject,
+                $world.atomics_object.as_ptr() as *mut JsObject,
+                std::ptr::null_mut(),
+                None,
+            ),
+            (
+                BuiltinCtorSlot::TemporalObject,
+                $world.temporal_object.as_ptr() as *mut JsObject,
+                std::ptr::null_mut(),
+                None,
+            ),
+            (
+                BuiltinCtorSlot::TemporalNowObject,
+                $world.temporal_now_object.as_ptr() as *mut JsObject,
+                std::ptr::null_mut(),
+                None,
+            ),
+            (
+                BuiltinCtorSlot::TemporalInstantConstructor,
+                $world.instant_constructor.as_ptr() as *mut JsObject,
+                $world.instant_proto.as_ptr() as *mut JsObject,
+                None,
+            ),
+            (
+                BuiltinCtorSlot::TemporalZonedDateTimeConstructor,
+                $world.zoned_date_time_constructor.as_ptr() as *mut JsObject,
+                $world.zoned_date_time_proto.as_ptr() as *mut JsObject,
+                None,
+            ),
+            (
+                BuiltinCtorSlot::TemporalPlainDateConstructor,
+                $world.plain_date_constructor.as_ptr() as *mut JsObject,
+                $world.plain_date_proto.as_ptr() as *mut JsObject,
+                None,
+            ),
+            (
+                BuiltinCtorSlot::TemporalPlainTimeConstructor,
+                $world.plain_time_constructor.as_ptr() as *mut JsObject,
+                $world.plain_time_proto.as_ptr() as *mut JsObject,
+                None,
+            ),
+            (
+                BuiltinCtorSlot::TemporalPlainDateTimeConstructor,
+                $world.plain_date_time_constructor.as_ptr() as *mut JsObject,
+                $world.plain_date_time_proto.as_ptr() as *mut JsObject,
+                None,
+            ),
+            (
+                BuiltinCtorSlot::TemporalDurationConstructor,
+                $world.duration_constructor.as_ptr() as *mut JsObject,
+                $world.duration_proto.as_ptr() as *mut JsObject,
+                None,
+            ),
+            (
+                BuiltinCtorSlot::TemporalPlainMonthDayConstructor,
+                $world.plain_month_day_constructor.as_ptr() as *mut JsObject,
+                $world.plain_month_day_proto.as_ptr() as *mut JsObject,
+                None,
+            ),
+            (
+                BuiltinCtorSlot::TemporalPlainYearMonthConstructor,
+                $world.plain_year_month_constructor.as_ptr() as *mut JsObject,
+                $world.plain_year_month_proto.as_ptr() as *mut JsObject,
+                None,
+            ),
+            (
+                BuiltinCtorSlot::IntlObject,
+                $world.intl_object.as_ptr() as *mut JsObject,
+                std::ptr::null_mut(),
+                None,
+            ),
+            (
+                BuiltinCtorSlot::IntlNumberFormatConstructor,
+                $world.number_format_constructor.as_ptr() as *mut JsObject,
+                $world.number_format_proto.as_ptr() as *mut JsObject,
+                None,
+            ),
+            (
+                BuiltinCtorSlot::IntlDateTimeFormatConstructor,
+                $world.date_time_format_constructor.as_ptr() as *mut JsObject,
+                $world.date_time_format_proto.as_ptr() as *mut JsObject,
+                None,
+            ),
+            (
+                BuiltinCtorSlot::IntlCollatorConstructor,
+                $world.collator_constructor.as_ptr() as *mut JsObject,
+                $world.collator_proto.as_ptr() as *mut JsObject,
+                None,
+            ),
+            (
+                BuiltinCtorSlot::IntlPluralRulesConstructor,
+                $world.plural_rules_constructor.as_ptr() as *mut JsObject,
+                $world.plural_rules_proto.as_ptr() as *mut JsObject,
+                None,
+            ),
+            (
+                BuiltinCtorSlot::IntlListFormatConstructor,
+                $world.list_format_constructor.as_ptr() as *mut JsObject,
+                $world.list_format_proto.as_ptr() as *mut JsObject,
+                None,
+            ),
+            (
+                BuiltinCtorSlot::IntlRelativeTimeFormatConstructor,
+                $world.relative_time_format_constructor.as_ptr() as *mut JsObject,
+                $world.relative_time_format_proto.as_ptr() as *mut JsObject,
+                None,
+            ),
+            (
+                BuiltinCtorSlot::IntlDisplayNamesConstructor,
+                $world.display_names_constructor.as_ptr() as *mut JsObject,
+                $world.display_names_proto.as_ptr() as *mut JsObject,
+                None,
+            ),
+            (
+                BuiltinCtorSlot::IntlSegmenterConstructor,
+                $world.segmenter_constructor.as_ptr() as *mut JsObject,
+                $world.segmenter_proto.as_ptr() as *mut JsObject,
+                None,
+            ),
+            (
+                BuiltinCtorSlot::IntlLocaleConstructor,
+                $world.locale_constructor.as_ptr() as *mut JsObject,
+                $world.locale_proto.as_ptr() as *mut JsObject,
+                None,
+            ),
+            (
+                BuiltinCtorSlot::IntlDurationFormatConstructor,
+                $world.duration_format_constructor.as_ptr() as *mut JsObject,
+                $world.duration_format_proto.as_ptr() as *mut JsObject,
+                None,
+            ),
+            (
+                BuiltinCtorSlot::EventConstructor,
+                $world.event_constructor.as_ptr() as *mut JsObject,
+                $world.event_proto.as_ptr() as *mut JsObject,
+                None,
+            ),
+            (
+                BuiltinCtorSlot::MessageEventConstructor,
+                $world.message_event_constructor.as_ptr() as *mut JsObject,
+                $world.message_event_proto.as_ptr() as *mut JsObject,
+                None,
+            ),
+            (
+                BuiltinCtorSlot::ErrorEventConstructor,
+                $world.error_event_constructor.as_ptr() as *mut JsObject,
+                $world.error_event_proto.as_ptr() as *mut JsObject,
+                None,
+            ),
+            (
+                BuiltinCtorSlot::CustomEventConstructor,
+                $world.custom_event_constructor.as_ptr() as *mut JsObject,
+                $world.custom_event_proto.as_ptr() as *mut JsObject,
+                None,
+            ),
+            (
+                BuiltinCtorSlot::EventTargetProto,
+                $world.event_target_proto.as_ptr() as *mut JsObject,
+                $world.event_target_proto.as_ptr() as *mut JsObject,
+                None,
+            ),
+            (
+                BuiltinCtorSlot::MessageChannelConstructor,
+                $world.message_channel_constructor.as_ptr() as *mut JsObject,
+                $world.message_port_proto.as_ptr() as *mut JsObject,
+                None,
+            ),
+            (
+                BuiltinCtorSlot::BroadcastChannelConstructor,
+                $world.broadcast_channel_constructor.as_ptr() as *mut JsObject,
+                $world.broadcast_channel_proto.as_ptr() as *mut JsObject,
+                None,
+            ),
+            (
+                BuiltinCtorSlot::DisposableStackProto,
+                $world.disposable_stack_proto.as_ptr() as *mut JsObject,
+                $world.disposable_stack_proto.as_ptr() as *mut JsObject,
+                None,
+            ),
+            (
+                BuiltinCtorSlot::AsyncDisposableStackProto,
+                $world.async_disposable_stack_proto.as_ptr() as *mut JsObject,
+                $world.async_disposable_stack_proto.as_ptr() as *mut JsObject,
+                None,
+            ),
+        ]
+    };
+}
+
 /// 构造器/原型/单例槽位的对象指针（Math/JSON/Atomics 单例无原型面，返回 null）。
 fn domain_ptrs(env: BindEnv<'_>, slot: BuiltinCtorSlot) -> (*mut JsObject, *mut JsObject) {
     let world = env.world();
-    match slot {
-        BuiltinCtorSlot::NumberConstructor => (
-            world.number_constructor.as_ptr() as *mut JsObject,
-            world.number_proto.as_ptr() as *mut JsObject,
-        ),
-        BuiltinCtorSlot::BigIntConstructor => (
-            world.bigint_constructor.as_ptr() as *mut JsObject,
-            world.bigint_proto.as_ptr() as *mut JsObject,
-        ),
-        BuiltinCtorSlot::BooleanConstructor => (
-            world.boolean_constructor.as_ptr() as *mut JsObject,
-            world.boolean_proto.as_ptr() as *mut JsObject,
-        ),
-        BuiltinCtorSlot::SymbolConstructor => (
-            world.symbol_constructor.as_ptr() as *mut JsObject,
-            world.symbol_proto.as_ptr() as *mut JsObject,
-        ),
-        BuiltinCtorSlot::StringConstructor => (
-            world.string_constructor.as_ptr() as *mut JsObject,
-            world.string_proto.as_ptr() as *mut JsObject,
-        ),
-        BuiltinCtorSlot::RegExpConstructor => (
-            world.regexp_constructor.as_ptr() as *mut JsObject,
-            world.regexp_proto.as_ptr() as *mut JsObject,
-        ),
-        BuiltinCtorSlot::MathObject => (world.math_object.as_ptr() as *mut JsObject, std::ptr::null_mut()),
-        BuiltinCtorSlot::JsonObject => (world.json_object.as_ptr() as *mut JsObject, std::ptr::null_mut()),
-        BuiltinCtorSlot::ArrayBufferConstructor => (
-            world.array_buffer_constructor.as_ptr() as *mut JsObject,
-            world.array_buffer_proto.as_ptr() as *mut JsObject,
-        ),
-        BuiltinCtorSlot::SharedArrayBufferConstructor => (
-            world.shared_array_buffer_constructor.as_ptr() as *mut JsObject,
-            world.shared_array_buffer_proto.as_ptr() as *mut JsObject,
-        ),
-        BuiltinCtorSlot::DataViewConstructor => (
-            world.data_view_constructor.as_ptr() as *mut JsObject,
-            world.data_view_proto.as_ptr() as *mut JsObject,
-        ),
-        BuiltinCtorSlot::AtomicsObject => (world.atomics_object.as_ptr() as *mut JsObject, std::ptr::null_mut()),
-        BuiltinCtorSlot::TypedArrayAbstractConstructor => (
-            world.typed_array_constructor.as_ptr() as *mut JsObject,
-            world.typed_array_proto.as_ptr() as *mut JsObject,
-        ),
-        BuiltinCtorSlot::Int8ArrayConstructor => (
-            world.int8array_constructor.as_ptr() as *mut JsObject,
-            world.int8array_proto.as_ptr() as *mut JsObject,
-        ),
-        BuiltinCtorSlot::Uint8ArrayConstructor => (
-            world.uint8array_constructor.as_ptr() as *mut JsObject,
-            world.uint8array_proto.as_ptr() as *mut JsObject,
-        ),
-        BuiltinCtorSlot::Uint8ClampedArrayConstructor => (
-            world.uint8clampedarray_constructor.as_ptr() as *mut JsObject,
-            world.uint8clampedarray_proto.as_ptr() as *mut JsObject,
-        ),
-        BuiltinCtorSlot::Int16ArrayConstructor => (
-            world.int16array_constructor.as_ptr() as *mut JsObject,
-            world.int16array_proto.as_ptr() as *mut JsObject,
-        ),
-        BuiltinCtorSlot::Uint16ArrayConstructor => (
-            world.uint16array_constructor.as_ptr() as *mut JsObject,
-            world.uint16array_proto.as_ptr() as *mut JsObject,
-        ),
-        BuiltinCtorSlot::Int32ArrayConstructor => (
-            world.int32array_constructor.as_ptr() as *mut JsObject,
-            world.int32array_proto.as_ptr() as *mut JsObject,
-        ),
-        BuiltinCtorSlot::Uint32ArrayConstructor => (
-            world.uint32array_constructor.as_ptr() as *mut JsObject,
-            world.uint32array_proto.as_ptr() as *mut JsObject,
-        ),
-        BuiltinCtorSlot::Float32ArrayConstructor => (
-            world.float32array_constructor.as_ptr() as *mut JsObject,
-            world.float32array_proto.as_ptr() as *mut JsObject,
-        ),
-        BuiltinCtorSlot::Float64ArrayConstructor => (
-            world.float64array_constructor.as_ptr() as *mut JsObject,
-            world.float64array_proto.as_ptr() as *mut JsObject,
-        ),
-        BuiltinCtorSlot::BigInt64ArrayConstructor => (
-            world.bigint64array_constructor.as_ptr() as *mut JsObject,
-            world.bigint64array_proto.as_ptr() as *mut JsObject,
-        ),
-        BuiltinCtorSlot::BigUint64ArrayConstructor => (
-            world.biguint64array_constructor.as_ptr() as *mut JsObject,
-            world.biguint64array_proto.as_ptr() as *mut JsObject,
-        ),
-        BuiltinCtorSlot::DateConstructor => (
-            world.date_constructor.as_ptr() as *mut JsObject,
-            world.date_proto.as_ptr() as *mut JsObject,
-        ),
-        BuiltinCtorSlot::TemporalObject => (world.temporal_object.as_ptr() as *mut JsObject, std::ptr::null_mut()),
-        BuiltinCtorSlot::TemporalNowObject => {
-            (world.temporal_now_object.as_ptr() as *mut JsObject, std::ptr::null_mut())
+    for (s, ctor_ptr, proto_ptr, _) in ctor_domain_rows!(world) {
+        if s == slot {
+            return (ctor_ptr, proto_ptr);
         }
-        BuiltinCtorSlot::TemporalInstantConstructor => (
-            world.instant_constructor.as_ptr() as *mut JsObject,
-            world.instant_proto.as_ptr() as *mut JsObject,
-        ),
-        BuiltinCtorSlot::TemporalZonedDateTimeConstructor => (
-            world.zoned_date_time_constructor.as_ptr() as *mut JsObject,
-            world.zoned_date_time_proto.as_ptr() as *mut JsObject,
-        ),
-        BuiltinCtorSlot::TemporalPlainDateConstructor => (
-            world.plain_date_constructor.as_ptr() as *mut JsObject,
-            world.plain_date_proto.as_ptr() as *mut JsObject,
-        ),
-        BuiltinCtorSlot::TemporalPlainTimeConstructor => (
-            world.plain_time_constructor.as_ptr() as *mut JsObject,
-            world.plain_time_proto.as_ptr() as *mut JsObject,
-        ),
-        BuiltinCtorSlot::TemporalPlainDateTimeConstructor => (
-            world.plain_date_time_constructor.as_ptr() as *mut JsObject,
-            world.plain_date_time_proto.as_ptr() as *mut JsObject,
-        ),
-        BuiltinCtorSlot::TemporalDurationConstructor => (
-            world.duration_constructor.as_ptr() as *mut JsObject,
-            world.duration_proto.as_ptr() as *mut JsObject,
-        ),
-        BuiltinCtorSlot::TemporalPlainMonthDayConstructor => (
-            world.plain_month_day_constructor.as_ptr() as *mut JsObject,
-            world.plain_month_day_proto.as_ptr() as *mut JsObject,
-        ),
-        BuiltinCtorSlot::TemporalPlainYearMonthConstructor => (
-            world.plain_year_month_constructor.as_ptr() as *mut JsObject,
-            world.plain_year_month_proto.as_ptr() as *mut JsObject,
-        ),
-        BuiltinCtorSlot::IntlObject => (world.intl_object.as_ptr() as *mut JsObject, std::ptr::null_mut()),
-        BuiltinCtorSlot::IntlNumberFormatConstructor => (
-            world.number_format_constructor.as_ptr() as *mut JsObject,
-            world.number_format_proto.as_ptr() as *mut JsObject,
-        ),
-        BuiltinCtorSlot::IntlDateTimeFormatConstructor => (
-            world.date_time_format_constructor.as_ptr() as *mut JsObject,
-            world.date_time_format_proto.as_ptr() as *mut JsObject,
-        ),
-        BuiltinCtorSlot::IntlCollatorConstructor => (
-            world.collator_constructor.as_ptr() as *mut JsObject,
-            world.collator_proto.as_ptr() as *mut JsObject,
-        ),
-        BuiltinCtorSlot::IntlPluralRulesConstructor => (
-            world.plural_rules_constructor.as_ptr() as *mut JsObject,
-            world.plural_rules_proto.as_ptr() as *mut JsObject,
-        ),
-        BuiltinCtorSlot::IntlListFormatConstructor => (
-            world.list_format_constructor.as_ptr() as *mut JsObject,
-            world.list_format_proto.as_ptr() as *mut JsObject,
-        ),
-        BuiltinCtorSlot::IntlRelativeTimeFormatConstructor => (
-            world.relative_time_format_constructor.as_ptr() as *mut JsObject,
-            world.relative_time_format_proto.as_ptr() as *mut JsObject,
-        ),
-        BuiltinCtorSlot::IntlDisplayNamesConstructor => (
-            world.display_names_constructor.as_ptr() as *mut JsObject,
-            world.display_names_proto.as_ptr() as *mut JsObject,
-        ),
-        BuiltinCtorSlot::IntlSegmenterConstructor => (
-            world.segmenter_constructor.as_ptr() as *mut JsObject,
-            world.segmenter_proto.as_ptr() as *mut JsObject,
-        ),
-        BuiltinCtorSlot::IntlLocaleConstructor => (
-            world.locale_constructor.as_ptr() as *mut JsObject,
-            world.locale_proto.as_ptr() as *mut JsObject,
-        ),
-        BuiltinCtorSlot::IntlDurationFormatConstructor => (
-            world.duration_format_constructor.as_ptr() as *mut JsObject,
-            world.duration_format_proto.as_ptr() as *mut JsObject,
-        ),
-        BuiltinCtorSlot::EventConstructor => (
-            world.event_constructor.as_ptr() as *mut JsObject,
-            world.event_proto.as_ptr() as *mut JsObject,
-        ),
-        BuiltinCtorSlot::MessageEventConstructor => (
-            world.message_event_constructor.as_ptr() as *mut JsObject,
-            world.message_event_proto.as_ptr() as *mut JsObject,
-        ),
-        BuiltinCtorSlot::ErrorEventConstructor => (
-            world.error_event_constructor.as_ptr() as *mut JsObject,
-            world.error_event_proto.as_ptr() as *mut JsObject,
-        ),
-        BuiltinCtorSlot::CustomEventConstructor => (
-            world.custom_event_constructor.as_ptr() as *mut JsObject,
-            world.custom_event_proto.as_ptr() as *mut JsObject,
-        ),
-        BuiltinCtorSlot::EventTargetProto => {
-            let ptr = world.event_target_proto.as_ptr() as *mut JsObject;
-            (ptr, ptr)
-        }
-        BuiltinCtorSlot::MessageChannelConstructor => (
-            world.message_channel_constructor.as_ptr() as *mut JsObject,
-            world.message_port_proto.as_ptr() as *mut JsObject,
-        ),
-        BuiltinCtorSlot::BroadcastChannelConstructor => (
-            world.broadcast_channel_constructor.as_ptr() as *mut JsObject,
-            world.broadcast_channel_proto.as_ptr() as *mut JsObject,
-        ),
-        BuiltinCtorSlot::DisposableStackProto => {
-            let ptr = world.disposable_stack_proto.as_ptr() as *mut JsObject;
-            (ptr, ptr)
-        }
-        BuiltinCtorSlot::AsyncDisposableStackProto => {
-            let ptr = world.async_disposable_stack_proto.as_ptr() as *mut JsObject;
-            (ptr, ptr)
-        }
-        _ => panic!("domain_ptrs: 槽位不属于构造器/原型域表"),
     }
+    panic!("domain_ptrs: 槽位不属于构造器/原型域表");
 }
 
 /// 构造器域的 global 名槽安装：既有槽原位更新、无槽新开，描述符
 /// { writable:true, enumerable:false, configurable:true }。
 pub fn install_ctor_global_name(env: BindEnv<'_>, global: &mut JsObject, slot: BuiltinCtorSlot) {
-    let (ctor_ptr, _) = domain_ptrs(env, slot);
-    let name = match slot {
-        BuiltinCtorSlot::NumberConstructor => "Number",
-        BuiltinCtorSlot::BigIntConstructor => "BigInt",
-        BuiltinCtorSlot::BooleanConstructor => "Boolean",
-        BuiltinCtorSlot::SymbolConstructor => "Symbol",
-        BuiltinCtorSlot::StringConstructor => "String",
-        BuiltinCtorSlot::RegExpConstructor => "RegExp",
-        BuiltinCtorSlot::ArrayBufferConstructor => "ArrayBuffer",
-        BuiltinCtorSlot::SharedArrayBufferConstructor => "SharedArrayBuffer",
-        BuiltinCtorSlot::DataViewConstructor => "DataView",
-        BuiltinCtorSlot::TypedArrayAbstractConstructor => "TypedArray",
-        BuiltinCtorSlot::Int8ArrayConstructor => "Int8Array",
-        BuiltinCtorSlot::Uint8ArrayConstructor => "Uint8Array",
-        BuiltinCtorSlot::Uint8ClampedArrayConstructor => "Uint8ClampedArray",
-        BuiltinCtorSlot::Int16ArrayConstructor => "Int16Array",
-        BuiltinCtorSlot::Uint16ArrayConstructor => "Uint16Array",
-        BuiltinCtorSlot::Int32ArrayConstructor => "Int32Array",
-        BuiltinCtorSlot::Uint32ArrayConstructor => "Uint32Array",
-        BuiltinCtorSlot::Float32ArrayConstructor => "Float32Array",
-        BuiltinCtorSlot::Float64ArrayConstructor => "Float64Array",
-        BuiltinCtorSlot::BigInt64ArrayConstructor => "BigInt64Array",
-        BuiltinCtorSlot::BigUint64ArrayConstructor => "BigUint64Array",
-        BuiltinCtorSlot::DateConstructor => "Date",
-        _ => panic!("install_ctor_global_name: 槽位无构造器 global 名"),
-    };
+    let world = env.world();
+    let (ctor_ptr, name) = ctor_domain_rows!(world)
+        .into_iter()
+        .find(|(s, _, _, _)| *s == slot)
+        .and_then(|(_, ctor_ptr, _, name)| name.map(|name| (ctor_ptr, name)))
+        .unwrap_or_else(|| panic!("install_ctor_global_name: 槽位无构造器 global 名"));
     bind_global_value(env.core, global, name, JsValue::from_js_object(ctor_ptr));
 }
 
@@ -615,20 +834,20 @@ pub fn install_ctor_global_name(env: BindEnv<'_>, global: &mut JsObject, slot: B
 /// enumerable:false, configurable:true }。
 pub fn install_ctor_length(env: BindEnv<'_>, ctor: &mut JsObject, nargs: u8) {
     let length_si = env.string_forge().intern("length").0;
-    let length_shape = env.shape_forge().make_shape(ctor.shape_id(), length_si);
-    ctor.set_shape_id(length_shape);
-    ctor.ensure_hash_props().push(JsValue::int(nargs as i32));
-    let length_pos = ctor.hash_props_vec().map_or(0, |v| v.len() as u32).saturating_sub(1);
-    ctor.set_data_meta(length_pos, PropAttributes::new(false, false, true));
+    append_data_prop(
+        ctor,
+        env.shape_forge(),
+        length_si,
+        JsValue::int(nargs as i32),
+        PropAttributes::new(false, false, true),
+        true,
+    );
 }
 
 /// 构造器/单例命名方法 spec 安装（表序即安装顺序）。
 pub fn install_ctor_methods(env: BindEnv<'_>, target: &mut JsObject, slot: BuiltinCtorSlot) {
     let mut bindings: Vec<(&'static str, *const (), u8)> = Vec::new();
-    for spec in vm_builtin_registry().by_target(BuiltinTarget::CtorMethod) {
-        if spec.ctor_slot != slot {
-            continue;
-        }
+    for spec in vm_builtin_registry().specs_for(BuiltinTarget::CtorMethod, slot) {
         bindings.push((spec.name, spec.fn_ptr, spec.nargs));
     }
     apply_binding_table(env, target, &bindings);
@@ -638,10 +857,7 @@ pub fn install_ctor_methods(env: BindEnv<'_>, target: &mut JsObject, slot: Built
 /// 先行的域防重复槽），重复经过由 wrapper 复用键收敛。
 pub fn install_proto_methods(env: BindEnv<'_>, proto: &mut JsObject, slot: BuiltinCtorSlot) {
     let mut bindings: Vec<(&'static str, *const (), u8)> = Vec::new();
-    for spec in vm_builtin_registry().by_target(BuiltinTarget::ProtoMethod) {
-        if spec.ctor_slot != slot {
-            continue;
-        }
+    for spec in vm_builtin_registry().specs_for(BuiltinTarget::ProtoMethod, slot) {
         let si = env.string_forge().intern(spec.name).0;
         if env.shape_forge().lookup_position(proto.shape_id(), si).is_some() {
             continue;
@@ -654,30 +870,20 @@ pub fn install_proto_methods(env: BindEnv<'_>, proto: &mut JsObject, slot: Built
 /// 构造器/单例常量数据属性 spec 安装：描述符 { writable:false,
 /// enumerable:false, configurable:false }，值按类型标签取 f64/i32。
 pub fn install_ctor_consts(env: BindEnv<'_>, target: &mut JsObject, slot: BuiltinCtorSlot) {
-    for spec in vm_builtin_registry().by_target(BuiltinTarget::CtorConst) {
-        if spec.ctor_slot != slot {
-            continue;
-        }
+    for spec in vm_builtin_registry().specs_for(BuiltinTarget::CtorConst, slot) {
         let value = match spec.const_value {
             BuiltinConstValue::Float(v) => JsValue::float(v),
             BuiltinConstValue::Int(v) => JsValue::int(v),
             BuiltinConstValue::None => continue,
         };
         let si = env.string_forge().intern(spec.name).0;
-        let shape = env.shape_forge().make_shape(target.shape_id(), si);
-        target.set_shape_id(shape);
-        target.ensure_hash_props().push(value);
-        let pos = target.hash_props_vec().map_or(0, |v| v.len() as u32).saturating_sub(1);
-        target.set_data_meta(pos, PropAttributes::new(false, false, false));
+        append_data_prop(target, env.shape_forge(), si, value, PropAttributes::new(false, false, false), true);
     }
 }
 
 /// 原型 well-known 符号方法 spec 安装（键按 realm 编号与符号 id 编码）。
 pub fn install_proto_symbol_methods(env: BindEnv<'_>, proto: &mut JsObject, slot: BuiltinCtorSlot) {
-    for spec in vm_builtin_registry().by_target(BuiltinTarget::ProtoSymbolMethod) {
-        if spec.ctor_slot != slot {
-            continue;
-        }
+    for spec in vm_builtin_registry().specs_for(BuiltinTarget::ProtoSymbolMethod, slot) {
         bind_well_known_method(env, proto, spec.symbol_id, spec.name, spec.fn_ptr, spec.nargs);
     }
 }
@@ -685,16 +891,10 @@ pub fn install_proto_symbol_methods(env: BindEnv<'_>, proto: &mut JsObject, slot
 /// 原型字符串键访问器 spec 安装：字符串键 getter（set 恒 undefined）→ get+set
 /// 对（表序即安装顺序）。
 pub fn install_proto_accessors(env: BindEnv<'_>, proto: &mut JsObject, slot: BuiltinCtorSlot) {
-    for spec in vm_builtin_registry().by_target(BuiltinTarget::ProtoAccessorGetter) {
-        if spec.ctor_slot != slot {
-            continue;
-        }
+    for spec in vm_builtin_registry().specs_for(BuiltinTarget::ProtoAccessorGetter, slot) {
         bind_accessor_getter(env, proto, spec.name, spec.fn_ptr);
     }
-    for spec in vm_builtin_registry().by_target(BuiltinTarget::ProtoAccessorGetset) {
-        if spec.ctor_slot != slot {
-            continue;
-        }
+    for spec in vm_builtin_registry().specs_for(BuiltinTarget::ProtoAccessorGetset, slot) {
         let key = env.string_forge().intern(spec.name).0;
         bind_accessor_getset(
             env,
@@ -711,10 +911,7 @@ pub fn install_proto_accessors(env: BindEnv<'_>, proto: &mut JsObject, slot: Bui
 /// 原型 well-known 符号访问器 getter spec 安装（键按 realm 编号与符号 id 编码，
 /// set 恒 undefined）。
 pub fn install_proto_symbol_getters(env: BindEnv<'_>, proto: &mut JsObject, slot: BuiltinCtorSlot) {
-    for spec in vm_builtin_registry().by_target(BuiltinTarget::ProtoSymbolGetter) {
-        if spec.ctor_slot != slot {
-            continue;
-        }
+    for spec in vm_builtin_registry().specs_for(BuiltinTarget::ProtoSymbolGetter, slot) {
         let key = encode_symbol_key(env.realm_id, spec.symbol_id);
         bind_accessor_getter_key(env, proto, key, spec.name, spec.fn_ptr);
     }
@@ -724,10 +921,7 @@ pub fn install_proto_symbol_getters(env: BindEnv<'_>, proto: &mut JsObject, slot
 /// 符号 getter（表序即安装顺序）。
 pub fn install_ctor_accessors(env: BindEnv<'_>, ctor: &mut JsObject, slot: BuiltinCtorSlot) {
     let sf = env.string_forge();
-    for spec in vm_builtin_registry().by_target(BuiltinTarget::CtorAccessorGetset) {
-        if spec.ctor_slot != slot {
-            continue;
-        }
+    for spec in vm_builtin_registry().specs_for(BuiltinTarget::CtorAccessorGetset, slot) {
         let key = sf.intern(spec.name).0;
         bind_accessor_getset(
             env,
@@ -739,16 +933,10 @@ pub fn install_ctor_accessors(env: BindEnv<'_>, ctor: &mut JsObject, slot: Built
             spec.fn_ptr2,
         );
     }
-    for spec in vm_builtin_registry().by_target(BuiltinTarget::CtorAccessorGetter) {
-        if spec.ctor_slot != slot {
-            continue;
-        }
+    for spec in vm_builtin_registry().specs_for(BuiltinTarget::CtorAccessorGetter, slot) {
         bind_accessor_getter(env, ctor, spec.name, spec.fn_ptr);
     }
-    for spec in vm_builtin_registry().by_target(BuiltinTarget::CtorSymbolGetter) {
-        if spec.ctor_slot != slot {
-            continue;
-        }
+    for spec in vm_builtin_registry().specs_for(BuiltinTarget::CtorSymbolGetter, slot) {
         let key = encode_symbol_key(env.realm_id, spec.symbol_id);
         bind_accessor_getter_key(env, ctor, key, spec.name, spec.fn_ptr);
     }
@@ -756,10 +944,7 @@ pub fn install_ctor_accessors(env: BindEnv<'_>, ctor: &mut JsObject, slot: Built
 
 /// global 单例对象槽位 spec 安装（Math/JSON）。
 pub fn install_global_value_specs(env: BindEnv<'_>, global: &mut JsObject, slot: BuiltinCtorSlot) {
-    for spec in vm_builtin_registry().by_target(BuiltinTarget::GlobalValue) {
-        if spec.ctor_slot != slot {
-            continue;
-        }
+    for spec in vm_builtin_registry().specs_for(BuiltinTarget::GlobalValue, slot) {
         let (obj_ptr, _) = domain_ptrs(env, slot);
         bind_global_value(env.core, global, spec.name, JsValue::from_js_object(obj_ptr));
     }
@@ -797,8 +982,8 @@ pub fn table_for(target: BuiltinTarget, slot: BuiltinCtorSlot) -> Vec<(&'static 
 /// 取某槽位 global 构造器 spec 的 native 函数项指针（无则 null）。
 pub fn ctor_fn_for(slot: BuiltinCtorSlot) -> *const () {
     vm_builtin_registry()
-        .by_target(BuiltinTarget::GlobalConstructor)
-        .find(|s| s.ctor_slot == slot)
+        .specs_for(BuiltinTarget::GlobalConstructor, slot)
+        .next()
         .map_or(std::ptr::null(), |s| s.fn_ptr)
 }
 
@@ -810,6 +995,55 @@ pub fn spec_fn_ptr(target: BuiltinTarget, slot: BuiltinCtorSlot, name: &str) -> 
         .iter()
         .find(|s| s.target == target && s.ctor_slot == slot && s.name == name)
         .map_or_else(|| panic!("spec_fn_ptr: 注册表无 {name:?} spec（target {target:?}）"), |s| s.fn_ptr)
+}
+
+/// Array 方法 39 项字段名单表：(spec 名, 字段赋值)。构造器静态方法
+/// （isArray/from/of）与原型方法共用；表外名不填。
+macro_rules! array_method_field {
+    ($m:ident, $name:expr, $ptr:expr) => {
+        match $name {
+            "isArray" => $m.is_array = $ptr,
+            "from" => $m.from = $ptr,
+            "of" => $m.of = $ptr,
+            "push" => $m.push = $ptr,
+            "pop" => $m.pop = $ptr,
+            "slice" => $m.slice = $ptr,
+            "splice" => $m.splice = $ptr,
+            "concat" => $m.concat = $ptr,
+            "join" => $m.join = $ptr,
+            "indexOf" => $m.index_of = $ptr,
+            "includes" => $m.includes = $ptr,
+            "reverse" => $m.reverse = $ptr,
+            "forEach" => $m.for_each = $ptr,
+            "map" => $m.map = $ptr,
+            "filter" => $m.filter = $ptr,
+            "reduce" => $m.reduce = $ptr,
+            "find" => $m.find = $ptr,
+            "some" => $m.some = $ptr,
+            "every" => $m.every = $ptr,
+            "flat" => $m.flat = $ptr,
+            "flatMap" => $m.flat_map = $ptr,
+            "shift" => $m.shift = $ptr,
+            "unshift" => $m.unshift = $ptr,
+            "fill" => $m.fill = $ptr,
+            "copyWithin" => $m.copy_within = $ptr,
+            "at" => $m.at = $ptr,
+            "lastIndexOf" => $m.last_index_of = $ptr,
+            "findIndex" => $m.find_index = $ptr,
+            "findLast" => $m.find_last = $ptr,
+            "reduceRight" => $m.reduce_right = $ptr,
+            "sort" => $m.sort = $ptr,
+            "values" => $m.values = $ptr,
+            "entries" => $m.entries = $ptr,
+            "keys" => $m.keys = $ptr,
+            "findLastIndex" => $m.find_last_index = $ptr,
+            "toSorted" => $m.to_sorted = $ptr,
+            "toReversed" => $m.to_reversed = $ptr,
+            "toSpliced" => $m.to_spliced = $ptr,
+            "with" => $m.with_method = $ptr,
+            _ => {}
+        }
+    };
 }
 
 /// 从注册表 spec 组装 kernel `ArrayMethods`：构造器静态方法按名填 `is_array`/
@@ -857,55 +1091,12 @@ fn array_methods_from_specs() -> oxide_kernel::builtin::ArrayMethods {
         to_spliced: std::ptr::null(),
         with_method: std::ptr::null(),
     };
-    for spec in vm_builtin_registry().specs() {
-        match (spec.target, spec.name) {
-            (BuiltinTarget::CtorMethod, "isArray") if spec.ctor_slot == BuiltinCtorSlot::ArrayConstructor => {
-                m.is_array = spec.fn_ptr
-            }
-            (BuiltinTarget::CtorMethod, "from") if spec.ctor_slot == BuiltinCtorSlot::ArrayConstructor => {
-                m.from = spec.fn_ptr
-            }
-            (BuiltinTarget::CtorMethod, "of") if spec.ctor_slot == BuiltinCtorSlot::ArrayConstructor => {
-                m.of = spec.fn_ptr
-            }
-            (BuiltinTarget::ArrayProtoMethod, "push") => m.push = spec.fn_ptr,
-            (BuiltinTarget::ArrayProtoMethod, "pop") => m.pop = spec.fn_ptr,
-            (BuiltinTarget::ArrayProtoMethod, "slice") => m.slice = spec.fn_ptr,
-            (BuiltinTarget::ArrayProtoMethod, "splice") => m.splice = spec.fn_ptr,
-            (BuiltinTarget::ArrayProtoMethod, "concat") => m.concat = spec.fn_ptr,
-            (BuiltinTarget::ArrayProtoMethod, "join") => m.join = spec.fn_ptr,
-            (BuiltinTarget::ArrayProtoMethod, "indexOf") => m.index_of = spec.fn_ptr,
-            (BuiltinTarget::ArrayProtoMethod, "includes") => m.includes = spec.fn_ptr,
-            (BuiltinTarget::ArrayProtoMethod, "reverse") => m.reverse = spec.fn_ptr,
-            (BuiltinTarget::ArrayProtoMethod, "forEach") => m.for_each = spec.fn_ptr,
-            (BuiltinTarget::ArrayProtoMethod, "map") => m.map = spec.fn_ptr,
-            (BuiltinTarget::ArrayProtoMethod, "filter") => m.filter = spec.fn_ptr,
-            (BuiltinTarget::ArrayProtoMethod, "reduce") => m.reduce = spec.fn_ptr,
-            (BuiltinTarget::ArrayProtoMethod, "find") => m.find = spec.fn_ptr,
-            (BuiltinTarget::ArrayProtoMethod, "some") => m.some = spec.fn_ptr,
-            (BuiltinTarget::ArrayProtoMethod, "every") => m.every = spec.fn_ptr,
-            (BuiltinTarget::ArrayProtoMethod, "flat") => m.flat = spec.fn_ptr,
-            (BuiltinTarget::ArrayProtoMethod, "flatMap") => m.flat_map = spec.fn_ptr,
-            (BuiltinTarget::ArrayProtoMethod, "shift") => m.shift = spec.fn_ptr,
-            (BuiltinTarget::ArrayProtoMethod, "unshift") => m.unshift = spec.fn_ptr,
-            (BuiltinTarget::ArrayProtoMethod, "fill") => m.fill = spec.fn_ptr,
-            (BuiltinTarget::ArrayProtoMethod, "copyWithin") => m.copy_within = spec.fn_ptr,
-            (BuiltinTarget::ArrayProtoMethod, "at") => m.at = spec.fn_ptr,
-            (BuiltinTarget::ArrayProtoMethod, "lastIndexOf") => m.last_index_of = spec.fn_ptr,
-            (BuiltinTarget::ArrayProtoMethod, "findIndex") => m.find_index = spec.fn_ptr,
-            (BuiltinTarget::ArrayProtoMethod, "findLast") => m.find_last = spec.fn_ptr,
-            (BuiltinTarget::ArrayProtoMethod, "reduceRight") => m.reduce_right = spec.fn_ptr,
-            (BuiltinTarget::ArrayProtoMethod, "sort") => m.sort = spec.fn_ptr,
-            (BuiltinTarget::ArrayProtoMethod, "values") => m.values = spec.fn_ptr,
-            (BuiltinTarget::ArrayProtoMethod, "entries") => m.entries = spec.fn_ptr,
-            (BuiltinTarget::ArrayProtoMethod, "keys") => m.keys = spec.fn_ptr,
-            (BuiltinTarget::ArrayProtoMethod, "findLastIndex") => m.find_last_index = spec.fn_ptr,
-            (BuiltinTarget::ArrayProtoMethod, "toSorted") => m.to_sorted = spec.fn_ptr,
-            (BuiltinTarget::ArrayProtoMethod, "toReversed") => m.to_reversed = spec.fn_ptr,
-            (BuiltinTarget::ArrayProtoMethod, "toSpliced") => m.to_spliced = spec.fn_ptr,
-            (BuiltinTarget::ArrayProtoMethod, "with") => m.with_method = spec.fn_ptr,
-            _ => {}
-        }
+    let slot = BuiltinCtorSlot::ArrayConstructor;
+    for spec in vm_builtin_registry().specs_for(BuiltinTarget::CtorMethod, slot) {
+        array_method_field!(m, spec.name, spec.fn_ptr);
+    }
+    for spec in vm_builtin_registry().specs_for(BuiltinTarget::ArrayProtoMethod, slot) {
+        array_method_field!(m, spec.name, spec.fn_ptr);
     }
     m
 }
@@ -964,14 +1155,14 @@ pub fn install_map(env: BindEnv<'_>, global: &mut JsObject) {
     bind_well_known_method_alias(env.core, proto, "entries", 0, env.realm_id);
     // size 访问器 getter。
     let size_fn = vm_builtin_registry()
-        .by_target(BuiltinTarget::ProtoAccessorGetter)
-        .find(|s| s.ctor_slot == slot)
+        .specs_for(BuiltinTarget::ProtoAccessorGetter, slot)
+        .next()
         .map_or(std::ptr::null(), |s| s.fn_ptr);
     bind_accessor_getter(env, proto, "size", size_fn);
     // Map[Symbol.species] 访问器（复用 array_species_get）。
     let species_fn = vm_builtin_registry()
-        .by_target(BuiltinTarget::CtorSymbolGetter)
-        .find(|s| s.ctor_slot == slot)
+        .specs_for(BuiltinTarget::CtorSymbolGetter, slot)
+        .next()
         .map_or(std::ptr::null(), |s| s.fn_ptr);
     bind_accessor_getter_key(
         env,
@@ -1004,14 +1195,14 @@ pub fn install_set(env: BindEnv<'_>, global: &mut JsObject) {
     bind_well_known_method_alias(env.core, proto, "values", 0, env.realm_id);
     // size 访问器 getter。
     let size_fn = vm_builtin_registry()
-        .by_target(BuiltinTarget::ProtoAccessorGetter)
-        .find(|s| s.ctor_slot == slot)
+        .specs_for(BuiltinTarget::ProtoAccessorGetter, slot)
+        .next()
         .map_or(std::ptr::null(), |s| s.fn_ptr);
     bind_accessor_getter(env, proto, "size", size_fn);
     // Set[Symbol.species] 访问器（复用 array_species_get）。
     let species_fn = vm_builtin_registry()
-        .by_target(BuiltinTarget::CtorSymbolGetter)
-        .find(|s| s.ctor_slot == slot)
+        .specs_for(BuiltinTarget::CtorSymbolGetter, slot)
+        .next()
         .map_or(std::ptr::null(), |s| s.fn_ptr);
     bind_accessor_getter_key(
         env,
@@ -1355,8 +1546,8 @@ pub fn install_message_channel(env: BindEnv<'_>, global: &mut JsObject) {
     }
     if sh.lookup_position(proto.shape_id(), sf.intern("readyState").0).is_none() {
         let fn_ptr = vm_builtin_registry()
-            .by_target(BuiltinTarget::ProtoAccessorGetter)
-            .find(|s| s.ctor_slot == slot)
+            .specs_for(BuiltinTarget::ProtoAccessorGetter, slot)
+            .next()
             .map_or(std::ptr::null(), |s| s.fn_ptr);
         bind_accessor_getter(env, proto, "readyState", fn_ptr);
     }
