@@ -1,5 +1,6 @@
 //! Intl 骨架阶段的 native 实现：`getCanonicalLocales`、十组构造器（含
-//! FallbackSymbol 语义）、`supportedLocalesOf`（尚无支持域过滤）与 Locale 构造器。
+//! FallbackSymbol 语义）、`supportedLocalesOf`（按支持域语言过滤）、
+//! `supportedValuesOf`（六类键数据面）与 Locale 构造器。
 //!
 //! 真实格式化语义（format / formatToParts / resolvedOptions / compare 等）
 //! 由后续任务填充；本模块只保证构造与元数据面符合规范。
@@ -195,25 +196,70 @@ intl_ctor!(segmenter_constructor, SegmenterProto);
 intl_ctor!(locale_constructor, LocaleProto);
 intl_ctor!(duration_format_constructor, DurationFormatProto);
 
-/// `supportedLocalesOf(locales)`：骨架阶段只执行 CanonicalizeLocaleList，
-/// 尚不做支持域过滤（过滤依赖 ICU 数据，后续任务填充）。
+/// `supportedLocalesOf(locales)`：CanonicalizeLocaleList 后按支持域语言过滤，
+/// 语言子标签不在 blob 支持域集合内的标签被丢弃。
 pub fn supported_locales_of<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let locales = if args.len() < 2 { JsValue::undefined() } else { vm.reg(args[1]) };
     let list = native_try!(canonicalize_locale_list(vm, locales));
-    let items: Vec<JsValue> = list.iter().map(|s| vm.new_string_owned(s.clone())).collect();
+    let langs = super::data::supported_languages();
+    let items: Vec<JsValue> = list
+        .iter()
+        .filter(|canonical| {
+            let lang = canonical.split('-').next().unwrap_or("");
+            langs.contains(lang)
+        })
+        .map(|s| vm.new_string_owned(s.clone()))
+        .collect();
     NativeResult::Ok(make_array_from_list(vm, &items))
 }
 
-/// `Intl.supportedValuesOf(key)`：骨架阶段只做键名校验（六类白名单，
-/// 其余 RangeError）；合法键返回空数组（数据层随后续任务填充）。
+/// CLDR 49 的日历、排序、数字系统清单（ICU4X 无对应一等数据源，按 CLDR 49 钉死）。
+const CALENDARS: &[&str] = &[
+    "buddhist",
+    "chinese",
+    "coptic",
+    "dangi",
+    "ethioaa",
+    "ethiopic",
+    "gregory",
+    "hebrew",
+    "indian",
+    "islamic",
+    "islamic-civil",
+    "islamic-rgsa",
+    "islamic-tbla",
+    "islamic-umalqura",
+    "iso8601",
+    "japanese",
+    "persian",
+    "roc",
+];
+const COLLATIONS: &[&str] = &[
+    "compat", "dict", "emoji", "eor", "phonebk", "phonetic", "pinyin", "searchjl", "stroke", "trad", "unihan", "zhuyin",
+];
+const NUMBERING_SYSTEMS: &[&str] = &[
+    "adlm", "ahom", "arab", "arabext", "bali", "beng", "bhks", "brah", "cakm", "cham", "deva", "diak", "fullwide",
+    "gara", "gong", "gonm", "gujr", "gukh", "guru", "hanidec", "hmng", "hmnp", "java", "kali", "kawi", "khmr", "knda",
+    "krai", "lana", "lanatham", "laoo", "latn", "lepc", "limb", "mathbold", "mathdbl", "mathmono", "mathsanb",
+    "mathsans", "mlym", "modi", "mong", "mroo", "mtei", "mymr", "mymrepka", "mymrpao", "mymrshan", "mymrtlng", "nagm",
+    "newa", "nkoo", "olck", "onao", "orya", "osma", "outlined", "rohg", "saur", "segment", "shrd", "sind", "sinh",
+    "sora", "sund", "sunu", "takr", "talu", "tamldec", "telu", "thai", "tibt", "tirh", "tnsa", "vaii", "wara", "wcho",
+];
+
+/// `Intl.supportedValuesOf(key)`：六类键的数据面。currency / timeZone / unit 取自
+/// 嵌入 blob；calendar / collation / numberingSystem 按 CLDR 49 钉死。
 pub fn supported_values_of<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let key = if args.len() < 2 { JsValue::undefined() } else { vm.reg(args[1]) };
     let key_str = native_try!(to_string_full(key, vm).map_err(|e| engine_error(vm, &e)));
-    if !matches!(
-        key_str.as_str(),
-        "calendar" | "collation" | "currency" | "numberingSystem" | "timeZone" | "unit"
-    ) {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid key"));
-    }
-    NativeResult::Ok(make_array_from_list(vm, &[]))
+    let values: Vec<String> = match key_str.as_str() {
+        "calendar" => CALENDARS.iter().map(|s| s.to_string()).collect(),
+        "collation" => COLLATIONS.iter().map(|s| s.to_string()).collect(),
+        "currency" => super::data::currency_codes(),
+        "numberingSystem" => NUMBERING_SYSTEMS.iter().map(|s| s.to_string()).collect(),
+        "timeZone" => super::data::timezones(),
+        "unit" => super::data::units(),
+        _ => return NativeResult::Err(crate::error::create_range_error(vm, "invalid key")),
+    };
+    let items: Vec<JsValue> = values.iter().map(|s| vm.new_string_owned(s.clone())).collect();
+    NativeResult::Ok(make_array_from_list(vm, &items))
 }

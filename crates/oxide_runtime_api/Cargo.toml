@@ -22,6 +22,11 @@ regress.workspace = true
 chrono.workspace = true
 temporal.workspace = true
 unicode-normalization.workspace = true
+icu.workspace = true
+icu_experimental.workspace = true
+icu_provider_blob.workspace = true
+icu_provider.workspace = true
+icu_locale_fallback.workspace = true
 
 [lints]
 workspace = true

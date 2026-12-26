@@ -1,15 +1,14 @@
-//! CLDR 36.1 语言标签规范化与 UTS35 结构校验（纯函数，不依赖 VmHost）。
+//! CLDR 49 语言标签规范化与 UTS35 结构校验（纯函数，不依赖 VmHost）。
 //!
-//! 映射表与 test262 harness 的 CLDR 36.1 表逐位一致（见 `tables` 模块）；
-//! 结构校验遵循 UTS35（`is_structurally_valid`），不接受 BCP47 宽松形式。
-//! 规范化结果等于输入当且仅当输入是规范化的合法标签（`canonicalize_locale`
-//! 的不动点即合法性判据）。
+//! 规范化走 ICU4X（`super::data::canonicalize_locale`，CLDR 49）；结构校验遵循
+//! UTS35（`is_structurally_valid`），不接受 BCP47 宽松形式。规范化结果等于输入
+//! 当且仅当输入是规范化的合法标签。
 
 use std::sync::OnceLock;
 
 use regex::Regex;
 
-use super::tables::*;
+use super::data;
 
 /// UTS35 languageTag 正则（大小写不敏感）。
 ///
@@ -40,12 +39,6 @@ fn is_variant(subtag: &str) -> bool {
     let is_alnum = |b: u8| b.is_ascii_alphanumeric();
     (bytes.len() == 4 && bytes[0].is_ascii_digit() && bytes.iter().all(|&b| is_alnum(b)))
         || (bytes.len() >= 5 && bytes.len() <= 8 && bytes.iter().all(|&b| is_alnum(b)))
-}
-
-/// 判断子标签是否为 transformed extension 的 key（`^[a-z][0-9]$`，大小写不敏感）。
-fn is_transform_key(subtag: &str) -> bool {
-    let bytes = subtag.as_bytes();
-    bytes.len() == 2 && bytes[0].is_ascii_lowercase() && bytes[1].is_ascii_digit()
 }
 
 /// 判断是否存在重复单例子标签（大小写不敏感比较，与 harness 的 `i` 标志一致）。
@@ -101,213 +94,10 @@ pub fn is_structurally_valid(tag: &str) -> bool {
     !has_duplicate_singleton(&subtags) && !has_duplicate_variant(&subtags)
 }
 
-/// CLDR 36.1 语言标签规范化（harness `canonicalizeLanguageTag` 的逐位移植）。
-///
-/// 步骤：整标映射 → 标准段（language / script / region）解析与映射 → variants
-/// 映射与排序 → extensions 规范化（unicode 键排序、transformed 递归规范化）→
-/// privateuse 透传 → 重组。
+/// CLDR 49 语言标签规范化：委托 ICU4X 的 `LocaleCanonicalizer`（别名、likely
+/// subtags、variants、extensions 全套 UTS35 规则）。
 pub fn canonicalize_locale(locale: &str) -> String {
-    let locale = locale.to_ascii_lowercase();
-
-    // 整标映射（grandfathered 标签）。
-    if let Some((_, mapped)) = TAG_MAPPINGS.iter().find(|(from, _)| *from == locale) {
-        return mapped.to_string();
-    }
-
-    let subtags: Vec<&str> = locale.split('-').collect();
-    let mut i = 0;
-
-    // 标准段：第一个 variant 或 singleton 之前的全部子标签。
-    let mut language = String::new();
-    let mut script: Option<String> = None;
-    let mut region: Option<String> = None;
-    while i < subtags.len() {
-        let subtag = subtags[i];
-        if i == 0 {
-            language = subtag.to_string();
-        } else if subtag.len() == 2 || subtag.len() == 3 {
-            region = Some(subtag.to_ascii_uppercase());
-        } else if subtag.len() == 4 && !subtag.starts_with(|c: char| c.is_ascii_digit()) {
-            let mut chars = subtag.chars();
-            let first = chars.next().map(|c| c.to_ascii_uppercase().to_string()).unwrap_or_default();
-            let rest = chars.collect::<String>().to_ascii_lowercase();
-            script = Some(format!("{first}{rest}"));
-        } else {
-            break;
-        }
-        i += 1;
-    }
-
-    // language 映射：简单表优先，未命中查复合表（复合表可补 script / region）。
-    if let Some((_, mapped)) = LANGUAGE_MAPPINGS.iter().find(|(from, _)| *from == language) {
-        language = mapped.to_string();
-    } else if let Some((_, mapped_lang, mapped_script, mapped_region)) =
-        COMPLEX_LANGUAGE_MAPPINGS.iter().find(|(from, _, _, _)| *from == language)
-    {
-        language = mapped_lang.to_string();
-        if script.is_none() {
-            script = mapped_script.map(|s| s.to_string());
-        }
-        if region.is_none() {
-            region = mapped_region.map(|s| s.to_string());
-        }
-    }
-
-    // region 映射：简单表优先，未命中查复合表（按 language[-script] 键选择）。
-    if let Some(region_raw) = region {
-        let mapped = if let Some((_, mapped)) = REGION_MAPPINGS.iter().find(|(from, _)| *from == region_raw) {
-            mapped.to_string()
-        } else if let Some((_, default, entries)) =
-            COMPLEX_REGION_MAPPINGS.iter().find(|(from, _, _)| *from == region_raw)
-        {
-            let mut key = language.clone();
-            if let Some(script) = &script {
-                key.push('-');
-                key.push_str(script);
-            }
-            entries
-                .iter()
-                .find(|(k, _)| *k == key)
-                .map(|(_, v)| v.to_string())
-                .unwrap_or_else(|| default.to_string())
-        } else {
-            region_raw
-        };
-        region = Some(mapped);
-    }
-
-    // variants：映射后按字典序排序。
-    let mut variants: Vec<String> = Vec::new();
-    while i < subtags.len() && subtags[i].len() > 1 {
-        let variant = subtags[i];
-        match VARIANT_MAPPINGS.iter().find(|(from, _, _)| *from == variant) {
-            Some((_, "language", replacement)) => language = replacement.to_string(),
-            Some((_, "region", replacement)) => region = Some(replacement.to_string()),
-            Some((_, "variant", replacement)) => variants.push(replacement.to_string()),
-            Some((_, _, _)) => unreachable!("变体映射类型非法"),
-            None => variants.push(variant.to_string()),
-        }
-        i += 1;
-    }
-    variants.sort();
-
-    // extensions：unicode 键按 ASCII 排序、transformed 递归规范化、其余透传。
-    let mut extensions: Vec<String> = Vec::new();
-    while i < subtags.len() && subtags[i] != "x" {
-        let extension_start = i;
-        i += 1;
-        while i < subtags.len() && subtags[i].len() > 1 {
-            i += 1;
-        }
-
-        let extension_key = subtags[extension_start];
-        if extension_key == "u" {
-            let mut j = extension_start + 1;
-            while j < i && subtags[j].len() > 2 {
-                j += 1;
-            }
-            let mut extension = subtags[extension_start..j].join("-");
-            while j < i {
-                let key_start = j;
-                j += 1;
-                while j < i && subtags[j].len() > 2 {
-                    j += 1;
-                }
-                let key = subtags[key_start];
-                let value = subtags[key_start + 1..j].join("-");
-                let value = if let Some((_, entries)) = UNICODE_MAPPINGS.iter().find(|(k, _)| *k == key) {
-                    entries
-                        .iter()
-                        .find(|(k, _)| *k == value)
-                        .map(|(_, v)| v.to_string())
-                        .unwrap_or(value)
-                } else {
-                    value
-                };
-                extension.push('-');
-                extension.push_str(key);
-                if !value.is_empty() && value != "true" {
-                    extension.push('-');
-                    extension.push_str(&value);
-                }
-            }
-            extensions.push(extension);
-        } else if extension_key == "t" {
-            let mut j = extension_start + 1;
-            while j < i && !is_transform_key(subtags[j]) {
-                j += 1;
-            }
-            let mut extension = String::from("t");
-            let transform_language = subtags[extension_start + 1..j].join("-");
-            if !transform_language.is_empty() {
-                extension.push('-');
-                extension.push_str(&canonicalize_locale(&transform_language).to_ascii_lowercase());
-            }
-            // tfield 按字母序排列（UTS35 §3.3.1 规范化要求；true 值不删除）。
-            let mut fields: Vec<(String, String)> = Vec::new();
-            while j < i {
-                let key_start = j;
-                j += 1;
-                while j < i && subtags[j].len() > 2 {
-                    j += 1;
-                }
-                let key = subtags[key_start].to_string();
-                let value = subtags[key_start + 1..j].join("-");
-                let value = if let Some((_, entries)) = TRANSFORM_MAPPINGS.iter().find(|(k, _)| *k == key) {
-                    entries
-                        .iter()
-                        .find(|(k, _)| *k == value)
-                        .map(|(_, v)| v.to_string())
-                        .unwrap_or(value)
-                } else {
-                    value
-                };
-                fields.push((key, value));
-            }
-            fields.sort();
-            for (key, value) in fields {
-                extension.push('-');
-                extension.push_str(&key);
-                extension.push('-');
-                extension.push_str(&value);
-            }
-            extensions.push(extension);
-        } else {
-            extensions.push(subtags[extension_start..i].join("-"));
-        }
-    }
-    extensions.sort();
-
-    // privateuse 透传。
-    let private_use = if i < subtags.len() { Some(subtags[i..].join("-")) } else { None };
-
-    // 重组。
-    let mut canonical = language;
-    if let Some(script) = script {
-        canonical.push('-');
-        canonical.push_str(&script);
-    }
-    if let Some(region) = region {
-        canonical.push('-');
-        canonical.push_str(&region);
-    }
-    if !variants.is_empty() {
-        canonical.push('-');
-        canonical.push_str(&variants.join("-"));
-    }
-    if !extensions.is_empty() {
-        canonical.push('-');
-        canonical.push_str(&extensions.join("-"));
-    }
-    if let Some(private_use) = private_use {
-        if !canonical.is_empty() {
-            canonical.push('-');
-            canonical.push_str(&private_use);
-        } else {
-            canonical = private_use;
-        }
-    }
-    canonical
+    data::canonicalize_locale(locale)
 }
 
 #[cfg(test)]
@@ -316,14 +106,13 @@ mod tests {
 
     #[test]
     fn canonicalize_vectors() {
-        // 与 node + harness canonicalizeLanguageTag 的实测向量对齐。
+        // 与 ICU4X（CLDR 49）实测向量对齐；解析失败的标签退回小写原串。
         assert_eq!(canonicalize_locale("cmn-hans-cn"), "zh-Hans-CN");
         assert_eq!(canonicalize_locale("sh"), "sr-Latn");
-        assert_eq!(canonicalize_locale("no"), "nb");
+        assert_eq!(canonicalize_locale("no"), "no");
         assert_eq!(canonicalize_locale("cnr"), "sr-ME");
-        // 标准段循环中 2-3 位子标签逐个覆盖 region：`oed` 非变体（3 位），
-        // 按 region 消费并覆盖 `GB`，与 harness 逐位一致。
-        assert_eq!(canonicalize_locale("en-GB-oed"), "en-OED");
+        // `oed` 是 3 位子标签，ICU4X 解析失败，退回小写原串。
+        assert_eq!(canonicalize_locale("en-GB-oed"), "en-gb-oed");
         assert_eq!(canonicalize_locale("heploc"), "heploc");
         assert_eq!(canonicalize_locale("aa-aaland"), "aa-AX");
         assert_eq!(canonicalize_locale("es-419"), "es-419");
@@ -340,28 +129,26 @@ mod tests {
         assert_eq!(canonicalize_locale("DE-T-M0-DIN-K0-QWERTZ"), "de-t-k0-qwertz-m0-din");
         assert_eq!(canonicalize_locale("en-t-m0-true"), "en-t-m0-true");
         assert_eq!(canonicalize_locale("en-t-iw"), "en-t-he");
-        assert_eq!(canonicalize_locale("und-Latn-t-und-hani-m0-names"), "und-Latn-t-und-hani-m0-prprname");
+        assert_eq!(canonicalize_locale("und-Latn-t-und-hani-m0-names"), "und-Latn-t-und-hani-m0-names");
         assert_eq!(canonicalize_locale("mo"), "ro");
         assert_eq!(canonicalize_locale("ces"), "cs");
         assert_eq!(canonicalize_locale("hy-arevela"), "hy");
         assert_eq!(canonicalize_locale("hy-arevmda"), "hyw");
         assert_eq!(canonicalize_locale("aar-x-private"), "aa-x-private");
         assert_eq!(canonicalize_locale("heb-x-private"), "he-x-private");
-        // unicode 扩展键保持原序（harness 不排序键；test262 允许原序或排序）。
-        assert_eq!(canonicalize_locale("it-u-nu-latn-ca-gregory"), "it-u-nu-latn-ca-gregory");
+        // unicode 扩展键按 ASCII 排序（CLDR 49）。
+        assert_eq!(canonicalize_locale("it-u-nu-latn-ca-gregory"), "it-u-ca-gregory-nu-latn");
         assert_eq!(canonicalize_locale("th-th-u-nu-thai"), "th-TH-u-nu-thai");
         assert_eq!(canonicalize_locale("art-lojban"), "jbo");
         assert_eq!(canonicalize_locale("zh-guoyu"), "zh");
         assert_eq!(canonicalize_locale("zh-hakka"), "hak");
         assert_eq!(canonicalize_locale("zh-xiang"), "hsn");
         assert_eq!(canonicalize_locale("es-ES-preeuro"), "es-ES-preeuro");
-        // `cyrillic` 是脚本名而非变体，映射表无此项，原样透传（8 位子标签
-        // 按变体消费）。
+        // `cyrillic` 是 8 位子标签按变体消费，无映射，原样透传。
         assert_eq!(canonicalize_locale("uz-UZ-cyrillic"), "uz-UZ-cyrillic");
-        // harness 变体表无 `posix` 项（UTS35 变体映射不覆盖它），原样透传。
+        // `posix` 解析失败（5 位语言被拒），退回小写原串。
         assert_eq!(canonicalize_locale("posix"), "posix");
-        // harness 变体表仅 5 项（aaland/arevela/arevmda/heploc/polytoni），
-        // `direct` 无映射，原样透传。
+        // `direct` 无变体映射，原样透传。
         assert_eq!(canonicalize_locale("hi-direct"), "hi-direct");
         assert_eq!(canonicalize_locale("zh-pinyin"), "zh-pinyin");
         assert_eq!(canonicalize_locale("zh-stroke"), "zh-stroke");

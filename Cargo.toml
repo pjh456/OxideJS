@@ -57,6 +57,13 @@ fast-float = "0.2"
 ryu = "1"
 # 时区数据与系统时钟由 chrono/tzdb 与 HostHooks 提供，temporal 只取核心算术。
 temporal = { version = "1.0", default-features = false, features = ["std"] }
+# ICU4X：Intl 的 locale 规范化与格式化数据。默认 compiled_data 全量编入二进制，
+# 这里关掉默认特性，数据经 icu_provider_blob 的 postcard blob 注入（见 intl 数据模块）。
+icu = { version = "2.4", default-features = false, features = ["serde"] }
+icu_experimental = { version = "0.7", default-features = false }
+icu_provider_blob = { version = "2.4", features = ["alloc"] }
+icu_provider = "2.4"
+icu_locale_fallback = { version = "2.4", features = ["serde"] }
 memchr = "2"
 regex = "1"
 regress = { version = "0.11", features = ["utf16"] }
