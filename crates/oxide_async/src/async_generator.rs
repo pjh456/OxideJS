@@ -454,7 +454,7 @@ impl Vm {
         if let Some(value) = self.generator_suspended.take() {
             // AsyncGeneratorYield：让出值 PromiseResolve 包装后 await 展开
             // （yield 一个 rejected promise 时 next() 的 promise 被 reject）。
-            let value_promise = if self.is_promise_value(value) {
+            let value_promise = if oxide_types::promise::PromiseVmExt::is_promise_value(self, value) {
                 value
             } else {
                 let (p, _, _) = self.new_promise_capability();
@@ -543,7 +543,7 @@ impl Vm {
                     // 内层无 return 方法：规范 return 分支的 Await 步——完成值是
                     // 请求值经 Await 展开后的值（原生 promise 直通，其余经
                     // PromiseResolve 包装），登记恢复闭包挂起等结算。
-                    let value_promise = if self.is_promise_value(v) {
+                    let value_promise = if oxide_types::promise::PromiseVmExt::is_promise_value(self, v) {
                         v
                     } else {
                         match self.promise_resolve(v) {
@@ -587,7 +587,7 @@ impl Vm {
             }
         };
         // Await：结果 promise 直通，非 promise 经 PromiseResolve 包装。
-        let result_promise = if self.is_promise_value(inner_result) {
+        let result_promise = if oxide_types::promise::PromiseVmExt::is_promise_value(self, inner_result) {
             inner_result
         } else {
             match self.promise_resolve(inner_result) {
@@ -1615,7 +1615,7 @@ pub fn async_iterator_async_dispose(vm: &mut Vm, args: &[u8]) -> NativeResult {
 
     // PromiseResolve + PerformPromiseThen(resultWrapper, unwrap, undefined, capability)：
     // unwrap 闭包恒返回 undefined，故能力最终值恒为 undefined。
-    if vm.is_promise_value(result) {
+    if oxide_types::promise::PromiseVmExt::is_promise_value(vm, result) {
         let unwrap = vm.make_async_dispose_unwrap_fn();
         let derived = match vm.perform_promise_then(result, unwrap, JsValue::undefined()) {
             Ok(d) => d,

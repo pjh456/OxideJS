@@ -455,7 +455,7 @@ impl oxide_runtime_api::HostCalls for Vm {
         if self.is_promise_value(result) {
             self.drain_microtasks();
             let obj = unsafe { &*result.as_js_object_ptr() };
-            return match crate::promise::promise_settled_value(obj) {
+            return match oxide_types::promise::promise_settled_value(obj) {
                 Some((true, value)) => Ok(value),
                 Some((false, reason)) => Err(self.error_text(reason)),
                 // 宏任务挂起（drain 后仍 pending）：返 capability promise，不阻塞。
@@ -466,7 +466,7 @@ impl oxide_runtime_api::HostCalls for Vm {
         Ok(result)
     }
     fn is_promise_value(&self, v: JsValue) -> bool {
-        self.is_promise_value(v)
+        oxide_types::promise::PromiseVmExt::is_promise_value(self, v)
     }
     fn promise_settled_value(&self, promise: JsValue) -> Option<(bool, JsValue)> {
         if !promise.is_object() {
@@ -477,7 +477,7 @@ impl oxide_runtime_api::HostCalls for Vm {
             return None;
         }
         let obj = unsafe { &*ptr };
-        crate::promise::promise_settled_value(obj)
+        oxide_types::promise::promise_settled_value(obj)
     }
     fn get_module_eval_state(&self, path: &str) -> Option<ModuleEvalState> {
         self.module_eval_states.get(path).cloned()

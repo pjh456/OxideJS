@@ -2,8 +2,8 @@
 //! （如最近一次调用的结果）冒充完成值泄漏；覆盖函数体臂与派生类
 //! 隐式构造器臂两条发射路径。
 
+use oxide_async::promise_settled_value;
 use oxide_types::value::JsValue;
-use oxide_vm::promise::promise_settled_value;
 use oxide_vm::vm::Vm;
 
 use crate::support;

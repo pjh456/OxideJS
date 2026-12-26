@@ -2,7 +2,7 @@
 //! 内层 next/return/throw 的 promise 结算、交付值二次 Await 展开、
 //! return/throw 转发与失败路径（拒绝替换、TypeError 抛入 body 可 catch）。
 
-use oxide_vm::promise::promise_settled_value;
+use oxide_async::promise_settled_value;
 use oxide_vm::vm::Vm;
 
 use crate::support;

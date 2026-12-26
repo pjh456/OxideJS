@@ -16,8 +16,8 @@ use oxide_types::value::JsValue;
 use crate::vm::Vm;
 
 use super::{
-    is_constructor_value, promise_state_ref, Microtask, PromiseReaction, PromiseStateKind, FINALLY_CTOR_PROP,
-    FINALLY_REJECT_PROP, FINALLY_THUNK_VALUE_PROP, ON_FINALLY_PROP,
+    is_constructor_value, Microtask, PromiseReaction, PromiseStateKind, FINALLY_CTOR_PROP, FINALLY_REJECT_PROP,
+    FINALLY_THUNK_VALUE_PROP, ON_FINALLY_PROP,
 };
 
 impl Vm {
@@ -177,17 +177,6 @@ impl Vm {
             ));
         }
         Ok(s)
-    }
-}
-
-/// 读取 Promise 的 settled 值（CLI 格式化用）：`Some((is_fulfilled, value))`，
-/// Pending 返回 `None`。
-pub fn promise_settled_value(obj: &JsObject) -> Option<(bool, JsValue)> {
-    let state = promise_state_ref(obj)?;
-    match state.state {
-        PromiseStateKind::Pending => None,
-        PromiseStateKind::Fulfilled => Some((true, state.result)),
-        PromiseStateKind::Rejected => Some((false, state.result)),
     }
 }
 

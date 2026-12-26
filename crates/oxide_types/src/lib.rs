@@ -6,10 +6,14 @@ pub mod arguments_map;
 pub mod error;
 /// 内存抽象：持久指针、arena 分配（epoch）与持久堆。
 pub mod mem;
+/// 每个 builtin native 函数的返回值（[`NativeResult`]）。
+pub mod native_result;
 /// 对象模型：字符串、对象头、属性元数据与闭包 cell。
 pub mod object;
 /// 私有名（`#x`）键编码。
 pub mod private_key;
+/// Promise 状态盒、微任务类型与运行时入口 trait。
+pub mod promise;
 /// 形状（hidden class）存储。
 pub mod shape;
 /// 永久字符串 intern 表与键编码：属性名/方法名稳定 id 化、interner 键

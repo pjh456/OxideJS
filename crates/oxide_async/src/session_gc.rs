@@ -129,7 +129,7 @@ impl SessionGc {
         bytes += typed_array::typed_array_native_size(obj);
         bytes += data_view::data_view_native_size(obj);
         bytes += crate::generator::generator_native_size(obj);
-        bytes += crate::promise::promise_native_size(obj);
+        bytes += oxide_types::promise::promise_native_size(obj);
         bytes += crate::async_func::async_native_size(obj);
         bytes += crate::async_generator::async_generator_native_size(obj);
         bytes += weak_map::weak_map_native_size(obj);
@@ -366,7 +366,7 @@ impl SessionGc {
             }
         }
         if obj.is_promise_obj() {
-            for value in crate::promise::promise_native_edges(obj) {
+            for value in oxide_types::promise::promise_native_edges(obj) {
                 if value.is_string() {
                     Self::mark_string_live(live, value.as_string_ptr_mut());
                 }
@@ -600,7 +600,7 @@ impl SessionGc {
             freed_bytes += typed_array::drop_typed_array_native(obj);
             freed_bytes += data_view::drop_data_view_native(obj);
             freed_bytes += crate::generator::drop_generator_native(obj);
-            freed_bytes += crate::promise::drop_promise_native(obj);
+            freed_bytes += oxide_types::promise::drop_promise_native(obj);
             freed_bytes += crate::async_func::drop_async_native(obj);
             freed_bytes += crate::async_generator::drop_async_generator_native(obj);
             freed_bytes += weak_map::drop_weak_map_native(obj);

@@ -7,6 +7,7 @@
 //! 所有盒内 JsValue 由 session GC
 //! 经 Promise 对象边追踪（见 `promise_native_edges` / `drop_promise_native`）。
 
+use crate::vm::Vm;
 use oxide_types::object::JsObject;
 use oxide_types::value::JsValue;
 
@@ -17,59 +18,10 @@ mod jobs;
 mod reactions;
 mod settlement;
 
-pub use gc_edges::{drop_promise_native, promise_native_edges, promise_native_size};
-pub use jobs::for_each_job_value;
-pub use reactions::promise_settled_value;
-
-/// Promise 的 settled 状态。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PromiseStateKind {
-    Pending,
-    Fulfilled,
-    Rejected,
-}
-
-/// `then` 注册的一条反应：派生 promise 的能力（promise + resolve/reject）+ 处理器。
-#[derive(Clone)]
-pub struct PromiseReaction {
-    pub promise: JsValue,
-    pub resolve: JsValue,
-    pub reject: JsValue,
-    pub handler: JsValue,
-    pub is_fulfill: bool,
-}
-
-/// Promise 状态盒：存于 Promise 对象 `native_data`，所有 JsValue 是 GC 边。
-pub struct PromiseState {
-    pub state: PromiseStateKind,
-    pub result: JsValue,
-    pub reactions: Vec<PromiseReaction>,
-    /// 本 promise 能力上的 resolve/reject 闭包（thenable 委托入队时取用）。
-    pub resolve_fn: JsValue,
-    pub reject_fn: JsValue,
-    /// resolve/reject 是否已被调用过（Resolve Promise Functions 的 alreadyResolved）。
-    /// 首次调用后置位，后续任何 resolve/reject（含 thenable 委托期间）均 no-op。
-    pub already_resolved: bool,
-}
-
-/// 一条微任务（job）。
-pub enum Microtask {
-    /// 反应任务：调 `handler(argument)`，结果经能力 resolve/reject 交付；空处理器直通。
-    Reaction {
-        is_fulfill: bool,
-        handler: JsValue,
-        argument: JsValue,
-        resolve: JsValue,
-        reject: JsValue,
-    },
-    /// thenable 委托任务：调 `then(thenable, resolve, reject)`。
-    Thenable {
-        thenable: JsValue,
-        then: JsValue,
-        resolve: JsValue,
-        reject: JsValue,
-    },
-}
+pub use oxide_types::promise::{
+    drop_promise_native, for_each_job_value, promise_native_edges, promise_native_size, promise_settled_value,
+    promise_state_ref, Microtask, PromiseReaction, PromiseState, PromiseStateKind,
+};
 
 /// 单次 drain 的微任务处理上限，防止无终止的自我产生链导致活锁。
 const MAX_DRAIN_JOBS: usize = 1_000_000;
@@ -140,13 +92,44 @@ fn is_constructor_value(c: JsValue) -> bool {
 }
 
 // ── session GC 支撑：状态盒中的 JsValues 作为 Promise 对象边追踪 ──
+// 边函数与状态盒引用本体在 oxide_types::promise（执行核心与运行时共用），
+// 此处经 mod.rs 再导出保持 `super::` 路径不变。
 
-fn promise_state_ref(obj: &JsObject) -> Option<&PromiseState> {
-    let ptr = obj.native_data() as *const PromiseState;
-    if ptr.is_null() {
-        None
-    } else {
-        // SAFETY: native_data 由 Box::into_raw 分配，生命周期与 Promise 对象一致。
-        Some(unsafe { &*ptr })
+/// 执行核心经此 trait 调 oxide_async 的 Promise 入口，避免包级循环依赖。
+impl oxide_types::promise::PromiseVmExt for Vm {
+    fn init_promise_intrinsics(&mut self) {
+        Vm::init_promise_intrinsics(self);
+    }
+    fn perform_promise_then(
+        &mut self, this_val: JsValue, on_fulfilled: JsValue, on_rejected: JsValue,
+    ) -> Result<JsValue, JsValue> {
+        Vm::perform_promise_then(self, this_val, on_fulfilled, on_rejected)
+    }
+    fn drain_microtasks(&mut self) {
+        Vm::drain_microtasks(self);
+    }
+    fn new_promise_capability(&mut self) -> (JsValue, JsValue, JsValue) {
+        Vm::new_promise_capability(self)
+    }
+    fn add_fn_name_length(&mut self, obj: &mut JsObject, name: &str, length: u8) {
+        Vm::add_fn_name_length(self, obj, name, length);
+    }
+    fn fulfill_promise(&mut self, promise: JsValue, value: JsValue) -> Result<(), String> {
+        Vm::fulfill_promise(self, promise, value)
+    }
+    fn module_wait_all(&mut self, args: &[u8]) -> oxide_runtime_api::NativeResult {
+        Vm::module_wait_all(self, args)
+    }
+    fn promise_resolve(&mut self, value: JsValue) -> Result<JsValue, JsValue> {
+        Vm::promise_resolve(self, value)
+    }
+    fn reject_promise(&mut self, promise: JsValue, reason: JsValue) -> Result<(), String> {
+        Vm::reject_promise(self, promise, reason)
+    }
+    fn resolve_promise(&mut self, promise: JsValue, x: JsValue) -> Result<(), String> {
+        Vm::resolve_promise(self, promise, x)
+    }
+    fn is_promise_value(&self, v: JsValue) -> bool {
+        Vm::is_promise_value(self, v)
     }
 }

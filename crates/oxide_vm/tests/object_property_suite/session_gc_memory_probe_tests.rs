@@ -14,10 +14,10 @@
 
 use std::sync::Arc;
 
+use oxide_async::promise_settled_value;
 use oxide_compiler::compiler::Compiler;
 use oxide_kernel::kernel::{KernelConfig, KernelCore};
 use oxide_types::value::JsValue;
-use oxide_vm::promise::promise_settled_value;
 use oxide_vm::vm::Vm;
 
 fn vm_with_threshold(bytes: usize) -> Vm {

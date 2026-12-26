@@ -163,7 +163,7 @@ impl Vm {
         }
         // 微任务队列中的处理器/能力/值都是 GC 根。
         for job in &self.job_queue {
-            crate::promise::for_each_job_value(job, RootGroup::JobQueue, &mut f);
+            oxide_types::promise::for_each_job_value(job, RootGroup::JobQueue, &mut f);
         }
         // Atomics waiter 表登记的 promise 是 GC 根（run 内跨调用存活）。
         #[cfg(feature = "host")]

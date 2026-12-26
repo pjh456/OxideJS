@@ -1,9 +1,9 @@
 //! 调用帧窗口按存活上界拷贝的语义测试：验证压帧窗口缩小后调用方存活寄存器、
 //! this/new.target、spill 区与异常展开在各类调用路径下恢复正确。
 
+use oxide_async::promise_settled_value;
 use oxide_compiler::compiler::Compiler;
 use oxide_parser::Allocator;
-use oxide_vm::promise::promise_settled_value;
 use oxide_vm::vm::Vm;
 use oxide_vm::JsValue;
 

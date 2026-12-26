@@ -871,7 +871,7 @@ impl Vm {
 
         // 三态终结：settled 取结算值 / pending 返 promise / rejected 取拒绝原因。
         let obj = unsafe { &*promise.as_js_object_ptr() };
-        match crate::promise::promise_settled_value(obj) {
+        match oxide_types::promise::promise_settled_value(obj) {
             Some((true, value)) => Ok(value),
             Some((false, reason)) => Err(self.error_text(reason)),
             None => Ok(promise),
@@ -1520,7 +1520,7 @@ mod tests {
         assert_eq!(global_value(&mut vm, "v"), JsValue::int(42), "GC 后 body 应恢复执行到完成");
         let obj = unsafe { &*promise.as_js_object_ptr() };
         assert_eq!(
-            crate::promise::promise_settled_value(obj),
+            oxide_types::promise::promise_settled_value(obj),
             Some((true, JsValue::undefined())),
             "capability 应 fulfilled"
         );

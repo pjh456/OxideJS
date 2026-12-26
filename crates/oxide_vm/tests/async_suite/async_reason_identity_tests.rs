@@ -3,7 +3,7 @@
 //! 的错误展平为文本时，原始值经 uncaught 侧通道传递；兜底路径若先造新错误对象，
 //! 拒绝原因的身份就丢了。
 
-use oxide_vm::promise::promise_settled_value;
+use oxide_async::promise_settled_value;
 use oxide_vm::vm::Vm;
 
 use crate::support;

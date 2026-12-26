@@ -1453,7 +1453,7 @@ impl Vm {
             // return() 抛出：恢复原始异常值并展开，使外围 try/catch 可捕获。
             Err(e) => return self.raise_call_error(&e).map(|_| false),
         };
-        let promise = if self.is_promise_value(inner) {
+        let promise = if oxide_types::promise::PromiseVmExt::is_promise_value(self, inner) {
             inner
         } else {
             match self.promise_resolve(inner) {

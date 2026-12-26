@@ -226,7 +226,7 @@ pub fn ops_for(family: NativeBoxFamily) -> NativeBoxOps {
             cell_edges: Some(crate::generator::generator_native_cell_edges),
         },
         NativeBoxFamily::Promise => NativeBoxOps {
-            object_edges: Some(crate::promise::promise_native_edges),
+            object_edges: Some(oxide_types::promise::promise_native_edges),
             string_edges: None,
             cell_edges: None,
         },

@@ -394,7 +394,7 @@ fn eval_drain(vm: &mut Vm, source: &str) -> Result<JsValue, String> {
     if result.is_object() {
         let obj = unsafe { &*result.as_js_object_ptr() };
         if obj.is_promise_obj() {
-            match oxide_vm::promise::promise_settled_value(obj) {
+            match oxide_async::promise_settled_value(obj) {
                 Some((true, v)) => return Ok(v),
                 Some((false, v)) => return Err(format!("rejected: {v}")),
                 None => return Err("promise pending".to_string()),

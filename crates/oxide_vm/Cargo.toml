@@ -12,6 +12,7 @@ host = ["oxide_props/host"]
 
 [dependencies]
 oxide_props = { path = "../oxide_props" }
+oxide_async = { path = "../oxide_async" }
 
 [dev-dependencies]
 proptest.workspace = true

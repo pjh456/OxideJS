@@ -18,6 +18,7 @@ oxide_parser = { path = "../oxide_parser" }
 oxide_types = { path = "../oxide_types" }
 oxide_compiler = { path = "../oxide_compiler" }
 oxide_vm = { path = "../oxide_vm" }
+oxide_async = { path = "../oxide_async" }
 oxide_kernel = { path = "../oxide_kernel" }
 oxide_engine = { path = "../oxide_engine" }
 oxide_net = { path = "../oxide_net" }

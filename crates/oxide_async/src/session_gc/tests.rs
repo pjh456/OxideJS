@@ -947,7 +947,7 @@ fn session_gc_traces_suspended_async_function_bigint_value() {
     let p_val = global_prop_opt(&vm, "p").expect("p 应挂在 global 上");
     let p_obj = unsafe { &*p_val.as_js_object_ptr() };
     // SAFETY: Promise 状态盒经 Box::into_raw 挂构造，生命周期与对象一致。
-    let p_state = p_obj.native_data() as *mut crate::promise::PromiseState;
+    let p_state = p_obj.native_data() as *mut oxide_types::promise::PromiseState;
     let handler = unsafe { &(*p_state).reactions }
         .iter()
         .find(|r| r.handler.is_object())

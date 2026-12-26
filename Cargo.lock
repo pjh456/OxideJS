@@ -1661,6 +1661,48 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxide_async"
+version = "0.21.86"
+dependencies = [
+ "bumpalo",
+ "chrono",
+ "fast-float",
+ "indexmap",
+ "memchr",
+ "num-bigint",
+ "num-traits",
+ "oxide_builtins",
+ "oxide_builtins_array",
+ "oxide_builtins_collections",
+ "oxide_builtins_core",
+ "oxide_builtins_host",
+ "oxide_builtins_iterators",
+ "oxide_builtins_module",
+ "oxide_builtins_primitives",
+ "oxide_builtins_string",
+ "oxide_bytecode",
+ "oxide_compiler",
+ "oxide_emit",
+ "oxide_host",
+ "oxide_ir",
+ "oxide_kernel",
+ "oxide_log",
+ "oxide_parser",
+ "oxide_runtime_api",
+ "oxide_test262",
+ "oxide_types",
+ "oxide_vm",
+ "parking_lot",
+ "proptest",
+ "regex",
+ "regress",
+ "rustc-hash",
+ "ryu",
+ "smallvec",
+ "unicode-normalization",
+]
+
+[[package]]
 name = "oxide_builtins"
 version = "0.21.86"
 dependencies = [
@@ -1871,6 +1913,7 @@ dependencies = [
  "crossbeam-channel",
  "ctrlc",
  "libc",
+ "oxide_async",
  "oxide_builtins_host",
  "oxide_bytecode",
  "oxide_code_cache",
@@ -2063,41 +2106,9 @@ dependencies = [
 name = "oxide_props"
 version = "0.21.86"
 dependencies = [
- "bumpalo",
- "chrono",
- "fast-float",
- "indexmap",
- "memchr",
- "num-bigint",
- "num-traits",
- "oxide_builtins",
- "oxide_builtins_array",
- "oxide_builtins_collections",
- "oxide_builtins_core",
- "oxide_builtins_host",
- "oxide_builtins_iterators",
- "oxide_builtins_module",
- "oxide_builtins_primitives",
- "oxide_builtins_string",
- "oxide_bytecode",
- "oxide_compiler",
- "oxide_emit",
- "oxide_host",
- "oxide_ir",
+ "oxide_async",
  "oxide_kernel",
- "oxide_log",
- "oxide_parser",
- "oxide_runtime_api",
- "oxide_test262",
  "oxide_types",
- "parking_lot",
- "proptest",
- "regex",
- "regress",
- "rustc-hash",
- "ryu",
- "smallvec",
- "unicode-normalization",
 ]
 
 [[package]]
@@ -2176,6 +2187,7 @@ version = "0.21.86"
 dependencies = [
  "criterion",
  "num-bigint",
+ "oxide_async",
  "oxide_builtins",
  "oxide_builtins_core",
  "oxide_builtins_host",

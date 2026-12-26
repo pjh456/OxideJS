@@ -1,8 +1,10 @@
+use oxide_async::promise_settled_value;
 use oxide_types::value::JsValue;
-use oxide_vm::promise::promise_settled_value;
 use oxide_vm::vm::Vm;
 
-use crate::support;
+#[allow(dead_code)]
+#[path = "support/mod.rs"]
+mod support;
 
 fn eval(vm: &mut Vm, source: &str) -> support::EvalResult<JsValue> {
     support::run(vm, source)

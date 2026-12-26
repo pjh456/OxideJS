@@ -1,7 +1,7 @@
 //! async/await 运行时测试：异步函数调用返回 promise、await 恢复、reject 进 catch、
 //! 多 await 顺序、嵌套 async、微任务执行序。
 
-use oxide_vm::promise::promise_settled_value;
+use oxide_async::promise_settled_value;
 use oxide_vm::vm::Vm;
 
 use crate::support;

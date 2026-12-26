@@ -30,7 +30,7 @@ pub fn format_js_value(vm: &Vm, string_forge: &PermInterner, shape_forge: &Shape
         let obj = unsafe { &*val.as_js_object_ptr() };
         if obj.is_promise_obj() {
             // 已 settle 的 Promise 打印其结算值（便于 eval 观察微任务结果）。
-            return match oxide_vm::promise::promise_settled_value(obj) {
+            return match oxide_async::promise_settled_value(obj) {
                 Some((true, v)) => format_js_value(vm, string_forge, shape_forge, v),
                 Some((false, v)) => {
                     format!("Promise {{ <rejected> {} }}", format_js_value(vm, string_forge, shape_forge, v))

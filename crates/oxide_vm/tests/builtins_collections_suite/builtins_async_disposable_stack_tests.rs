@@ -3,10 +3,10 @@
 
 use std::sync::Arc;
 
+use oxide_async::promise_settled_value;
 use oxide_compiler::compiler::Compiler;
 use oxide_kernel::kernel::{KernelConfig, KernelCore};
 use oxide_parser::Allocator;
-use oxide_vm::promise::promise_settled_value;
 use oxide_vm::vm::Vm;
 
 use crate::support;

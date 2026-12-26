@@ -257,7 +257,7 @@ pub struct Vm {
     pub number_to_string_cache_vals: [JsValue; 16],
     /// 微任务队列（Promise reactions / thenable 委托），由 `drain_microtasks`
     /// 在 `run()` 末尾与事件循环每个 turn 边界 FIFO drain。
-    pub job_queue: VecDeque<crate::promise::Microtask>,
+    pub job_queue: VecDeque<oxide_types::promise::Microtask>,
     /// Atomics 等待者存储（oxide_host 实现读写、标根与清表，经
     /// `HostAtomicsSlot` 注入；未注入时直读直写）。
     #[cfg(feature = "host")]

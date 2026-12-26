@@ -1,8 +1,8 @@
-//! 微任务队列：FIFO drain 执行与 session GC 的队列值遍历 / 改写。
+//! 微任务队列：FIFO drain 执行。队列值遍历在 oxide_types::promise 的
+//! `for_each_job_value`（GC mark/rewrite 用）。
 
 use oxide_types::value::JsValue;
 
-use crate::vm::RootGroup;
 use crate::vm::Vm;
 use crate::vm_warn;
 
@@ -78,38 +78,6 @@ impl Vm {
                     }
                 }
             }
-        }
-    }
-}
-
-/// 供外部遍历微任务队列（GC mark/rewrite 用）。
-///
-/// `group` 是调用方传入的根组来源（微任务队列属 `JobQueue` 组），原样透传给
-/// 内层闭包。
-pub fn for_each_job_value(job: &Microtask, group: RootGroup, mut f: impl FnMut(RootGroup, JsValue)) {
-    match job {
-        Microtask::Reaction {
-            handler,
-            argument,
-            resolve,
-            reject,
-            ..
-        } => {
-            f(group, *handler);
-            f(group, *argument);
-            f(group, *resolve);
-            f(group, *reject);
-        }
-        Microtask::Thenable {
-            thenable,
-            then,
-            resolve,
-            reject,
-        } => {
-            f(group, *thenable);
-            f(group, *then);
-            f(group, *resolve);
-            f(group, *reject);
         }
     }
 }

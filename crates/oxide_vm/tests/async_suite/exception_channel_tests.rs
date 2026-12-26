@@ -2,7 +2,7 @@
 //! 忽略路径（IteratorClose 的 return() 抛错被丢弃）不得把值残留进槽，unwind 进入
 //! finally/catch 接住异常后槽作废，否则后续 take 会误取残留值污染拒绝原因。
 
-use oxide_vm::promise::promise_settled_value;
+use oxide_async::promise_settled_value;
 use oxide_vm::vm::Vm;
 
 use crate::support;
