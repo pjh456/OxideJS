@@ -409,18 +409,32 @@ fn parse_nf_options<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<ResolvedNf, Js
     } else {
         default_number_option(vm, min_integer_digits, 0.0, 21.0)?
     };
-    let mnfd_given = !min_fraction_digits.is_undefined();
-    let mnfd = if mnfd_given {
-        default_number_option(vm, min_fraction_digits, 0.0, 100.0)?
+    // 位数决议（SetNumberFormatDigitOptions 步 22）：mnfd/mxfd 任一给定才进
+    // 校验；两者都给定时 mnfd 不得大于 mxfd，只给一个时另一半取默认。
+    let mnfd_opt = if min_fraction_digits.is_undefined() {
+        None
     } else {
-        mnfd_default
+        Some(default_number_option(vm, min_fraction_digits, 0.0, 100.0)?)
     };
-    let mxfd = if max_fraction_digits.is_undefined() {
-        mnfd.max(mxfd_default)
+    let mxfd_opt = if max_fraction_digits.is_undefined() {
+        None
     } else {
-        default_number_option(vm, max_fraction_digits, 0.0, 100.0)?
+        Some(default_number_option(vm, max_fraction_digits, 0.0, 100.0)?)
     };
-    let mnfd = if mnfd_given { mnfd } else { mnfd.min(mxfd) };
+    let (mnfd, mxfd) = match (mnfd_opt, mxfd_opt) {
+        (Some(mn), Some(mx)) => {
+            if mn > mx {
+                return Err(crate::error::create_range_error(
+                    vm,
+                    "minimumFractionDigits exceeds maximumFractionDigits",
+                ));
+            }
+            (mn, mx)
+        }
+        (Some(mn), None) => (mn, mn.max(mxfd_default)),
+        (None, Some(mx)) => (mnfd_default.min(mx), mx),
+        (None, None) => (mnfd_default, mxfd_default),
+    };
 
     // 有效数字决议：min/max 任一给定即有效数字模式，范围 1..=21。
     let (min_sd, max_sd) = if min_sig_digits.is_undefined() && max_sig_digits.is_undefined() {
@@ -439,15 +453,22 @@ fn parse_nf_options<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<ResolvedNf, Js
         (Some(msd as u8), Some(xsd as u8))
     };
 
-    // roundingIncrement：正整数；true→1，字符串数字→数字。
+    // roundingIncrement：GetNumberOption(options, "roundingIncrement", 1, 5000, 1)，
+    // 再按规范 16.1.2 步 7 的十五值集合校验；未给时为 1。
+    const VALID_ROUNDING_INCREMENT_VALUES: [u32; 15] =
+        [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 2500, 5000];
     let rounding_increment_value = if rounding_increment.is_undefined() {
         1u32
     } else {
-        let n = to_integer_or_infinity(rounding_increment);
-        if !n.is_finite() || n < 1.0 || n > u32::MAX as f64 {
+        let n = to_number_full(rounding_increment, vm).map_err(|e| engine_error(vm, &e))?;
+        if !n.is_finite() || n < 1.0 || n > 5000.0 {
             return Err(crate::error::create_range_error(vm, "invalid rounding increment"));
         }
-        n as u32
+        let inc = n.trunc() as u32;
+        if !VALID_ROUNDING_INCREMENT_VALUES.contains(&inc) {
+            return Err(crate::error::create_range_error(vm, "invalid rounding increment"));
+        }
+        inc
     };
 
     let rounding_mode_kind = match rounding_mode.as_str() {
