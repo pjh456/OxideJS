@@ -1,5 +1,35 @@
-use oxide_runtime_api::{same_value_zero, to_integer_or_infinity, to_length};
+use oxide_engine::Engine;
+use oxide_kernel::kernel::KernelConfig;
+use oxide_runtime_api::{same_value_zero, to_integer_or_infinity, to_length, to_string};
 use oxide_types::value::JsValue;
+
+fn eval_js(source: &str) -> String {
+    let engine = Engine::new(KernelConfig::minimal());
+    let value = engine.eval(source).expect("JS 执行应成功");
+    to_string(value)
+}
+
+#[test]
+fn format_range_long_cross_month() {
+    let out = eval_js(
+        "const f = new Intl.DateTimeFormat(\"en-US\", { dateStyle: \"long\" }); \
+         f.formatRange(new Date(2026, 0, 30).getTime(), new Date(2026, 2, 2).getTime())",
+    );
+    assert!(out.contains("2026"), "区间应含年份：{out}");
+    assert!(out.contains('–'), "区间应含连接号：{out}");
+    assert!(!out.contains("M0"), "月名不应落到字段码兜底：{out}");
+}
+
+#[test]
+fn format_range_to_parts_long_sources() {
+    let out = eval_js(
+        "const f = new Intl.DateTimeFormat(\"en-US\", { dateStyle: \"long\" }); \
+         f.formatRangeToParts(new Date(2026, 0, 30).getTime(), new Date(2026, 2, 2).getTime()) \
+          .map(p => p.source).join(\",\")",
+    );
+    assert!(out.contains("startRange"), "应含 startRange：{out}");
+    assert!(out.ends_with("endRange"), "末段 source 应为 endRange：{out}");
+}
 
 #[test]
 fn test_to_integer_or_infinity_nan() {

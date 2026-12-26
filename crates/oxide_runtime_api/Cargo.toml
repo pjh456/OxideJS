@@ -31,5 +31,8 @@ fixed_decimal.workspace = true
 writeable.workspace = true
 tinystr.workspace = true
 
+[dev-dependencies]
+oxide_engine = { path = "../oxide_engine" }
+
 [lints]
 workspace = true

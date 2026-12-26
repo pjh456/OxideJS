@@ -11,7 +11,6 @@ use icu::datetime::{
     fieldbag::DateTimeFieldBag,
     fieldsets::{enums::CompositeDateTimeFieldSet, YMD},
     input::{UtcOffset, ZonedDateTime},
-    range::DateRangeFormatter,
     DateTimeFormatter, DateTimeFormatterPreferences,
 };
 use writeable::{PartsWrite, Writeable};
@@ -923,22 +922,10 @@ pub fn date_time_format_format_range<H: VmHost>(vm: &mut H, args: &[u8]) -> Nati
     NativeResult::Ok(vm.new_string_owned(s))
 }
 
-/// 区间格式化主流程（CLDR 区间模式）。
+/// 区间格式化主流程：两段单日格式化加连接号。区间 pattern 在借用 blob 上
+/// 读未初始化月名，改用干净的双单日路径。
 fn format_dtf_range(r: &ResolvedDtf, ms1: i64, ms2: i64) -> String {
-    let zdt1 = to_zdt(&r.time_zone, ms1);
-    let zdt2 = to_zdt(&r.time_zone, ms2);
-    let mut s = data::with_blob(|dp| {
-        let fset = dtf_field_set(&r.skeleton);
-        let prefs = dtf_prefs(r);
-        match DateRangeFormatter::<CompositeDateTimeFieldSet>::try_new_unstable(&dp, prefs, fset) {
-            Ok(f) => {
-                let mut s = String::new();
-                let _ = f.format(&zdt1, &zdt2).write_to(&mut s);
-                s
-            }
-            Err(_) => format!("{} – {}", format_dtf(r, ms1), format_dtf(r, ms2)),
-        }
-    });
+    let mut s = format!("{} – {}", format_dtf(r, ms1), format_dtf(r, ms2));
     if let Some(style) = &r.time_zone_name {
         s.push(' ');
         s.push_str(&zone_name_part(&r.time_zone, style, ms1));
@@ -994,28 +981,12 @@ pub fn date_time_format_format_range_to_parts<H: VmHost>(vm: &mut H, args: &[u8]
 
 /// 区间分段渲染：RANGE_START/RANGE_END 帧定 source。
 fn format_dtf_range_parts(r: &ResolvedDtf, ms1: i64, ms2: i64) -> Vec<(&'static str, String, &'static str)> {
-    let zdt1 = to_zdt(&r.time_zone, ms1);
-    let zdt2 = to_zdt(&r.time_zone, ms2);
-    let mut parts = data::with_blob(|dp| {
-        let fset = dtf_field_set(&r.skeleton);
-        let prefs = dtf_prefs(r);
-        match DateRangeFormatter::<CompositeDateTimeFieldSet>::try_new_unstable(&dp, prefs, fset) {
-            Ok(f) => {
-                let mut collector = RangePartCollector::default();
-                let _ = f.format(&zdt1, &zdt2).write_to_parts(&mut collector);
-                collector.parts.into_iter().map(|(t, v, s)| (map_part_type(t), v, s)).collect()
-            }
-            Err(_) => {
-                let a = format_dtf_parts(r, ms1);
-                let b = format_dtf_parts(r, ms2);
-                let mut out: Vec<(&'static str, String, &'static str)> =
-                    a.into_iter().map(|(t, v)| (t, v, "startRange")).collect();
-                out.push(("literal", " – ".to_string(), "shared"));
-                out.extend(b.into_iter().map(|(t, v)| (t, v, "endRange")));
-                out
-            }
-        }
-    });
+    let a = format_dtf_parts(r, ms1);
+    let b = format_dtf_parts(r, ms2);
+    let mut parts: Vec<(&'static str, String, &'static str)> =
+        a.into_iter().map(|(t, v)| (t, v, "startRange")).collect();
+    parts.push(("literal", " – ".to_string(), "shared"));
+    parts.extend(b.into_iter().map(|(t, v)| (t, v, "endRange")));
     if let Some(style) = &r.time_zone_name {
         parts.push(("timeZoneName", zone_name_part(&r.time_zone, style, ms1), "startRange"));
     }
@@ -1074,66 +1045,5 @@ impl PartsWrite for PartCollector {
             }
         }
         r
-    }
-}
-
-/// 区间 parts 收集器：RANGE_START/RANGE_END 帧切换 source。
-#[derive(Default)]
-struct RangePartCollector {
-    parts: Vec<(&'static str, String, &'static str)>,
-    stack: Vec<(&'static str, String, &'static str)>,
-}
-
-impl std::fmt::Write for RangePartCollector {
-    fn write_str(&mut self, s: &str) -> std::fmt::Result {
-        if let Some((_, buf, _)) = self.stack.last_mut() {
-            buf.push_str(s);
-        }
-        Ok(())
-    }
-}
-
-impl PartsWrite for RangePartCollector {
-    type SubPartsWrite = RangePartCollector;
-    fn with_part(
-        &mut self, part: writeable::Part, mut f: impl FnMut(&mut Self::SubPartsWrite) -> std::fmt::Result,
-    ) -> std::fmt::Result {
-        let flushed =
-            self.stack.last_mut().and_then(
-                |(p, buf, _)| {
-                    if buf.is_empty() {
-                        None
-                    } else {
-                        Some((*p, std::mem::take(buf)))
-                    }
-                },
-            );
-        if let Some((p, buf)) = flushed {
-            let src = self.source_for(p);
-            self.parts.push((p, buf, src));
-        }
-        let src = self.source_for(part.value);
-        self.stack.push((part.value, String::new(), src));
-        let r = f(self);
-        if let Some((p, buf, _)) = self.stack.pop() {
-            if !buf.is_empty() {
-                let src = self.source_for(p);
-                self.parts.push((p, buf, src));
-            }
-        }
-        r
-    }
-}
-
-impl RangePartCollector {
-    fn source_for(&self, part: &str) -> &'static str {
-        // source 由帧 part 名决定：startRange / endRange / shared。
-        if part == "startRange" {
-            "startRange"
-        } else if part == "endRange" {
-            "endRange"
-        } else {
-            "shared"
-        }
     }
 }

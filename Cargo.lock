@@ -1878,6 +1878,7 @@ dependencies = [
  "num-integer",
  "num-traits",
  "oxide_bytecode",
+ "oxide_engine",
  "oxide_kernel",
  "oxide_log",
  "oxide_types",
