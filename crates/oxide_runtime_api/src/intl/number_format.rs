@@ -1352,8 +1352,8 @@ fn render_compact(r: &ResolvedNf, dp: &BlobRef<'_>, prefs: &DecimalFormatterPref
 }
 
 /// 科学/工程记数的尾数与指数：指数由未截位的绝对值算出，避免小数值被 mxfd 截零。
-/// 科学记数 mag≥0 时指数取 mag、尾数保留小数；mag<0 时尾数为有效数字整串。
-/// 工程记数指数取 mag（mag 为 1 或 2 时归零），尾数一位整数。
+/// 科学记数指数取 mag，尾数一位整数；工程记数指数取不超过 mag 的 3 的最大倍数，
+/// 尾数一到三位整数。
 fn sci_scaled(r: &ResolvedNf, ax: f64) -> (i16, UnsignedDecimal) {
     let d = Decimal::try_from_f64(ax, FloatPrecision::SignificantDigits(17))
         .map(|d| d.absolute)
@@ -1362,22 +1362,9 @@ fn sci_scaled(r: &ResolvedNf, ax: f64) -> (i16, UnsignedDecimal) {
         return (0, d);
     }
     let mag = d.nonzero_magnitude_start();
-    let sig = sig_digit_count(&d);
     let e = match r.notation {
-        Notation::Scientific => {
-            if mag >= 0 {
-                mag
-            } else {
-                mag - (sig - 1)
-            }
-        }
-        _ => {
-            if (1..=2).contains(&mag) {
-                0
-            } else {
-                mag
-            }
-        }
+        Notation::Scientific => mag,
+        _ => mag.div_euclid(3) * 3,
     };
     let mut mant = d;
     mant.multiply_pow10(-e);
