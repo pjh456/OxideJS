@@ -58,8 +58,9 @@ proptest = "1"
 rustc-hash = "2"
 fast-float = "0.2"
 ryu = "1"
-# 时区数据与系统时钟由 chrono/tzdb 与 HostHooks 提供，temporal 只取核心算术。
-temporal = { version = "1.0", default-features = false, features = ["std"] }
+# 时区数据由 timezone_provider 内嵌 tzdb（jiff-tzdb 快照）提供；系统时钟仍由 chrono 承担。
+temporal = { version = "1.0", default-features = false, features = ["std", "tzdb"] }
+timezone_provider = { version = "1.0", features = ["tzif"] }
 # ICU4X：Intl 的 locale 规范化与格式化数据。默认 compiled_data 全量编入二进制，
 # 这里关掉默认特性，数据经 icu_provider_blob 的 postcard blob 注入（见 intl 数据模块）。
 icu = { version = "2.4", default-features = false, features = ["serde", "unstable"] }

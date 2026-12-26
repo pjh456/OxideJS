@@ -749,7 +749,7 @@ pub fn duration_total<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let unit = native_try!(
         adapter::unit_from_index(unit_index).ok_or_else(|| crate::error::create_range_error(vm, "invalid unit"))
     );
-    let provider = temporal::provider::NeverProvider::default();
+    let provider = super::time_zone::tz_provider();
     let needs_calendar = unit_index <= 2 || (unit_index == 3 && has_calendar_units);
     let relative = if needs_calendar {
         match &relative_date {
@@ -768,7 +768,7 @@ pub fn duration_total<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     };
     let total = native_try!(adapter::map_temporal(
         vm,
-        duration.total_with_provider(unit, relative, &provider),
+        duration.total_with_provider(unit, relative, provider),
         "duration is out of range"
     ));
     NativeResult::Ok(JsValue::float(total.as_inner()))
@@ -1289,7 +1289,7 @@ pub fn duration_round<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
             duration.round_with_provider(
                 adapter::rounding_options(Some(largest_unit), smallest, increment, mode),
                 None,
-                &temporal::provider::NeverProvider::default(),
+                super::time_zone::tz_provider(),
             ),
             "duration is out of range"
         ));
@@ -1333,7 +1333,7 @@ pub fn duration_round<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         duration.round_with_provider(
             adapter::rounding_options(Some(largest_unit), smallest, increment, mode),
             Some(relative),
-            &temporal::provider::NeverProvider::default(),
+            super::time_zone::tz_provider(),
         ),
         "duration is out of range"
     ));

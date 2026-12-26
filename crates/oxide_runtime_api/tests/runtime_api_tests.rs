@@ -167,7 +167,7 @@ fn dtf_calendar_uli() {
     assert_eq!(ok("iso8601"), "iso8601");
 }
 
-/// Intl timeZone 保留输入区名：Bratislava 不折 Prague，Canberra/Truk 保留。
+/// Intl timeZone 折规范名：链接名（Canberra/Truk/UCT/GMT0）折到规范目标。
 #[test]
 fn dtf_time_zone_preserves_link_names() {
     let tz = |z: &str| {
@@ -177,10 +177,10 @@ fn dtf_time_zone_preserves_link_names() {
     };
     assert_eq!(tz("Europe/Bratislava"), "Europe/Bratislava");
     assert_eq!(tz("Europe/Prague"), "Europe/Prague");
-    assert_eq!(tz("Australia/Canberra"), "Australia/Canberra");
-    assert_eq!(tz("Pacific/Truk"), "Pacific/Truk");
-    assert_eq!(tz("Etc/UCT"), "Etc/UCT");
-    assert_eq!(tz("Etc/GMT0"), "Etc/GMT0");
+    assert_eq!(tz("Australia/Canberra"), "Australia/Sydney");
+    assert_eq!(tz("Pacific/Truk"), "Pacific/Chuuk");
+    assert_eq!(tz("Etc/UCT"), "UTC");
+    assert_eq!(tz("Etc/GMT0"), "UTC");
 }
 
 /// timeZoneName short 用 CLDR metazone 简称，按时刻偏移判别标准时与夏令时。

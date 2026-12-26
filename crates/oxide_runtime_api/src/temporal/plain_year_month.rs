@@ -6,16 +6,15 @@ use oxide_types::value::JsValue;
 
 use super::adapter;
 use super::calendar::{
-    hebrew_absolute_month, hebrew_days_in_month, hebrew_is_leap, hebrew_month_code, hebrew_months_in_year,
-    hebrew_number_from_ordinal, hebrew_ordinal_from_month_code, hebrew_ordinal_from_number, hebrew_to_iso,
-    hebrew_year_length, iso_to_hebrew, HEBREW_ERA,
+    cal_absolute_month, cal_days_in_month, cal_era, cal_is_leap, cal_month_code, cal_months_in_year,
+    cal_number_from_ordinal, cal_ordinal_from_month_code, cal_to_iso, cal_year_length, iso_to_cal,
 };
 use super::common::native_try;
 use super::{
-    calendar_annotation, compare_iso_date, days_from_civil, days_in_month_iso, difference_core, duration_like_values,
-    ensure_plain_year_month, format_iso_year, get_calendar_id, get_double_prop, initialize_temporal_receiver,
-    is_ctor_call, is_leap_year_iso, iso_year_month_within_limits, make_duration, make_plain_date,
-    make_plain_year_month, month_day_bag_calendar_id, native_engine_error, parse_round_options,
+    calendar_annotation, civil_from_days, compare_iso_date, days_from_civil, days_in_month_iso, difference_core,
+    duration_like_values, ensure_plain_year_month, format_iso_year, get_calendar_id, get_double_prop,
+    initialize_temporal_receiver, is_ctor_call, is_leap_year_iso, iso_year_month_within_limits, make_duration,
+    make_plain_date, make_plain_year_month, month_day_bag_calendar_id, native_engine_error, parse_round_options,
     parse_year_month_difference_settings, read_iso2, receiver_obj, reject_partial_object_with_calendar_or_time_zone,
     round_instant_ns, temporal_constructor_calendar_id, temporal_number_component, temporal_option_string,
     temporal_option_value, temporal_overflow, temporal_to_show_calendar, validate_month_day_annotation_suffix,
@@ -88,36 +87,40 @@ pub fn plain_year_month_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> Nativ
     )
 }
 
-/// `Temporal.PlainYearMonth.prototype.year` getter：hebrew 历返历法年，其余返 ISO 年。
+/// `Temporal.PlainYearMonth.prototype.year` getter：非 ISO 历返历法年，ISO 历返 ISO 年。
 pub fn plain_year_month_year<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let (year, month, calendar) = native_try!(plain_year_month_ymc(vm, args));
-    if calendar == "hebrew" {
+    if calendar != "iso8601" {
         let ref_day = native_try!(plain_year_month_ref_day(vm, args));
-        let (hy, _, _) = iso_to_hebrew(year as i32, month as u32, ref_day);
+        let (hy, _, _) =
+            iso_to_cal(&calendar, year as i32, month as u32, ref_day).unwrap_or((year as i128, month as u32, 1));
         return NativeResult::Ok(JsValue::float(hy as f64));
     }
     NativeResult::Ok(JsValue::float(year))
 }
 
-/// `Temporal.PlainYearMonth.prototype.month` getter：hebrew 历返数值月，其余返 ISO 月。
+/// `Temporal.PlainYearMonth.prototype.month` getter：非 ISO 历返数值月，ISO 历返 ISO 月。
 pub fn plain_year_month_month<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let (year, month, calendar) = native_try!(plain_year_month_ymc(vm, args));
-    if calendar == "hebrew" {
+    if calendar != "iso8601" {
         let ref_day = native_try!(plain_year_month_ref_day(vm, args));
-        let (_hy, ordinal, _) = iso_to_hebrew(year as i32, month as u32, ref_day);
-        let number = hebrew_number_from_ordinal(ordinal).unwrap_or(0);
+        let (hy, ordinal, _) =
+            iso_to_cal(&calendar, year as i32, month as u32, ref_day).unwrap_or((year as i128, month as u32, 1));
+        let number = cal_number_from_ordinal(&calendar, hy, ordinal).unwrap_or(ordinal);
         return NativeResult::Ok(JsValue::float(number as f64));
     }
     NativeResult::Ok(JsValue::float(month))
 }
 
-/// `Temporal.PlainYearMonth.prototype.monthCode` getter：`M01`..`M12`。
+/// `Temporal.PlainYearMonth.prototype.monthCode` getter：ISO 历 `M01`..`M12`；
+/// 非 ISO 历含闰月（hebrew/chinese `M05L`、dangi `M04L`）。
 pub fn plain_year_month_month_code<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let (year, month, calendar) = native_try!(plain_year_month_ymc(vm, args));
-    if calendar == "hebrew" {
+    if calendar != "iso8601" {
         let ref_day = native_try!(plain_year_month_ref_day(vm, args));
-        let (hy, ordinal, _) = iso_to_hebrew(year as i32, month as u32, ref_day);
-        return NativeResult::Ok(vm.new_string_owned(hebrew_month_code(hy, ordinal)));
+        let (hy, ordinal, _) =
+            iso_to_cal(&calendar, year as i32, month as u32, ref_day).unwrap_or((year as i128, month as u32, 1));
+        return NativeResult::Ok(vm.new_string_owned(cal_month_code(&calendar, hy, ordinal)));
     }
     NativeResult::Ok(vm.new_string(&format!("M{:02}", month as u32)))
 }
@@ -130,72 +133,86 @@ pub fn plain_year_month_calendar_id<H: VmHost>(vm: &mut H, args: &[u8]) -> Nativ
     NativeResult::Ok(vm.new_string(&get_calendar_id(obj, 3)))
 }
 
-/// `Temporal.PlainYearMonth.prototype.daysInMonth` getter：hebrew 历按历法月长，其余按 ISO 月长。
+/// `Temporal.PlainYearMonth.prototype.daysInMonth` getter：非 ISO 历按历法月长，ISO 历按 ISO 月长。
 pub fn plain_year_month_days_in_month<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let (year, month, calendar) = native_try!(plain_year_month_ymc(vm, args));
-    if calendar == "hebrew" {
+    if calendar != "iso8601" {
         let ref_day = native_try!(plain_year_month_ref_day(vm, args));
-        let (hy, ordinal, _) = iso_to_hebrew(year as i32, month as u32, ref_day);
-        return NativeResult::Ok(JsValue::float(hebrew_days_in_month(hy, ordinal) as f64));
+        let (hy, ordinal, _) =
+            iso_to_cal(&calendar, year as i32, month as u32, ref_day).unwrap_or((year as i128, month as u32, 1));
+        return NativeResult::Ok(JsValue::float(cal_days_in_month(&calendar, hy, ordinal) as f64));
     }
     NativeResult::Ok(JsValue::float(days_in_month_iso(year as i32, month as u32) as f64))
 }
 
-/// `Temporal.PlainYearMonth.prototype.daysInYear` getter：hebrew 历按历法年长，其余 366/365。
+/// `Temporal.PlainYearMonth.prototype.daysInYear` getter：非 ISO 历按历法年长，ISO 历 366/365。
 pub fn plain_year_month_days_in_year<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let (year, month, calendar) = native_try!(plain_year_month_ymc(vm, args));
-    if calendar == "hebrew" {
+    if calendar != "iso8601" {
         let ref_day = native_try!(plain_year_month_ref_day(vm, args));
-        let (hy, _, _) = iso_to_hebrew(year as i32, month as u32, ref_day);
-        return NativeResult::Ok(JsValue::float(hebrew_year_length(hy) as f64));
+        let (hy, _, _) =
+            iso_to_cal(&calendar, year as i32, month as u32, ref_day).unwrap_or((year as i128, month as u32, 1));
+        return NativeResult::Ok(JsValue::float(cal_year_length(&calendar, hy) as f64));
     }
     NativeResult::Ok(JsValue::float(if is_leap_year_iso(year as i32) { 366.0 } else { 365.0 }))
 }
 
-/// `Temporal.PlainYearMonth.prototype.monthsInYear` getter：hebrew 历 12/13，其余恒 12。
+/// `Temporal.PlainYearMonth.prototype.monthsInYear` getter：非 ISO 历 12/13，ISO 历恒 12。
 pub fn plain_year_month_months_in_year<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let (year, month, calendar) = native_try!(plain_year_month_ymc(vm, args));
-    if calendar == "hebrew" {
+    if calendar != "iso8601" {
         let ref_day = native_try!(plain_year_month_ref_day(vm, args));
-        let (hy, _, _) = iso_to_hebrew(year as i32, month as u32, ref_day);
-        return NativeResult::Ok(JsValue::float(hebrew_months_in_year(hy) as f64));
+        let (hy, _, _) =
+            iso_to_cal(&calendar, year as i32, month as u32, ref_day).unwrap_or((year as i128, month as u32, 1));
+        return NativeResult::Ok(JsValue::float(cal_months_in_year(&calendar, hy) as f64));
     }
     NativeResult::Ok(JsValue::float(12.0))
 }
 
-/// `Temporal.PlainYearMonth.prototype.inLeapYear` getter：hebrew 历按历法闰年判定。
+/// `Temporal.PlainYearMonth.prototype.inLeapYear` getter：非 ISO 历按历法闰年判定。
 pub fn plain_year_month_in_leap_year<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let (year, month, calendar) = native_try!(plain_year_month_ymc(vm, args));
-    if calendar == "hebrew" {
+    if calendar != "iso8601" {
         let ref_day = native_try!(plain_year_month_ref_day(vm, args));
-        let (hy, _, _) = iso_to_hebrew(year as i32, month as u32, ref_day);
-        return NativeResult::Ok(JsValue::bool(hebrew_is_leap(hy)));
+        let (hy, _, _) =
+            iso_to_cal(&calendar, year as i32, month as u32, ref_day).unwrap_or((year as i128, month as u32, 1));
+        return NativeResult::Ok(JsValue::bool(cal_is_leap(&calendar, hy)));
     }
     NativeResult::Ok(JsValue::bool(is_leap_year_iso(year as i32)))
 }
 
-/// `Temporal.PlainYearMonth.prototype.era` getter：hebrew 历恒 "am"，其余历法恒 undefined。
+/// `Temporal.PlainYearMonth.prototype.era` getter：历法纪元（hebrew "am"），无纪元历法 undefined。
 pub fn plain_year_month_era<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let ptr = native_try!(receiver_obj(vm, args));
     let obj = unsafe { &*ptr };
     native_try!(ensure_plain_year_month(vm, obj));
-    if get_calendar_id(obj, 3) == "hebrew" {
-        return NativeResult::Ok(vm.new_string(HEBREW_ERA));
+    let calendar = get_calendar_id(obj, 3);
+    if calendar != "iso8601" {
+        let year = get_double_prop(obj, 0) as i32;
+        let month = get_double_prop(obj, 1) as u32;
+        let ref_day = get_double_prop(obj, 2) as u32;
+        if let Some(era) = cal_era(&calendar, year, month, ref_day) {
+            return NativeResult::Ok(vm.new_string(&era));
+        }
     }
     NativeResult::Ok(JsValue::undefined())
 }
 
-/// `Temporal.PlainYearMonth.prototype.eraYear` getter：hebrew 历返历法年，其余历法恒 undefined。
+/// `Temporal.PlainYearMonth.prototype.eraYear` getter：历法纪元内的年（hebrew 即历法年），
+/// 无纪元历法 undefined。
 pub fn plain_year_month_era_year<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let ptr = native_try!(receiver_obj(vm, args));
     let obj = unsafe { &*ptr };
     native_try!(ensure_plain_year_month(vm, obj));
-    if get_calendar_id(obj, 3) == "hebrew" {
+    let calendar = get_calendar_id(obj, 3);
+    if calendar != "iso8601" {
         let year = get_double_prop(obj, 0) as i32;
         let month = get_double_prop(obj, 1) as u32;
         let ref_day = get_double_prop(obj, 2) as u32;
-        let (hy, _, _) = iso_to_hebrew(year, month, ref_day);
-        return NativeResult::Ok(JsValue::float(hy as f64));
+        if cal_era(&calendar, year, month, ref_day).is_some() {
+            let (hy, _, _) = iso_to_cal(&calendar, year, month, ref_day).unwrap_or((year as i128, month, 1));
+            return NativeResult::Ok(JsValue::float(hy as f64));
+        }
     }
     NativeResult::Ok(JsValue::undefined())
 }
@@ -415,28 +432,22 @@ pub fn plain_year_month_from<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult
     let era_raw = native_try!(temporal_option_value(vm, obj, value, "era"));
     let era_year_raw = native_try!(temporal_option_value(vm, obj, value, "eraYear"));
     let constrain = native_try!(temporal_overflow(vm, args));
-    // era 族：hebrew（有纪元）恰一个现 → TypeError、双现校验 era 为 "am"；
-    // 其余历法沿用既有处理（双现 RangeError、恰一个忽略）。
+    // era 族：非 ISO 历（有纪元）恰一个现 → TypeError、双现交给 temporal 校验；
+    // ISO 历沿用既有处理（双现 RangeError、恰一个忽略）。
     let era_present = !era_raw.is_undefined();
     let era_year_present = !era_year_raw.is_undefined();
-    if calendar == "hebrew" {
+    if calendar != "iso8601" {
         if era_present != era_year_present {
             return NativeResult::Err(crate::error::create_type_error(
                 vm,
                 "era and eraYear must both be present or both absent",
             ));
         }
-        if era_present {
-            let era = native_try!(temporal_option_string(vm, era_raw));
-            if era != HEBREW_ERA {
-                return NativeResult::Err(crate::error::create_range_error(vm, "invalid era"));
-            }
-        }
     } else if era_present && era_year_present {
         return NativeResult::Err(crate::error::create_range_error(vm, "era and eraYear cannot both be present"));
     }
-    // 存在性：year 必填（hebrew 由 eraYear 定年时豁免）；month|monthCode 至少其一。
-    if year_raw.is_undefined() && !(calendar == "hebrew" && era_year_present) {
+    // 存在性：year 必填（非 ISO 历由 eraYear 定年时豁免）；month|monthCode 至少其一。
+    if year_raw.is_undefined() && !(calendar != "iso8601" && era_year_present) {
         return NativeResult::Err(crate::error::create_type_error(vm, "year is required"));
     }
     if month_raw.is_undefined() && month_code_raw.is_undefined() {
@@ -477,8 +488,8 @@ pub fn plain_year_month_from<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult
         }
         None => (None, false),
     };
-    // year 转换（TypeError/RangeError）在 monthCode 语法之后；hebrew 由 eraYear 定年。
-    let year = if calendar == "hebrew" && era_year_present {
+    // year 转换（TypeError/RangeError）在 monthCode 语法之后；非 ISO 历由 eraYear 定年。
+    let year = if calendar != "iso8601" && era_year_present {
         let era_year = native_try!(temporal_number_component(vm, era_year_raw));
         if era_year < i32::MIN as f64 || era_year > i32::MAX as f64 {
             return NativeResult::Err(crate::error::create_range_error(vm, "invalid eraYear"));
@@ -496,37 +507,42 @@ pub fn plain_year_month_from<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult
         true => None,
         false => Some(native_try!(temporal_number_component(vm, month_raw))),
     };
-    // hebrew 历：monthCode/数值月定序月，换算为 ISO 年/月后入槽。
-    if calendar == "hebrew" {
-        let h_year = year as i128;
-        let ordinal_month = if let Some(code) = month_code_num {
-            let code_str = format!("M{:02}{}", code, if leap_month { "L" } else { "" });
-            let ordinal_from_code = native_try!(hebrew_ordinal_from_month_code(h_year, &code_str)
-                .ok_or_else(|| crate::error::create_range_error(vm, "invalid monthCode")));
-            if let Some(f) = month_f {
-                let ordinal_from_num = native_try!(hebrew_ordinal_from_number(h_year, f as u32)
-                    .ok_or_else(|| crate::error::create_range_error(vm, "invalid month")));
-                if ordinal_from_num != ordinal_from_code {
-                    return NativeResult::Err(crate::error::create_range_error(vm, "month and monthCode conflict"));
-                }
-            }
-            ordinal_from_code
+    // 非 ISO 历：era 族定年、monthCode/数值月定序月、参考日 1，经 temporal::Calendar
+    // 解析历法字段换算为 ISO 年/月后入槽（day 不读，恒 1）。
+    if calendar != "iso8601" {
+        let cal = native_try!(adapter::map_temporal(vm, adapter::calendar(&calendar), "invalid calendar"));
+        let mut fields = temporal::fields::CalendarFields::new();
+        if era_year_present {
+            let era_str = native_try!(temporal_option_string(vm, era_raw));
+            let era = native_try!(temporal::TinyAsciiStr::<19>::try_from_utf8(era_str.as_bytes())
+                .map_err(|_| crate::error::create_range_error(vm, "invalid era")));
+            fields = fields.with_era(Some(era)).with_era_year(Some(year));
         } else {
-            let f = match month_f {
-                Some(v) => v,
-                None => return NativeResult::Err(crate::error::create_type_error(vm, "month is required")),
-            };
-            if f < 1.0 {
-                return NativeResult::Err(crate::error::create_range_error(vm, "invalid month"));
-            }
-            native_try!(hebrew_ordinal_from_number(h_year, f as u32)
-                .ok_or_else(|| crate::error::create_range_error(vm, "invalid month")))
+            fields = fields.with_year(year);
+        }
+        if let Some(code) = &month_code {
+            let mc = native_try!(temporal::MonthCode::try_from_utf8(code.as_bytes())
+                .map_err(|_| crate::error::create_range_error(vm, "invalid monthCode")));
+            fields = fields.with_month_code(mc);
+        }
+        if let Some(f) = month_f {
+            fields = fields.with_month(f as u8);
+        }
+        fields = fields.with_day(1);
+        let overflow = if constrain {
+            temporal::options::Overflow::Constrain
+        } else {
+            temporal::options::Overflow::Reject
         };
-        let (iso_year, iso_month, iso_day) = hebrew_to_iso(h_year, ordinal_month, 1);
-        if !iso_year_month_within_limits(iso_year, iso_month) {
+        let date = native_try!(cal
+            .date_from_fields(fields, overflow)
+            .map_err(|_| crate::error::create_range_error(vm, "invalid date-time component")));
+        let days = date.epoch_ns_for_utc().0.div_euclid(86_400_000_000_000);
+        let (iso_year, iso_month, iso_day) = civil_from_days(days);
+        if !iso_year_month_within_limits(iso_year as i32, iso_month as u32) {
             return NativeResult::Err(crate::error::create_range_error(vm, "ISO year-month is out of range"));
         }
-        return make_plain_year_month(vm, iso_year, iso_month, iso_day, &calendar);
+        return make_plain_year_month(vm, iso_year as i32, iso_month as u32, iso_day as u32, &calendar);
     }
     // monthCode 第二段适配：闰月后缀或月值越界 → RangeError。
     if let Some(code) = month_code_num {
@@ -791,21 +807,22 @@ fn plain_year_month_apply_duration<H: VmHost>(vm: &mut H, args: &[u8], sign: i64
     }
     let years = values[0] as i64;
     let months = values[1] as i64;
-    let (result_year, result_month, result_ref_day): (i64, i64, u32) = if calendar == "hebrew" {
+    let (result_year, result_month, result_ref_day): (i64, i64, u32) = if calendar != "iso8601" {
         let ref_day = get_double_prop(obj, 2) as u32;
-        let (h_year, h_month, _) = iso_to_hebrew(year as i32, month as u32, ref_day);
+        let (h_year, h_month, _) =
+            iso_to_cal(&calendar, year as i32, month as u32, ref_day).unwrap_or((year as i128, month as u32, 1));
         // 年、月分别加（保序月），序月越界跨年进位。
         let mut ry = h_year + sign as i128 * years as i128;
         let mut rm = h_month as i128 + sign as i128 * months as i128;
         while rm < 1 {
             ry -= 1;
-            rm += hebrew_months_in_year(ry);
+            rm += cal_months_in_year(&calendar, ry);
         }
-        while rm > hebrew_months_in_year(ry) {
-            rm -= hebrew_months_in_year(ry);
+        while rm > cal_months_in_year(&calendar, ry) {
+            rm -= cal_months_in_year(&calendar, ry);
             ry += 1;
         }
-        let (iso_y, iso_m, iso_d) = hebrew_to_iso(ry, rm as u32, 1);
+        let (iso_y, iso_m, iso_d) = cal_to_iso(&calendar, ry, rm as u32, 1).unwrap_or((year as i32, month as u32, 1));
         (iso_y as i64, iso_m as i64, iso_d)
     } else {
         // temporal 年月加法保参考日；oxide 语义结果参考日恒 1，重建时钉死。
@@ -979,40 +996,43 @@ pub fn plain_year_month_with<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult
     }
     let constrain = native_try!(temporal_overflow(vm, args));
     let calendar = get_calendar_id(obj, 3);
-    // hebrew 历：monthCode/数值月定序月，换算为 ISO 年/月后入槽。
-    if calendar == "hebrew" {
+    // 非 ISO 历：monthCode/数值月定序月，换算为 ISO 年/月后入槽。
+    if calendar != "iso8601" {
         // receiver 的历法年/序月（槽 0/1 存 ISO 年/月，须换算）。
         let ref_day = get_double_prop(obj, 2) as u32;
         let (recv_year, recv_ord, _) =
-            iso_to_hebrew(get_double_prop(obj, 0) as i32, get_double_prop(obj, 1) as u32, ref_day);
+            iso_to_cal(&calendar, get_double_prop(obj, 0) as i32, get_double_prop(obj, 1) as u32, ref_day).unwrap_or((
+                get_double_prop(obj, 0) as i128,
+                get_double_prop(obj, 1) as u32,
+                1,
+            ));
         // 年缺省时取 receiver 的历法年。
         let h_year = year.map_or(recv_year, i128::from);
         let ordinal_month = if let Some(code) = month_code_num {
+            let code_str = format!("M{:02}{}", code, if leap_month { "L" } else { "" });
             if let Some(f) = month_f {
-                let ordinal_from_num = native_try!(hebrew_ordinal_from_number(h_year, f as u32)
+                let ordinal_from_num = native_try!(cal_number_from_ordinal(&calendar, h_year, f as u32)
                     .ok_or_else(|| crate::error::create_range_error(vm, "invalid month")));
-                let ordinal_from_code = native_try!(hebrew_ordinal_from_month_code(
-                    h_year,
-                    &format!("M{:02}{}", code, if leap_month { "L" } else { "" }),
-                )
-                .ok_or_else(|| crate::error::create_range_error(vm, "invalid monthCode")));
+                let ordinal_from_code = native_try!(cal_ordinal_from_month_code(&calendar, h_year, &code_str)
+                    .ok_or_else(|| crate::error::create_range_error(vm, "invalid monthCode")));
                 if ordinal_from_num != ordinal_from_code {
                     return NativeResult::Err(crate::error::create_range_error(vm, "month and monthCode conflict"));
                 }
             }
-            native_try!(hebrew_ordinal_from_month_code(
-                h_year,
-                &format!("M{:02}{}", code, if leap_month { "L" } else { "" }),
-            )
-            .ok_or_else(|| crate::error::create_range_error(vm, "invalid monthCode")))
+            native_try!(cal_ordinal_from_month_code(&calendar, h_year, &code_str)
+                .ok_or_else(|| crate::error::create_range_error(vm, "invalid monthCode")))
         } else {
             match month_f {
-                Some(f) => native_try!(hebrew_ordinal_from_number(h_year, f as u32)
+                Some(f) => native_try!(cal_number_from_ordinal(&calendar, h_year, f as u32)
                     .ok_or_else(|| crate::error::create_range_error(vm, "invalid month"))),
                 None => recv_ord,
             }
         };
-        let (iso_year, iso_month, iso_day) = hebrew_to_iso(h_year, ordinal_month, 1);
+        let (iso_year, iso_month, iso_day) = cal_to_iso(&calendar, h_year, ordinal_month, 1).unwrap_or((
+            get_double_prop(obj, 0) as i32,
+            get_double_prop(obj, 1) as u32,
+            1,
+        ));
         if !iso_year_month_within_limits(iso_year, iso_month) {
             return NativeResult::Err(crate::error::create_range_error(vm, "ISO year-month is out of range"));
         }
@@ -1081,13 +1101,13 @@ pub fn plain_year_month_to_plain_date<H: VmHost>(vm: &mut H, args: &[u8]) -> Nat
     let year = get_double_prop(obj, 0) as i32;
     let month = get_double_prop(obj, 1) as u32;
     let calendar = get_calendar_id(obj, 3);
-    // hebrew 历：先换算为历法月，设日（钳到历法月长），再转回 ISO。
-    if calendar == "hebrew" {
+    // 非 ISO 历：先换算为历法月，设日（钳到历法月长），再转回 ISO。
+    if calendar != "iso8601" {
         let ref_day = get_double_prop(obj, 2) as u32;
-        let (h_year, ordinal, _) = iso_to_hebrew(year, month, ref_day);
-        let month_len = hebrew_days_in_month(h_year, ordinal) as i32;
+        let (h_year, ordinal, _) = iso_to_cal(&calendar, year, month, ref_day).unwrap_or((year as i128, month, 1));
+        let month_len = cal_days_in_month(&calendar, h_year, ordinal) as i32;
         let day = (day as i32).clamp(1, month_len) as u32;
-        let (iso_year, iso_month, iso_day) = hebrew_to_iso(h_year, ordinal, day);
+        let (iso_year, iso_month, iso_day) = cal_to_iso(&calendar, h_year, ordinal, day).unwrap_or((year, month, day));
         let day_count = days_from_civil(i128::from(iso_year), i128::from(iso_month), i128::from(iso_day));
         if !(-100_000_001..=100_000_000).contains(&day_count) {
             return NativeResult::Err(crate::error::create_range_error(vm, "date is out of range"));
@@ -1158,11 +1178,14 @@ fn plain_year_month_difference<H: VmHost>(vm: &mut H, args: &[u8], since: bool) 
     {
         return NativeResult::Err(crate::error::create_range_error(vm, "date is out of range"));
     }
-    // hebrew 日历：同月码跨年恒整年；异月码按序月差定月（跨年借位）。
+    // 非 ISO 历：同月码跨年恒整年；异月码按序月差定月（跨年借位）。
     let calendar = get_calendar_id(obj, 3);
-    if calendar == "hebrew" {
-        let (ry_h, rm_h, _) = iso_to_hebrew(ry as i32, rm as u32, rd as u32);
-        let (oy_h, om_h, _) = iso_to_hebrew(oy, om, od);
+    if calendar != "iso8601" {
+        let (ry_h, rm_h, _) =
+            iso_to_cal(&calendar, ry as i32, rm as u32, rd as u32).unwrap_or((ry, rm as u32, rd as u32));
+        let (oy_h, om_h, _) = iso_to_cal(&calendar, oy, om, od).unwrap_or((i128::from(oy), om, od));
+        let rm_h = rm_h as i128;
+        let om_h = om_h as i128;
         // until: end=other、start=receiver；since: 反之。
         let (start_year, start_ord, end_year, end_ord) =
             if since { (oy_h, om_h, ry_h, rm_h) } else { (ry_h, rm_h, oy_h, om_h) };
@@ -1174,12 +1197,12 @@ fn plain_year_month_difference<H: VmHost>(vm: &mut H, args: &[u8], since: bool) 
             (start_year, start_ord, end_year, end_ord)
         };
         // 月差按 end 年内月码位置差计算（跨闰/平年时同月码序月不同）。
-        let code_a = hebrew_month_code(a_year, a_ord);
-        let code_b = hebrew_month_code(b_year, b_ord);
-        let pos_a = hebrew_ordinal_from_month_code(b_year, &code_a).unwrap_or(a_ord);
-        let pos_b = hebrew_ordinal_from_month_code(b_year, &code_b).unwrap_or(b_ord);
+        let code_a = cal_month_code(&calendar, a_year, a_ord as u32);
+        let code_b = cal_month_code(&calendar, b_year, b_ord as u32);
+        let pos_a = i128::from(cal_ordinal_from_month_code(&calendar, b_year, &code_a).unwrap_or(a_ord as u32));
+        let pos_b = i128::from(cal_ordinal_from_month_code(&calendar, b_year, &code_b).unwrap_or(b_ord as u32));
         let mut years = b_year - a_year;
-        let mut months = i128::from(pos_b) - i128::from(pos_a);
+        let mut months = pos_b - pos_a;
         if months < 0 {
             years -= 1;
             months += 12;
@@ -1189,7 +1212,8 @@ fn plain_year_month_difference<H: VmHost>(vm: &mut H, args: &[u8], since: bool) 
         // 异月码按 years*12+months。
         let (years, months) = if settings.largest_index > 0 {
             let total = if code_a == code_b {
-                hebrew_absolute_month(end_year, end_ord) - hebrew_absolute_month(start_year, start_ord)
+                cal_absolute_month(&calendar, end_year, end_ord as u32)
+                    - cal_absolute_month(&calendar, start_year, start_ord as u32)
             } else {
                 years * 12 + months
             };

@@ -21,6 +21,7 @@ regex.workspace = true
 regress.workspace = true
 chrono.workspace = true
 temporal.workspace = true
+timezone_provider.workspace = true
 unicode-normalization.workspace = true
 icu.workspace = true
 icu_experimental.workspace = true

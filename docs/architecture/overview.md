@@ -18,8 +18,8 @@
 - leading-slash specifiers, maps `type` import attrs to JS/JSON/text/bytes).
 - Runtime sharing is in-process: a `KernelCore` is shared via `Arc` by the VMs
 - of one engine/server; separate processes and test262 workers build their own.
-- `third_party/regress` is a patched regex dep; `third_party/tzdb` supplies
-- time-zone data compiled into `oxide_builtins`.
+- `third_party/regress` is a patched regex dep; time-zone data comes from the
+- embedded tzdb snapshot inside `timezone_provider` (jiff-tzdb).
 - Parse/compile/exec errors return `String` or structured types at boundaries;
 - JS exceptions are `JsError` internally and unwind to `Vm::run`'s caller.
 
@@ -242,7 +242,7 @@ OxideJS/
 ├── tests/                       # stress/ workloads, test262/ corpus + harness
 ├── benchmark/                   # benchmark tooling and scripts
 ├── scripts/                     # repository maintenance scripts
-├── third_party/                 # patched regress source, tzdb data
+├── third_party/                 # patched regress source
 ├── benchmark_baseline.json      # persisted benchmark baseline
 └── rust-toolchain.toml / rustfmt.toml / deny.toml
 ```
