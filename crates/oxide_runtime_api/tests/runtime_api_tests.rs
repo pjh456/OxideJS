@@ -110,3 +110,97 @@ fn test_same_value_zero_null_undefined() {
     assert!(same_value_zero(JsValue::undefined(), JsValue::undefined()));
     assert!(!same_value_zero(JsValue::null(), JsValue::undefined()));
 }
+
+/// 偏移串按 UTCOffset 文法：两个 MinuteSecond 收，杂位数拒。
+#[test]
+fn dtf_time_zone_offset_grammar() {
+    let ok = |tz: &str| {
+        eval_js(&format!(
+            "new Intl.DateTimeFormat(\"en\", {{timeZone:\"{tz}\"}}).resolvedOptions().timeZone"
+        ))
+    };
+    assert_eq!(ok("+05:30:00"), "+05:30");
+    assert_eq!(ok("+12:34:56"), "+12:34");
+    assert_eq!(ok("+13"), "+13:00");
+    assert_eq!(ok("-0530"), "-05:30");
+    let range = |tz: &str| {
+        eval_js(&format!(
+            "(()=>{{try{{new Intl.DateTimeFormat(\"en\",{{timeZone:\"{tz}\"}});return \"NO\"}}catch(e){{return e instanceof RangeError?\"R\":\"O\"}}}})()"
+        ))
+    };
+    for bad in ["+13234", "+135678", "+222700", "-170100", "+24", "+23:0", "-02:3200", "+3", "-10.50"] {
+        assert_eq!(range(bad), "R", "{bad} 应 RangeError");
+    }
+}
+
+/// calendar 按 ULI 校验：空串、短子标签、超长子标签、多子标签都拒。
+#[test]
+fn dtf_calendar_uli() {
+    let range = |cal: &str| {
+        eval_js(&format!(
+            "(()=>{{try{{new Intl.DateTimeFormat(\"en\",{{calendar:\"{cal}\"}});return \"NO\"}}catch(e){{return e instanceof RangeError?\"R\":\"O\"}}}})()"
+        ))
+    };
+    for bad in [
+        "",
+        "a",
+        "ab",
+        "abcdefghi",
+        "abc-abcdefghi",
+        "!invalid!",
+        "-gregory-",
+        "gregory-",
+        "gregory--",
+        "gregory-nu",
+        "gregory-nu-",
+        "gregory-nu-latn",
+    ] {
+        assert_eq!(range(bad), "R", "calendar {bad:?} 应 RangeError");
+    }
+    let ok = |cal: &str| {
+        eval_js(&format!(
+            "new Intl.DateTimeFormat(\"en\", {{calendar:\"{cal}\"}}).resolvedOptions().calendar"
+        ))
+    };
+    assert_eq!(ok("gregory"), "gregory");
+    assert_eq!(ok("buddhist"), "buddhist");
+    assert_eq!(ok("iso8601"), "iso8601");
+}
+
+/// Intl timeZone 保留输入区名：Bratislava 不折 Prague，Canberra/Truk 保留。
+#[test]
+fn dtf_time_zone_preserves_link_names() {
+    let tz = |z: &str| {
+        eval_js(&format!(
+            "new Intl.DateTimeFormat(\"en\", {{timeZone:\"{z}\"}}).resolvedOptions().timeZone"
+        ))
+    };
+    assert_eq!(tz("Europe/Bratislava"), "Europe/Bratislava");
+    assert_eq!(tz("Europe/Prague"), "Europe/Prague");
+    assert_eq!(tz("Australia/Canberra"), "Australia/Canberra");
+    assert_eq!(tz("Pacific/Truk"), "Pacific/Truk");
+    assert_eq!(tz("Etc/UCT"), "Etc/UCT");
+    assert_eq!(tz("Etc/GMT0"), "Etc/GMT0");
+}
+
+/// timeZoneName short 用 CLDR metazone 简称，按时刻偏移判别标准时与夏令时。
+#[test]
+fn dtf_time_zone_name_short_metazone() {
+    let part = |tz: &str, jan: bool| {
+        let month = if jan { 0 } else { 6 };
+        eval_js(&format!(
+            "new Intl.DateTimeFormat(\"en\",{{timeZone:\"{tz}\",timeZoneName:\"short\",year:\"numeric\",month:\"numeric\",day:\"numeric\"}}).formatToParts(new Date(Date.UTC(2026,{month},15))).find(p=>p.type===\"timeZoneName\").value"
+        ))
+    };
+    assert_eq!(part("America/New_York", true), "EST");
+    assert_eq!(part("America/New_York", false), "EDT");
+    assert_eq!(part("Europe/London", true), "GMT");
+    assert_eq!(part("Europe/London", false), "BST");
+    assert_eq!(part("Asia/Tokyo", true), "JST");
+    assert_eq!(part("Asia/Tokyo", false), "JST");
+    // 偏移区保留 GMT 形式。
+    let off = eval_js(
+        "new Intl.DateTimeFormat(\"en\",{timeZone:\"+08:00\",timeZoneName:\"short\",year:\"numeric\",month:\"numeric\",day:\"numeric\"}).formatToParts(new Date(Date.UTC(2026,0,15))).find(p=>p.type===\"timeZoneName\").value",
+    );
+    assert_eq!(off, "GMT+08");
+}

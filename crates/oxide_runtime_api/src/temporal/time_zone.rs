@@ -1155,18 +1155,18 @@ pub(crate) fn tz_canonical_name(name: &str) -> Option<&'static str> {
 }
 
 /// ASCII 大小写不敏感的 IANA 区名解析（Intl timeZone 选项的接受面）：
-/// 先按大小写不敏感解 legacy 别名，再在区表线性扫描规范名。
+/// 先在线性区表里按规范名保留原名（Europe/Bratislava 是自身 Link 名，不因
+/// LEGACY_ALIASES 折成 Prague），未命中再保留 legacy 别名键本身。
 pub(crate) fn tz_canonical_name_ci(name: &str) -> Option<&'static str> {
-    for (alias, target) in LEGACY_ALIASES.iter() {
+    if let Some(z) = ZONE_TABLE.zones.iter().find(|z| z.0.eq_ignore_ascii_case(name)) {
+        return Some(z.0);
+    }
+    for (alias, _target) in LEGACY_ALIASES.iter() {
         if alias.eq_ignore_ascii_case(name) {
-            return ZONE_TABLE
-                .zones
-                .binary_search_by(|z| z.0.cmp(target))
-                .ok()
-                .map(|i| ZONE_TABLE.zones[i].0);
+            return Some(alias);
         }
     }
-    ZONE_TABLE.zones.iter().find(|z| z.0.eq_ignore_ascii_case(name)).map(|z| z.0)
+    None
 }
 
 /// 查某区在 `epoch_s`（纪元秒）生效的 UTC 偏移（秒）。

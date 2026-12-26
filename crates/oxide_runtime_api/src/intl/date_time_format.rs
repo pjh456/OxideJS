@@ -111,6 +111,9 @@ fn parse_dtf_options<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<ResolvedDtf, 
     } else {
         "gregory".to_string()
     };
+    if !is_uli_calendar(&calendar) {
+        return Err(crate::error::create_range_error(vm, "invalid calendar"));
+    }
     let numbering_system = if !nu_opt.is_undefined() {
         let ns = to_string_full(nu_opt, vm).map_err(|e| engine_error(vm, &e))?;
         ns.to_ascii_lowercase()
@@ -500,41 +503,48 @@ fn resolve_time_zone<H: VmHost>(vm: &mut H, tz: &str) -> Result<String, JsValue>
     Err(crate::error::create_range_error(vm, "invalid time zone"))
 }
 
-/// 偏移串（±HH:MM / ±HH / ±HHMM / ±HH:MM:SS）解析为秒。
+/// 偏移串按 ECMA-402 UTCOffset 文法解析为秒：±HH、±HHMM、±HH:MM、±HH:MM:SS。
+/// 小时 00-23，分秒 00-59，字段均为两位十进制；其余形态返 None。
 fn parse_offset_string(s: &str) -> Option<i64> {
     let b = s.as_bytes();
     if b.is_empty() || !matches!(b[0], b'+' | b'-') {
         return None;
     }
     let sign = if b[0] == b'-' { -1 } else { 1 };
-    let digits: Vec<u8> = b[1..].iter().copied().filter(|c| c.is_ascii_digit()).collect();
-    match digits.len() {
-        2 => {
-            let h = (digits[0] - b'0') as i64 * 10 + (digits[1] - b'0') as i64;
-            if h > 23 {
-                return None;
-            }
-            Some(sign * h * 3600)
+    let d = &b[1..];
+    let (hour, minute, second) = match d.len() {
+        2 => (offset_pair(d[0], d[1])?, 0, 0),
+        4 => (offset_pair(d[0], d[1])?, offset_pair(d[2], d[3])?, 0),
+        5 if d[2] == b':' => (offset_pair(d[0], d[1])?, offset_pair(d[3], d[4])?, 0),
+        8 if d[2] == b':' && d[5] == b':' => {
+            (offset_pair(d[0], d[1])?, offset_pair(d[3], d[4])?, offset_pair(d[6], d[7])?)
         }
-        4 => {
-            let h = (digits[0] - b'0') as i64 * 10 + (digits[1] - b'0') as i64;
-            let m = (digits[2] - b'0') as i64 * 10 + (digits[3] - b'0') as i64;
-            if h > 23 || m > 59 {
-                return None;
-            }
-            Some(sign * (h * 3600 + m * 60))
-        }
-        5 => {
-            // ±HH:MM
-            let h = (digits[0] - b'0') as i64 * 10 + (digits[1] - b'0') as i64;
-            let m = (digits[2] - b'0') as i64 * 10 + (digits[3] - b'0') as i64;
-            if h > 23 || m > 59 {
-                return None;
-            }
-            Some(sign * (h * 3600 + m * 60))
-        }
-        _ => None,
+        _ => return None,
+    };
+    if hour > 23 || minute > 59 || second > 59 {
+        return None;
     }
+    Some(sign * (hour * 3600 + minute * 60 + second))
+}
+
+/// 两个 ASCII 十进制位折算为 0-99；任一非数字返 None。
+fn offset_pair(a: u8, b: u8) -> Option<i64> {
+    if !a.is_ascii_digit() || !b.is_ascii_digit() {
+        return None;
+    }
+    Some((a - b'0') as i64 * 10 + (b - b'0') as i64)
+}
+
+/// calendar 按 Unicode Locale Identifier 类型校验：至多两个子标签，每个 3-8 位
+/// ASCII 字母数字，以 `-` 连接。不满足返 false（构造期抛 RangeError）。
+fn is_uli_calendar(s: &str) -> bool {
+    let parts: Vec<&str> = s.split('-').collect();
+    if parts.is_empty() || parts.len() > 2 {
+        return false;
+    }
+    parts
+        .iter()
+        .all(|p| (3..=8).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_alphanumeric()))
 }
 
 /// 偏移秒格式化为 ±HH:MM。
@@ -771,7 +781,8 @@ fn dtf_field_set(skeleton: &str) -> CompositeDateTimeFieldSet {
     ))
 }
 
-/// timeZoneName part：由时区与样式折算（无 tzdb 简称数据，退回 GMT 偏移或区名）。
+/// timeZoneName part：由时区与样式折算。IANA 区的 short/shortGeneric 用 CLDR
+/// metazone 简称（按 ms 时刻偏移判别标准时与夏令时），偏移区保留 GMT 形式。
 fn zone_name_part(time_zone: &str, style: &str, ms: i64) -> String {
     let off = zone_offset_secs(time_zone, ms);
     let sign = if off < 0 { '-' } else { '+' };
@@ -785,6 +796,8 @@ fn zone_name_part(time_zone: &str, style: &str, ms: i64) -> String {
         "short" | "shortGeneric" => {
             if is_offset_zone {
                 format!("GMT{sign}{hh:02}")
+            } else if let Some(name) = metazone_short_en(time_zone, off) {
+                name
             } else {
                 time_zone.rsplit('/').next().unwrap_or(time_zone).to_string()
             }
@@ -797,6 +810,77 @@ fn zone_name_part(time_zone: &str, style: &str, ms: i64) -> String {
             }
         }
     }
+}
+
+/// CLDR metazone 简称（en）：(IANA 区, 标准名, 夏令名, 标准时偏移秒)。无夏令时的区
+/// 夏令名与标准名相同。偏移等于标准偏移取标准名，否则取夏令名。
+const METAZONE_EN: &[(&str, &str, &str, i64)] = &[
+    ("America/New_York", "EST", "EDT", -18000),
+    ("America/Toronto", "EST", "EDT", -18000),
+    ("America/Chicago", "CST", "CDT", -21600),
+    ("America/Denver", "MST", "MDT", -25200),
+    ("America/Phoenix", "MST", "MST", -25200),
+    ("America/Los_Angeles", "PST", "PDT", -28800),
+    ("America/Vancouver", "PST", "PDT", -28800),
+    ("America/Anchorage", "AKST", "AKDT", -32400),
+    ("America/Halifax", "AST", "ADT", -14400),
+    ("America/Sao_Paulo", "BRT", "BRT", -10800),
+    ("Europe/London", "GMT", "BST", 0),
+    ("Europe/Dublin", "GMT", "IST", 0),
+    ("Europe/Paris", "CET", "CEST", 3600),
+    ("Europe/Berlin", "CET", "CEST", 3600),
+    ("Europe/Prague", "CET", "CEST", 3600),
+    ("Europe/Bratislava", "CET", "CEST", 3600),
+    ("Europe/Madrid", "CET", "CEST", 3600),
+    ("Europe/Rome", "CET", "CEST", 3600),
+    ("Europe/Amsterdam", "CET", "CEST", 3600),
+    ("Europe/Vienna", "CET", "CEST", 3600),
+    ("Europe/Zurich", "CET", "CEST", 3600),
+    ("Europe/Stockholm", "CET", "CEST", 3600),
+    ("Europe/Oslo", "CET", "CEST", 3600),
+    ("Europe/Copenhagen", "CET", "CEST", 3600),
+    ("Europe/Budapest", "CET", "CEST", 3600),
+    ("Europe/Warsaw", "CET", "CEST", 3600),
+    ("Europe/Athens", "EET", "EEST", 7200),
+    ("Europe/Helsinki", "EET", "EEST", 7200),
+    ("Europe/Kyiv", "EET", "EEST", 7200),
+    ("Europe/Moscow", "MSK", "MSK", 10800),
+    ("Europe/Istanbul", "TRT", "TRT", 10800),
+    ("Asia/Istanbul", "TRT", "TRT", 10800),
+    ("Asia/Tokyo", "JST", "JST", 32400),
+    ("Asia/Seoul", "KST", "KST", 32400),
+    ("Asia/Shanghai", "CST", "CST", 28800),
+    ("Asia/Hong_Kong", "CST", "CST", 28800),
+    ("Asia/Singapore", "SGT", "SGT", 28800),
+    ("Asia/Kolkata", "IST", "IST", 19800),
+    ("Asia/Karachi", "PKT", "PKT", 18000),
+    ("Asia/Dubai", "GST", "GST", 14400),
+    ("Asia/Jerusalem", "IST", "IDT", 7200),
+    ("Asia/Tehran", "IRST", "IRDT", 12600),
+    ("Australia/Sydney", "AEST", "AEDT", 36000),
+    ("Australia/Brisbane", "AEST", "AEST", 36000),
+    ("Australia/Perth", "AWST", "AWST", 28800),
+    ("Australia/Adelaide", "ACST", "ACDT", 34200),
+    ("Pacific/Auckland", "NZST", "NZDT", 43200),
+    ("Pacific/Honolulu", "HST", "HST", -36000),
+    ("Africa/Cairo", "EET", "EEST", 7200),
+    ("Africa/Johannesburg", "SAST", "SAST", 7200),
+];
+
+/// 查 IANA 区在偏移 `off` 时刻的 en metazone 简称；区不在表内返 None。
+fn metazone_short_en(time_zone: &str, off: i64) -> Option<String> {
+    METAZONE_EN
+        .iter()
+        .find(|(z, _, _, _)| *z == time_zone)
+        .map(
+            |(_, std, dst, std_off)| {
+                if off == *std_off {
+                    (*std).to_string()
+                } else {
+                    (*dst).to_string()
+                }
+            },
+        )
 }
 
 /// 单点格式化主流程。
