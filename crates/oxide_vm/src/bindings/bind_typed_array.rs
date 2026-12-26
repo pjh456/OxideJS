@@ -36,7 +36,7 @@ fn bind_typed_array_abstract_ctor(env: BindEnv<'_>) {
             ctor,
             species_key,
             "get [Symbol.species]",
-            oxide_runtime_api::array::array_species_get::<crate::vm::Vm> as *const (),
+            oxide_builtins_array::array::array_species_get::<crate::vm::Vm> as *const (),
         );
     }
 }

@@ -13,6 +13,7 @@ use oxide_types::shape::EMPTY_SHAPE_ID;
 use oxide_types::value::{JsType, JsValue};
 
 use crate::host::{HostCoercion, HostErrors, HostKernel, HostValues, ProtoKind, VmHost};
+use crate::native_result::from_engine_error;
 
 /// 拼接 JS 错误消息，格式为 `"{name}: {msg}"`；任一段为空时只取非空段。
 pub fn format_error_message(name: &str, msg: &str) -> String {
@@ -727,6 +728,16 @@ pub fn to_integer_or_infinity(val: JsValue) -> f64 {
     } else {
         n.trunc()
     }
+}
+
+/// ToIntegerOrInfinity 的 builtins 版本：对象经 ToPrimitive(number) 后取整，
+/// NaN/±0 → 0，±Inf 保留；转换异常向上传播。
+pub fn to_integer_or_infinity_bounded<H: VmHost>(vm: &mut H, val: JsValue) -> Result<f64, JsValue> {
+    let n = match vm.coerce_number_bounded(val) {
+        Ok(v) => v,
+        Err(msg) => return Err(from_engine_error(vm, &msg)),
+    };
+    Ok(if n.is_nan() || n == 0.0 { 0.0 } else { n.trunc() })
 }
 
 /// ToLength(argument) — ECMA-262 §7.1.20.

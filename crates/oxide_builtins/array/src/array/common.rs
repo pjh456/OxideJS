@@ -1,12 +1,9 @@
 //! Array 族共享助手：`this`/类数组解析、长度与回调校验，以及 `array_ptr` 族宏。
 
-use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
-use oxide_types::object::{JsObject, MAX_DENSE_PROPS};
+use oxide_types::object::JsObject;
 use oxide_types::value::JsValue;
 
-use oxide_runtime_api::{NativeResult, ProtoKind, VmHost};
-
-use super::from::from_engine_error;
+use oxide_runtime_api::{from_engine_error, NativeResult, VmHost};
 
 macro_rules! array_ptr {
     ($vm:expr, $args:expr) => {{
@@ -44,7 +41,7 @@ macro_rules! array_ptr_len3 {
         // 寄存器集可占 reg0，占位时跳过钉位（装箱体按接收者值传递保活）。
         let this_val = match oxide_runtime_api::to_object($vm.reg($args[0]), $vm) {
             Ok(v) => v,
-            Err(msg) => return NativeResult::Err(crate::array::from::from_engine_error($vm, &msg)),
+            Err(msg) => return NativeResult::Err(oxide_runtime_api::from_engine_error($vm, &msg)),
         };
         if !$args.contains(&0) {
             $vm.set_reg(0, this_val);
@@ -62,7 +59,7 @@ macro_rules! array_ptr_len3 {
 pub(crate) use array_ptr_len3;
 
 pub(crate) fn array_type_error<H: VmHost>(vm: &mut H, msg: &str) -> JsValue {
-    crate::error::create_type_error(vm, msg)
+    oxide_runtime_api::error::create_type_error(vm, msg)
 }
 
 pub(crate) fn get_this_array_ref<H: VmHost>(vm: &mut H, val: JsValue) -> Result<*mut JsObject, JsValue> {
@@ -123,26 +120,6 @@ pub(crate) fn get_this_arraylike<H: VmHost>(vm: &mut H, val: JsValue) -> Result<
         len_num.min(9_007_199_254_740_991.0) as usize
     };
     Ok((ptr, len, is_array))
-}
-
-/// 从 arraylike 读取 index 位置元素（按规范 Get：访问器/原型链/异常完整传播）。
-#[inline(always)]
-pub(crate) fn arraylike_get<H: VmHost>(vm: &mut H, ptr: *mut JsObject, i: usize) -> Result<JsValue, JsValue> {
-    // 真数组密集直读快路径：无元素元信息表（记录 hole/accessor 的可选侧表，
-    // 空指针判定为 O(1)）且索引在元素区内时，直接读数据槽，免每元素构造数字串
-    // + 属性键转换。语义与 ordinary_get 的数组分支一致：无元素元信息表保证该
-    // 索引恒为数据属性，直读数据槽与规范 Get 结果相同。
-    let obj = unsafe { &*ptr };
-    if obj.is_array() && obj.array_elements_meta_vec().is_none() && i < obj.array_prop_count as usize {
-        return Ok(obj.get_prop_at(i));
-    }
-    let key_str = vm.new_string(&i.to_string());
-    let key_si = vm.property_key_si(key_str);
-    let recv = JsValue::from_js_object(ptr);
-    match vm.ordinary_get(obj, key_si, recv) {
-        Ok(v) => Ok(v),
-        Err(msg) => Err(from_engine_error(vm, &msg)),
-    }
 }
 
 /// 字符串源的 array-like 单元序列；非字符串源返回 `None`。
@@ -215,16 +192,6 @@ pub(crate) fn js_array_index(i: usize) -> JsValue {
     }
 }
 
-/// ToIntegerOrInfinity 的 builtins 版本：对象经 ToPrimitive(number) 后取整，
-/// NaN/±0 → 0，±Inf 保留；转换异常向上传播。
-pub fn to_integer_or_infinity_bounded<H: VmHost>(vm: &mut H, val: JsValue) -> Result<f64, JsValue> {
-    let n = match vm.coerce_number_bounded(val) {
-        Ok(v) => v,
-        Err(msg) => return Err(from_engine_error(vm, &msg)),
-    };
-    Ok(if n.is_nan() || n == 0.0 { 0.0 } else { n.trunc() })
-}
-
 /// 把 ToIntegerOrInfinity 结果夹到 [0, len]：负数按 len+rel，正无穷取 len。
 #[inline(always)]
 pub(crate) fn clamp_relative(rel: f64, n_f: f64, n: usize) -> usize {
@@ -241,23 +208,6 @@ pub(crate) fn clamp_relative(rel: f64, n_f: f64, n: usize) -> usize {
     }
 }
 
-/// IsConstructor 的近似判定（与 construct_array_from_result 保持一致）。
-///
-/// native 函数须带构造器 tag；bound 包装恒接受（target 可构造性在
-/// `dispatch_new_bound` 入口复核，此处仅判值形态）。
-#[inline]
-pub fn is_constructor_value(c: JsValue) -> bool {
-    if !c.is_object() {
-        return false;
-    }
-    let c_obj = unsafe { &*c.as_js_object_ptr() };
-    c_obj.is_function()
-        && !c_obj.is_arrow()
-        && !(c_obj.native_fn().is_some()
-            && c_obj.type_tag != JsObject::OBJ_TYPE_CONSTRUCTOR
-            && c_obj.type_tag != JsObject::OBJ_TYPE_BOUND)
-}
-
 /// 校验回调参数为可调用函数对象（判空与 is_function 均须通过），不是则抛 TypeError。
 pub fn require_callback<H: VmHost>(vm: &mut H, callback_val: JsValue) -> Result<JsValue, JsValue> {
     if !callback_val.is_object() {
@@ -270,20 +220,11 @@ pub fn require_callback<H: VmHost>(vm: &mut H, callback_val: JsValue) -> Result<
     Ok(callback_val)
 }
 
-pub(crate) fn create_new_array<H: VmHost>(vm: &mut H, n: usize) -> *mut JsObject {
-    let proto = vm.builtin_proto(ProtoKind::ArrayProto);
-    vm.alloc_object(JsObject::new_array(
-        EMPTY_SHAPE_ID,
-        JsValue::from_js_object(proto),
-        n.min(MAX_DENSE_PROPS),
-    ))
-}
-
 /// ArrayCreate 前置检查：创建长度超过 2^32-1 时抛 RangeError
 /// （密集数组长度按 u32 存储，超之不可容纳）。
 pub(crate) fn check_array_create_len<H: VmHost>(vm: &mut H, n: usize) -> Result<(), JsValue> {
     if n > u32::MAX as usize {
-        return Err(crate::error::create_range_error(vm, "Invalid array length"));
+        return Err(oxide_runtime_api::error::create_range_error(vm, "Invalid array length"));
     }
     Ok(())
 }
@@ -291,7 +232,7 @@ pub(crate) fn check_array_create_len<H: VmHost>(vm: &mut H, n: usize) -> Result<
 pub(crate) fn array_length_arg<H: VmHost>(vm: &mut H, value: JsValue) -> Result<usize, JsValue> {
     let n = vm.coerce_number_bounded(value).unwrap_or(f64::NAN);
     if !n.is_finite() || n < 0.0 || n.fract() != 0.0 || n > u32::MAX as f64 {
-        return Err(crate::error::create_range_error(vm, "Invalid array length"));
+        return Err(oxide_runtime_api::error::create_range_error(vm, "Invalid array length"));
     }
     Ok(n as usize)
 }
@@ -303,25 +244,25 @@ pub fn invoke_native_callback<H: VmHost>(
     vm: &mut H, callback_val: JsValue, this_val: JsValue, cb_args: &[JsValue],
 ) -> NativeResult {
     if !callback_val.is_object() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "callback is not a function"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "callback is not a function"));
     }
     let cb_ptr = callback_val.as_js_object_ptr();
     if cb_ptr.is_null() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "callback is not a function"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "callback is not a function"));
     }
     let cb = unsafe { &*cb_ptr };
     if !cb.is_function() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "callback is not a function"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "callback is not a function"));
     }
     match vm.call_function_sync(callback_val, this_val, cb_args) {
         Ok(value) => NativeResult::Ok(value),
         Err(err) => match vm.take_uncaught_value() {
             Some(original) => NativeResult::Err(original),
-            None => NativeResult::Err(crate::error::create_from_text(vm, &err)),
+            None => NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &err)),
         },
     }
 }
 
 pub(crate) fn unexpected_tail_call_error<H: VmHost>(vm: &mut H) -> NativeResult {
-    NativeResult::Err(crate::error::create_type_error(vm, "unexpected tail call in array callback"))
+    NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "unexpected tail call in array callback"))
 }

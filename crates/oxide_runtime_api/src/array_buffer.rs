@@ -8,7 +8,7 @@ use oxide_types::value::JsValue;
 
 use oxide_runtime_api::{NativeResult, ProtoKind, VmHost};
 
-use crate::array::to_integer_or_infinity_bounded;
+use crate::coercion::to_integer_or_infinity_bounded;
 
 pub const MAX_ARRAY_BUFFER_LENGTH: usize = 1 << 30;
 
@@ -899,7 +899,7 @@ fn ab_species_constructor<H: VmHost>(vm: &mut H, o_val: JsValue, default_ctor: J
     let s = if s.is_null() { JsValue::undefined() } else { s };
     if s.is_undefined() {
         Ok(default_ctor)
-    } else if !crate::array::is_constructor_value(s) {
+    } else if !crate::native_result::is_constructor_value(s) {
         Err(crate::error::create_type_error(vm, "buffer species is not a constructor"))
     } else {
         Ok(s)

@@ -2,15 +2,14 @@
 
 use oxide_types::value::JsValue;
 
-use oxide_runtime_api::{NativeResult, VmHost};
+use oxide_runtime_api::{arraylike_get, NativeResult, VmHost};
 
-use crate::builtins_debug;
-use crate::builtins_error;
+use oxide_runtime_api::builtins_debug;
+use oxide_runtime_api::builtins_error;
 
 use super::common::{
-    array_ptr_len3, array_type_error, arraylike_get, arraylike_get_or_err, arraylike_index_present,
-    check_array_create_len, get_this_arraylike, invoke_native_callback, js_array_index, require_callback,
-    unexpected_tail_call_error,
+    array_ptr_len3, array_type_error, arraylike_get_or_err, arraylike_index_present, check_array_create_len,
+    get_this_arraylike, invoke_native_callback, js_array_index, require_callback, unexpected_tail_call_error,
 };
 use super::from::{array_species_create, create_data_property_or_throw};
 

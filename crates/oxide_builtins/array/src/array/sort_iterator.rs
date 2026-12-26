@@ -4,14 +4,13 @@ use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
 use oxide_types::object::JsObject;
 use oxide_types::value::JsValue;
 
-use oxide_runtime_api::{NativeResult, ProtoKind, VmHost};
+use oxide_runtime_api::{arraylike_get, create_new_array, NativeResult, ProtoKind, VmHost};
 
-use crate::builtins_debug;
-use crate::builtins_error;
+use oxide_runtime_api::builtins_debug;
+use oxide_runtime_api::builtins_error;
 
 use super::common::{
-    array_ptr, array_type_error, arraylike_get, arraylike_get_or_err, create_new_array, get_this_array_ref,
-    invoke_native_callback, require_callback,
+    array_ptr, array_type_error, arraylike_get_or_err, get_this_array_ref, invoke_native_callback, require_callback,
 };
 
 /// 对元素向量执行 `Array.prototype.sort` 的比较语义（原地排序）。
@@ -43,7 +42,8 @@ pub(crate) fn sort_values_inner<H: VmHost>(
                     std::cmp::Ordering::Equal
                 }
                 NativeResult::TailCall { .. } => {
-                    sort_error = Some(crate::error::create_type_error(vm, "unexpected tail call in array callback"));
+                    sort_error =
+                        Some(oxide_runtime_api::error::create_type_error(vm, "unexpected tail call in array callback"));
                     std::cmp::Ordering::Equal
                 }
             }
@@ -199,7 +199,7 @@ pub fn array_iterator_next<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     }
     let target = match vm.ordinary_get(iter, target_si, this_val) {
         Ok(v) if v.is_undefined() => {
-            return NativeResult::Ok(crate::iterator::make_iter_result(vm, JsValue::undefined(), true));
+            return NativeResult::Ok(oxide_runtime_api::iterator::make_iter_result(vm, JsValue::undefined(), true));
         }
         Ok(v) if v.is_object() => v,
         _ => return NativeResult::Err(array_type_error(vm, "Array Iterator has no iterated object")),
@@ -219,23 +219,26 @@ pub fn array_iterator_next<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     // TypedArray 目标走底层 buffer 读取（元素非普通属性，length 语义不同）：
     // 与 Array 共享 %ArrayIteratorPrototype%，须在此分支区分两种取数路径。
     if target_obj.is_typed_array_obj() {
-        let view = match (crate::ta_view::ta_vtable().get_data)(vm as *mut H as *mut (), target) {
+        let view = match (oxide_runtime_api::ta_view::ta_vtable().get_data)(vm as *mut H as *mut (), target) {
             Ok(view) => view,
             Err(err) => return NativeResult::Err(err),
         };
         // 每次 next 入口校验：detach/越界抛 TypeError，auto 收缩按 live 长度停。
-        let view = match (crate::ta_view::ta_vtable().validate)(vm as *mut H as *mut (), view, false) {
+        let view = match (oxide_runtime_api::ta_view::ta_vtable().validate)(vm as *mut H as *mut (), view, false) {
             Ok(view) => view,
             Err(e) => return NativeResult::Err(e),
         };
-        if (index as usize) >= (crate::ta_view::ta_vtable().live_length)(view) {
+        if (index as usize) >= (oxide_runtime_api::ta_view::ta_vtable().live_length)(view) {
             vm.set_or_create_prop_value(iter, target_si, JsValue::undefined());
-            return NativeResult::Ok(crate::iterator::make_iter_result(vm, JsValue::undefined(), true));
+            return NativeResult::Ok(oxide_runtime_api::iterator::make_iter_result(vm, JsValue::undefined(), true));
         }
-        let element = match (crate::ta_view::ta_vtable().element_get)(vm as *mut H as *mut (), target_obj, index as u32)
-        {
+        let element = match (oxide_runtime_api::ta_view::ta_vtable().element_get)(
+            vm as *mut H as *mut (),
+            target_obj,
+            index as u32,
+        ) {
             Ok(v) => v,
-            Err(e) => return NativeResult::Err(crate::error::create_type_error(vm, &e)),
+            Err(e) => return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &e)),
         };
         let value = match kind {
             ARRAY_ITER_KIND_KEYS => JsValue::int(index),
@@ -249,9 +252,9 @@ pub fn array_iterator_next<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
             _ => element,
         };
         if let Err(msg) = vm.ordinary_set(iter, index_si, JsValue::int(index + 1), this_val, true) {
-            return NativeResult::Err(crate::array::from_engine_error(vm, &msg));
+            return NativeResult::Err(oxide_runtime_api::from_engine_error(vm, &msg));
         }
-        return NativeResult::Ok(crate::iterator::make_iter_result(vm, value, false));
+        return NativeResult::Ok(oxide_runtime_api::iterator::make_iter_result(vm, value, false));
     }
 
     let length_key = vm.new_string("length");
@@ -259,14 +262,14 @@ pub fn array_iterator_next<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let len_val = match vm.ordinary_get(target_obj, length_si, target) {
         Ok(v) => v,
         // length 是访问器时 getter 抛出的原始值在侧通道里，先取原值再按文本兜底。
-        Err(err) => return NativeResult::Err(crate::array::from_engine_error(vm, &err)),
+        Err(err) => return NativeResult::Err(oxide_runtime_api::from_engine_error(vm, &err)),
     };
     let len_num = vm.coerce_number_bounded(len_val).unwrap_or(0.0);
     let len = if !len_num.is_finite() || len_num <= 0.0 { 0 } else { len_num as usize };
 
     if (index as usize) >= len {
         vm.set_or_create_prop_value(iter, target_si, JsValue::undefined());
-        return NativeResult::Ok(crate::iterator::make_iter_result(vm, JsValue::undefined(), true));
+        return NativeResult::Ok(oxide_runtime_api::iterator::make_iter_result(vm, JsValue::undefined(), true));
     }
 
     let _ = target_obj.is_array();
@@ -283,7 +286,7 @@ pub fn array_iterator_next<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         _ => element,
     };
     if let Err(msg) = vm.ordinary_set(iter, index_si, JsValue::int(index + 1), this_val, true) {
-        return NativeResult::Err(crate::array::from_engine_error(vm, &msg));
+        return NativeResult::Err(oxide_runtime_api::from_engine_error(vm, &msg));
     }
-    NativeResult::Ok(crate::iterator::make_iter_result(vm, value, false))
+    NativeResult::Ok(oxide_runtime_api::iterator::make_iter_result(vm, value, false))
 }

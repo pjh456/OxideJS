@@ -266,7 +266,7 @@ fn species_constructor<H: VmHost>(
     if s.is_undefined() || s.is_null() {
         return Ok(default);
     }
-    if !oxide_runtime_api::array::is_constructor_value(s) {
+    if !oxide_runtime_api::is_constructor_value(s) {
         return Err(oxide_runtime_api::error::create_type_error(vm, "RegExp @@species is not a constructor"));
     }
     Ok(s)

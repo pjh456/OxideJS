@@ -376,7 +376,7 @@ impl Vm {
                 oxide_types::private_key::WELL_KNOWN_SYMBOL_SPECIES,
             ),
             "get [Symbol.species]",
-            oxide_runtime_api::array::array_species_get::<crate::vm::Vm> as *const (),
+            oxide_builtins_array::array::array_species_get::<crate::vm::Vm> as *const (),
         );
 
         // 绑定 global：槽已存在则更新（full_reset 未重建 global 时旧槽指向已弃 ctor）。

@@ -732,7 +732,7 @@ fn bind_iterator_protos(env: BindEnv<'_>) {
     bind_iterator_proto_next(
         env,
         world.array_iterator_proto.as_ptr() as *mut JsObject,
-        oxide_runtime_api::array::array_iterator_next::<crate::vm::Vm> as *const (),
+        oxide_builtins_array::array::array_iterator_next::<crate::vm::Vm> as *const (),
     );
     bind_iterator_proto_next(
         env,
@@ -986,7 +986,7 @@ pub fn bind_global_builtin_slots(
     );
     configure_existing_ctor(
         &world.array_constructor,
-        oxide_runtime_api::array::array_constructor::<crate::vm::Vm> as *const (),
+        oxide_builtins_array::array::array_constructor::<crate::vm::Vm> as *const (),
         1,
     );
     configure_existing_ctor(

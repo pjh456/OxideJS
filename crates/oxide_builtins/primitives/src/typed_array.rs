@@ -893,10 +893,10 @@ fn collect_array_like<H: VmHost>(
 
     // 字符串源（装箱串）的 length 与索引未物化，直接按 UTF-16 单元取值：
     // 与 %TypedArray%.from 的 array-like 臂同读法，避免落通用 length 读空。
-    if let Some(units) = oxide_runtime_api::array::string_arraylike_units(vm, value) {
+    if let Some(units) = oxide_builtins_array::array::string_arraylike_units(vm, value) {
         let mut values = Vec::with_capacity(units.len());
         for &unit in &units {
-            values.push(oxide_runtime_api::array::unit_string_value(vm, unit));
+            values.push(oxide_builtins_array::array::unit_string_value(vm, unit));
         }
         return Ok(values);
     }
@@ -1249,7 +1249,7 @@ fn typed_array_species_create<H: VmHost>(
         let s = if s.is_null() { JsValue::undefined() } else { s };
         if s.is_undefined() {
             typed_array_ctor_value(vm, kind)
-        } else if !oxide_runtime_api::array::is_constructor_value(s) {
+        } else if !oxide_runtime_api::is_constructor_value(s) {
             return Err(type_error(vm, "Species constructor not a constructor"));
         } else {
             s
@@ -1487,8 +1487,8 @@ fn set_source_get<H: VmHost>(vm: &mut H, source: JsValue, k: usize) -> Result<Js
         if obj.is_array() {
             return Ok(obj.get_prop_at(k));
         }
-        if let Some(units) = oxide_runtime_api::array::string_arraylike_units(vm, source) {
-            return Ok(oxide_runtime_api::array::unit_string_value(vm, units[k.min(units.len() - 1)]));
+        if let Some(units) = oxide_builtins_array::array::string_arraylike_units(vm, source) {
+            return Ok(oxide_builtins_array::array::unit_string_value(vm, units[k.min(units.len() - 1)]));
         }
     }
     let key = vm.new_string(&k.to_string());
@@ -1665,7 +1665,7 @@ fn ta_write<H: VmHost>(vm: &mut H, view: TypedArrayData, index: usize, value: Js
 
 /// 调用 TypedArray 回调并收敛异常：tail call 一律视为内部错误。
 fn invoke_cb<H: VmHost>(vm: &mut H, cb: JsValue, this_arg: JsValue, cb_args: &[JsValue]) -> Result<JsValue, JsValue> {
-    match oxide_runtime_api::array::invoke_native_callback(vm, cb, this_arg, cb_args) {
+    match oxide_builtins_array::array::invoke_native_callback(vm, cb, this_arg, cb_args) {
         NativeResult::Ok(v) => Ok(v),
         NativeResult::Err(e) => Err(e),
         NativeResult::TailCall { .. } => Err(type_error(vm, "unexpected tail call in TypedArray callback")),
@@ -1686,7 +1686,7 @@ pub fn typed_array_for_each<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
     if args.len() < 2 {
         return NativeResult::Err(type_error(vm, "callback is not a function"));
     }
-    let callback = native_try!(oxide_runtime_api::array::require_callback(vm, vm.reg(args[1])));
+    let callback = native_try!(oxide_builtins_array::array::require_callback(vm, vm.reg(args[1])));
     let this_arg = if args.len() > 2 { vm.reg(args[2]) } else { JsValue::undefined() };
     // 入口见证：循环长度一次捕获，回调期 buffer 伸缩不改本轮范围。
     let len = ta_spec_length(view);
@@ -1706,7 +1706,7 @@ pub fn typed_array_map<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     if args.len() < 2 {
         return NativeResult::Err(type_error(vm, "callback is not a function"));
     }
-    let callback = native_try!(oxide_runtime_api::array::require_callback(vm, vm.reg(args[1])));
+    let callback = native_try!(oxide_builtins_array::array::require_callback(vm, vm.reg(args[1])));
     let this_arg = if args.len() > 2 { vm.reg(args[2]) } else { JsValue::undefined() };
     // 入口见证：目标长度 = 源见证长度，回调期 buffer 伸缩不改本轮范围。
     let len = ta_spec_length(view);
@@ -1737,7 +1737,7 @@ pub fn typed_array_filter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     if args.len() < 2 {
         return NativeResult::Err(type_error(vm, "callback is not a function"));
     }
-    let callback = native_try!(oxide_runtime_api::array::require_callback(vm, vm.reg(args[1])));
+    let callback = native_try!(oxide_builtins_array::array::require_callback(vm, vm.reg(args[1])));
     let this_arg = if args.len() > 2 { vm.reg(args[2]) } else { JsValue::undefined() };
     // 先全量回调得通过元素（规范序：count 先于目标构造），再经 species
     // 构造目标（长度 = 通过数）并顺序写入；循环走入口见证长度。
@@ -1778,7 +1778,7 @@ pub fn typed_array_reduce<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     if args.len() < 2 {
         return NativeResult::Err(type_error(vm, "callback is not a function"));
     }
-    let callback = native_try!(oxide_runtime_api::array::require_callback(vm, vm.reg(args[1])));
+    let callback = native_try!(oxide_builtins_array::array::require_callback(vm, vm.reg(args[1])));
     let (mut accumulator, start_idx) = if args.len() > 2 {
         (vm.reg(args[2]), 0usize)
     } else {
@@ -1809,7 +1809,7 @@ pub fn typed_array_reduce_right<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeRes
     if args.len() < 2 {
         return NativeResult::Err(type_error(vm, "callback is not a function"));
     }
-    let callback = native_try!(oxide_runtime_api::array::require_callback(vm, vm.reg(args[1])));
+    let callback = native_try!(oxide_builtins_array::array::require_callback(vm, vm.reg(args[1])));
     let (mut accumulator, start_idx): (JsValue, i32) = if args.len() > 2 {
         (vm.reg(args[2]), len as i32 - 1)
     } else {
@@ -1835,7 +1835,7 @@ pub fn typed_array_every<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     if args.len() < 2 {
         return NativeResult::Err(type_error(vm, "callback is not a function"));
     }
-    let callback = native_try!(oxide_runtime_api::array::require_callback(vm, vm.reg(args[1])));
+    let callback = native_try!(oxide_builtins_array::array::require_callback(vm, vm.reg(args[1])));
     let this_arg = if args.len() > 2 { vm.reg(args[2]) } else { JsValue::undefined() };
     let len = ta_spec_length(view);
     for i in 0..len {
@@ -1856,7 +1856,7 @@ pub fn typed_array_some<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     if args.len() < 2 {
         return NativeResult::Err(type_error(vm, "callback is not a function"));
     }
-    let callback = native_try!(oxide_runtime_api::array::require_callback(vm, vm.reg(args[1])));
+    let callback = native_try!(oxide_builtins_array::array::require_callback(vm, vm.reg(args[1])));
     let this_arg = if args.len() > 2 { vm.reg(args[2]) } else { JsValue::undefined() };
     let len = ta_spec_length(view);
     for i in 0..len {
@@ -1877,7 +1877,7 @@ pub fn typed_array_find<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     if args.len() < 2 {
         return NativeResult::Err(type_error(vm, "callback is not a function"));
     }
-    let callback = native_try!(oxide_runtime_api::array::require_callback(vm, vm.reg(args[1])));
+    let callback = native_try!(oxide_builtins_array::array::require_callback(vm, vm.reg(args[1])));
     let this_arg = if args.len() > 2 { vm.reg(args[2]) } else { JsValue::undefined() };
     let len = ta_spec_length(view);
     for i in 0..len {
@@ -1898,7 +1898,7 @@ pub fn typed_array_find_index<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResul
     if args.len() < 2 {
         return NativeResult::Err(type_error(vm, "callback is not a function"));
     }
-    let callback = native_try!(oxide_runtime_api::array::require_callback(vm, vm.reg(args[1])));
+    let callback = native_try!(oxide_builtins_array::array::require_callback(vm, vm.reg(args[1])));
     let this_arg = if args.len() > 2 { vm.reg(args[2]) } else { JsValue::undefined() };
     let len = ta_spec_length(view);
     for i in 0..len {
@@ -1919,7 +1919,7 @@ pub fn typed_array_find_last<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult
     if args.len() < 2 {
         return NativeResult::Err(type_error(vm, "callback is not a function"));
     }
-    let callback = native_try!(oxide_runtime_api::array::require_callback(vm, vm.reg(args[1])));
+    let callback = native_try!(oxide_builtins_array::array::require_callback(vm, vm.reg(args[1])));
     let this_arg = if args.len() > 2 { vm.reg(args[2]) } else { JsValue::undefined() };
     let len = ta_spec_length(view);
     for i in (0..len).rev() {
@@ -1941,7 +1941,7 @@ pub fn typed_array_find_last_index<H: VmHost>(vm: &mut H, args: &[u8]) -> Native
     if args.len() < 2 {
         return NativeResult::Err(type_error(vm, "callback is not a function"));
     }
-    let callback = native_try!(oxide_runtime_api::array::require_callback(vm, vm.reg(args[1])));
+    let callback = native_try!(oxide_builtins_array::array::require_callback(vm, vm.reg(args[1])));
     let this_arg = if args.len() > 2 { vm.reg(args[2]) } else { JsValue::undefined() };
     let len = ta_spec_length(view);
     for i in (0..len).rev() {
@@ -2122,8 +2122,11 @@ pub fn typed_array_values<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     native_try!(ta_validate(vm, view, false));
     // TA 迭代器与 Array 共享 %ArrayIteratorPrototype%（规范 CreateArrayIterator
     // 同族），next 由原型提供；接收者合法性已在上方校验。
-    match oxide_runtime_api::array::make_array_iterator(vm, this_val, oxide_runtime_api::array::ARRAY_ITER_KIND_VALUES)
-    {
+    match oxide_builtins_array::array::make_array_iterator(
+        vm,
+        this_val,
+        oxide_builtins_array::array::ARRAY_ITER_KIND_VALUES,
+    ) {
         Ok(iter) => NativeResult::Ok(iter),
         Err(err) => NativeResult::Err(err),
     }
@@ -2134,7 +2137,11 @@ pub fn typed_array_keys<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     let view = native_try!(get_typed_array_data(vm, this_val));
     native_try!(ta_validate(vm, view, false));
-    match oxide_runtime_api::array::make_array_iterator(vm, this_val, oxide_runtime_api::array::ARRAY_ITER_KIND_KEYS) {
+    match oxide_builtins_array::array::make_array_iterator(
+        vm,
+        this_val,
+        oxide_builtins_array::array::ARRAY_ITER_KIND_KEYS,
+    ) {
         Ok(iter) => NativeResult::Ok(iter),
         Err(err) => NativeResult::Err(err),
     }
@@ -2145,8 +2152,11 @@ pub fn typed_array_entries<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     let view = native_try!(get_typed_array_data(vm, this_val));
     native_try!(ta_validate(vm, view, false));
-    match oxide_runtime_api::array::make_array_iterator(vm, this_val, oxide_runtime_api::array::ARRAY_ITER_KIND_ENTRIES)
-    {
+    match oxide_builtins_array::array::make_array_iterator(
+        vm,
+        this_val,
+        oxide_builtins_array::array::ARRAY_ITER_KIND_ENTRIES,
+    ) {
         Ok(iter) => NativeResult::Ok(iter),
         Err(err) => NativeResult::Err(err),
     }
@@ -2187,7 +2197,7 @@ pub fn typed_array_sort<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         if c.is_undefined() {
             None
         } else {
-            Some(native_try!(oxide_runtime_api::array::require_callback(vm, c)))
+            Some(native_try!(oxide_builtins_array::array::require_callback(vm, c)))
         }
     } else {
         None
@@ -2206,7 +2216,7 @@ pub fn typed_array_sort<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
             return std::cmp::Ordering::Equal;
         }
         if let Some(cb) = comparator {
-            match oxide_runtime_api::array::invoke_native_callback(vm, cb, JsValue::undefined(), &[*a, *b]) {
+            match oxide_builtins_array::array::invoke_native_callback(vm, cb, JsValue::undefined(), &[*a, *b]) {
                 NativeResult::Ok(r) => {
                     // 规范 CompareTypedArrayElements：结果过完整 ToNumber
                     // （对象触发 toPrimitive），NaN 视同 +0；异常上抛。
@@ -2396,7 +2406,7 @@ pub fn typed_array_to_sorted<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult
         if c.is_undefined() {
             None
         } else {
-            Some(native_try!(oxide_runtime_api::array::require_callback(vm, c)))
+            Some(native_try!(oxide_builtins_array::array::require_callback(vm, c)))
         }
     } else {
         None
@@ -2412,7 +2422,7 @@ pub fn typed_array_to_sorted<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult
             return std::cmp::Ordering::Equal;
         }
         if let Some(cb) = comparator {
-            match oxide_runtime_api::array::invoke_native_callback(vm, cb, JsValue::undefined(), &[*a, *b]) {
+            match oxide_builtins_array::array::invoke_native_callback(vm, cb, JsValue::undefined(), &[*a, *b]) {
                 NativeResult::Ok(r) => {
                     // 规范 CompareTypedArrayElements：结果过完整 ToNumber
                     // （对象触发 toPrimitive），NaN 视同 +0；异常上抛。
@@ -2524,7 +2534,7 @@ pub fn typed_array_from<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let mapping = if mapfn_val.is_undefined() {
         None
     } else {
-        match oxide_runtime_api::array::require_callback(vm, mapfn_val) {
+        match oxide_builtins_array::array::require_callback(vm, mapfn_val) {
             Ok(cb) => Some(cb),
             Err(e) => return NativeResult::Err(e),
         }
@@ -2544,10 +2554,10 @@ pub fn typed_array_from<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         }
         Ok(false) => {
             // 字符串源（原始串/装箱串）的 length 与索引未物化，直接按 UTF-16 单元取值。
-            if let Some(units) = oxide_runtime_api::array::string_arraylike_units(vm, source) {
+            if let Some(units) = oxide_builtins_array::array::string_arraylike_units(vm, source) {
                 let mut values = Vec::with_capacity(units.len());
                 for &unit in &units {
-                    values.push(oxide_runtime_api::array::unit_string_value(vm, unit));
+                    values.push(oxide_builtins_array::array::unit_string_value(vm, unit));
                 }
                 values
             } else {
@@ -2587,7 +2597,7 @@ pub fn typed_array_from<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     };
     for (k, elem) in values.into_iter().enumerate() {
         let mapped = match mapping {
-            Some(cb) => match oxide_runtime_api::array::invoke_native_callback(
+            Some(cb) => match oxide_builtins_array::array::invoke_native_callback(
                 vm,
                 cb,
                 this_arg,

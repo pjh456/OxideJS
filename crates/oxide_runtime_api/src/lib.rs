@@ -13,15 +13,16 @@
 //! 内置实现模块（error、iterator、object 等）落本 crate；原始值域
 //! （number、math、boolean、symbol、date）与 TypedArray/DataView、
 //! `builtin_specs` 表落 `oxide_builtins_primitives`，String 与 RegExp 落
-//! `oxide_builtins_string`（均为 `oxide_builtins` 的嵌套 crate）。
-//! `oxide_builtins` 转出三 crate 的模块，内置 spec 表由入口侧
+//! `oxide_builtins_string`，Array 落 `oxide_builtins_array`（均为
+//! `oxide_builtins` 的嵌套 crate）。Array 域共享助手（`from_engine_error`、
+//! `create_new_array`、`to_integer_or_infinity_bounded`、`is_constructor_value`、
+//! `arraylike_get`）留本 crate 常驻模块。
+//! `oxide_builtins` 转出各 crate 的模块，内置 spec 表由入口侧
 //! （Engine）组装注入。
 
 // 自引用别名：迁入的内置实现模块保留 `oxide_runtime_api::` 路径写法。
 extern crate self as oxide_runtime_api;
 
-/// Array 内置对象实现（目录模块：common 共享助手、from 构造器与静态方法、element 元素变更、iterate 高阶迭代、sort_iterator 排序与迭代协议、immutable ES2023 不可变方法族）。
-pub mod array;
 /// ArrayBuffer 内置对象实现（字节缓冲区与 byteLength/slice/isView）。
 pub mod array_buffer;
 /// Atomics 全局纯对象实现（10 个原子方法，单线程退化读-改-写）。
@@ -107,9 +108,9 @@ pub use coercion::{
     abstract_eq, abstract_eq_primitives, bigint_data, bigint_to_f64, bigint_to_string, format_error_message,
     js_number_to_string, materialize_string_box, push_to_string, push_units_to, relational_compare, same_value,
     same_value_zero, strict_equality, string_concat, string_value_eq, to_bigint_full, to_boolean, to_int32,
-    to_integer_or_infinity, to_length, to_number, to_number_full, to_object, to_primitive, to_string,
-    to_string_for_string_constructor, to_string_full, to_string_value_full, to_uint32, to_units_full,
-    well_known_symbol_name, write_number_into, ToPrimitiveHint,
+    to_integer_or_infinity, to_integer_or_infinity_bounded, to_length, to_number, to_number_full, to_object,
+    to_primitive, to_string, to_string_for_string_constructor, to_string_full, to_string_value_full, to_uint32,
+    to_units_full, well_known_symbol_name, write_number_into, ToPrimitiveHint,
 };
 pub use compiler_service::{CompilerService, ModuleSourceLoader};
 pub use event_target::{EventTargetState, ListenerEntry};
@@ -118,4 +119,4 @@ pub use host::{
     HostKernel, HostProperties, HostRegisters, HostSymbols, HostValues, HostWorkerDelivery, ModuleEvalState, ProtoKind,
     ShapeNode, VmHost, WorkerMail, WorkerOutMail, WorkerPoll,
 };
-pub use native_result::NativeResult;
+pub use native_result::{arraylike_get, create_new_array, from_engine_error, is_constructor_value, NativeResult};

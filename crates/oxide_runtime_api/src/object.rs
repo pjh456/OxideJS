@@ -1012,7 +1012,7 @@ pub fn object_assign<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
                 Ok(v) => v,
                 // getter 抛出的原始值在侧通道里：先取原值，ReferenceError 等引擎文本
                 // 仍经 create_from_text 恢复类型，不得降级为 TypeError。
-                Err(err) => return NativeResult::Err(crate::array::from_engine_error(vm, &err)),
+                Err(err) => return NativeResult::Err(crate::native_result::from_engine_error(vm, &err)),
             };
             all_assignments.push((si, val));
         }
@@ -1381,7 +1381,7 @@ fn define_all_from_properties<H: VmHost>(
             let props = unsafe { &*props_ptr };
             let desc_val = vm
                 .ordinary_get(props, key_si, props_obj)
-                .map_err(|msg| DefineDescFailure::User(crate::array::from_engine_error(vm, &msg)))?;
+                .map_err(|msg| DefineDescFailure::User(crate::native_result::from_engine_error(vm, &msg)))?;
             out.push((key_si, desc_val));
         }
         out
@@ -1871,7 +1871,7 @@ fn own_field<H: VmHost>(vm: &mut H, desc: JsValue, prop_si: u32) -> Result<Optio
     };
     match vm.ordinary_get(obj, prop_si, desc) {
         Ok(v) => Ok(Some(v)),
-        Err(msg) => Err(crate::array::from_engine_error(vm, &msg)),
+        Err(msg) => Err(crate::native_result::from_engine_error(vm, &msg)),
     }
 }
 
@@ -2188,7 +2188,7 @@ pub fn object_prevent_extensions<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeRe
             "Object.preventExtensions: [[PreventExtensions]] returned false",
         )),
         // 代理 trap 异常原值传播（ReturnIfAbrupt）。
-        Err(err) => NativeResult::Err(crate::array::from_engine_error(vm, &err)),
+        Err(err) => NativeResult::Err(crate::native_result::from_engine_error(vm, &err)),
     }
 }
 
@@ -2294,7 +2294,7 @@ pub fn object_is_extensible<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
     match vm.is_extensible(unsafe { &*obj_ptr }) {
         Ok(extensible) => NativeResult::Ok(JsValue::bool(extensible)),
         // 代理 trap 异常原值传播（ReturnIfAbrupt）。
-        Err(err) => NativeResult::Err(crate::array::from_engine_error(vm, &err)),
+        Err(err) => NativeResult::Err(crate::native_result::from_engine_error(vm, &err)),
     }
 }
 
@@ -2398,7 +2398,7 @@ pub fn object_from_entries<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         let si = vm.property_key_si(key_val);
         // 写入失败按 builtin 边界传播（目标为 fresh 对象实际不可达，不得静默吞）。
         if let Err(err) = vm.ordinary_set(unsafe { &mut *obj }, si, value_val, target_val, true) {
-            return NativeResult::Err(crate::array::from_engine_error(vm, &err));
+            return NativeResult::Err(crate::native_result::from_engine_error(vm, &err));
         }
     }
     NativeResult::Ok(target_val)
@@ -2410,7 +2410,7 @@ pub fn object_get_prototype_of<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResu
     match vm.get_prototype_of(unsafe { &*obj_ptr }) {
         Ok(proto) => NativeResult::Ok(proto),
         // 代理 trap 异常原值传播（ReturnIfAbrupt）。
-        Err(err) => NativeResult::Err(crate::array::from_engine_error(vm, &err)),
+        Err(err) => NativeResult::Err(crate::native_result::from_engine_error(vm, &err)),
     }
 }
 
@@ -2454,7 +2454,7 @@ pub fn object_set_prototype_of<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResu
             "Object.setPrototypeOf: cannot set prototype of non-extensible object",
         )),
         // 代理 trap 异常原值传播（ReturnIfAbrupt）。
-        Err(err) => NativeResult::Err(crate::array::from_engine_error(vm, &err)),
+        Err(err) => NativeResult::Err(crate::native_result::from_engine_error(vm, &err)),
     }
 }
 
@@ -3090,7 +3090,7 @@ pub fn object_group_by<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
             let result_ref_mut = unsafe { &mut *result };
             // 写入失败按 builtin 边界传播（result 为 fresh 对象实际不可达，不得静默吞）。
             if let Err(err) = vm.ordinary_set(result_ref_mut, key_si, new_arr_val, result_val, true) {
-                return NativeResult::Err(crate::array::from_engine_error(vm, &err));
+                return NativeResult::Err(crate::native_result::from_engine_error(vm, &err));
             }
             new_arr_val
         };

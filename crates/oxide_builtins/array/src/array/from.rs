@@ -5,12 +5,13 @@ use oxide_types::object::{JsObject, PropAttributes, MAX_DENSE_PROPS};
 use oxide_types::private_key::encode_symbol_key;
 use oxide_types::value::JsValue;
 
-use oxide_runtime_api::{NativeResult, ProtoKind, VmHost};
+use oxide_runtime_api::{
+    arraylike_get, create_new_array, from_engine_error, is_constructor_value, NativeResult, ProtoKind, VmHost,
+};
 
 use super::common::{
-    array_length_arg, array_type_error, arraylike_get, arraylike_get_or_err, create_new_array, invoke_native_callback,
-    is_constructor_value, js_array_index, require_callback, string_arraylike_units, unexpected_tail_call_error,
-    unit_string_value,
+    array_length_arg, array_type_error, arraylike_get_or_err, invoke_native_callback, js_array_index, require_callback,
+    string_arraylike_units, unexpected_tail_call_error, unit_string_value,
 };
 
 /// JS `Array()` 构造逻辑：单个数字参数创建指定长度空数组，其余情况把参数作为元素。
@@ -156,7 +157,7 @@ pub fn array_from<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 
     // 先只读取 @@iterator 判定可迭代（不调用），保证"构造结果对象"先于"获取迭代器"，
     // 与规范的执行序一致。
-    let iterable = match crate::iterator::peek_iterator_method(vm, items) {
+    let iterable = match oxide_runtime_api::iterator::peek_iterator_method(vm, items) {
         Ok(b) => b,
         Err(err) => return NativeResult::Err(err),
     };
@@ -173,7 +174,7 @@ pub fn array_from<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
             Err(err) => return NativeResult::Err(err),
         };
 
-        let iterator = match crate::iterator::make_iterator_for_value(vm, items) {
+        let iterator = match oxide_runtime_api::iterator::make_iterator_for_value(vm, items) {
             Ok(it) => it,
             Err(err) => return NativeResult::Err(err),
         };
@@ -238,7 +239,7 @@ pub fn array_from<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
             Some(_) => JsValue::undefined(),
             None => match oxide_runtime_api::to_object(items, vm) {
                 Ok(o) => o,
-                Err(err) => return NativeResult::Err(crate::error::create_type_error(vm, &err)),
+                Err(err) => return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &err)),
             },
         };
         let len = match &string_units {
@@ -254,7 +255,7 @@ pub fn array_from<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
                 };
                 let len_u64 = oxide_runtime_api::to_length(len_val);
                 if len_u64 > u32::MAX as u64 {
-                    return NativeResult::Err(crate::error::create_range_error(vm, "Invalid array length"));
+                    return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "Invalid array length"));
                 }
                 len_u64.min(MAX_DENSE_PROPS as u64) as usize
             }
@@ -290,12 +291,6 @@ pub fn array_from<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     }
 
     NativeResult::Ok(JsValue::from_js_object(a_ptr))
-}
-
-/// 引擎调用边界抛出的错误恢复为原始异常值（透传），否则按错误文本构造对应 kind 的错误。
-pub fn from_engine_error<H: VmHost>(vm: &mut H, err: &str) -> JsValue {
-    vm.take_uncaught_value()
-        .unwrap_or_else(|| crate::error::create_from_text(vm, err))
 }
 
 /// 按构造函数 C 构造 Array.from/of / species 的结果对象：C 可构造时走完整
@@ -347,7 +342,7 @@ pub(crate) fn array_species_create<H: VmHost>(
         return Ok(create_new_array(vm, count));
     }
     if !c.is_object() {
-        return Err(crate::error::create_type_error(vm, "Species constructor not a constructor"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "Species constructor not a constructor"));
     }
     // 一切对象 C 均须查 @@species（null 归一为 undefined）：S 为 undefined 回退
     // ArrayCreate，S 非构造器抛 TypeError，否则以 S 构造。
@@ -361,7 +356,7 @@ pub(crate) fn array_species_create<H: VmHost>(
         return Ok(create_new_array(vm, count));
     }
     if !is_constructor_value(s) {
-        return Err(crate::error::create_type_error(vm, "Species constructor not a constructor"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "Species constructor not a constructor"));
     }
     match construct_array_from_result(vm, s, &[js_array_index(count)]) {
         Ok((ptr, _)) => Ok(ptr),
@@ -379,7 +374,7 @@ pub(crate) fn create_data_property_or_throw<H: VmHost>(
     }
     match vm.define_data_property(obj, prop_name_si, val, PropAttributes::new(true, true, true)) {
         Ok(()) => Ok(()),
-        Err(err) => Err(crate::error::create_type_error(vm, &err)),
+        Err(err) => Err(oxide_runtime_api::error::create_type_error(vm, &err)),
     }
 }
 

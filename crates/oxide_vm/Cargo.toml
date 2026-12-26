@@ -15,6 +15,7 @@ host = []
 
 [dependencies]
 oxide_bytecode = { path = "../oxide_bytecode" }
+oxide_builtins_array = { path = "../oxide_builtins/array" }
 oxide_builtins_primitives = { path = "../oxide_builtins/primitives" }
 oxide_builtins_string = { path = "../oxide_builtins/string" }
 oxide_kernel = { path = "../oxide_kernel" }

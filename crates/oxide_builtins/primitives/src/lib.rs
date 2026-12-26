@@ -1,7 +1,8 @@
 //! OxideJS 原始值域内置实现：Number、Math、Boolean、Symbol、Date、TypedArray
 //! 与 DataView，加声明式 spec 汇总 `build_builtin_specs`。spec 表同时引用本
-//! crate 的原始值域、`oxide_runtime_api` 的组合对象域（Array、Object 等）与
-//! `oxide_builtins_string` 的 String/RegExp，按目标 VM 类型单态化。
+//! crate 的原始值域、`oxide_builtins_array` 的 Array、`oxide_runtime_api`
+//! 的其余组合对象域（Object 等）与 `oxide_builtins_string` 的 String/RegExp，
+//! 按目标 VM 类型单态化。
 //! TypedArray/DataView 载荷类型与 vtable 在 `oxide_runtime_api::ta_view`，
 //! runtime_api 的属性路径经 vtable 回到本 crate。
 

@@ -666,7 +666,7 @@ pub fn build_builtin_specs<V: VmHost>() -> BuiltinRegistry {
         "get [Symbol.species]",
         BuiltinCtorSlot::RegExpConstructor,
         oxide_types::private_key::WELL_KNOWN_SYMBOL_SPECIES,
-        oxide_runtime_api::array::array_species_get::<V> as *const (),
+        oxide_builtins_array::array::array_species_get::<V> as *const (),
     ));
     // Symbol 构造器（Function.length 按规范取 0，native 形参 1）、静态方法、
     // 原型方法与 description 访问器；well-known 符号原语表由 VM 侧安装。
@@ -729,53 +729,53 @@ pub fn build_builtin_specs<V: VmHost>() -> BuiltinRegistry {
         BuiltinCtorSlot::ArrayConstructor,
         1,
         1,
-        oxide_runtime_api::array::array_constructor::<V> as *const (),
+        oxide_builtins_array::array::array_constructor::<V> as *const (),
     ));
     for (name, fn_ptr, nargs) in [
-        ("isArray", oxide_runtime_api::array::array_is_array::<V> as *const (), 1),
-        ("from", oxide_runtime_api::array::array_from::<V> as *const (), 1),
-        ("of", oxide_runtime_api::array::array_of::<V> as *const (), 0),
+        ("isArray", oxide_builtins_array::array::array_is_array::<V> as *const (), 1),
+        ("from", oxide_builtins_array::array::array_from::<V> as *const (), 1),
+        ("of", oxide_builtins_array::array::array_of::<V> as *const (), 0),
     ] {
         specs.push(BuiltinSpec::ctor_method(name, BuiltinCtorSlot::ArrayConstructor, nargs, fn_ptr));
     }
     for (name, fn_ptr, nargs) in [
-        ("push", oxide_runtime_api::array::array_push::<V> as *const (), 1),
-        ("pop", oxide_runtime_api::array::array_pop::<V> as *const (), 0),
-        ("slice", oxide_runtime_api::array::array_slice::<V> as *const (), 2),
-        ("splice", oxide_runtime_api::array::array_splice::<V> as *const (), 2),
-        ("concat", oxide_runtime_api::array::array_concat::<V> as *const (), 1),
-        ("join", oxide_runtime_api::array::array_join::<V> as *const (), 1),
-        ("indexOf", oxide_runtime_api::array::array_index_of::<V> as *const (), 1),
-        ("includes", oxide_runtime_api::array::array_includes::<V> as *const (), 1),
-        ("reverse", oxide_runtime_api::array::array_reverse::<V> as *const (), 0),
-        ("forEach", oxide_runtime_api::array::array_for_each::<V> as *const (), 1),
-        ("map", oxide_runtime_api::array::array_map::<V> as *const (), 1),
-        ("filter", oxide_runtime_api::array::array_filter::<V> as *const (), 1),
-        ("reduce", oxide_runtime_api::array::array_reduce::<V> as *const (), 1),
-        ("find", oxide_runtime_api::array::array_find::<V> as *const (), 1),
-        ("some", oxide_runtime_api::array::array_some::<V> as *const (), 1),
-        ("every", oxide_runtime_api::array::array_every::<V> as *const (), 1),
-        ("flat", oxide_runtime_api::array::array_flat::<V> as *const (), 0),
-        ("flatMap", oxide_runtime_api::array::array_flat_map::<V> as *const (), 1),
-        ("shift", oxide_runtime_api::array::array_shift::<V> as *const (), 0),
-        ("unshift", oxide_runtime_api::array::array_unshift::<V> as *const (), 1),
-        ("fill", oxide_runtime_api::array::array_fill::<V> as *const (), 1),
-        ("copyWithin", oxide_runtime_api::array::array_copy_within::<V> as *const (), 2),
-        ("at", oxide_runtime_api::array::array_at::<V> as *const (), 1),
-        ("lastIndexOf", oxide_runtime_api::array::array_last_index_of::<V> as *const (), 1),
-        ("findIndex", oxide_runtime_api::array::array_find_index::<V> as *const (), 1),
-        ("findLast", oxide_runtime_api::array::array_find_last::<V> as *const (), 1),
-        ("reduceRight", oxide_runtime_api::array::array_reduce_right::<V> as *const (), 1),
-        ("sort", oxide_runtime_api::array::array_sort::<V> as *const (), 0),
-        ("values", oxide_runtime_api::array::array_values::<V> as *const (), 0),
-        ("entries", oxide_runtime_api::array::array_entries::<V> as *const (), 0),
-        ("keys", oxide_runtime_api::array::array_keys::<V> as *const (), 0),
-        ("findLastIndex", oxide_runtime_api::array::array_find_last_index::<V> as *const (), 1),
-        ("toSorted", oxide_runtime_api::array::array_to_sorted::<V> as *const (), 1),
-        ("toReversed", oxide_runtime_api::array::array_to_reversed::<V> as *const (), 0),
-        ("toSpliced", oxide_runtime_api::array::array_to_spliced::<V> as *const (), 2),
-        ("with", oxide_runtime_api::array::array_with::<V> as *const (), 2),
-        ("toString", oxide_runtime_api::array::array_to_string::<V> as *const (), 0),
+        ("push", oxide_builtins_array::array::array_push::<V> as *const (), 1),
+        ("pop", oxide_builtins_array::array::array_pop::<V> as *const (), 0),
+        ("slice", oxide_builtins_array::array::array_slice::<V> as *const (), 2),
+        ("splice", oxide_builtins_array::array::array_splice::<V> as *const (), 2),
+        ("concat", oxide_builtins_array::array::array_concat::<V> as *const (), 1),
+        ("join", oxide_builtins_array::array::array_join::<V> as *const (), 1),
+        ("indexOf", oxide_builtins_array::array::array_index_of::<V> as *const (), 1),
+        ("includes", oxide_builtins_array::array::array_includes::<V> as *const (), 1),
+        ("reverse", oxide_builtins_array::array::array_reverse::<V> as *const (), 0),
+        ("forEach", oxide_builtins_array::array::array_for_each::<V> as *const (), 1),
+        ("map", oxide_builtins_array::array::array_map::<V> as *const (), 1),
+        ("filter", oxide_builtins_array::array::array_filter::<V> as *const (), 1),
+        ("reduce", oxide_builtins_array::array::array_reduce::<V> as *const (), 1),
+        ("find", oxide_builtins_array::array::array_find::<V> as *const (), 1),
+        ("some", oxide_builtins_array::array::array_some::<V> as *const (), 1),
+        ("every", oxide_builtins_array::array::array_every::<V> as *const (), 1),
+        ("flat", oxide_builtins_array::array::array_flat::<V> as *const (), 0),
+        ("flatMap", oxide_builtins_array::array::array_flat_map::<V> as *const (), 1),
+        ("shift", oxide_builtins_array::array::array_shift::<V> as *const (), 0),
+        ("unshift", oxide_builtins_array::array::array_unshift::<V> as *const (), 1),
+        ("fill", oxide_builtins_array::array::array_fill::<V> as *const (), 1),
+        ("copyWithin", oxide_builtins_array::array::array_copy_within::<V> as *const (), 2),
+        ("at", oxide_builtins_array::array::array_at::<V> as *const (), 1),
+        ("lastIndexOf", oxide_builtins_array::array::array_last_index_of::<V> as *const (), 1),
+        ("findIndex", oxide_builtins_array::array::array_find_index::<V> as *const (), 1),
+        ("findLast", oxide_builtins_array::array::array_find_last::<V> as *const (), 1),
+        ("reduceRight", oxide_builtins_array::array::array_reduce_right::<V> as *const (), 1),
+        ("sort", oxide_builtins_array::array::array_sort::<V> as *const (), 0),
+        ("values", oxide_builtins_array::array::array_values::<V> as *const (), 0),
+        ("entries", oxide_builtins_array::array::array_entries::<V> as *const (), 0),
+        ("keys", oxide_builtins_array::array::array_keys::<V> as *const (), 0),
+        ("findLastIndex", oxide_builtins_array::array::array_find_last_index::<V> as *const (), 1),
+        ("toSorted", oxide_builtins_array::array::array_to_sorted::<V> as *const (), 1),
+        ("toReversed", oxide_builtins_array::array::array_to_reversed::<V> as *const (), 0),
+        ("toSpliced", oxide_builtins_array::array::array_to_spliced::<V> as *const (), 2),
+        ("with", oxide_builtins_array::array::array_with::<V> as *const (), 2),
+        ("toString", oxide_builtins_array::array::array_to_string::<V> as *const (), 0),
         ("toSource", oxide_runtime_api::to_source::to_source_array::<V> as *const (), 0),
     ] {
         specs.push(BuiltinSpec::array_proto_method(name, nargs, fn_ptr));
@@ -785,7 +785,7 @@ pub fn build_builtin_specs<V: VmHost>() -> BuiltinRegistry {
         "get [Symbol.species]",
         BuiltinCtorSlot::ArrayConstructor,
         oxide_types::private_key::WELL_KNOWN_SYMBOL_SPECIES,
-        oxide_runtime_api::array::array_species_get::<V> as *const (),
+        oxide_builtins_array::array::array_species_get::<V> as *const (),
     ));
     // Map 构造器（最终 length 0）、原型方法、groupBy、@@iterator 别名、size 与 species。
     specs.push(BuiltinSpec::global_constructor(
@@ -840,7 +840,7 @@ pub fn build_builtin_specs<V: VmHost>() -> BuiltinRegistry {
         "get [Symbol.species]",
         BuiltinCtorSlot::MapConstructor,
         oxide_types::private_key::WELL_KNOWN_SYMBOL_SPECIES,
-        oxide_runtime_api::array::array_species_get::<V> as *const (),
+        oxide_builtins_array::array::array_species_get::<V> as *const (),
     ));
     // Set 构造器（最终 length 0）、原型方法、keys 与 @@iterator 别名（均复制 values）、
     // size 与 species。
@@ -898,7 +898,7 @@ pub fn build_builtin_specs<V: VmHost>() -> BuiltinRegistry {
         "get [Symbol.species]",
         BuiltinCtorSlot::SetConstructor,
         oxide_types::private_key::WELL_KNOWN_SYMBOL_SPECIES,
-        oxide_runtime_api::array::array_species_get::<V> as *const (),
+        oxide_builtins_array::array::array_species_get::<V> as *const (),
     ));
     // WeakSet 构造器（Box 自建，P 留存 stub_objects）与原型方法（站点标签 = 族名）。
     specs.push(BuiltinSpec::global_constructor(
@@ -1023,7 +1023,7 @@ pub fn build_builtin_specs<V: VmHost>() -> BuiltinRegistry {
         "get [Symbol.species]",
         BuiltinCtorSlot::ArrayBufferConstructor,
         oxide_types::private_key::WELL_KNOWN_SYMBOL_SPECIES,
-        oxide_runtime_api::array::array_species_get::<V> as *const (),
+        oxide_builtins_array::array::array_species_get::<V> as *const (),
     ));
     for (name, fn_ptr, nargs) in [
         ("resize", oxide_runtime_api::array_buffer::array_buffer_resize::<V> as *const (), 1),

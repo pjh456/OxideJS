@@ -2,14 +2,11 @@
 
 use oxide_types::value::JsValue;
 
-use oxide_runtime_api::{NativeResult, VmHost};
+use oxide_runtime_api::{arraylike_get, create_new_array, from_engine_error, NativeResult, VmHost};
 
-use crate::builtins_debug;
+use oxide_runtime_api::builtins_debug;
 
-use super::common::{
-    arraylike_get, arraylike_get_or_err, check_array_create_len, create_new_array, get_this_arraylike,
-};
-use super::from::from_engine_error;
+use super::common::{arraylike_get_or_err, check_array_create_len, get_this_arraylike};
 use super::sort_iterator::{parse_sort_comparator, sort_values_inner};
 
 /// Array.prototype.toReversed()：返回元素逆序的新数组，原数组不变。
@@ -52,7 +49,10 @@ pub fn array_with<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let rel = if idx.is_nan() || idx == 0.0 { 0.0 } else { idx.trunc() };
     let actual = if rel < 0.0 { n as f64 + rel } else { rel };
     if actual < 0.0 || actual >= n as f64 {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid index for Array.prototype.with"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(
+            vm,
+            "invalid index for Array.prototype.with",
+        ));
     }
     let actual_idx = actual as usize;
     let value = if args.len() > 2 { vm.reg(args[2]) } else { JsValue::undefined() };
@@ -160,7 +160,7 @@ pub fn array_to_spliced<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     // 再经 check_array_create_len 检查，超过 2^32-1 抛 RangeError。
     let new_len = n.saturating_add(insert_count).saturating_sub(delete_count);
     if new_len > 9_007_199_254_740_991 {
-        return NativeResult::Err(crate::error::create_type_error(vm, "Invalid array length"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "Invalid array length"));
     }
     if let Err(err) = check_array_create_len(vm, new_len) {
         return NativeResult::Err(err);

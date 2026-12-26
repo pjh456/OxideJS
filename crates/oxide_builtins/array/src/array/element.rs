@@ -3,21 +3,18 @@
 use oxide_types::object::JsObject;
 use oxide_types::value::JsValue;
 
-use oxide_runtime_api::{NativeResult, VmHost};
+use oxide_runtime_api::{arraylike_get, from_engine_error, to_integer_or_infinity_bounded, NativeResult, VmHost};
 
-use crate::builtins_debug;
-use crate::builtins_error;
+use oxide_runtime_api::builtins_debug;
+use oxide_runtime_api::builtins_error;
 
 use oxide_types::private_key::{encode_symbol_key, WELL_KNOWN_SYMBOL_IS_CONCAT_SPREADABLE};
 
 use super::common::{
-    array_ptr, array_type_error, arraylike_get, arraylike_get_or_err, arraylike_index_present, check_array_create_len,
-    clamp_relative, get_this_array_ref, get_this_arraylike, js_array_index, string_arraylike_units,
-    to_integer_or_infinity_bounded, unit_string_value,
+    array_ptr, array_type_error, arraylike_get_or_err, arraylike_index_present, check_array_create_len, clamp_relative,
+    get_this_array_ref, get_this_arraylike, js_array_index, string_arraylike_units, unit_string_value,
 };
-use super::from::{
-    array_from_set_length, array_from_set_prop, array_species_create, create_data_property_or_throw, from_engine_error,
-};
+use super::from::{array_from_set_length, array_from_set_prop, array_species_create, create_data_property_or_throw};
 
 /// 按规范读单个元素：HasProperty 门控（自身与原型链任一层命中才算存在，
 /// 数组元素区 hole 视同缺失），命中时返回 Get 值（用户 getter 的异常原样
@@ -40,10 +37,12 @@ fn gated_get<H: VmHost>(
 /// DeletePropertyOrThrow：自有不可配置属性删除失败抛 TypeError，缺失位空操作
 /// 成功。数组元素区与命名属性双路径交由 delete_own_property_outcome 判定。
 fn delete_prop_or_throw<H: VmHost>(vm: &mut H, obj: &mut JsObject, key_si: u32) -> Result<(), JsValue> {
-    match crate::object::delete_own_property_outcome(vm, obj, key_si) {
+    match oxide_runtime_api::object::delete_own_property_outcome(vm, obj, key_si) {
         // deferred namespace 求值触发失败（cyclic / 失败缓存重抛）原值上抛。
         Err(exc) => Err(exc),
-        Ok(crate::object::DeleteOutcome::NonConfigurable) => Err(array_type_error(vm, "Cannot delete property")),
+        Ok(oxide_runtime_api::object::DeleteOutcome::NonConfigurable) => {
+            Err(array_type_error(vm, "Cannot delete property"))
+        }
         _ => Ok(()),
     }
 }
@@ -82,7 +81,7 @@ pub fn array_push<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let n_items = args.len().saturating_sub(1);
     // len + 参数数超 2^53-1 抛 TypeError（node 消息 "Invalid array length"）。
     if len + n_items > 9_007_199_254_740_991 {
-        return NativeResult::Err(crate::error::create_type_error(vm, "Invalid array length"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "Invalid array length"));
     }
     for &arg_reg in args.iter().skip(1) {
         let key = vm.string_key_si(&len.to_string());
@@ -313,7 +312,7 @@ pub fn array_splice<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     // 新长度超 2^53-1 抛 TypeError（node 消息 "Invalid array length"）。
     let new_len = n - delete_count + insert_count;
     if new_len > 9_007_199_254_740_991 {
-        return NativeResult::Err(crate::error::create_type_error(vm, "Invalid array length"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "Invalid array length"));
     }
 
     // removed 先行按 ArraySpeciesCreate 构建（收集/搬移之前）并钉入返回寄存器：
@@ -644,7 +643,7 @@ pub fn array_to_string<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     // 再按逗号连接（与 join 同口径），Array 臂委托 join。
     let this_ptr = vm.reg(args[0]).as_js_object_ptr();
     if !this_ptr.is_null() && unsafe { &*this_ptr }.is_typed_array_obj() {
-        return (crate::ta_view::ta_vtable().join)(vm as *mut H as *mut (), &[args[0]]);
+        return (oxide_runtime_api::ta_view::ta_vtable().join)(vm as *mut H as *mut (), &[args[0]]);
     }
     array_join(vm, &[args[0]])
 }
@@ -1066,7 +1065,7 @@ pub fn array_unshift<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     if n_items > 0 {
         // len + 参数数超 2^53-1 抛 TypeError（规范现行文本，node 实测同形）。
         if len + n_items > 9_007_199_254_740_991 {
-            return NativeResult::Err(crate::error::create_type_error(vm, "Invalid array length"));
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "Invalid array length"));
         }
         for k in (1..=len).rev() {
             let to_idx = k - 1 + n_items;

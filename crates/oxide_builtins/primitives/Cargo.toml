@@ -8,6 +8,7 @@ description = "OxideJS - Primitive value domain builtins (Number, Math, Boolean,
 
 [dependencies]
 oxide_runtime_api = { path = "../../oxide_runtime_api" }
+oxide_builtins_array = { path = "../array" }
 oxide_builtins_string = { path = "../string" }
 oxide_types = { path = "../../oxide_types" }
 oxide_kernel = { path = "../../oxide_kernel" }

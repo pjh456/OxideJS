@@ -26,8 +26,8 @@ use oxide_types::value::JsValue;
 
 use oxide_runtime_api::{to_string_full, ProtoKind, VmHost};
 
-use crate::array::create_new_array;
 use crate::map::MapInner;
+use crate::native_result::create_new_array;
 use crate::object::{walk_own_keys, walk_own_symbol_keys};
 use crate::set::{SetInner, SetKey};
 use crate::structured_clone::data_clone_error;

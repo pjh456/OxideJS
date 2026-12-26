@@ -2,9 +2,9 @@ use oxide_runtime_api::{NativeResult, ProtoKind, VmHost};
 use oxide_types::object::JsObject;
 use oxide_types::value::JsValue;
 
-use oxide_runtime_api::array::to_integer_or_infinity_bounded;
 use oxide_runtime_api::builtins_debug;
 use oxide_runtime_api::builtins_error;
+use oxide_runtime_api::to_integer_or_infinity_bounded;
 
 use super::common::try_string;
 use super::{as_units, find_units, is_trim_unit, map_well_formed_segments, rfind_units, this_units};
@@ -410,7 +410,7 @@ pub fn string_last_index_of<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
     let pos = if args.len() > 2 {
         let p = match vm.coerce_number_bounded(vm.reg(args[2])) {
             Ok(p) => p,
-            Err(msg) => return NativeResult::Err(oxide_runtime_api::array::from_engine_error(vm, &msg)),
+            Err(msg) => return NativeResult::Err(oxide_runtime_api::from_engine_error(vm, &msg)),
         };
         if p.is_nan() {
             n

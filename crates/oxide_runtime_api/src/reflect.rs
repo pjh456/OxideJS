@@ -3,7 +3,7 @@ use oxide_types::object::{JsObject, PropMetaEntry};
 use oxide_types::private_key::is_int_key;
 use oxide_types::value::JsValue;
 
-use crate::array::{arraylike_get, from_engine_error, is_constructor_value};
+use crate::native_result::{arraylike_get, from_engine_error, is_constructor_value};
 use crate::object::delete_own_property;
 
 use oxide_runtime_api::{to_length, NativeResult, ProtoKind, VmHost};
