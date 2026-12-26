@@ -2060,6 +2060,47 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxide_props"
+version = "0.21.86"
+dependencies = [
+ "bumpalo",
+ "chrono",
+ "fast-float",
+ "indexmap",
+ "memchr",
+ "num-bigint",
+ "num-traits",
+ "oxide_builtins",
+ "oxide_builtins_array",
+ "oxide_builtins_collections",
+ "oxide_builtins_core",
+ "oxide_builtins_host",
+ "oxide_builtins_iterators",
+ "oxide_builtins_module",
+ "oxide_builtins_primitives",
+ "oxide_builtins_string",
+ "oxide_bytecode",
+ "oxide_compiler",
+ "oxide_emit",
+ "oxide_host",
+ "oxide_ir",
+ "oxide_kernel",
+ "oxide_log",
+ "oxide_parser",
+ "oxide_runtime_api",
+ "oxide_test262",
+ "oxide_types",
+ "parking_lot",
+ "proptest",
+ "regex",
+ "regress",
+ "rustc-hash",
+ "ryu",
+ "smallvec",
+ "unicode-normalization",
+]
+
+[[package]]
 name = "oxide_regalloc"
 version = "0.21.86"
 dependencies = [
@@ -2133,42 +2174,26 @@ dependencies = [
 name = "oxide_vm"
 version = "0.21.86"
 dependencies = [
- "bumpalo",
- "chrono",
  "criterion",
- "fast-float",
- "indexmap",
- "memchr",
  "num-bigint",
- "num-traits",
  "oxide_builtins",
- "oxide_builtins_array",
- "oxide_builtins_collections",
  "oxide_builtins_core",
  "oxide_builtins_host",
- "oxide_builtins_iterators",
  "oxide_builtins_module",
  "oxide_builtins_primitives",
- "oxide_builtins_string",
  "oxide_bytecode",
  "oxide_compiler",
  "oxide_emit",
  "oxide_host",
  "oxide_ir",
  "oxide_kernel",
- "oxide_log",
  "oxide_parser",
+ "oxide_props",
  "oxide_runtime_api",
  "oxide_test262",
  "oxide_types",
- "parking_lot",
  "proptest",
- "regex",
  "regress",
- "rustc-hash",
- "ryu",
- "smallvec",
- "unicode-normalization",
 ]
 
 [[package]]

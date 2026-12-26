@@ -4,54 +4,34 @@ version.workspace = true
 edition.workspace = true
 license-file.workspace = true
 rust-version.workspace = true
-description = "OxideJS - Register-based VM with epoch arena memory"
+description = "OxideJS - Register-based VM with epoch arena memory（公开路径壳，本体在 oxide_props）"
 
 [features]
 default = ["host"]
-# 宿主面：worker 注册表与 Drop 关停委托、绑定钩子路径、Atomics 等待者存储与
-# EventTarget 监听器存储（实现在 oxide_host，经 Engine 的 host 特性注入）。
-# 关闭时 worker 全局名不绑定，等待者表与监听器表消失（登记 no-op、唤醒恒 0）。
-host = []
+host = ["oxide_props/host"]
 
 [dependencies]
-oxide_bytecode = { path = "../oxide_bytecode" }
-oxide_builtins_array = { path = "../oxide_builtins/array" }
-oxide_builtins_collections = { path = "../oxide_builtins/collections" }
-oxide_builtins_core = { path = "../oxide_builtins/core" }
-oxide_builtins_host = { path = "../oxide_builtins/host" }
-oxide_builtins_iterators = { path = "../oxide_builtins/iterators" }
-oxide_builtins_module = { path = "../oxide_builtins/module" }
-oxide_builtins_primitives = { path = "../oxide_builtins/primitives" }
-oxide_builtins_string = { path = "../oxide_builtins/string" }
-oxide_kernel = { path = "../oxide_kernel" }
-oxide_runtime_api = { path = "../oxide_runtime_api" }
-oxide_types = { path = "../oxide_types" }
-oxide_log = { path = "../oxide_log" }
-bumpalo.workspace = true
-fast-float.workspace = true
-parking_lot.workspace = true
-ryu.workspace = true
-memchr.workspace = true
-regex.workspace = true
-chrono.workspace = true
-indexmap.workspace = true
-smallvec.workspace = true
-unicode-normalization.workspace = true
-rustc-hash.workspace = true
-num-bigint = "0.4"
-num-traits = "0.2"
+oxide_props = { path = "../oxide_props" }
 
 [dev-dependencies]
 proptest.workspace = true
 regress.workspace = true
 oxide_builtins = { path = "../oxide_builtins" }
 oxide_builtins_module = { path = "../oxide_builtins/module" }
+oxide_builtins_primitives = { path = "../oxide_builtins/primitives" }
+oxide_builtins_host = { path = "../oxide_builtins/host" }
+oxide_builtins_core = { path = "../oxide_builtins/core" }
 oxide_host = { path = "../oxide_host" }
 oxide_test262 = { path = "../oxide_test262" }
 oxide_ir = { path = "../oxide_ir" }
 oxide_emit = { path = "../oxide_emit" }
 oxide_compiler = { path = "../oxide_compiler" }
 oxide_parser = { path = "../oxide_parser" }
+oxide_types = { path = "../oxide_types" }
+oxide_runtime_api = { path = "../oxide_runtime_api" }
+oxide_kernel = { path = "../oxide_kernel" }
+oxide_bytecode = { path = "../oxide_bytecode" }
+num-bigint = "0.4"
 criterion = { version = "0.5", features = ["html_reports"] }
 
 [[bench]]

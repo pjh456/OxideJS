@@ -482,6 +482,7 @@ pub fn deliver_self_message(vm: &mut Vm, value: MessageValue) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use oxide_vm::PropOps;
     use std::time::Instant;
 
     use oxide_compiler::compiler::Compiler;

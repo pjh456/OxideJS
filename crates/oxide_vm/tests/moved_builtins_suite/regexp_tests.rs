@@ -3,6 +3,7 @@
 use oxide_types::object::JsObject;
 use oxide_types::value::JsValue;
 use oxide_vm::vm::Vm;
+use oxide_vm::PropOps;
 use std::sync::Arc;
 
 use oxide_runtime_api::HostKernel;
