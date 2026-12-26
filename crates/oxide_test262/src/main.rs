@@ -28,6 +28,7 @@ use discovery::discover_tests;
 use harness::{HarnessModuleCache, HarnessPrefixCache, HarnessSources, HARNESS};
 use heartbeat::write_heartbeat;
 use judge::{categorize_fail, TestOutcome, TestResult};
+use oxide_engine::Engine;
 use oxide_log::{Level, LogConfig, Output, SUBSYSTEM_COUNT};
 use report::{append_fail_log, format_fail_categories, format_fail_groupings, format_fail_list, verbose_line};
 use runner::{build_runner_engine, process_path, CURRENT_TEST_PATH};
@@ -110,20 +111,56 @@ fn resolve_test_path(base_dir: &Path, path: &Path) -> PathBuf {
     }
 }
 
+/// 引擎跨线程句柄：`Engine` 含 `!Send` 会话状态（`JsObject` 持裸属性指针），
+/// 看门狗线程需要持有它。同一引擎的并发写者只有当前测试线程与超时泄漏的挂起
+/// 线程，kernel 重建换 `Arc` 后旧引擎由泄漏线程的 `Arc` 吊住，互不越界。
+struct SendEngine(Arc<Engine>);
+unsafe impl Send for SendEngine {}
+
+/// 子进程 per-test 看门狗预算：非子进程返回 None（并行模式逐位不变）。
+/// 子进程预算取监督者同一 `OXIDE_TEST262_TIMEOUT_SECS`（默认 10）减 1 秒，
+/// 保证子进程看门狗先于父进程超时触发：子进程记 timeout 跳过并续跑，父进程
+/// 看到新心跳不杀进程，重启税归零。下限 1 秒。
+fn watchdog_budget(timeout_secs: Option<u64>, child: bool) -> Option<Duration> {
+    if !child {
+        return None;
+    }
+    Some(Duration::from_secs(timeout_secs.unwrap_or(10).saturating_sub(1).max(1)))
+}
+
+/// 在带超时的线程上跑一个测试：到期返回 None（调用方记 timeout 跳过续跑），
+/// 线程不杀、不等回收，超时泄漏的线程自行烧完留在内核里。
+fn run_with_watchdog<T: Send + 'static>(budget: Duration, f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::Builder::new()
+        .stack_size(16 * 1024 * 1024)
+        .spawn(move || {
+            let _ = tx.send(f());
+        })
+        .expect("failed to spawn per-test watchdog thread");
+    rx.recv_timeout(budget).ok()
+}
+
 /// 在窗口 `[start, end)` 上顺序执行测试，返回窗口聚合统计。
 ///
 /// 窗口区间是测试下标范围；引擎参数经 `WorkerParams` 传入；心跳回调在每个测试
 /// 完成后（`stats.record` 之后）调用，返回需累加到 `hb_write_errors` 的写失败数。
 /// kernel 重建与批内 sweep 时机与并行模式逐位一致（每 `kernel_batch` 测试重建，
-/// 批内每 500 测试 sweep）。
+/// 批内每 500 测试 sweep）。子进程（`OXIDE_TEST262_CHILD_CHUNK` 已设）内每个
+/// 测试另跑在 `watchdog_budget` 超时的线程上，超时记 timeout 跳过续跑。
 fn run_worker_window(
     start: usize, end: usize, params: &WorkerParams,
     on_heartbeat: &mut impl FnMut(usize, &TestResult, &RunStats) -> usize,
 ) -> RunStats {
-    let mut engine = build_runner_engine();
+    let mut engine = Arc::new(build_runner_engine());
     let harness_sources = HARNESS.get_or_init(HarnessSources::new);
     let mut stats = RunStats::default();
     let mut tests_since_kernel_reset = 0usize;
+    let child = std::env::var_os("OXIDE_TEST262_CHILD_CHUNK").is_some();
+    let timeout_secs = std::env::var("OXIDE_TEST262_TIMEOUT_SECS")
+        .ok()
+        .and_then(|s| s.parse::<u64>().ok());
+    let watchdog = watchdog_budget(timeout_secs, child);
 
     for i in start..end {
         let path_str = params.paths[i].display().to_string();
@@ -142,16 +179,50 @@ fn run_worker_window(
             eprintln!("  [worker] running: {path_str}");
         }
 
-        let result = process_path(
-            &test_path,
-            &params.filter,
-            params.no_skip,
-            params.no_regalloc,
-            &engine,
-            harness_sources,
-            &params.harness_cache,
-            &params.harness_module_cache,
-        );
+        let result = match watchdog {
+            Some(budget) => {
+                let engine = SendEngine(Arc::clone(&engine));
+                let filter = params.filter.clone();
+                let harness_cache = params.harness_cache.clone();
+                let harness_module_cache = params.harness_module_cache.clone();
+                let no_skip = params.no_skip;
+                let no_regalloc = params.no_regalloc;
+                let watchdog_path = test_path.clone();
+                let watchdog_path_str = path_str.clone();
+                run_with_watchdog(budget, move || {
+                    CURRENT_TEST_PATH.with(|p| *p.borrow_mut() = watchdog_path_str.clone());
+                    process_path(
+                        &watchdog_path,
+                        &filter,
+                        no_skip,
+                        no_regalloc,
+                        &engine.0,
+                        harness_sources,
+                        &harness_cache,
+                        &harness_module_cache,
+                    )
+                })
+                .unwrap_or_else(|| {
+                    let msg = format!("per-test watchdog timeout ({}s)", budget.as_secs());
+                    eprintln!("  [watchdog] timeout ({}s) on test: {path_str}", budget.as_secs());
+                    if no_skip {
+                        TestResult::fail(test_path.clone(), budget.as_millis() as u64, msg)
+                    } else {
+                        TestResult::skip(test_path.clone(), msg)
+                    }
+                })
+            }
+            None => process_path(
+                &test_path,
+                &params.filter,
+                params.no_skip,
+                params.no_regalloc,
+                &engine,
+                harness_sources,
+                &params.harness_cache,
+                &params.harness_module_cache,
+            ),
+        };
         stats.record(i, &result);
         // COMPLETED 心跳：先写心跳再追加旁路失败行（崩溃恢复
         // 无漏项、无双计的写序契约）。
@@ -166,7 +237,7 @@ fn run_worker_window(
             // 先 sweep 是对 doomed 核白做一次 O(50k) 清理。
             // 泄漏 VM 不断言：崩溃测试遗留的存活 VM 经 Arc 吊住旧核，
             // id 在旧核内仍有效，重建新核 id 空间独立，直接重建即可。
-            engine = build_runner_engine();
+            engine = Arc::new(build_runner_engine());
             tests_since_kernel_reset = 0;
         } else if tests_since_kernel_reset % 500 == 0 {
             engine.kernel().sweep_runner_forges(); // 批内 50k 兜底（数据依赖）
@@ -497,6 +568,7 @@ fn run_tests() -> bool {
 mod tests {
     use super::resolve_test_path;
     use std::path::{Path, PathBuf};
+    use std::time::Duration;
 
     /// 相对路径必须以固定基准拼接，不受运行中工作目录切换影响。
     #[test]
@@ -515,6 +587,28 @@ mod tests {
         assert_eq!(
             resolve_test_path(base, Path::new("/data/test262/test/a.js")),
             PathBuf::from("/data/test262/test/a.js")
+        );
+    }
+
+    /// 看门狗预算：非子进程无看门狗；子进程取超时预算减 1 秒，下限 1 秒。
+    #[test]
+    fn watchdog_budget_rules() {
+        assert_eq!(super::watchdog_budget(None, false), None);
+        assert_eq!(super::watchdog_budget(None, true), Some(Duration::from_secs(9)));
+        assert_eq!(super::watchdog_budget(Some(10), true), Some(Duration::from_secs(9)));
+        assert_eq!(super::watchdog_budget(Some(1), true), Some(Duration::from_secs(1)));
+    }
+
+    /// 看门狗执行：预算内完成返回结果，超期返回 None（调用方记 timeout 续跑）。
+    #[test]
+    fn run_with_watchdog_returns_result_or_none() {
+        assert_eq!(super::run_with_watchdog(Duration::from_secs(5), || 42u8), Some(42));
+        assert_eq!(
+            super::run_with_watchdog(Duration::from_millis(50), || {
+                std::thread::sleep(Duration::from_secs(2));
+                7u8
+            }),
+            None
         );
     }
 }

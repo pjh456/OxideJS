@@ -82,6 +82,8 @@ fn record_timeout_or_crash(stats: &mut RunStats, no_skip: bool, index: usize, el
 /// 子进程被杀死、按路径报告肇事者，并由全新子进程从肇事者之后续跑；子进程
 /// 在测试中途崩溃也经同路径恢复，恢复基于最后完成下标，无漏项。子进程死亡后
 /// 读取旁路失败行并入 fail_records。超时/崩溃默认计为 skip，`--no-skip` 下计为失败。
+/// 子进程内另有 per-test 看门狗（预算为同一超时减 1 秒），挂起在子进程内记
+/// timeout 跳过续跑，父进程的杀进程重启路径只兜真崩溃与心跳间隙超时。
 ///
 /// # 注意事项
 /// - `transport` 是窗口级传输实例（跨子进程重启存活），六操作与文件生命周期
@@ -263,7 +265,7 @@ pub(crate) fn run_supervised(
             .ok()
             .and_then(|s| s.parse::<u64>().ok())
             .filter(|&n| n > 0)
-            .unwrap_or(60),
+            .unwrap_or(15),
     );
 
     let mut windows: Vec<(usize, usize, usize)> = Vec::new();
@@ -405,7 +407,13 @@ pub(crate) fn run_supervised(
                                     startup_grace,
                                     paths,
                                     window_id,
-                                    &mut LocalFileWindowTransport::new(exe, args, paths_file, window_id),
+                                    &mut LocalFileWindowTransport::new(
+                                        exe,
+                                        args,
+                                        paths_file,
+                                        window_id,
+                                        timeout.as_secs(),
+                                    ),
                                 );
                                 stats.merge(window_stats);
                             }

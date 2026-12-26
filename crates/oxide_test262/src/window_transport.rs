@@ -36,7 +36,7 @@ pub(crate) enum PollResult {
 /// 生命周期与日志辅助。LocalFile 臂是现状文件协议，远程臂将来是窗口指派/
 /// 心跳/失败记录/现场/kill/DONE 帧。
 pub(crate) trait WindowTransport {
-    /// 派生一个跑 `[wstart, wend)` 的子进程（LocalFile：九项环境变量加
+    /// 派生一个跑 `[wstart, wend)` 的子进程（LocalFile：十项环境变量加
     /// sidecar 双写，打开失败回退丢弃不中断）。
     fn assign(&mut self, wstart: usize, wend: usize) -> Result<(), SpawnError>;
     /// 读最新心跳（缺失/畸形返回 None，调用方下一拍重试）。
@@ -68,6 +68,9 @@ pub(crate) struct LocalFileWindowTransport {
     hb_path: PathBuf,
     log_path: PathBuf,
     pc_path: PathBuf,
+    /// 父进程 per-test 超时（秒）：经 `OXIDE_TEST262_TIMEOUT_SECS` 传给子进程，
+    /// 子进程看门狗与父进程判定共用同一预算来源。
+    timeout_secs: u64,
     /// 旁路失败行已消费字节偏移：窗口级状态，跨子进程重启保留（防双计）。
     fails_consumed: usize,
     child: Option<Child>,
@@ -75,7 +78,7 @@ pub(crate) struct LocalFileWindowTransport {
 
 impl LocalFileWindowTransport {
     /// 构造传输：按 pid 加 window_id 命名规则算好三个文件路径（与现状一致）。
-    pub(crate) fn new(exe: &Path, args: &[String], paths_file: &Path, window_id: usize) -> Self {
+    pub(crate) fn new(exe: &Path, args: &[String], paths_file: &Path, window_id: usize, timeout_secs: u64) -> Self {
         let hb_path = std::env::temp_dir().join(format!("oxide_t262_hb_{}_{}.txt", std::process::id(), window_id));
         let log_path = hb_path.with_extension("log");
         let pc_path = std::env::temp_dir().join(format!("oxide_t262_pc_{}_{}.txt", std::process::id(), window_id));
@@ -86,6 +89,7 @@ impl LocalFileWindowTransport {
             hb_path,
             log_path,
             pc_path,
+            timeout_secs,
             fails_consumed: 0,
             child: None,
         }
@@ -116,6 +120,7 @@ impl WindowTransport for LocalFileWindowTransport {
             .env("OXIDE_TEST262_HEARTBEAT", &self.hb_path)
             .env("OXIDE_TEST262_PC_WATCH", &self.pc_path)
             .env("OXIDE_TEST262_PATHS_FILE", &self.paths_file)
+            .env("OXIDE_TEST262_TIMEOUT_SECS", self.timeout_secs.to_string())
             .env("OXIDE_TEST262_CHILD_CHUNK", "1")
             .env("OXIDE_TEST262_ALLOW_FAIL_EXIT", "1")
             .env_remove("OXIDE_TEST262_CHUNK_SIZE")

@@ -193,8 +193,8 @@ impl RunConfig {
           \x20  OXIDE_LOG                          per-subsystem log levels (default off)\n\
           \x20  OXIDE_TEST262_WORKERS              worker threads in parallel mode (default = available parallelism, 4 under --no-skip)\n\
           \x20  OXIDE_TEST262_WINDOW                 supervised tests per child window (default 5000)\n\
-          \x20  OXIDE_TEST262_TIMEOUT_SECS          per-test wall-clock timeout in supervised mode (default 10)\n\
-          \x20  OXIDE_TEST262_STARTUP_GRACE_SECS    grace for a child's first heartbeat (default 60)\n\
+          \x20  OXIDE_TEST262_TIMEOUT_SECS          per-test wall-clock timeout in supervised mode (default 10); spawned children also run each test on a watchdog thread with this budget minus 1s\n\
+          \x20  OXIDE_TEST262_STARTUP_GRACE_SECS    grace for a child's first heartbeat (default 15)\n\
           \x20  OXIDE_TEST262_SUPERVISORS          concurrent supervised windows (default 16)\n\
           \x20  OXIDE_TEST262_RUNNING_LOG            log every test as it starts (any value)\n\
           \x20  OXIDE_TEST262_HEARTBEAT              heartbeat file path (supervised/chunked)\n\
