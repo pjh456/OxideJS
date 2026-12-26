@@ -33,8 +33,9 @@ import json
 import math
 import re
 import sys
-import tomllib
 from pathlib import Path
+
+from oxide_repo import RepoError, load_toml, workspace_members
 
 argv = sys.argv[1:]
 JSON_MODE = "--json" in argv
@@ -375,9 +376,8 @@ def discover_test_targets(cdir: Path) -> list[tuple[str, Path]]:
     manifest: dict = {}
     if manifest_path.is_file():
         try:
-            with manifest_path.open("rb") as f:
-                manifest = tomllib.load(f)
-        except (OSError, tomllib.TOMLDecodeError):
+            manifest = load_toml(manifest_path)
+        except RepoError:
             manifest = {}
     for entry in manifest.get("test", []):
         if not isinstance(entry, dict):
@@ -413,14 +413,14 @@ def discover_test_targets(cdir: Path) -> list[tuple[str, Path]]:
 
 
 def collect_crates() -> list[tuple[str, int, dict[str, int], list[str]]]:
-    """扫描 crates/ 下全部 crate，返回 (crate 名, src 用例数, {目标名: 用例数}, 问题)。
+    """扫描 workspace 中 crates/ 直属成员，返回 (crate 名, src 用例数, {目标名: 用例数}, 问题)。
 
     目标用例数递归跟随 mod 声明。显式 [[test]] 的源文件不存在时记问题并跳过该目标。
     """
     result: list[tuple[str, int, dict[str, int], list[str]]] = []
-    for cdir in sorted((REPO / "crates").iterdir()):
-        if not cdir.is_dir():
-            continue
+    # 矩阵只覆盖 crates/ 直属成员；嵌套子 crate 的用例计入各自直属父目录的扫描。
+    crates_root = REPO / "crates"
+    for cdir in sorted(d for d in workspace_members(REPO) if d.parent == crates_root):
         name = cdir.name
         src_tests = count_dir(cdir / "src")
         targets: dict[str, int] = {}

@@ -47,9 +47,11 @@ from __future__ import annotations
 import argparse
 import re
 import sys
-import tomllib
 from pathlib import Path
 from typing import Any
+
+from oxide_repo import RepoError as WorkspaceError
+from oxide_repo import expand_members, load_toml
 
 MAX_AFFECTED_CRATES = 8
 OXIDE_VM_CRATE = "oxide_vm"
@@ -75,10 +77,6 @@ DEP_SECTIONS = (
 )
 
 
-class WorkspaceError(Exception):
-    """Raised when workspace manifests cannot be resolved safely."""
-
-
 def normalize_path(raw: str) -> str | None:
     path = raw.strip().replace("\\", "/")
     while path.startswith("./"):
@@ -92,31 +90,6 @@ def normalize_path(raw: str) -> str | None:
 
 def is_full_path(path: str) -> bool:
     return path in ROOT_FULL_PATHS or path.startswith(ROOT_FULL_PREFIXES)
-
-
-def expand_members(repo: Path, members: Any) -> list[Path]:
-    if not isinstance(members, list) or not members:
-        raise WorkspaceError("workspace.members is missing or empty")
-    dirs: list[Path] = []
-    for entry in members:
-        if not isinstance(entry, str) or not entry:
-            raise WorkspaceError(f"invalid workspace member: {entry!r}")
-        if any(ch in entry for ch in "*?["):
-            matches = sorted(p for p in repo.glob(entry) if p.is_dir())
-            if not matches:
-                raise WorkspaceError(f"workspace member glob matched nothing: {entry}")
-            dirs.extend(matches)
-        else:
-            dirs.append(repo / entry)
-    return dirs
-
-
-def load_toml(path: Path) -> dict[str, Any]:
-    try:
-        with path.open("rb") as handle:
-            return tomllib.load(handle)
-    except (OSError, tomllib.TOMLDecodeError) as exc:
-        raise WorkspaceError(f"cannot parse {path}: {exc}") from exc
 
 
 def resolve_dep_crate(

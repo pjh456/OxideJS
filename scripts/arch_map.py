@@ -17,10 +17,11 @@ import json
 import re
 import subprocess
 import sys
-import tomllib
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
+
+from oxide_repo import load_toml, workspace_members
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT_DIR = ROOT / ".w1mer" / "codebase"
@@ -34,11 +35,6 @@ FORBIDDEN_NORMAL_EDGES = {
     ("oxide_regalloc", "oxide_vm"),
     ("oxide_ir", "oxide_emit"),
 }
-
-
-def read_manifest(path: Path):
-    with open(path, "rb") as f:
-        return tomllib.load(f)
 
 
 def internal(dep: str) -> bool:
@@ -115,22 +111,21 @@ def cochange(limit_commits: int):
 
 
 def build():
-    root_manifest = read_manifest(ROOT / "Cargo.toml")
-    members = root_manifest["workspace"]["members"]
+    members = workspace_members(ROOT)
     crates = {}
     edges = []
     for m in members:
-        manifest = read_manifest(ROOT / m / "Cargo.toml")
+        manifest = load_toml(m / "Cargo.toml")
         name = manifest["package"]["name"]
         deps = {
             "normal": sorted(k for k in manifest.get("dependencies", {}) if internal(k)),
             "dev": sorted(k for k in manifest.get("dev-dependencies", {}) if internal(k)),
             "build": sorted(k for k in manifest.get("build-dependencies", {}) if internal(k)),
         }
-        loc_src, loc_test, files, tests = count_code(ROOT / m)
+        loc_src, loc_test, files, tests = count_code(m)
         crates[name] = {
             "name": name,
-            "path": m,
+            "path": m.relative_to(ROOT).as_posix(),
             "role": crate_role(name),
             "doc": f".w1mer/codebase/{name}.md" if (DOC_DIR / f"{name}.md").exists() else None,
             "doc_lines": (len((DOC_DIR / f"{name}.md").read_text(encoding="utf-8").splitlines())
