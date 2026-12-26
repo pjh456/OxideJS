@@ -4,14 +4,9 @@ use oxide_runtime_api as coercion;
 use oxide_types::value::JsValue;
 use smallvec::SmallVec;
 
-/// 判断 JsValue 是否为 BigInt 且值为 0（num_bigint 零值判断）。
-fn bigint_is_zero(v: &num_bigint::BigInt) -> bool {
-    num_traits::Zero::is_zero(v)
-}
-
 /// int+int 加法：结果落在 i32 范围则保 int，否则升 double。
 #[inline(always)]
-fn int_add(a: i32, b: i32) -> JsValue {
+pub(crate) fn int_add(a: i32, b: i32) -> JsValue {
     match a.checked_add(b) {
         Some(v) => JsValue::int(v),
         None => JsValue::float(a as f64 + b as f64),
@@ -20,7 +15,7 @@ fn int_add(a: i32, b: i32) -> JsValue {
 
 /// int+int 减法：结果落在 i32 范围则保 int，否则升 double。
 #[inline(always)]
-fn int_sub(a: i32, b: i32) -> JsValue {
+pub(crate) fn int_sub(a: i32, b: i32) -> JsValue {
     match a.checked_sub(b) {
         Some(v) => JsValue::int(v),
         None => JsValue::float(a as f64 - b as f64),
@@ -49,11 +44,100 @@ fn int_dec(a: i32) -> JsValue {
 
 /// int+int 乘法：结果落在 i32 范围则保 int，否则升 double。
 #[inline(always)]
-fn int_mul(a: i32, b: i32) -> JsValue {
+pub(crate) fn int_mul(a: i32, b: i32) -> JsValue {
     match a.checked_mul(b) {
         Some(v) => JsValue::int(v),
         None => JsValue::float(a as f64 * b as f64),
     }
+}
+
+/// int+int 除法：恒走 f64（整数除法无 int 保持语义）。
+#[inline(always)]
+pub(crate) fn int_div(a: i32, b: i32) -> JsValue {
+    JsValue::float(a as f64 / b as f64)
+}
+
+/// int+int 取模：结果落在 i32 范围则保 int，否则升 double。
+#[inline(always)]
+pub(crate) fn int_mod(a: i32, b: i32) -> JsValue {
+    match a.checked_rem(b) {
+        Some(v) => JsValue::int(v),
+        None => JsValue::float(a as f64 % b as f64),
+    }
+}
+
+/// 二元数值运算合并骨架：int 快路径（`$intop` 保持/升级 int）、double 快路径、
+/// BigInt 快路径（`$check_zero` 仅除/模抛零除 RangeError）与 coerce 慢路径
+/// （Symbol 守卫、`$string` 加法字符串拼接、BigInt 混合判定、to_number 数值尾）。
+/// ADD 系传 `$string` true；SUB/MUL/DIV/MOD 传 false。操作数寄存器与目标寄存器
+/// 由 `$a`/`$b`/`$rd` 给出（复合运算 `$a`=`$rd`）。
+#[macro_export]
+macro_rules! binary_arith {
+    ($self:ident, $a:expr, $b:expr, $rd:expr, $op:tt, $intop:expr, $check_zero:expr, $string:literal) => {{
+        let lv = $self.regs[$a];
+        let rv = $self.regs[$b];
+        if lv.is_int() && rv.is_int() {
+            $self.regs[$rd] = ($intop)(lv.as_int(), rv.as_int());
+        } else if lv.is_double() && rv.is_double() {
+            $self.regs[$rd] = JsValue::float(lv.as_double() $op rv.as_double());
+        } else if lv.is_bigint() && rv.is_bigint() {
+            let l = $self.bigint_value(lv).clone();
+            let r = $self.bigint_value(rv).clone();
+            if $check_zero && num_traits::Zero::is_zero(&r) {
+                // 仅除/模对 BigInt 零除数抛 RangeError；其余二元运算遇 0n 正常计算。
+                $self.raise_range_error("Division by zero")?;
+                $self.regs[$rd] = JsValue::undefined();
+            } else {
+                $self.regs[$rd] = $self.new_bigint(l $op r);
+            }
+        } else {
+            // 注意：混合 BigInt/Number 检查不能在此前置（对象操作数如
+            // `{valueOf: () => 2n}` 需先 ToPrimitive 再判定），统一放 coerce 之后。
+            let l = $self.coerce_primitive_bounded(lv, coercion::ToPrimitiveHint::Number)?;
+            let r = $self.coerce_primitive_bounded(rv, coercion::ToPrimitiveHint::Number)?;
+            if l.is_symbol() || r.is_symbol() {
+                // ToNumber/ToString(Symbol) 抛 TypeError（ECMA-262 §7.1.4），
+                // 消息按分流走向取对应文本；先于 BigInt 混合判定。
+                let msg = if $string && (l.is_string() || r.is_string()) {
+                    "Cannot convert a Symbol value to a string"
+                } else {
+                    "Cannot convert a Symbol value to a number"
+                };
+                $self.raise_type_error(msg)?;
+                $self.regs[$rd] = JsValue::undefined();
+            } else if $string && (l.is_string() || r.is_string()) {
+                $self.regs[$rd] = $self.concat_strings(l, r);
+            } else {
+                $crate::binary_arith_tail!($self, l, r, $rd, $op, $check_zero);
+            }
+        }
+    }};
+}
+
+/// coerce 后数值尾：BigInt 双值（零除检查）、BigInt 混合 TypeError、to_number 数值。
+#[macro_export]
+macro_rules! binary_arith_tail {
+    ($self:ident, $l:expr, $r:expr, $rd:expr, $op:tt, $check_zero:expr) => {
+        if $l.is_bigint() && $r.is_bigint() {
+            // 包装对象 coerce 后暴露双 BigInt（如 Object(2n) / 2n）。
+            let lv = $self.bigint_value($l).clone();
+            let rv = $self.bigint_value($r).clone();
+            if $check_zero && num_traits::Zero::is_zero(&rv) {
+                $self.raise_range_error("Division by zero")?;
+                $self.regs[$rd] = JsValue::undefined();
+            } else {
+                $self.regs[$rd] = $self.new_bigint(lv $op rv);
+            }
+        } else if $l.is_bigint() != $r.is_bigint() {
+            // 包装对象 coerce 后暴露 BigInt 混合（如 Object(1n) - 1）。
+            $self.raise_type_error("Cannot mix BigInt and other types, use explicit conversions")?;
+            $self.regs[$rd] = JsValue::undefined();
+        } else {
+            let ln = coercion::to_number($l);
+            let rn = coercion::to_number($r);
+            $self.regs[$rd] = JsValue::float(ln $op rn);
+        }
+    };
 }
 
 /// `+` 系运算在数值/字符串分流前的 Symbol 守卫。
@@ -91,42 +175,7 @@ impl Vm {
     #[inline(always)]
     pub fn dispatch_add(&mut self, rd: usize, a: usize, b: usize) -> Result<(), String> {
         vm_trace!("ADD rd={} r{}={:?} r{}={:?}", rd, a, self.regs[a], b, self.regs[b]);
-        let lv = self.regs[a];
-        let rv = self.regs[b];
-        if lv.is_int() && rv.is_int() {
-            self.regs[rd] = int_add(lv.as_int(), rv.as_int());
-            return Ok(());
-        }
-        if lv.is_double() && rv.is_double() {
-            self.regs[rd] = JsValue::float(lv.as_double() + rv.as_double());
-            return Ok(());
-        }
-        if lv.is_bigint() && rv.is_bigint() {
-            self.regs[rd] = self.new_bigint(self.bigint_value(lv) + self.bigint_value(rv));
-            return Ok(());
-        }
-        // 注意：不能在此前置检查 BigInt 混合（`lv.is_bigint() || rv.is_bigint()`）——
-        // 对象操作数（如 `{valueOf: () => 2n}`）需先 ToPrimitive 再判定，混合检查
-        // 必须放在 coerce 之后。
-        let lhs = self.coerce_primitive_bounded(lv, coercion::ToPrimitiveHint::Number)?;
-        let rhs = self.coerce_primitive_bounded(rv, coercion::ToPrimitiveHint::Number)?;
-        reject_symbol_add!(self, lhs, rhs);
-        if lhs.is_string() || rhs.is_string() {
-            self.regs[rd] = self.concat_strings(lhs, rhs);
-            return Ok(());
-        }
-        if lhs.is_bigint() && rhs.is_bigint() {
-            self.regs[rd] = self.new_bigint(self.bigint_value(lhs) + self.bigint_value(rhs));
-            return Ok(());
-        }
-        if lhs.is_bigint() != rhs.is_bigint() {
-            // 包装对象 coerce 后暴露 BigInt：与另一非 BigInt 非字符串操作数混合加法
-            // 必须抛 TypeError（规范只允许 String + BigInt 走字符串拼接）。
-            return self.raise_type_error("Cannot mix BigInt and other types, use explicit conversions");
-        }
-        let ln = coercion::to_number(lhs);
-        let rn = coercion::to_number(rhs);
-        self.regs[rd] = JsValue::float(ln + rn);
+        binary_arith!(self, a, b, rd, +, int_add, false, true);
         Ok(())
     }
 
@@ -143,7 +192,7 @@ impl Vm {
     /// - 新建 Cons 节点 + 可能的数字叶子，登记到 session 生命周期。回收点仅在
     ///   dispatch 指令边界（结果已写寄存器后检查），链接期子节点天然安全，
     ///   无需在途保护。
-    fn concat_strings(&mut self, lhs: JsValue, rhs: JsValue) -> JsValue {
+    pub(crate) fn concat_strings(&mut self, lhs: JsValue, rhs: JsValue) -> JsValue {
         // 小链急切扁平：总单元长 ≤ 阈值时单次预分配写齐，零叶子转换 / Cons 节点 /
         // 惰性扁平化开销——良形小串场景载荷与旧字节路径逐位一致（该场景 rope 的
         // O(1) 链接收益低于其固定开销）。
@@ -338,195 +387,35 @@ impl Vm {
 
     pub fn dispatch_compound_add(&mut self, rd: usize, a: usize) -> Result<(), String> {
         vm_trace!("COMPOUND_ADD rd={} r{}={:?}", rd, a, self.regs[a]);
-        let lv = self.regs[rd];
-        let rv = self.regs[a];
-        if lv.is_int() && rv.is_int() {
-            self.regs[rd] = int_add(lv.as_int(), rv.as_int());
-            return Ok(());
-        }
-        if lv.is_double() && rv.is_double() {
-            self.regs[rd] = JsValue::float(lv.as_double() + rv.as_double());
-            return Ok(());
-        }
-        if lv.is_bigint() && rv.is_bigint() {
-            self.regs[rd] = self.new_bigint(self.bigint_value(lv) + self.bigint_value(rv));
-            return Ok(());
-        }
-        let lhs = self.coerce_primitive_bounded(lv, coercion::ToPrimitiveHint::Number)?;
-        let rhs = self.coerce_primitive_bounded(rv, coercion::ToPrimitiveHint::Number)?;
-        reject_symbol_add!(self, lhs, rhs);
-        if lhs.is_string() || rhs.is_string() {
-            self.regs[rd] = self.concat_strings(lhs, rhs);
-            return Ok(());
-        }
-        if lhs.is_bigint() && rhs.is_bigint() {
-            self.regs[rd] = self.new_bigint(self.bigint_value(lhs) + self.bigint_value(rhs));
-            return Ok(());
-        }
-        if lhs.is_bigint() != rhs.is_bigint() {
-            // 包装对象 coerce 后暴露 BigInt：与另一非 BigInt 非字符串操作数混合加法
-            // 必须抛 TypeError（规范只允许 String + BigInt 走字符串拼接）。
-            return self.raise_type_error("Cannot mix BigInt and other types, use explicit conversions");
-        }
-        let ln = coercion::to_number(lhs);
-        let rn = coercion::to_number(rhs);
-        self.regs[rd] = JsValue::float(ln + rn);
+        binary_arith!(self, rd, a, rd, +, int_add, false, true);
         Ok(())
     }
 
     #[inline(always)]
     pub fn dispatch_compound_sub(&mut self, rd: usize, a: usize) -> Result<(), String> {
         vm_trace!("COMPOUND_SUB rd={} r{}={:?}", rd, a, self.regs[a]);
-        let lv = self.regs[rd];
-        let rv = self.regs[a];
-        if lv.is_int() && rv.is_int() {
-            self.regs[rd] = int_sub(lv.as_int(), rv.as_int());
-            return Ok(());
-        }
-        if lv.is_double() && rv.is_double() {
-            self.regs[rd] = JsValue::float(lv.as_double() - rv.as_double());
-            return Ok(());
-        }
-        if lv.is_bigint() && rv.is_bigint() {
-            self.regs[rd] = self.new_bigint(self.bigint_value(lv) - self.bigint_value(rv));
-            return Ok(());
-        }
-        let l = self.coerce_primitive_bounded(lv, coercion::ToPrimitiveHint::Number)?;
-        let r = self.coerce_primitive_bounded(rv, coercion::ToPrimitiveHint::Number)?;
-        reject_symbol_number!(self, l, r);
-        if l.is_bigint() && r.is_bigint() {
-            self.regs[rd] = self.new_bigint(self.bigint_value(l) - self.bigint_value(r));
-            return Ok(());
-        }
-        if l.is_bigint() != r.is_bigint() {
-            return self.raise_type_error("Cannot mix BigInt and other types, use explicit conversions");
-        }
-        let ln = coercion::to_number(l);
-        let rn = coercion::to_number(r);
-        self.regs[rd] = JsValue::float(ln - rn);
+        binary_arith!(self, rd, a, rd, -, int_sub, false, false);
         Ok(())
     }
 
     #[inline(always)]
     pub fn dispatch_compound_mul(&mut self, rd: usize, a: usize) -> Result<(), String> {
         vm_trace!("COMPOUND_MUL rd={} r{}={:?}", rd, a, self.regs[a]);
-        let lv = self.regs[rd];
-        let rv = self.regs[a];
-        if lv.is_int() && rv.is_int() {
-            self.regs[rd] = int_mul(lv.as_int(), rv.as_int());
-            return Ok(());
-        }
-        if lv.is_double() && rv.is_double() {
-            self.regs[rd] = JsValue::float(lv.as_double() * rv.as_double());
-            return Ok(());
-        }
-        if lv.is_bigint() && rv.is_bigint() {
-            self.regs[rd] = self.new_bigint(self.bigint_value(lv) * self.bigint_value(rv));
-            return Ok(());
-        }
-        let l = self.coerce_primitive_bounded(lv, coercion::ToPrimitiveHint::Number)?;
-        let r = self.coerce_primitive_bounded(rv, coercion::ToPrimitiveHint::Number)?;
-        reject_symbol_number!(self, l, r);
-        if l.is_bigint() && r.is_bigint() {
-            self.regs[rd] = self.new_bigint(self.bigint_value(l) * self.bigint_value(r));
-            return Ok(());
-        }
-        if l.is_bigint() != r.is_bigint() {
-            return self.raise_type_error("Cannot mix BigInt and other types, use explicit conversions");
-        }
-        let ln = coercion::to_number(l);
-        let rn = coercion::to_number(r);
-        self.regs[rd] = JsValue::float(ln * rn);
+        binary_arith!(self, rd, a, rd, *, int_mul, false, false);
         Ok(())
     }
 
     #[inline(always)]
     pub fn dispatch_compound_div(&mut self, rd: usize, a: usize) -> Result<(), String> {
         vm_trace!("COMPOUND_DIV rd={} r{}={:?}", rd, a, self.regs[a]);
-        let lv = self.regs[rd];
-        let rv = self.regs[a];
-        if lv.is_int() && rv.is_int() {
-            self.regs[rd] = JsValue::float(lv.as_int() as f64 / rv.as_int() as f64);
-            return Ok(());
-        }
-        if lv.is_double() && rv.is_double() {
-            self.regs[rd] = JsValue::float(lv.as_double() / rv.as_double());
-            return Ok(());
-        }
-        if lv.is_bigint() && rv.is_bigint() {
-            let r = self.bigint_value(rv);
-            if bigint_is_zero(r) {
-                return self.raise_error_kind("RangeError", "Division by zero");
-            }
-            self.regs[rd] = self.new_bigint(self.bigint_value(lv) / r);
-            return Ok(());
-        }
-        let l = self.coerce_primitive_bounded(lv, coercion::ToPrimitiveHint::Number)?;
-        let r = self.coerce_primitive_bounded(rv, coercion::ToPrimitiveHint::Number)?;
-        reject_symbol_number!(self, l, r);
-        if l.is_bigint() && r.is_bigint() {
-            let rv = self.bigint_value(r);
-            if bigint_is_zero(rv) {
-                return self.raise_error_kind("RangeError", "Division by zero");
-            }
-            self.regs[rd] = self.new_bigint(self.bigint_value(l) / rv);
-            return Ok(());
-        }
-        if l.is_bigint() != r.is_bigint() {
-            return self.raise_type_error("Cannot mix BigInt and other types, use explicit conversions");
-        }
-        let ln = coercion::to_number(l);
-        let rn = coercion::to_number(r);
-        self.regs[rd] = JsValue::float(ln / rn);
+        binary_arith!(self, rd, a, rd, /, int_div, true, false);
         Ok(())
     }
 
     #[inline(always)]
     pub fn dispatch_compound_mod(&mut self, rd: usize, a: usize) -> Result<(), String> {
         vm_trace!("COMPOUND_MOD rd={} r{}={:?}", rd, a, self.regs[a]);
-        let lv = self.regs[rd];
-        let rv = self.regs[a];
-        if lv.is_int() && rv.is_int() {
-            let a = lv.as_int();
-            let b = rv.as_int();
-            if b != 0 {
-                if let Some(v) = a.checked_rem(b) {
-                    self.regs[rd] = JsValue::int(v);
-                    return Ok(());
-                }
-            }
-            self.regs[rd] = JsValue::float(a as f64 % b as f64);
-            return Ok(());
-        }
-        if lv.is_double() && rv.is_double() {
-            self.regs[rd] = JsValue::float(lv.as_double() % rv.as_double());
-            return Ok(());
-        }
-        if lv.is_bigint() && rv.is_bigint() {
-            let r = self.bigint_value(rv);
-            if bigint_is_zero(r) {
-                return self.raise_error_kind("RangeError", "Division by zero");
-            }
-            self.regs[rd] = self.new_bigint(self.bigint_value(lv) % r);
-            return Ok(());
-        }
-        let l = self.coerce_primitive_bounded(lv, coercion::ToPrimitiveHint::Number)?;
-        let r = self.coerce_primitive_bounded(rv, coercion::ToPrimitiveHint::Number)?;
-        reject_symbol_number!(self, l, r);
-        if l.is_bigint() && r.is_bigint() {
-            let rv = self.bigint_value(r);
-            if bigint_is_zero(rv) {
-                return self.raise_error_kind("RangeError", "Division by zero");
-            }
-            self.regs[rd] = self.new_bigint(self.bigint_value(l) % rv);
-            return Ok(());
-        }
-        if l.is_bigint() != r.is_bigint() {
-            return self.raise_type_error("Cannot mix BigInt and other types, use explicit conversions");
-        }
-        let ln = coercion::to_number(l);
-        let rn = coercion::to_number(r);
-        self.regs[rd] = JsValue::float(ln % rn);
+        binary_arith!(self, rd, a, rd, %, int_mod, true, false);
         Ok(())
     }
 
@@ -582,7 +471,7 @@ impl Vm {
         let exp_u32 = match u32::try_from(exp) {
             Ok(e) => e,
             Err(_) => {
-                self.raise_error_kind("RangeError", "Exponent must be positive")?;
+                self.raise_range_error("Exponent must be positive")?;
                 return Ok(JsValue::undefined());
             }
         };

@@ -1,64 +1,40 @@
-//! dispatch 主循环：逐指令解码与 OpCode 臂分派、执行期 GC 安全点、
-//! 步数/分配上限采样与二元运算宏 `binary_arith!`。
+//! dispatch 主循环：逐指令解码与 OpCode 臂分派、执行期 GC 安全点与
+//! 步数/分配上限采样。二元运算宏骨架 `binary_arith!` 在 dispatch/arithmetic。
 
 use crate::PropOps;
 use std::io::Write;
 
-use num_traits::Zero;
 use oxide_bytecode::opcode::{self, OpCode, STORE_GLOBAL_LEX_CONST_BIT, STORE_GLOBAL_LEX_UNINIT_BIT};
 use oxide_runtime_api as coercion;
 use oxide_types::value::JsValue;
 
 use super::Vm;
-use crate::{vm_error, vm_trace, vm_warn};
+use crate::dispatch::arithmetic::int_div;
+use crate::{binary_arith, vm_error, vm_trace, vm_warn};
 
-macro_rules! binary_arith {
-    ($self:ident, $a:expr, $b:expr, $rd:expr, $op:tt, $check_zero:expr) => {{
-        let lv = $self.regs[$a];
-        let rv = $self.regs[$b];
-        if lv.is_int() && rv.is_int() {
-            $self.regs[$rd] = JsValue::float(lv.as_int() as f64 $op rv.as_int() as f64);
-        } else if lv.is_bigint() && rv.is_bigint() {
-            let l = $self.bigint_value(lv).clone();
-            let r = $self.bigint_value(rv).clone();
-            if r.is_zero() && $check_zero {
-                // 仅除/模对 BigInt 零除数抛 RangeError；SUB/MUL 等其余二元运算
-                // 遇到 0n 必须正常计算（Number 路径走 f64 inf/NaN）。
-                $self.raise_error_kind("RangeError", "Division by zero")?;
-                $self.regs[$rd] = JsValue::undefined();
-            } else {
-                $self.regs[$rd] = $self.new_bigint(l $op r);
-            }
-        } else {
-            // 注意：混合 BigInt/Number 检查不能在此前置（对象操作数如
-            // `{valueOf: () => 2n}` 需先 ToPrimitive 再判定），统一放 coerce 之后。
-            let l = $self.coerce_primitive_bounded(lv, coercion::ToPrimitiveHint::Number)?;
-            let r = $self.coerce_primitive_bounded(rv, coercion::ToPrimitiveHint::Number)?;
-            if l.is_symbol() || r.is_symbol() {
-                // ToNumber(Symbol) 抛 TypeError（ECMA-262 §7.1.4），先于 BigInt 混合判定。
-                $self.raise_type_error("Cannot convert a Symbol value to a number")?;
-                $self.regs[$rd] = JsValue::undefined();
-            } else if l.is_bigint() && r.is_bigint() {
-                // 包装对象 coerce 后暴露双 BigInt（如 Object(2n) / 2n）。
-                let lv = $self.bigint_value(l).clone();
-                let rv = $self.bigint_value(r).clone();
-                if rv.is_zero() && $check_zero {
-                    $self.raise_error_kind("RangeError", "Division by zero")?;
-                    $self.regs[$rd] = JsValue::undefined();
-                } else {
-                    $self.regs[$rd] = $self.new_bigint(lv $op rv);
-                }
-            } else if l.is_bigint() != r.is_bigint() {
-                // 包装对象 coerce 后暴露 BigInt 混合（如 Object(1n) - 1）。
-                $self.raise_type_error("Cannot mix BigInt and other types, use explicit conversions")?;
-                $self.regs[$rd] = JsValue::undefined();
-            } else {
-                let ln = coercion::to_number(l);
-                let rn = coercion::to_number(r);
-                $self.regs[$rd] = JsValue::float(ln $op rn);
-            }
+/// 纯转发臂体：单次 dispatch 调用并 `?` 传播，无其他逻辑。
+macro_rules! fwd {
+    ($call:expr) => {{
+        $call?;
+    }};
+}
+
+/// 纯转发臂体（无异常传播）：单次 dispatch 调用，返回值为 `()`。
+macro_rules! fwd_void {
+    ($call:expr) => {{
+        $call;
+    }};
+}
+
+/// 纯转发臂体（bool 重入）：`Ok(true)` 续循环、`Ok(false)` 落入后续臂、`Err` 返回。
+macro_rules! fwd_bool {
+    ($call:expr) => {
+        match $call {
+            Ok(true) => continue,
+            Ok(false) => {}
+            Err(e) => return Err(e),
         }
-    }}
+    };
 }
 
 impl Vm {
@@ -313,61 +289,29 @@ impl Vm {
                     return Ok(self.regs[0]);
                 }
 
-                OpCode::LOAD_CONST => {
-                    self.dispatch_load_const(rd, instr)?;
-                }
+                OpCode::LOAD_CONST => fwd!(self.dispatch_load_const(rd, instr)),
 
-                OpCode::LOAD_GLOBAL => match self.dispatch_load_global(rd, instr) {
-                    Ok(true) => continue,
-                    Ok(false) => {}
-                    Err(e) => return Err(e),
-                },
+                OpCode::LOAD_GLOBAL => fwd_bool!(self.dispatch_load_global(rd, instr)),
 
-                OpCode::LOAD_GLOBAL_LEX => match self.dispatch_load_global_lex(rd, instr) {
-                    Ok(true) => continue,
-                    Ok(false) => {}
-                    Err(e) => return Err(e),
-                },
+                OpCode::LOAD_GLOBAL_LEX => fwd_bool!(self.dispatch_load_global_lex(rd, instr)),
 
-                OpCode::CHECK_VAR_LEX_COLLISION => {
-                    self.dispatch_check_var_lex_collision(instr)?;
-                }
+                OpCode::CHECK_VAR_LEX_COLLISION => fwd!(self.dispatch_check_var_lex_collision(instr)),
 
-                OpCode::CHECK_VAR_LEX_COLLISION_ENV => {
-                    self.dispatch_check_var_lex_collision_env(instr)?;
-                }
+                OpCode::CHECK_VAR_LEX_COLLISION_ENV => fwd!(self.dispatch_check_var_lex_collision_env(instr)),
 
-                OpCode::CHECK_EVAL_NO_DEL => {
-                    self.dispatch_check_eval_no_del(rd, a, b)?;
-                }
+                OpCode::CHECK_EVAL_NO_DEL => fwd!(self.dispatch_check_eval_no_del(rd, a, b)),
 
-                OpCode::CHECK_VAR_LEX_MIRROR_MEMBER => {
-                    self.dispatch_check_var_lex_mirror_member(rd, instr)?;
-                }
+                OpCode::CHECK_VAR_LEX_MIRROR_MEMBER => fwd!(self.dispatch_check_var_lex_mirror_member(rd, instr)),
 
-                OpCode::CHECK_VAR_LEX_ENV_MEMBER => {
-                    self.dispatch_check_var_lex_env_member(rd, a, b)?;
-                }
+                OpCode::CHECK_VAR_LEX_ENV_MEMBER => fwd!(self.dispatch_check_var_lex_env_member(rd, a, b)),
 
-                OpCode::LOAD_GLOBAL_TYPEOF => {
-                    self.dispatch_load_global_typeof(rd, instr)?;
-                }
+                OpCode::LOAD_GLOBAL_TYPEOF => fwd!(self.dispatch_load_global_typeof(rd, instr)),
 
-                OpCode::CREATE_CLOSURE => {
-                    self.dispatch_create_closure(rd, instr)?;
-                }
-                OpCode::MAKE_CELL => {
-                    self.dispatch_make_cell(rd, instr)?;
-                }
-                OpCode::MAKE_CELL_FRESH => {
-                    self.dispatch_make_cell_fresh(rd, instr)?;
-                }
-                OpCode::DISPOSE_REGISTER => {
-                    self.dispatch_dispose_register(rd, a);
-                }
-                OpCode::DISPOSE_MARK => {
-                    self.dispatch_dispose_mark();
-                }
+                OpCode::CREATE_CLOSURE => fwd!(self.dispatch_create_closure(rd, instr)),
+                OpCode::MAKE_CELL => fwd!(self.dispatch_make_cell(rd, instr)),
+                OpCode::MAKE_CELL_FRESH => fwd!(self.dispatch_make_cell_fresh(rd, instr)),
+                OpCode::DISPOSE_REGISTER => fwd_void!(self.dispatch_dispose_register(rd, a)),
+                OpCode::DISPOSE_MARK => fwd_void!(self.dispatch_dispose_mark()),
                 OpCode::DISPOSE_POP => {
                     self.dispatch_dispose_pop()?;
                     // `await using` 释放的异步挂起：挂起时须像 AWAIT 一样让内嵌
@@ -377,129 +321,75 @@ impl Vm {
                         return Ok(JsValue::undefined());
                     }
                 }
-                OpCode::CELL_GET => {
-                    self.dispatch_cell_get(rd, a, b)?;
-                }
-                OpCode::CELL_GET_TOLERANT => {
-                    self.dispatch_cell_get_tolerant(rd, a, b)?;
-                }
-                OpCode::CELL_SET => {
-                    self.dispatch_cell_set(a, b)?;
-                }
-                OpCode::LOAD_UPVALUE => {
-                    self.dispatch_load_upvalue(rd, instr)?;
-                }
-                OpCode::LOAD_UPVALUE_TOLERANT => {
-                    self.dispatch_load_upvalue_tolerant(rd, instr)?;
-                }
-                OpCode::STORE_UPVALUE => {
-                    self.dispatch_store_upvalue(rd, a, b)?;
-                }
+                OpCode::CELL_GET => fwd!(self.dispatch_cell_get(rd, a, b)),
+                OpCode::CELL_GET_TOLERANT => fwd!(self.dispatch_cell_get_tolerant(rd, a, b)),
+                OpCode::CELL_SET => fwd!(self.dispatch_cell_set(a, b)),
+                OpCode::LOAD_UPVALUE => fwd!(self.dispatch_load_upvalue(rd, instr)),
+                OpCode::LOAD_UPVALUE_TOLERANT => fwd!(self.dispatch_load_upvalue_tolerant(rd, instr)),
+                OpCode::STORE_UPVALUE => fwd!(self.dispatch_store_upvalue(rd, a, b)),
                 OpCode::CREATE_REGEXP => match self.dispatch_create_regexp(rd, a, b) {
                     Ok(Some(result)) => return Ok(result),
                     Ok(None) => {}
                     Err(e) => return Err(e),
                 },
 
-                OpCode::ADD => {
-                    self.dispatch_add(rd, a, b)?;
-                }
+                OpCode::ADD => fwd!(self.dispatch_add(rd, a, b)),
 
-                OpCode::CONCAT_N => {
-                    self.dispatch_concat_n(rd, a)?;
-                }
+                OpCode::CONCAT_N => fwd!(self.dispatch_concat_n(rd, a)),
 
                 OpCode::SUB => {
-                    binary_arith!(self, a, b, rd, -, false);
+                    binary_arith!(self, a, b, rd, -, |x: i32, y: i32| JsValue::float(x as f64 - y as f64), false, false);
                 }
 
                 OpCode::MUL => {
-                    binary_arith!(self, a, b, rd, *, false);
+                    binary_arith!(self, a, b, rd, *, |x: i32, y: i32| JsValue::float(x as f64 * y as f64), false, false);
                 }
 
                 OpCode::DIV => {
-                    binary_arith!(self, a, b, rd, /, true);
+                    binary_arith!(self, a, b, rd, /, int_div, true, false);
                 }
 
                 OpCode::MOD => {
-                    binary_arith!(self, a, b, rd, %, true);
+                    binary_arith!(self, a, b, rd, %, |x: i32, y: i32| JsValue::float(x as f64 % y as f64), true, false);
                 }
 
-                OpCode::EXP => {
-                    self.dispatch_exp(rd, a, b)?;
-                }
+                OpCode::EXP => fwd!(self.dispatch_exp(rd, a, b)),
 
-                OpCode::NEG => {
-                    self.dispatch_neg(rd, a)?;
-                }
+                OpCode::NEG => fwd!(self.dispatch_neg(rd, a)),
 
-                OpCode::BIT_AND => {
-                    self.dispatch_bit_and(rd, a, b)?;
-                }
+                OpCode::BIT_AND => fwd!(self.dispatch_bit_and(rd, a, b)),
 
-                OpCode::BIT_OR => {
-                    self.dispatch_bit_or(rd, a, b)?;
-                }
+                OpCode::BIT_OR => fwd!(self.dispatch_bit_or(rd, a, b)),
 
-                OpCode::BIT_XOR => {
-                    self.dispatch_bit_xor(rd, a, b)?;
-                }
+                OpCode::BIT_XOR => fwd!(self.dispatch_bit_xor(rd, a, b)),
 
-                OpCode::SHL => {
-                    self.dispatch_shl(rd, a, b)?;
-                }
+                OpCode::SHL => fwd!(self.dispatch_shl(rd, a, b)),
 
-                OpCode::SHR => {
-                    self.dispatch_shr(rd, a, b)?;
-                }
+                OpCode::SHR => fwd!(self.dispatch_shr(rd, a, b)),
 
-                OpCode::USHR => {
-                    self.dispatch_ushr(rd, a, b)?;
-                }
+                OpCode::USHR => fwd!(self.dispatch_ushr(rd, a, b)),
 
-                OpCode::BIT_NOT => {
-                    self.dispatch_bit_not(rd, a)?;
-                }
+                OpCode::BIT_NOT => fwd!(self.dispatch_bit_not(rd, a)),
 
-                OpCode::EQ => {
-                    self.dispatch_eq(rd, a, b)?;
-                }
+                OpCode::EQ => fwd!(self.dispatch_eq(rd, a, b)),
 
-                OpCode::NEQ => {
-                    self.dispatch_neq(rd, a, b)?;
-                }
+                OpCode::NEQ => fwd!(self.dispatch_neq(rd, a, b)),
 
-                OpCode::LT => {
-                    self.dispatch_lt(rd, a, b)?;
-                }
+                OpCode::LT => fwd!(self.dispatch_lt(rd, a, b)),
 
-                OpCode::GT => {
-                    self.dispatch_gt(rd, a, b)?;
-                }
+                OpCode::GT => fwd!(self.dispatch_gt(rd, a, b)),
 
-                OpCode::LTE => {
-                    self.dispatch_lte(rd, a, b)?;
-                }
+                OpCode::LTE => fwd!(self.dispatch_lte(rd, a, b)),
 
-                OpCode::GTE => {
-                    self.dispatch_gte(rd, a, b)?;
-                }
+                OpCode::GTE => fwd!(self.dispatch_gte(rd, a, b)),
 
-                OpCode::STRICT_EQ => {
-                    self.dispatch_strict_eq(rd, a, b);
-                }
+                OpCode::STRICT_EQ => fwd_void!(self.dispatch_strict_eq(rd, a, b)),
 
-                OpCode::STRICT_NEQ => {
-                    self.dispatch_strict_neq(rd, a, b);
-                }
+                OpCode::STRICT_NEQ => fwd_void!(self.dispatch_strict_neq(rd, a, b)),
 
-                OpCode::UNARY_PLUS => {
-                    self.dispatch_unary_plus(rd, a)?;
-                }
+                OpCode::UNARY_PLUS => fwd!(self.dispatch_unary_plus(rd, a)),
 
-                OpCode::JMP => {
-                    self.dispatch_jmp(instr);
-                }
+                OpCode::JMP => fwd_void!(self.dispatch_jmp(instr)),
 
                 OpCode::BREAK => {
                     self.dispatch_break(instr)?;
@@ -520,82 +410,38 @@ impl Vm {
                     }
                 }
 
-                OpCode::JMP_IF_FALSE => {
-                    self.dispatch_jmp_if_false(rd, instr);
-                }
+                OpCode::JMP_IF_FALSE => fwd_void!(self.dispatch_jmp_if_false(rd, instr)),
 
-                OpCode::JMP_IF_TRUE => {
-                    self.dispatch_jmp_if_true(rd, instr);
-                }
+                OpCode::JMP_IF_TRUE => fwd_void!(self.dispatch_jmp_if_true(rd, instr)),
 
-                OpCode::JMP_IF_NULLISH => {
-                    self.dispatch_jmp_if_nullish(rd, instr);
-                }
+                OpCode::JMP_IF_NULLISH => fwd_void!(self.dispatch_jmp_if_nullish(rd, instr)),
 
-                OpCode::LOAD_VAR => match self.dispatch_load_var(rd, a) {
-                    Ok(true) => continue,
-                    Ok(false) => {}
-                    Err(e) => return Err(e),
-                },
+                OpCode::LOAD_VAR => fwd_bool!(self.dispatch_load_var(rd, a)),
 
-                OpCode::STORE_VAR => match self.dispatch_store_var(rd, a, b) {
-                    Ok(true) => continue,
-                    Ok(false) => {}
-                    Err(e) => return Err(e),
-                },
+                OpCode::STORE_VAR => fwd_bool!(self.dispatch_store_var(rd, a, b)),
 
                 OpCode::MOV => {
                     vm_trace!("MOV r{} = r{}", rd, a);
                     self.regs[rd] = self.regs[a];
                 }
 
-                OpCode::SPILL => {
-                    self.dispatch_spill(rd)?;
-                }
+                OpCode::SPILL => fwd!(self.dispatch_spill(rd)),
 
-                OpCode::UNSPILL => {
-                    self.dispatch_unspill(rd)?;
-                }
+                OpCode::UNSPILL => fwd!(self.dispatch_unspill(rd)),
 
-                OpCode::CALL => match self.dispatch_call(rd, a, b) {
-                    Ok(true) => continue,
-                    Ok(false) => {}
-                    Err(e) => return Err(e),
-                },
+                OpCode::CALL => fwd_bool!(self.dispatch_call(rd, a, b)),
 
-                OpCode::CALL_NATIVE => {
-                    self.dispatch_call_native(rd, a, b)?;
-                }
+                OpCode::CALL_NATIVE => fwd!(self.dispatch_call_native(rd, a, b)),
 
-                OpCode::CALL_SPREAD => match self.dispatch_call_spread(rd, a, b) {
-                    Ok(true) => continue,
-                    Ok(false) => {}
-                    Err(e) => return Err(e),
-                },
+                OpCode::CALL_SPREAD => fwd_bool!(self.dispatch_call_spread(rd, a, b)),
 
-                OpCode::NEW_EXPRESSION => match self.dispatch_new_expression(rd, a, b) {
-                    Ok(true) => continue,
-                    Ok(false) => {}
-                    Err(e) => return Err(e),
-                },
+                OpCode::NEW_EXPRESSION => fwd_bool!(self.dispatch_new_expression(rd, a, b)),
 
-                OpCode::NEW_EXPRESSION_SPREAD => match self.dispatch_new_expression_spread(rd, a, b) {
-                    Ok(true) => continue,
-                    Ok(false) => {}
-                    Err(e) => return Err(e),
-                },
+                OpCode::NEW_EXPRESSION_SPREAD => fwd_bool!(self.dispatch_new_expression_spread(rd, a, b)),
 
-                OpCode::SUPER_CALL => match self.dispatch_super_call(rd, a) {
-                    Ok(true) => continue,
-                    Ok(false) => {}
-                    Err(e) => return Err(e),
-                },
+                OpCode::SUPER_CALL => fwd_bool!(self.dispatch_super_call(rd, a)),
 
-                OpCode::SUPER_CALL_SPREAD => match self.dispatch_super_call_spread(rd, a) {
-                    Ok(true) => continue,
-                    Ok(false) => {}
-                    Err(e) => return Err(e),
-                },
+                OpCode::SUPER_CALL_SPREAD => fwd_bool!(self.dispatch_super_call_spread(rd, a)),
 
                 OpCode::SUPER_GET_PROP | OpCode::SUPER_STATIC_GET_PROP => {
                     match self.dispatch_super_get_prop(rd, a, b) {
@@ -605,33 +451,17 @@ impl Vm {
                     }
                 }
 
-                OpCode::SUPER_PUT_PROP => match self.dispatch_super_put_prop(rd, a, b) {
-                    Ok(true) => continue,
-                    Ok(false) => {}
-                    Err(e) => return Err(e),
-                },
+                OpCode::SUPER_PUT_PROP => fwd_bool!(self.dispatch_super_put_prop(rd, a, b)),
 
-                OpCode::SET_HOME_OBJECT => match self.dispatch_set_home_object(rd, a) {
-                    Ok(true) => continue,
-                    Ok(false) => {}
-                    Err(e) => return Err(e),
-                },
+                OpCode::SET_HOME_OBJECT => fwd_bool!(self.dispatch_set_home_object(rd, a)),
 
-                OpCode::DEFINE_ACCESSOR => {
-                    self.dispatch_define_accessor(rd, a, b)?;
-                }
+                OpCode::DEFINE_ACCESSOR => fwd!(self.dispatch_define_accessor(rd, a, b)),
 
-                OpCode::DEFINE_ACCESSOR_DYNAMIC => {
-                    self.dispatch_define_accessor_dynamic(rd, a, b)?;
-                }
+                OpCode::DEFINE_ACCESSOR_DYNAMIC => fwd!(self.dispatch_define_accessor_dynamic(rd, a, b)),
 
-                OpCode::DEFINE_PROP => {
-                    self.dispatch_define_prop(rd, a, b)?;
-                }
+                OpCode::DEFINE_PROP => fwd!(self.dispatch_define_prop(rd, a, b)),
 
-                OpCode::DEFINE_GLOBAL_PROP => {
-                    self.dispatch_define_global_prop(rd, a, b)?;
-                }
+                OpCode::DEFINE_GLOBAL_PROP => fwd!(self.dispatch_define_global_prop(rd, a, b)),
 
                 OpCode::DEFINE_GLOBAL_PROP_C => {
                     let key_idx = self.bytecode[self.pc] as u16;
@@ -645,9 +475,7 @@ impl Vm {
                     self.dispatch_define_global_prop_c_strict(a, key_idx)?;
                 }
 
-                OpCode::DEFINE_GLOBAL_PROP_IF_ABSENT => {
-                    self.dispatch_define_global_prop_if_absent(rd, a, b)?;
-                }
+                OpCode::DEFINE_GLOBAL_PROP_IF_ABSENT => fwd!(self.dispatch_define_global_prop_if_absent(rd, a, b)),
 
                 OpCode::DEFINE_GLOBAL_PROP_C_IF_ABSENT => {
                     let key_idx = self.bytecode[self.pc] as u16;
@@ -675,13 +503,9 @@ impl Vm {
                     )?;
                 }
 
-                OpCode::CAN_DECLARE_GLOBAL_FUNC => {
-                    self.dispatch_can_declare_global_func(rd, b)?;
-                }
+                OpCode::CAN_DECLARE_GLOBAL_FUNC => fwd!(self.dispatch_can_declare_global_func(rd, b)),
 
-                OpCode::DEFINE_GLOBAL_FUNC_BIND => {
-                    self.dispatch_define_global_func_bind(rd, a, b)?;
-                }
+                OpCode::DEFINE_GLOBAL_FUNC_BIND => fwd!(self.dispatch_define_global_func_bind(rd, a, b)),
 
                 OpCode::DEFINE_GLOBAL_FUNC_BIND_C => {
                     let key_idx = self.bytecode[self.pc] as u16;
@@ -739,200 +563,104 @@ impl Vm {
                     self.dispatch_property_op(op, rd, a, b)?;
                 }
 
-                OpCode::NEW_OBJECT => {
-                    self.dispatch_new_object(rd, instr)?;
-                }
+                OpCode::NEW_OBJECT => fwd!(self.dispatch_new_object(rd, instr)),
 
-                OpCode::NEW_SESSION_OBJECT => {
-                    self.dispatch_new_session_object(rd)?;
-                }
+                OpCode::NEW_SESSION_OBJECT => fwd!(self.dispatch_new_session_object(rd)),
 
-                OpCode::CREATE_ARGUMENTS => {
-                    self.dispatch_create_arguments(rd)?;
-                }
+                OpCode::CREATE_ARGUMENTS => fwd!(self.dispatch_create_arguments(rd)),
 
                 OpCode::CREATE_REST_ARRAY => {
                     let fixed_count = opcode::b(instr) as usize;
                     self.dispatch_create_rest_array(rd, fixed_count)?;
                 }
 
-                OpCode::NEW_ARRAY => {
-                    self.dispatch_new_array(rd, instr);
-                }
+                OpCode::NEW_ARRAY => fwd_void!(self.dispatch_new_array(rd, instr)),
 
-                OpCode::COMPOUND_ADD => {
-                    self.dispatch_compound_add(rd, a)?;
-                }
+                OpCode::COMPOUND_ADD => fwd!(self.dispatch_compound_add(rd, a)),
 
-                OpCode::COMPOUND_SUB => {
-                    self.dispatch_compound_sub(rd, a)?;
-                }
+                OpCode::COMPOUND_SUB => fwd!(self.dispatch_compound_sub(rd, a)),
 
-                OpCode::COMPOUND_MUL => {
-                    self.dispatch_compound_mul(rd, a)?;
-                }
+                OpCode::COMPOUND_MUL => fwd!(self.dispatch_compound_mul(rd, a)),
 
-                OpCode::COMPOUND_DIV => {
-                    self.dispatch_compound_div(rd, a)?;
-                }
+                OpCode::COMPOUND_DIV => fwd!(self.dispatch_compound_div(rd, a)),
 
-                OpCode::COMPOUND_MOD => {
-                    self.dispatch_compound_mod(rd, a)?;
-                }
+                OpCode::COMPOUND_MOD => fwd!(self.dispatch_compound_mod(rd, a)),
 
-                OpCode::COMPOUND_EXP => {
-                    self.dispatch_compound_exp(rd, a)?;
-                }
+                OpCode::COMPOUND_EXP => fwd!(self.dispatch_compound_exp(rd, a)),
 
-                OpCode::COMPOUND_AND => {
-                    self.dispatch_compound_bit_and(rd, a)?;
-                }
+                OpCode::COMPOUND_AND => fwd!(self.dispatch_compound_bit_and(rd, a)),
 
-                OpCode::COMPOUND_OR => {
-                    self.dispatch_compound_bit_or(rd, a)?;
-                }
+                OpCode::COMPOUND_OR => fwd!(self.dispatch_compound_bit_or(rd, a)),
 
-                OpCode::COMPOUND_XOR => {
-                    self.dispatch_compound_bit_xor(rd, a)?;
-                }
+                OpCode::COMPOUND_XOR => fwd!(self.dispatch_compound_bit_xor(rd, a)),
 
-                OpCode::COMPOUND_SHL => {
-                    self.dispatch_compound_shl(rd, a)?;
-                }
+                OpCode::COMPOUND_SHL => fwd!(self.dispatch_compound_shl(rd, a)),
 
-                OpCode::COMPOUND_SHR => {
-                    self.dispatch_compound_shr(rd, a)?;
-                }
+                OpCode::COMPOUND_SHR => fwd!(self.dispatch_compound_shr(rd, a)),
 
-                OpCode::COMPOUND_USHR => {
-                    self.dispatch_compound_ushr(rd, a)?;
-                }
+                OpCode::COMPOUND_USHR => fwd!(self.dispatch_compound_ushr(rd, a)),
 
-                OpCode::TYPEOF => {
-                    self.dispatch_typeof(rd, a);
-                }
+                OpCode::TYPEOF => fwd_void!(self.dispatch_typeof(rd, a)),
 
-                OpCode::TO_OBJECT => {
-                    self.dispatch_to_object(rd)?;
-                }
+                OpCode::TO_OBJECT => fwd!(self.dispatch_to_object(rd)),
 
-                OpCode::VOID => {
-                    self.dispatch_void(rd);
-                }
+                OpCode::VOID => fwd_void!(self.dispatch_void(rd)),
 
-                OpCode::TEMPLATE_STR => {
-                    self.dispatch_template_str(rd)?;
-                }
+                OpCode::TEMPLATE_STR => fwd!(self.dispatch_template_str(rd)),
 
-                OpCode::GET_TEMPLATE_OBJECT => {
-                    self.dispatch_get_template_object(rd)?;
-                }
+                OpCode::GET_TEMPLATE_OBJECT => fwd!(self.dispatch_get_template_object(rd)),
 
-                OpCode::DELETE_PROP_STATIC => match self.dispatch_delete_prop_static(rd) {
-                    Ok(true) => continue,
-                    Ok(false) => {}
-                    Err(e) => return Err(e),
-                },
+                OpCode::DELETE_PROP_STATIC => fwd_bool!(self.dispatch_delete_prop_static(rd)),
 
-                OpCode::DELETE_PROP_DYNAMIC => match self.dispatch_delete_prop_dynamic(rd, b) {
-                    Ok(true) => continue,
-                    Ok(false) => {}
-                    Err(e) => return Err(e),
-                },
+                OpCode::DELETE_PROP_DYNAMIC => fwd_bool!(self.dispatch_delete_prop_dynamic(rd, b)),
 
-                OpCode::INSTANCEOF => {
-                    self.dispatch_instanceof(rd, a, b)?;
-                }
+                OpCode::INSTANCEOF => fwd!(self.dispatch_instanceof(rd, a, b)),
 
-                OpCode::IN => {
-                    self.dispatch_in(rd, a, b)?;
-                }
+                OpCode::IN => fwd!(self.dispatch_in(rd, a, b)),
 
-                OpCode::WITH_HAS => match self.dispatch_with_has(rd, a, b) {
-                    Ok(true) => continue,
-                    Ok(false) => {}
-                    Err(e) => return Err(e),
-                },
+                OpCode::WITH_HAS => fwd_bool!(self.dispatch_with_has(rd, a, b)),
 
-                OpCode::NOT => {
-                    self.dispatch_not(rd, a);
-                }
+                OpCode::NOT => fwd_void!(self.dispatch_not(rd, a)),
 
-                OpCode::AND => {
-                    self.dispatch_and(rd, a, b);
-                }
+                OpCode::AND => fwd_void!(self.dispatch_and(rd, a, b)),
 
-                OpCode::OR => {
-                    self.dispatch_or(rd, a, b);
-                }
+                OpCode::OR => fwd_void!(self.dispatch_or(rd, a, b)),
 
-                OpCode::NULLISH => {
-                    self.dispatch_nullish(rd, a, b);
-                }
+                OpCode::NULLISH => fwd_void!(self.dispatch_nullish(rd, a, b)),
 
-                OpCode::INC_PRE => {
-                    self.dispatch_inc_pre(rd, a)?;
-                }
+                OpCode::INC_PRE => fwd!(self.dispatch_inc_pre(rd, a)),
 
-                OpCode::INC_POST => {
-                    self.dispatch_inc_post(rd, a)?;
-                }
+                OpCode::INC_POST => fwd!(self.dispatch_inc_post(rd, a)),
 
-                OpCode::DEC_PRE => {
-                    self.dispatch_dec_pre(rd, a)?;
-                }
+                OpCode::DEC_PRE => fwd!(self.dispatch_dec_pre(rd, a)),
 
-                OpCode::DEC_POST => {
-                    self.dispatch_dec_post(rd, a)?;
-                }
+                OpCode::DEC_POST => fwd!(self.dispatch_dec_post(rd, a)),
 
                 OpCode::MEMBER_INC | OpCode::MEMBER_DEC | OpCode::DYN_MEMBER_INC | OpCode::DYN_MEMBER_DEC => {
                     self.dispatch_member_op(op, rd, a, b)?;
                 }
 
-                OpCode::FOR_IN_INIT => {
-                    self.dispatch_for_in_init(a)?;
-                }
+                OpCode::FOR_IN_INIT => fwd!(self.dispatch_for_in_init(a)),
 
-                OpCode::FOR_IN_NEXT => {
-                    self.dispatch_for_in_next(rd)?;
-                }
+                OpCode::FOR_IN_NEXT => fwd!(self.dispatch_for_in_next(rd)),
 
-                OpCode::FOR_IN_DONE => {
-                    self.dispatch_for_in_done(rd);
-                }
+                OpCode::FOR_IN_DONE => fwd_void!(self.dispatch_for_in_done(rd)),
 
-                OpCode::FOR_IN_CLEANUP => {
-                    self.dispatch_for_in_cleanup();
-                }
+                OpCode::FOR_IN_CLEANUP => fwd_void!(self.dispatch_for_in_cleanup()),
 
-                OpCode::FOR_OF_INIT => {
-                    self.dispatch_for_of_init(a)?;
-                }
+                OpCode::FOR_OF_INIT => fwd!(self.dispatch_for_of_init(a)),
 
-                OpCode::FOR_OF_NEXT => {
-                    self.dispatch_for_of_next(rd)?;
-                }
+                OpCode::FOR_OF_NEXT => fwd!(self.dispatch_for_of_next(rd)),
 
-                OpCode::FOR_OF_DONE => {
-                    self.dispatch_for_of_done(rd)?;
-                }
+                OpCode::FOR_OF_DONE => fwd!(self.dispatch_for_of_done(rd)),
 
-                OpCode::FOR_OF_CLOSE => {
-                    self.dispatch_for_of_close()?;
-                }
+                OpCode::FOR_OF_CLOSE => fwd!(self.dispatch_for_of_close()),
 
-                OpCode::FOR_AWAIT_OF_INIT => {
-                    self.dispatch_for_await_of_init(a)?;
-                }
+                OpCode::FOR_AWAIT_OF_INIT => fwd!(self.dispatch_for_await_of_init(a)),
 
-                OpCode::FOR_AWAIT_OF_NEXT => {
-                    self.dispatch_for_await_of_next(rd)?;
-                }
+                OpCode::FOR_AWAIT_OF_NEXT => fwd!(self.dispatch_for_await_of_next(rd)),
 
-                OpCode::FOR_AWAIT_OF_DONE => {
-                    self.dispatch_for_await_of_done(rd, a)?;
-                }
+                OpCode::FOR_AWAIT_OF_DONE => fwd!(self.dispatch_for_await_of_done(rd, a)),
 
                 OpCode::FOR_AWAIT_OF_CLOSE => {
                     self.dispatch_for_await_of_close()?;
@@ -944,35 +672,19 @@ impl Vm {
                     }
                 }
 
-                OpCode::REST_OBJECT => {
-                    self.dispatch_rest_object(rd, a, b)?;
-                }
+                OpCode::REST_OBJECT => fwd!(self.dispatch_rest_object(rd, a, b)),
 
-                OpCode::SPREAD_OBJECT => {
-                    self.dispatch_spread_object(rd, a)?;
-                }
+                OpCode::SPREAD_OBJECT => fwd!(self.dispatch_spread_object(rd, a)),
 
-                OpCode::THROW => match self.dispatch_throw(rd) {
-                    Ok(true) => continue,
-                    Ok(false) => {}
-                    Err(e) => return Err(e),
-                },
+                OpCode::THROW => fwd_bool!(self.dispatch_throw(rd)),
 
-                OpCode::TRY_BEGIN => {
-                    self.dispatch_try_begin(instr);
-                }
+                OpCode::TRY_BEGIN => fwd_void!(self.dispatch_try_begin(instr)),
 
-                OpCode::TRY_END => {
-                    self.dispatch_try_end();
-                }
+                OpCode::TRY_END => fwd_void!(self.dispatch_try_end()),
 
-                OpCode::TRY_FINALLY_BEGIN => {
-                    self.dispatch_try_finally_begin(instr);
-                }
+                OpCode::TRY_FINALLY_BEGIN => fwd_void!(self.dispatch_try_finally_begin(instr)),
 
-                OpCode::TRY_FINALLY_ENTER => {
-                    self.dispatch_try_finally_enter();
-                }
+                OpCode::TRY_FINALLY_ENTER => fwd_void!(self.dispatch_try_finally_enter()),
 
                 OpCode::TRY_FINALLY_END => match self.dispatch_try_finally_end() {
                     Ok(Some(result)) => return Ok(result),
@@ -1034,6 +746,45 @@ impl Vm {
                     return Ok(JsValue::undefined());
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use oxide_bytecode::module::CompiledModule;
+    use oxide_bytecode::opcode::{encode, OpCode, ALL_OPCODES};
+    use std::sync::Arc;
+
+    /// OpCode 覆盖：每个 opcode 在 fresh VM 上跑一条指令（步数上限防跳转臂
+    /// 死循环），dispatch 臂不得 panic；JS 级错误视为已处理。
+    #[test]
+    fn every_opcode_dispatches_without_panic() {
+        for &op in ALL_OPCODES {
+            // 8 个零字垫底：消费扩展字的臂（模板串、全局 lex 存储等）读到
+            // 零操作数不越界；零字 opcode 为 NOP，空转无害。
+            let words: Vec<oxide_bytecode::opcode::Instr> = vec![
+                encode(op, 0, 0, 0),
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                encode(OpCode::HALT, 0, 0, 0),
+                encode(OpCode::HALT, 0, 0, 0),
+            ];
+            let mut module = CompiledModule::new();
+            module.bytecode = words.into();
+            module.n_registers = 16;
+            let module = Arc::new(module);
+            let mut vm = Vm::new();
+            vm.set_max_steps(Some(1000));
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| vm.run(&module)));
+            assert!(result.is_ok(), "opcode {:?} dispatch panic", op);
         }
     }
 }
