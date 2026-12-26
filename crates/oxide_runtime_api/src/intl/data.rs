@@ -23,6 +23,7 @@ thread_local! {
     static PROVIDER: BlobDataProvider = BlobDataProvider::try_new_from_static_blob(INTL_BLOB)
         .expect("embedded CLDR 49 blob must deserialize");
 
+
     /// locale 规范化器：别名、likely subtags（language / script-region / extended）
     /// 四类数据齐备才能跑完整 UTS35 规范化。
     static CANONICALIZER: LocaleCanonicalizer<LocaleExpander> = PROVIDER.with(|p| {
@@ -81,6 +82,21 @@ thread_local! {
         set.into_iter().collect()
     });
 
+    /// blob 支持的小数数字系统集合（DecimalDigitsV1 属性中的数字系统码）。
+    static NUMBERING_SYSTEMS: BTreeSet<String> = PROVIDER.with(|p| {
+        let ids = p
+            .iter_ids_for_marker(icu::decimal::provider::DecimalDigitsV1::INFO)
+            .expect("embedded blob must supply decimal digits");
+        let mut set = BTreeSet::new();
+        for id in ids {
+            let s = id.to_string();
+            if let Some((_, nu)) = s.split_once('/') {
+                set.insert(nu.to_string());
+            }
+        }
+        set
+    });
+
     /// `Intl.supportedValuesOf("unit")`：blob 中 unit 标识符集合。
     static UNITS: Vec<String> = PROVIDER.with(|p| {
         let ids = p.iter_ids_for_marker(UnitsIdV1::INFO).expect("embedded blob must supply unit identifiers");
@@ -93,6 +109,14 @@ thread_local! {
         }
         set.into_iter().collect()
     });
+}
+
+/// 嵌入 blob 的反序列化借用视图：格式化构造器在 `with_blob` 闭包内使用。
+pub(crate) type BlobRef<'a> = icu_provider::buf::DeserializingBufferProvider<'a, icu_provider_blob::BlobDataProvider>;
+
+/// 在当前线程的 blob provider 上执行闭包（格式化构造期借用）。
+pub(crate) fn with_blob<R>(f: impl FnOnce(BlobRef<'_>) -> R) -> R {
+    PROVIDER.with(|p| f(p.as_deserializing()))
 }
 
 /// 单个标签的 UTS35 规范化（CLDR 49）。解析失败时退回小写原串，与旧表对未知
@@ -124,4 +148,39 @@ pub fn timezones() -> Vec<String> {
 /// `Intl.supportedValuesOf("unit")` 数据。
 pub fn units() -> Vec<String> {
     UNITS.with(|v| v.clone())
+}
+
+/// 数字系统是否被 blob 支持（DecimalDigitsV1 有该码的数据）。
+pub fn numbering_system_supported(nu: &str) -> bool {
+    NUMBERING_SYSTEMS.with(|s| s.contains(nu))
+}
+
+/// blob 实际能提供小数符号数据的 locale：完整 locale 优先，失败退回语言子标签。
+pub fn blob_locale(locale: &str) -> String {
+    PROVIDER.with(|p| {
+        let dp = p.as_deserializing();
+        if decimal_symbols_ok(&dp, locale) {
+            return locale.to_string();
+        }
+        if let Some((lang, _)) = locale.split_once('-') {
+            if decimal_symbols_ok(&dp, lang) {
+                return lang.to_string();
+            }
+        }
+        locale.to_string()
+    })
+}
+
+fn decimal_symbols_ok(dp: &BlobRef<'_>, locale: &str) -> bool {
+    let Ok(l) = Locale::try_from_str(locale) else {
+        return false;
+    };
+    let dl = DataLocale::from(l);
+    let rsp: Result<DataPayload<icu::decimal::provider::DecimalSymbolsV1>, _> = dp
+        .load(DataRequest {
+            id: DataIdentifierBorrowed::for_locale(&dl),
+            ..Default::default()
+        })
+        .map(|r| r.payload);
+    rsp.is_ok()
 }

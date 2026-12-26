@@ -1212,6 +1212,8 @@ fn install_intl_ctor(env: BindEnv<'_>, intl: &mut JsObject, slot: BuiltinCtorSlo
     let proto = unsafe { &mut *proto_ptr };
     install_ctor_fn_length(env, ctor, slot);
     install_ctor_methods(env, ctor, slot);
+    install_proto_accessors(env, proto, slot);
+    install_proto_methods(env, proto, slot);
     install_symbol_tags(env, proto, slot);
     install_namespace_member(env, intl, slot);
 }

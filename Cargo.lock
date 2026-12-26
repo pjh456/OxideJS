@@ -559,6 +559,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2214fb00f669ee96bee5bb29dfb1ddabe058b2bc426817efc79afa03c9bc55ae"
 dependencies = [
  "displaydoc",
+ "ryu",
  "smallvec",
  "writeable",
 ]
@@ -916,6 +917,8 @@ version = "2.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0493e48731671e9a251b8d5555e337c451088dfb08e179543e45bd28d6983d4d"
 dependencies = [
+ "displaydoc",
+ "either",
  "icu_collections",
  "icu_locale_core",
  "icu_locale_fallback",
@@ -923,6 +926,7 @@ dependencies = [
  "icu_provider",
  "serde",
  "tinystr",
+ "writeable",
  "zerovec",
 ]
 
@@ -1863,6 +1867,7 @@ version = "0.21.86"
 dependencies = [
  "chrono",
  "fast-float",
+ "fixed_decimal",
  "icu",
  "icu_experimental",
  "icu_locale_fallback",
@@ -1880,7 +1885,9 @@ dependencies = [
  "regress",
  "ryu",
  "temporal",
+ "tinystr",
  "unicode-normalization",
+ "writeable",
 ]
 
 [[package]]

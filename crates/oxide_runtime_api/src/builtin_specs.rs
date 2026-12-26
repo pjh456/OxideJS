@@ -1987,6 +1987,35 @@ pub fn build_builtin_specs<V: VmHost>() -> BuiltinRegistry {
         ));
         specs.push(BuiltinSpec::namespace_member(name, ctor_slot));
     }
+    // Intl.NumberFormat 原型：format 为 getter（返回绑定函数），其余为方法。
+    specs.push(BuiltinSpec::proto_accessor_getter(
+        "format",
+        BuiltinCtorSlot::IntlNumberFormatConstructor,
+        crate::intl::number_format_format_getter::<V> as *const (),
+    ));
+    for (name, fn_ptr, nargs) in [
+        ("formatToParts", crate::intl::number_format_format_to_parts::<V> as *const (), 1),
+        ("resolvedOptions", crate::intl::number_format_resolved_options::<V> as *const (), 0),
+    ] {
+        specs.push(BuiltinSpec::proto_method(
+            name,
+            BuiltinCtorSlot::IntlNumberFormatConstructor,
+            nargs,
+            fn_ptr,
+        ));
+    }
+    for (name, fn_ptr, nargs) in [
+        ("select", crate::intl::plural_rules_select::<V> as *const (), 1),
+        ("selectRange", crate::intl::plural_rules_select_range::<V> as *const (), 2),
+        ("resolvedOptions", crate::intl::plural_rules_resolved_options::<V> as *const (), 0),
+    ] {
+        specs.push(BuiltinSpec::proto_method(
+            name,
+            BuiltinCtorSlot::IntlPluralRulesConstructor,
+            nargs,
+            fn_ptr,
+        ));
+    }
     // Event 族四组构造器（global 槽与构造器面 length 2，native 形参 2）。
     for (name, ctor_slot, ctor_fn) in [
         (

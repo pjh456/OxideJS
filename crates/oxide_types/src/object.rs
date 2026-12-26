@@ -249,6 +249,10 @@ impl JsObject {
     /// WeakSet 对象：条目表（弱键集合）存于 `native_data`。成员为弱边
     /// （GC mark 不产边），无强值边。
     pub const OBJ_TYPE_WEAK_SET: u8 = 41;
+    /// Intl.NumberFormat 实例：解析后的选项对象存于命名键（品牌判定依据）。
+    pub const OBJ_TYPE_NUMBER_FORMAT: u8 = 42;
+    /// Intl.PluralRules 实例：解析后的选项对象存于 prop 0（品牌判定依据）。
+    pub const OBJ_TYPE_PLURAL_RULES: u8 = 43;
     /// `is_session_epoch` 字段中的 session 标记位。
     pub const SESSION_EPOCH_BIT: u8 = 0x01;
     /// `is_session_epoch` 字段中的 GC 标记位。
@@ -325,6 +329,16 @@ impl JsObject {
     #[inline]
     pub fn is_weak_set_obj(&self) -> bool {
         self.type_tag == Self::OBJ_TYPE_WEAK_SET
+    }
+    /// 是否 Intl.NumberFormat 实例。
+    #[inline]
+    pub fn is_number_format_obj(&self) -> bool {
+        self.type_tag == Self::OBJ_TYPE_NUMBER_FORMAT
+    }
+    /// 是否 Intl.PluralRules 实例。
+    #[inline]
+    pub fn is_plural_rules_obj(&self) -> bool {
+        self.type_tag == Self::OBJ_TYPE_PLURAL_RULES
     }
     /// 是否 Raw JSON 对象（`JSON.rawJSON` 产物，序列化时直接输出原始文本）。
     #[inline]

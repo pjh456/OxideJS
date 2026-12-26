@@ -8,5 +8,9 @@
 mod cldr;
 mod data;
 mod native;
+mod number_format;
+mod plural_rules;
 
 pub use native::*;
+pub use number_format::*;
+pub use plural_rules::*;

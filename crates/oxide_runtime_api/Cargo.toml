@@ -27,6 +27,9 @@ icu_experimental.workspace = true
 icu_provider_blob.workspace = true
 icu_provider.workspace = true
 icu_locale_fallback.workspace = true
+fixed_decimal.workspace = true
+writeable.workspace = true
+tinystr.workspace = true
 
 [lints]
 workspace = true

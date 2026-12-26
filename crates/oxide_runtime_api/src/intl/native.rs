@@ -17,13 +17,27 @@ use crate::temporal::native_try;
 
 /// 把 `Result<_, String>` 错误文本转为异常值：优先取调用期间产生的未捕获
 /// 异常（getter 抛出等），无则按文本恢复 kind 创建错误对象。
-fn engine_error<H: VmHost>(vm: &mut H, text: &str) -> JsValue {
+/// "IntlLegacyConstructedSymbol" 的稳定符号键（全局注册去重，跨调用一致）。
+pub(crate) fn legacy_symbol_key<H: VmHost>(vm: &mut H) -> u32 {
+    const DESC: &str = "IntlLegacyConstructedSymbol";
+    let idx = match vm.symbol_lookup_global(DESC) {
+        Some(idx) => idx,
+        None => {
+            let idx = vm.symbol_intern(Some(DESC.to_string()));
+            vm.symbol_register_global(DESC.to_string(), idx);
+            idx
+        }
+    };
+    oxide_types::private_key::encode_symbol_key(vm.realm_id(), idx)
+}
+
+pub(crate) fn engine_error<H: VmHost>(vm: &mut H, text: &str) -> JsValue {
     vm.take_uncaught_value()
         .unwrap_or_else(|| crate::error::create_from_text(vm, text))
 }
 
 /// 按元素列表构造普通数组（CreateArrayFromList 语义）。
-fn make_array_from_list<H: VmHost>(vm: &mut H, items: &[JsValue]) -> JsValue {
+pub(crate) fn make_array_from_list<H: VmHost>(vm: &mut H, items: &[JsValue]) -> JsValue {
     let array_proto = vm.builtin_proto(ProtoKind::ArrayProto);
     let arr = vm.alloc_object(JsObject::new_array(
         EMPTY_SHAPE_ID,
@@ -44,7 +58,7 @@ fn make_array_from_list<H: VmHost>(vm: &mut H, items: &[JsValue]) -> JsValue {
 }
 
 /// 单个标签的校验与规范化：结构校验（RangeError）→ 规范化。
-fn canonicalize_one<H: VmHost>(vm: &mut H, s: &str) -> Result<String, JsValue> {
+pub(crate) fn canonicalize_one<H: VmHost>(vm: &mut H, s: &str) -> Result<String, JsValue> {
     if !cldr::is_structurally_valid(s) {
         return Err(crate::error::create_range_error(vm, "not a valid language tag"));
     }
@@ -55,7 +69,7 @@ fn canonicalize_one<H: VmHost>(vm: &mut H, s: &str) -> Result<String, JsValue> {
 /// 其余 ToObject → ToLength(length) → 逐元素 HasProperty/Get（尊重 getter）→
 /// 原始串去重 → 结构校验（RangeError）→ 规范化 → 规范化结果去重。
 /// 非字符串/对象元素抛 TypeError。
-fn canonicalize_locale_list<H: VmHost>(vm: &mut H, locales: JsValue) -> Result<Vec<String>, JsValue> {
+pub(crate) fn canonicalize_locale_list<H: VmHost>(vm: &mut H, locales: JsValue) -> Result<Vec<String>, JsValue> {
     if locales.is_undefined() {
         return Ok(Vec::new());
     }
@@ -127,44 +141,57 @@ pub fn get_canonical_locales<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult
 /// 新建的实例（规范：[[Value]]: numberFormat），描述符
 /// {writable:false, enumerable:false, configurable:false}。
 fn intl_ctor_impl<H: VmHost>(vm: &mut H, args: &[u8], proto_kind: ProtoKind, legacy: bool) -> NativeResult {
-    let proto_ptr = vm.builtin_proto(proto_kind);
-    if vm.constructing_native() {
-        return NativeResult::Ok(JsValue::undefined());
-    }
-    if !legacy {
-        return NativeResult::Err(crate::error::create_type_error(vm, "constructor requires new"));
-    }
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
-    if !this_val.is_object() {
-        return make_intl_instance(vm, proto_ptr);
-    }
-    let this_ptr = this_val.as_js_object_ptr();
-    if this_ptr.is_null() {
-        return make_intl_instance(vm, proto_ptr);
-    }
-    // this 的原型链包含本构造器原型（OrdinaryHasInstance 语义）：定义
-    // FallbackSymbol 并返回 this。
-    if crate::temporal::is_ctor_call(vm, args, proto_ptr) {
-        let this_obj = unsafe { &mut *this_ptr };
-        // 属性值取本次调用新建的实例（规范：[[Value]]: numberFormat）。
-        let instance_val = match make_intl_instance(vm, proto_ptr) {
-            NativeResult::Ok(v) => v,
-            NativeResult::Err(e) => return NativeResult::Err(e),
-            NativeResult::TailCall { .. } => unreachable!("make_intl_instance 不尾调用"),
-        };
-        let idx = vm.symbol_intern(Some("IntlLegacyConstructedSymbol".to_string()));
-        let key = oxide_types::private_key::encode_symbol_key(vm.realm_id(), idx);
-        let _ = vm.define_data_property(this_obj, key, instance_val, PropAttributes::new(false, false, false));
-        return NativeResult::Ok(this_val);
-    }
-    make_intl_instance(vm, proto_ptr)
+    let (ptr, ret) = match intl_ctor_pick(vm, args, proto_kind, legacy) {
+        Ok(pair) => pair,
+        Err(e) => return NativeResult::Err(e),
+    };
+    let _ = ptr;
+    NativeResult::Ok(ret)
 }
 
 /// 新建一个以指定原型为 `[[Prototype]]` 的空实例。
-fn make_intl_instance<H: VmHost>(vm: &mut H, proto_ptr: *mut JsObject) -> NativeResult {
+pub(crate) fn make_intl_instance<H: VmHost>(vm: &mut H, proto_ptr: *mut JsObject) -> JsValue {
     let proto = JsValue::from_js_object(proto_ptr);
     let obj = JsObject::new_empty(EMPTY_SHAPE_ID, proto);
-    NativeResult::Ok(JsValue::from_js_object(vm.alloc_object(obj)))
+    JsValue::from_js_object(vm.alloc_object(obj))
+}
+
+/// 类构造器（NumberFormat / PluralRules 等）的实例选择：构造调用取 args[0] 的
+/// this；legacy 构造器非构造调用走 FallbackSymbol 语义或新建实例。返回
+/// （待初始化的实例，native 调用返回值）：构造调用返回 undefined（VM 用 this），
+/// legacy 非构造调用返回应回传 JS 的值。
+pub(crate) fn intl_ctor_pick<H: VmHost>(
+    vm: &mut H, args: &[u8], proto_kind: ProtoKind, legacy: bool,
+) -> Result<(*mut JsObject, JsValue), JsValue> {
+    let proto_ptr = vm.builtin_proto(proto_kind);
+    if vm.constructing_native() {
+        let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+        let ptr = this_val.as_js_object_ptr();
+        if ptr.is_null() {
+            return Err(crate::error::create_type_error(vm, "Intl instance required"));
+        }
+        return Ok((ptr, JsValue::undefined()));
+    }
+    if !legacy {
+        return Err(crate::error::create_type_error(vm, "constructor requires new"));
+    }
+    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    if !this_val.is_object() {
+        let inst = make_intl_instance(vm, proto_ptr);
+        let ptr = inst.as_js_object_ptr();
+        return Ok((ptr, inst));
+    }
+    let this_ptr = this_val.as_js_object_ptr();
+    if crate::temporal::is_ctor_call(vm, args, proto_ptr) {
+        let inst = make_intl_instance(vm, proto_ptr);
+        let key = legacy_symbol_key(vm);
+        let this_obj = unsafe { &mut *this_ptr };
+        let _ = vm.define_data_property(this_obj, key, inst, PropAttributes::new(false, false, false));
+        return Ok((inst.as_js_object_ptr(), this_val));
+    }
+    let inst = make_intl_instance(vm, proto_ptr);
+    let ptr = inst.as_js_object_ptr();
+    Ok((ptr, inst))
 }
 
 macro_rules! intl_ctor_legacy {
@@ -184,11 +211,9 @@ macro_rules! intl_ctor {
 }
 
 // legacy 构造器：可非构造调用（FallbackSymbol 语义）。
-intl_ctor_legacy!(number_format_constructor, NumberFormatProto);
 intl_ctor_legacy!(date_time_format_constructor, DateTimeFormatProto);
 intl_ctor_legacy!(collator_constructor, CollatorProto);
 // 非 legacy 构造器：NewTarget 为 undefined 时抛 TypeError。
-intl_ctor!(plural_rules_constructor, PluralRulesProto);
 intl_ctor!(list_format_constructor, ListFormatProto);
 intl_ctor!(relative_time_format_constructor, RelativeTimeFormatProto);
 intl_ctor!(display_names_constructor, DisplayNamesProto);
