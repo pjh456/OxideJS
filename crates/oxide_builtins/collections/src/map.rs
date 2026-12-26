@@ -7,14 +7,7 @@ use oxide_types::value::JsValue;
 
 use oxide_runtime_api::builtins_debug;
 
-macro_rules! native_try {
-    ($expr:expr) => {
-        match $expr {
-            Ok(value) => value,
-            Err(err) => return NativeResult::Err(err),
-        }
-    };
-}
+use oxide_runtime_api::native_try;
 
 /// 取出 Map 对象 native-data 槽中存储的 `MapInner` 指针。
 ///

@@ -6,15 +6,7 @@ use oxide_types::value::JsValue;
 
 use oxide_runtime_api::{ProtoKind, VmHost};
 
-macro_rules! try_string {
-    ($e:expr) => {
-        match $e {
-            Ok(v) => v,
-            Err(e) => return NativeResult::Err(e),
-        }
-    };
-}
-pub(crate) use try_string;
+pub(crate) use oxide_runtime_api::try_string;
 
 // ── 文本通道 ─────────────────────────────────────────────────────────────
 //

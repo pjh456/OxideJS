@@ -49,14 +49,7 @@ fn ensure_date<H: VmHost>(vm: &mut H, obj: &JsObject) -> Result<(), JsValue> {
     Ok(())
 }
 
-macro_rules! native_try {
-    ($expr:expr) => {
-        match $expr {
-            Ok(value) => value,
-            Err(err) => return NativeResult::Err(err),
-        }
-    };
-}
+use oxide_runtime_api::native_try;
 
 fn date_this_mut<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<*mut JsObject, JsValue> {
     let raw = vm.reg(if args.is_empty() { 0 } else { args[0] });

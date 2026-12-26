@@ -13,14 +13,7 @@ use crate::array_buffer::{buffer_store_mut_ptr, BufferStoreMut};
 use oxide_runtime_api::ta_view::TypedArrayData;
 use oxide_runtime_api::{NativeResult, ProtoKind, VmHost};
 
-macro_rules! native_try {
-    ($expr:expr) => {
-        match $expr {
-            Ok(value) => value,
-            Err(err) => return NativeResult::Err(err),
-        }
-    };
-}
+use oxide_runtime_api::native_try;
 
 fn type_error<H: VmHost>(vm: &mut H, msg: &str) -> JsValue {
     oxide_runtime_api::error::create_type_error(vm, msg)

@@ -88,14 +88,7 @@ pub fn buffer_store_mut_ptr<'a>(obj: &'a JsObject) -> Option<BufferStoreMut<'a>>
     Some(BufferStoreMut::Sab(&payload.buffer))
 }
 
-macro_rules! native_try {
-    ($expr:expr) => {
-        match $expr {
-            Ok(value) => value,
-            Err(err) => return NativeResult::Err(err),
-        }
-    };
-}
+use oxide_runtime_api::native_try;
 
 fn type_error<H: VmHost>(vm: &mut H, msg: &str) -> NativeResult {
     NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, msg))

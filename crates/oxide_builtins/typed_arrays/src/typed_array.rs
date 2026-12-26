@@ -15,14 +15,7 @@ use oxide_runtime_api::{HostKernel, HostValues, NativeResult, ProtoKind, VmHost}
 
 pub use oxide_runtime_api::ta_view::{TaIndexGate, TypedArrayData};
 
-macro_rules! native_try {
-    ($expr:expr) => {
-        match $expr {
-            Ok(value) => value,
-            Err(err) => return NativeResult::Err(err),
-        }
-    };
-}
+use oxide_runtime_api::native_try;
 
 fn type_error<H: HostKernel + HostValues>(vm: &mut H, msg: &str) -> JsValue {
     oxide_runtime_api::error::create_type_error(vm, msg)

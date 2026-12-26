@@ -4,14 +4,7 @@ use oxide_runtime_api::{NativeResult, ProtoKind, VmHost};
 use oxide_types::object::JsObject;
 use oxide_types::value::JsValue;
 
-macro_rules! native_try {
-    ($expr:expr) => {
-        match $expr {
-            Ok(value) => value,
-            Err(err) => return NativeResult::Err(err),
-        }
-    };
-}
+use oxide_runtime_api::native_try;
 
 /// 取出 Set 对象 native-data 槽中存储的 `IndexSet` 指针。
 ///

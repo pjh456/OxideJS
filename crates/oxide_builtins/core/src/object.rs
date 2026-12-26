@@ -1955,14 +1955,7 @@ fn require_obj_arg<H: VmHost>(vm: &mut H, args: &[u8], fn_name: &str) -> Result<
     Ok(obj_val.as_js_object_ptr())
 }
 
-macro_rules! native_try {
-    ($expr:expr) => {
-        match $expr {
-            Ok(value) => value,
-            Err(err) => return NativeResult::Err(err),
-        }
-    };
-}
+use oxide_runtime_api::native_try;
 
 /// 把指定存储下标的 own 属性 meta 改写为冻结形态：数据属性 writable=false +
 /// configurable=false，访问器属性 configurable=false（writable 不适用），

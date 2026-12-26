@@ -15,6 +15,29 @@ use crate::host::{
 /// 每个 builtin native 函数的返回值（本体在 oxide_types，供 Promise trait 共用）。
 pub use oxide_types::native_result::NativeResult;
 
+/// 解包 native 助手返回的 `Result`：`Ok` 取值继续，`Err` 抛出错误值并提前返回。
+/// 各 builtins crate 共用这一份定义，调用点 `use oxide_runtime_api::native_try;`。
+#[macro_export]
+macro_rules! native_try {
+    ($expr:expr) => {
+        match $expr {
+            Ok(value) => value,
+            Err(err) => return $crate::NativeResult::Err(err),
+        }
+    };
+}
+
+/// 与 [`native_try!`] 同体的字符串域别名（沿用原副本的 `e` 变量名）。
+#[macro_export]
+macro_rules! try_string {
+    ($e:expr) => {
+        match $e {
+            Ok(v) => v,
+            Err(e) => return $crate::NativeResult::Err(e),
+        }
+    };
+}
+
 /// 引擎调用边界抛出的错误恢复为原始异常值（透传），否则按错误文本构造对应 kind 的错误。
 pub fn from_engine_error<H: VmHost>(vm: &mut H, err: &str) -> JsValue {
     vm.take_uncaught_value().unwrap_or_else(|| create_from_text(vm, err))

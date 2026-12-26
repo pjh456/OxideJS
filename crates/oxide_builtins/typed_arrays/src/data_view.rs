@@ -13,14 +13,7 @@ use oxide_runtime_api::{NativeResult, ProtoKind, VmHost};
 
 pub use oxide_runtime_api::ta_view::DataViewData;
 
-macro_rules! native_try {
-    ($expr:expr) => {
-        match $expr {
-            Ok(value) => value,
-            Err(err) => return NativeResult::Err(err),
-        }
-    };
-}
+use oxide_runtime_api::native_try;
 
 /// IEEE 754 binary16（float16）舍入：f64 → binary16（round-to-nearest-even）→ 还原为 f64。
 ///

@@ -29,14 +29,7 @@ fn alloc_disposable_stack<H: VmHost>(vm: &mut H, proto_val: JsValue, type_tag: u
     vm.alloc_object(obj)
 }
 
-macro_rules! native_try {
-    ($expr:expr) => {
-        match $expr {
-            Ok(value) => value,
-            Err(err) => return NativeResult::Err(err),
-        }
-    };
-}
+use oxide_runtime_api::native_try;
 
 /// 取出栈对象 native-data 槽中的 `DisposeCapability` 可变指针。
 ///

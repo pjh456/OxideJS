@@ -29,16 +29,7 @@ use super::{
 
 pub(crate) const MAX_INSTANT_NS: i128 = 8_640_000_000_000_000_000_000;
 
-#[macro_export]
-macro_rules! native_try {
-    ($expr:expr) => {
-        match $expr {
-            Ok(value) => value,
-            Err(err) => return NativeResult::Err(err),
-        }
-    };
-}
-pub use native_try;
+pub use oxide_runtime_api::native_try;
 
 pub(crate) fn get_double_prop(obj: &JsObject, pos: usize) -> f64 {
     let v = obj.get_prop_at(pos);
