@@ -16,11 +16,11 @@ use oxide_runtime_api::{
 use oxide_types::object::JsObject;
 use oxide_types::value::JsValue;
 
-use super::data::{self, BlobRef};
+use super::data;
 use super::native::{engine_error, make_array_from_list};
 use super::number_format::{
     default_number_option, get_option, get_option_enum, increment_for, locale_nu_extension, new_plain_object, receiver,
-    resolve_locales, set_prop, DEFAULT_LOCALE,
+    resolve_locales, set_prop,
 };
 
 #[derive(Clone, Copy, PartialEq)]
@@ -618,7 +618,3 @@ pub fn plural_rules_resolved_options<H: VmHost>(vm: &mut H, args: &[u8]) -> Nati
     let obj = store_resolved_pr(vm, &r);
     NativeResult::Ok(obj)
 }
-
-/// 抑制未使用告警的占位（DEFAULT_LOCALE 在 resolve_locales 内使用）。
-const _: &str = DEFAULT_LOCALE;
-const _: fn(BlobRef<'_>) = |_| {};

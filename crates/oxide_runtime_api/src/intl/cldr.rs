@@ -8,8 +8,6 @@ use std::sync::OnceLock;
 
 use regex::Regex;
 
-use super::data;
-
 /// UTS35 languageTag 正则（大小写不敏感）。
 ///
 /// 与 harness 的 `languageTagRE` 逐字一致：language 后接可选 script / region /
@@ -94,15 +92,10 @@ pub fn is_structurally_valid(tag: &str) -> bool {
     !has_duplicate_singleton(&subtags) && !has_duplicate_variant(&subtags)
 }
 
-/// CLDR 49 语言标签规范化：委托 ICU4X 的 `LocaleCanonicalizer`（别名、likely
-/// subtags、variants、extensions 全套 UTS35 规则）。
-pub fn canonicalize_locale(locale: &str) -> String {
-    data::canonicalize_locale(locale)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::intl::data::canonicalize_locale;
 
     #[test]
     fn canonicalize_vectors() {

@@ -1,9 +1,10 @@
-//! Intl 骨架阶段的 native 实现：`getCanonicalLocales`、十组构造器（含
-//! FallbackSymbol 语义）、`supportedLocalesOf`（按支持域语言过滤）、
-//! `supportedValuesOf`（六类键数据面）与 Locale 构造器。
+//! Intl native 实现：`getCanonicalLocales`、十组构造器（含 FallbackSymbol
+//! 语义）、`supportedLocalesOf`（按支持域语言过滤）、`supportedValuesOf`
+//! （六类键数据面）与 Locale 构造器。
 //!
-//! 真实格式化语义（format / formatToParts / resolvedOptions / compare 等）
-//! 由后续任务填充；本模块只保证构造与元数据面符合规范。
+//! 格式化语义（format / formatToParts / resolvedOptions / compare 等）由
+//! number_format、date_time_format、collator、plural_rules 实现，本模块负责
+//! 构造与元数据面。
 
 use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
 use oxide_runtime_api::{
@@ -13,6 +14,7 @@ use oxide_types::object::{JsObject, PropAttributes};
 use oxide_types::value::JsValue;
 
 use super::cldr;
+use super::data;
 use crate::temporal::native_try;
 
 /// 把 `Result<_, String>` 错误文本转为异常值：优先取调用期间产生的未捕获
@@ -62,7 +64,7 @@ pub(crate) fn canonicalize_one<H: VmHost>(vm: &mut H, s: &str) -> Result<String,
     if !cldr::is_structurally_valid(s) {
         return Err(crate::error::create_range_error(vm, "not a valid language tag"));
     }
-    Ok(cldr::canonicalize_locale(s))
+    Ok(data::canonicalize_locale(s))
 }
 
 /// CanonicalizeLocaleList（ECMA-402 9.2.1）：字符串参数按单元素列表处理；
