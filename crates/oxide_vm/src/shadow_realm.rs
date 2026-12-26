@@ -336,7 +336,7 @@ fn resolve_vm(vm: &mut Vm, realm_id: u64) -> &mut Vm {
 /// - 其余原始值：直返。
 fn settle_value(vm: &mut Vm, wrapper_realm_id: u64, target_realm_id: u64, value: JsValue) -> Result<JsValue, JsValue> {
     if value.is_object() {
-        if oxide_runtime_api::iterator::is_callable(value) {
+        if oxide_runtime_api::is_callable(value) {
             return settle_function(vm, wrapper_realm_id, target_realm_id, value);
         }
         return Err(error::create_type_error(vm, "ShadowRealm: cannot return non-primitive value"));

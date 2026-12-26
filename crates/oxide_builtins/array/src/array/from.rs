@@ -157,7 +157,7 @@ pub fn array_from<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 
     // 先只读取 @@iterator 判定可迭代（不调用），保证"构造结果对象"先于"获取迭代器"，
     // 与规范的执行序一致。
-    let iterable = match oxide_runtime_api::iterator::peek_iterator_method(vm, items) {
+    let iterable = match oxide_builtins_core::iterator::peek_iterator_method(vm, items) {
         Ok(b) => b,
         Err(err) => return NativeResult::Err(err),
     };
@@ -174,7 +174,7 @@ pub fn array_from<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
             Err(err) => return NativeResult::Err(err),
         };
 
-        let iterator = match oxide_runtime_api::iterator::make_iterator_for_value(vm, items) {
+        let iterator = match oxide_builtins_core::iterator::make_iterator_for_value(vm, items) {
             Ok(it) => it,
             Err(err) => return NativeResult::Err(err),
         };

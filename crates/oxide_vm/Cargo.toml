@@ -17,6 +17,7 @@ host = []
 oxide_bytecode = { path = "../oxide_bytecode" }
 oxide_builtins_array = { path = "../oxide_builtins/array" }
 oxide_builtins_collections = { path = "../oxide_builtins/collections" }
+oxide_builtins_core = { path = "../oxide_builtins/core" }
 oxide_builtins_host = { path = "../oxide_builtins/host" }
 oxide_builtins_primitives = { path = "../oxide_builtins/primitives" }
 oxide_builtins_string = { path = "../oxide_builtins/string" }

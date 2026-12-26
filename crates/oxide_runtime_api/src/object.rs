@@ -814,11 +814,11 @@ fn namespace_export_get(obj: &JsObject, key_si: u32) -> Result<Option<JsValue>, 
         return Ok(None);
     }
     // deferred namespace 求值后活值在真实 ns 条目表，读路径按权威对象查询。
-    let target = crate::module::deferred_ns_read_target(obj);
-    match crate::module::module_ns_export(target, key_si) {
+    let target = crate::module_ns::deferred_ns_read_target(obj);
+    match crate::module_ns::module_ns_export(target, key_si) {
         None => Ok(None),
-        Some(crate::module::ModuleNsQuery::Initialized(v)) => Ok(Some(v)),
-        Some(crate::module::ModuleNsQuery::Uninitialized) => Err(crate::module::NS_UNINITIALIZED_MESSAGE),
+        Some(crate::module_ns::ModuleNsQuery::Initialized(v)) => Ok(Some(v)),
+        Some(crate::module_ns::ModuleNsQuery::Uninitialized) => Err(crate::module_ns::NS_UNINITIALIZED_MESSAGE),
     }
 }
 
@@ -1502,7 +1502,7 @@ pub fn own_descriptor_of<H: VmHost>(vm: &mut H, obj: &JsObject, key_si: u32) -> 
         return Err(exc);
     }
     // 求值后描述符读真实 ns（deferred 对象自身槽位是预注册占位，活值在真实 ns）。
-    let obj = crate::module::deferred_ns_read_target(obj);
+    let obj = crate::module_ns::deferred_ns_read_target(obj);
     // TA 数值键：界内索引返回元素值 + 常量四字段描述符（writable/enumerable/
     // configurable 恒真）；数字无效与非数字串键落下方槽位路径（真实 own 属性
     // 原样返回，无属性则 None）。
@@ -2556,7 +2556,7 @@ pub fn object_proto_to_locale_string<H: VmHost>(vm: &mut H, args: &[u8]) -> Nati
     let si_to_string = vm.perm_intern("toString");
     let to_str = match vm.ordinary_get(obj, si_to_string, this_val) {
         Ok(v) => v,
-        Err(e) => return NativeResult::Err(crate::iterator::engine_error(vm, &e)),
+        Err(e) => return NativeResult::Err(crate::native_result::engine_error(vm, &e)),
     };
     if !is_callable(to_str) {
         return NativeResult::Err(crate::error::create_type_error(
@@ -2777,7 +2777,7 @@ pub fn object_proto_to_string<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResul
             let text = format!("[object {name}]");
             NativeResult::Ok(vm.new_string(&text))
         }
-        Err(err) => NativeResult::Err(crate::iterator::engine_error(vm, &err)),
+        Err(err) => NativeResult::Err(crate::native_result::engine_error(vm, &err)),
     }
 }
 
@@ -2988,7 +2988,7 @@ pub fn object_group_by<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let sym_iter_si = encode_symbol_key(vm.realm_id(), 0);
     let iter_method = match unsafe { vm.ordinary_get(&*items_ptr, sym_iter_si, items_val) } {
         Ok(m) => m,
-        Err(e) => return NativeResult::Err(crate::iterator::engine_error(vm, &e)),
+        Err(e) => return NativeResult::Err(crate::native_result::engine_error(vm, &e)),
     };
     if !is_callable(iter_method) {
         return NativeResult::Err(crate::error::create_type_error(
@@ -3012,7 +3012,7 @@ pub fn object_group_by<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let next_si = vm.perm_intern("next");
     let next_fn = match vm.ordinary_get(iter_obj, next_si, iter_val) {
         Ok(f) => f,
-        Err(e) => return NativeResult::Err(crate::iterator::engine_error(vm, &e)),
+        Err(e) => return NativeResult::Err(crate::native_result::engine_error(vm, &e)),
     };
     // 创建结果对象（OrdinaryObjectCreate(null)，与 Object.create(null) 同款）。
     let result = vm.alloc_object(JsObject::new_empty(EMPTY_SHAPE_ID, JsValue::null()));
@@ -3038,7 +3038,7 @@ pub fn object_group_by<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         let done_si = vm.perm_intern("done");
         let done = match vm.ordinary_get(nr, done_si, next_result) {
             Ok(v) => oxide_runtime_api::to_boolean(v),
-            Err(e) => return NativeResult::Err(crate::iterator::engine_error(vm, &e)),
+            Err(e) => return NativeResult::Err(crate::native_result::engine_error(vm, &e)),
         };
         if done {
             break;
@@ -3046,7 +3046,7 @@ pub fn object_group_by<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         let value_si = vm.perm_intern("value");
         let element = match vm.ordinary_get(nr, value_si, next_result) {
             Ok(v) => v,
-            Err(e) => return NativeResult::Err(crate::iterator::engine_error(vm, &e)),
+            Err(e) => return NativeResult::Err(crate::native_result::engine_error(vm, &e)),
         };
         // 调用 callbackFn(element, counter)：counter 对数组 items 即元素下标 k。
         let key = match vm.call_function_sync(callback_val, JsValue::undefined(), &[element, JsValue::int(counter)]) {

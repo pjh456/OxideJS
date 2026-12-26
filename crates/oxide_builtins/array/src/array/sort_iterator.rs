@@ -199,7 +199,7 @@ pub fn array_iterator_next<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     }
     let target = match vm.ordinary_get(iter, target_si, this_val) {
         Ok(v) if v.is_undefined() => {
-            return NativeResult::Ok(oxide_runtime_api::iterator::make_iter_result(vm, JsValue::undefined(), true));
+            return NativeResult::Ok(oxide_builtins_core::iterator::make_iter_result(vm, JsValue::undefined(), true));
         }
         Ok(v) if v.is_object() => v,
         _ => return NativeResult::Err(array_type_error(vm, "Array Iterator has no iterated object")),
@@ -230,7 +230,7 @@ pub fn array_iterator_next<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         };
         if (index as usize) >= (oxide_runtime_api::ta_view::ta_vtable().live_length)(view) {
             vm.set_or_create_prop_value(iter, target_si, JsValue::undefined());
-            return NativeResult::Ok(oxide_runtime_api::iterator::make_iter_result(vm, JsValue::undefined(), true));
+            return NativeResult::Ok(oxide_builtins_core::iterator::make_iter_result(vm, JsValue::undefined(), true));
         }
         let element = match (oxide_runtime_api::ta_view::ta_vtable().element_get)(
             vm as *mut H as *mut (),
@@ -254,7 +254,7 @@ pub fn array_iterator_next<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         if let Err(msg) = vm.ordinary_set(iter, index_si, JsValue::int(index + 1), this_val, true) {
             return NativeResult::Err(oxide_runtime_api::from_engine_error(vm, &msg));
         }
-        return NativeResult::Ok(oxide_runtime_api::iterator::make_iter_result(vm, value, false));
+        return NativeResult::Ok(oxide_builtins_core::iterator::make_iter_result(vm, value, false));
     }
 
     let length_key = vm.new_string("length");
@@ -269,7 +269,7 @@ pub fn array_iterator_next<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 
     if (index as usize) >= len {
         vm.set_or_create_prop_value(iter, target_si, JsValue::undefined());
-        return NativeResult::Ok(oxide_runtime_api::iterator::make_iter_result(vm, JsValue::undefined(), true));
+        return NativeResult::Ok(oxide_builtins_core::iterator::make_iter_result(vm, JsValue::undefined(), true));
     }
 
     let _ = target_obj.is_array();
@@ -288,5 +288,5 @@ pub fn array_iterator_next<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     if let Err(msg) = vm.ordinary_set(iter, index_si, JsValue::int(index + 1), this_val, true) {
         return NativeResult::Err(oxide_runtime_api::from_engine_error(vm, &msg));
     }
-    NativeResult::Ok(oxide_runtime_api::iterator::make_iter_result(vm, value, false))
+    NativeResult::Ok(oxide_builtins_core::iterator::make_iter_result(vm, value, false))
 }

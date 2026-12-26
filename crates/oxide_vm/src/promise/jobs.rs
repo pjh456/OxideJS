@@ -39,7 +39,7 @@ impl Vm {
                 reject,
             } => {
                 // 空处理器（undefined/非可调用）→ 值直通：fulfill 调 resolve，reject 调 reject。
-                let handler_result = if oxide_runtime_api::iterator::is_callable(handler) {
+                let handler_result = if oxide_runtime_api::is_callable(handler) {
                     self.call_function_sync(handler, JsValue::undefined(), &[argument])
                 } else if is_fulfill {
                     Ok(argument)

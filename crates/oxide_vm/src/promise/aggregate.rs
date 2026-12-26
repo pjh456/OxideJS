@@ -140,7 +140,7 @@ impl Vm {
         let ptr = self.alloc_object(JsObject::new_array(EMPTY_SHAPE_ID, array_proto, 0));
         let list = JsValue::from_js_object(ptr);
         let mut index = 0usize;
-        oxide_runtime_api::iterator::iterate_elements(self, errors, |_vm, elem| {
+        oxide_builtins_core::iterator::iterate_elements(self, errors, |_vm, elem| {
             // SAFETY: list 是本函数新建的存活数组对象。
             let list_obj = unsafe { &mut *list.as_js_object_ptr() };
             list_obj.set_prop_at(index, elem);
@@ -509,7 +509,7 @@ fn perform_promise_combine(
     } else {
         JsValue::undefined()
     };
-    if !oxide_runtime_api::iterator::is_callable(promise_resolve) {
+    if !oxide_runtime_api::is_callable(promise_resolve) {
         let exc = oxide_runtime_api::error::create_type_error(vm, "resolve is not a function");
         let _ = vm.call_function_sync(reject, JsValue::undefined(), &[exc]);
         return Ok(promise);
@@ -527,7 +527,7 @@ fn perform_promise_combine(
     let record = vm.make_agg_record(values, resolve, reject);
 
     // GetIterator 失败 → 拒绝（尚无迭代器可关闭）。
-    let iterator = match oxide_runtime_api::iterator::make_iterator_for_value(vm, iterable) {
+    let iterator = match oxide_builtins_core::iterator::make_iterator_for_value(vm, iterable) {
         Ok(it) => it,
         Err(err) => {
             let _ = vm.call_function_sync(reject, JsValue::undefined(), &[err]);
@@ -686,7 +686,7 @@ fn perform_promise_combine_keyed(
     } else {
         JsValue::undefined()
     };
-    if !oxide_runtime_api::iterator::is_callable(promise_resolve) {
+    if !oxide_runtime_api::is_callable(promise_resolve) {
         let exc = oxide_runtime_api::error::create_type_error(vm, "resolve is not a function");
         let _ = vm.call_function_sync(reject, JsValue::undefined(), &[exc]);
         return Ok(promise);
@@ -926,7 +926,7 @@ fn close_agg_iterator(vm: &mut Vm, iterator: JsValue) {
     // SAFETY: iterator 是存活对象。
     let iter_obj = unsafe { &*iterator.as_js_object_ptr() };
     if let Ok(ret) = vm.ordinary_get(iter_obj, return_si, iterator) {
-        if oxide_runtime_api::iterator::is_callable(ret) {
+        if oxide_runtime_api::is_callable(ret) {
             // return() 的抛错被忽略，其值不得外泄进槽覆盖在途异常。
             let saved_uncaught = vm.last_uncaught_value.take();
             let _ = vm.call_function_sync(ret, iterator, &[]);

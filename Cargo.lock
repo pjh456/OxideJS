@@ -1673,6 +1673,7 @@ dependencies = [
  "num-traits",
  "oxide_builtins_array",
  "oxide_builtins_collections",
+ "oxide_builtins_core",
  "oxide_builtins_host",
  "oxide_builtins_primitives",
  "oxide_builtins_string",
@@ -1693,6 +1694,7 @@ dependencies = [
 name = "oxide_builtins_array"
 version = "0.21.86"
 dependencies = [
+ "oxide_builtins_core",
  "oxide_kernel",
  "oxide_log",
  "oxide_runtime_api",
@@ -1705,8 +1707,18 @@ version = "0.21.86"
 dependencies = [
  "indexmap",
  "num-bigint",
+ "oxide_builtins_core",
  "oxide_kernel",
  "oxide_log",
+ "oxide_runtime_api",
+ "oxide_types",
+]
+
+[[package]]
+name = "oxide_builtins_core"
+version = "0.21.86"
+dependencies = [
+ "oxide_kernel",
  "oxide_runtime_api",
  "oxide_types",
 ]
@@ -1716,6 +1728,7 @@ name = "oxide_builtins_host"
 version = "0.21.86"
 dependencies = [
  "num-bigint",
+ "oxide_builtins_core",
  "oxide_kernel",
  "oxide_log",
  "oxide_runtime_api",
@@ -1734,6 +1747,7 @@ dependencies = [
  "num-traits",
  "oxide_builtins_array",
  "oxide_builtins_collections",
+ "oxide_builtins_core",
  "oxide_builtins_host",
  "oxide_builtins_string",
  "oxide_kernel",
@@ -1745,6 +1759,7 @@ dependencies = [
 name = "oxide_builtins_string"
 version = "0.21.86"
 dependencies = [
+ "oxide_builtins_core",
  "oxide_kernel",
  "oxide_log",
  "oxide_runtime_api",
@@ -2018,6 +2033,7 @@ name = "oxide_test262"
 version = "0.21.86"
 dependencies = [
  "arc-swap",
+ "oxide_builtins_core",
  "oxide_bytecode",
  "oxide_compiler",
  "oxide_emit",
@@ -2064,6 +2080,7 @@ dependencies = [
  "oxide_builtins",
  "oxide_builtins_array",
  "oxide_builtins_collections",
+ "oxide_builtins_core",
  "oxide_builtins_host",
  "oxide_builtins_primitives",
  "oxide_builtins_string",

@@ -269,7 +269,7 @@ fn finish_local_setter(obj: &mut JsObject, ts: f64) -> NativeResult {
 fn date_arg_number<H: VmHost>(vm: &mut H, val: JsValue) -> Result<f64, JsValue> {
     match oxide_runtime_api::to_number_full(val, vm) {
         Ok(n) => Ok(n),
-        Err(e) => Err(oxide_runtime_api::iterator::engine_error(vm, &e)),
+        Err(e) => Err(oxide_runtime_api::engine_error(vm, &e)),
     }
 }
 
@@ -1658,7 +1658,7 @@ pub fn date_to_json<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
             return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &msg));
         }
     };
-    if !oxide_runtime_api::iterator::is_callable(method) {
+    if !oxide_runtime_api::is_callable(method) {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "toISOString is not a function"));
     }
     let result = match vm.call_function_sync(method, o_val, &[]) {
@@ -1787,7 +1787,7 @@ fn ordinary_to_primitive<H: VmHost>(vm: &mut H, obj: &JsObject, this_val: JsValu
         if method.is_undefined() || method.is_null() {
             continue;
         }
-        if !oxide_runtime_api::iterator::is_callable(method) {
+        if !oxide_runtime_api::is_callable(method) {
             continue;
         }
         let result = match vm.call_function_sync(method, this_val, &[]) {

@@ -14,8 +14,9 @@
 
 use std::collections::VecDeque;
 
+use oxide_builtins_core::iterator::make_iter_result;
 use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
-use oxide_runtime_api::iterator::{is_callable, make_iter_result};
+use oxide_runtime_api::is_callable;
 use oxide_runtime_api::{HostCalls, NativeResult};
 use oxide_types::object::{Cell, JsObject, NativeFnPtr, PropAttributes};
 use oxide_types::value::JsValue;

@@ -17,7 +17,7 @@ use oxide_types::value::JsValue;
 fn to_source_check_this<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<JsValue, JsValue> {
     let this_val = vm.reg(args[0]);
     if this_val.is_null() || this_val.is_undefined() {
-        return Err(crate::error::create_type_error(vm, "toSource called on null or undefined"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "toSource called on null or undefined"));
     }
     Ok(this_val)
 }
@@ -61,7 +61,7 @@ pub fn to_source_string<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     } else {
         match oxide_runtime_api::to_string_full(this_val, vm) {
             Ok(s) => s,
-            Err(e) => return NativeResult::Err(crate::iterator::engine_error(vm, &e)),
+            Err(e) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &e)),
         }
     };
     NativeResult::Ok(vm.new_string_owned(format!("\"{}\"", text)))
@@ -91,7 +91,7 @@ pub fn to_source_number<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     } else {
         match oxide_runtime_api::to_number_full(this_val, vm) {
             Ok(n) => n,
-            Err(e) => return NativeResult::Err(crate::iterator::engine_error(vm, &e)),
+            Err(e) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &e)),
         }
     };
     NativeResult::Ok(vm.number_to_string_cached(d))

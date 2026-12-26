@@ -111,7 +111,7 @@ pub fn event_target_add_event_listener<H: VmHost + crate::host::HostEventTarget>
 
     // callback 须为函数（首版不支持对象形 handleEvent）。
     let callback = if args.len() > 2 { vm.reg(args[2]) } else { JsValue::undefined() };
-    if !oxide_runtime_api::iterator::is_callable(callback) {
+    if !oxide_runtime_api::is_callable(callback) {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "Event listener callback must be a function",

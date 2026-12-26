@@ -260,7 +260,7 @@ fn weak_map_proto_ptr<H: VmHost>(vm: &mut H) -> Result<*const JsObject, JsValue>
     let si_weakmap = vm.perm_intern("WeakMap");
     let ctor_val = vm
         .ordinary_get(global, si_weakmap, global_val)
-        .map_err(|e| oxide_runtime_api::iterator::engine_error(vm, &e))?;
+        .map_err(|e| oxide_runtime_api::engine_error(vm, &e))?;
     let ctor_ptr = ctor_val.as_js_object_ptr();
     if ctor_ptr.is_null() {
         return Err(oxide_runtime_api::error::create_type_error(vm, "WeakMap constructor unavailable"));
@@ -268,7 +268,7 @@ fn weak_map_proto_ptr<H: VmHost>(vm: &mut H) -> Result<*const JsObject, JsValue>
     let si_prototype = vm.perm_intern("prototype");
     let proto_val = vm
         .ordinary_get(unsafe { &*ctor_ptr }, si_prototype, ctor_val)
-        .map_err(|e| oxide_runtime_api::iterator::engine_error(vm, &e))?;
+        .map_err(|e| oxide_runtime_api::engine_error(vm, &e))?;
     let proto_ptr = proto_val.as_js_object_ptr();
     if proto_ptr.is_null() {
         return Err(oxide_runtime_api::error::create_type_error(vm, "WeakMap prototype unavailable"));
@@ -349,9 +349,9 @@ pub fn weak_map_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
             let set_si = vm.perm_intern("set");
             let adder = match vm.ordinary_get(map_ref, set_si, map_val) {
                 Ok(v) => v,
-                Err(err) => return NativeResult::Err(oxide_runtime_api::iterator::engine_error(vm, &err)),
+                Err(err) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &err)),
             };
-            if !oxide_runtime_api::iterator::is_callable(adder) {
+            if !oxide_runtime_api::is_callable(adder) {
                 return NativeResult::Err(oxide_runtime_api::error::create_type_error(
                     vm,
                     "WeakMap.set is not callable",
@@ -361,7 +361,7 @@ pub fn weak_map_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
             // entry 的 shape 链都走整数键，`[k,v]` 与 `{0:k,1:v}` 两形态都命中。
             let key_si = vm.property_key_si(JsValue::int(0));
             let value_si = vm.property_key_si(JsValue::int(1));
-            if let Err(err) = oxide_runtime_api::iterator::iterate_elements(vm, iterable, |vm, item| {
+            if let Err(err) = oxide_builtins_core::iterator::iterate_elements(vm, iterable, |vm, item| {
                 if !item.is_object() {
                     return Err(oxide_runtime_api::error::create_type_error(
                         vm,
@@ -371,15 +371,15 @@ pub fn weak_map_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
                 let item_obj = unsafe { &*item.as_js_object_ptr() };
                 let k = match vm.ordinary_get(item_obj, key_si, item) {
                     Ok(v) => v,
-                    Err(err) => return Err(oxide_runtime_api::iterator::engine_error(vm, &err)),
+                    Err(err) => return Err(oxide_runtime_api::engine_error(vm, &err)),
                 };
                 let v = match vm.ordinary_get(item_obj, value_si, item) {
                     Ok(v) => v,
-                    Err(err) => return Err(oxide_runtime_api::iterator::engine_error(vm, &err)),
+                    Err(err) => return Err(oxide_runtime_api::engine_error(vm, &err)),
                 };
                 match vm.call_function_sync(adder, map_val, &[k, v]) {
                     Ok(_) => Ok(()),
-                    Err(err) => Err(oxide_runtime_api::iterator::engine_error(vm, &err)),
+                    Err(err) => Err(oxide_runtime_api::engine_error(vm, &err)),
                 }
             }) {
                 return NativeResult::Err(err);
@@ -542,7 +542,7 @@ pub fn weak_map_get_or_insert_computed<H: VmHost>(vm: &mut H, args: &[u8]) -> Na
     };
     let key_val = vm.reg(if args.len() > 1 { args[1] } else { 0 });
     let callbackfn = vm.reg(if args.len() > 2 { args[2] } else { 0 });
-    if !oxide_runtime_api::iterator::is_callable(callbackfn) {
+    if !oxide_runtime_api::is_callable(callbackfn) {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "WeakMap.prototype.getOrInsertComputed callbackfn is not callable",
@@ -559,7 +559,7 @@ pub fn weak_map_get_or_insert_computed<H: VmHost>(vm: &mut H, args: &[u8]) -> Na
     }
     let value = match vm.call_function_sync(callbackfn, JsValue::undefined(), &[key_val]) {
         Ok(v) => v,
-        Err(err) => return NativeResult::Err(oxide_runtime_api::iterator::engine_error(vm, &err)),
+        Err(err) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &err)),
     };
     // 二次扫描：回调若已 set 同键则覆写其值，否则追加；insert 本身即两态
     // （命中覆写、缺失追加），无需分支。
@@ -574,11 +574,11 @@ pub fn weak_map_get_or_insert_computed<H: VmHost>(vm: &mut H, args: &[u8]) -> Na
 /// `{ value: undefined, done: true }`。弱族不可迭代，无实际元素产出。
 fn weak_empty_iterator<H: VmHost>(vm: &mut H, this_val: JsValue) -> JsValue {
     let proto_ptr = vm.builtin_proto(ProtoKind::MapIteratorProto);
-    oxide_runtime_api::iterator::make_collection_iterator(
+    oxide_builtins_core::iterator::make_collection_iterator(
         vm,
         this_val,
         JsValue::from_js_object(proto_ptr),
-        oxide_runtime_api::iterator::MapSetMode::WeakEmpty,
+        oxide_builtins_core::iterator::MapSetMode::WeakEmpty,
     )
 }
 

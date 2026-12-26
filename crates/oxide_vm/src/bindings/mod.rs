@@ -579,8 +579,8 @@ fn bind_iterator_protos(env: BindEnv<'_>) {
             si_constructor,
             "get constructor",
             "set constructor",
-            oxide_runtime_api::iterator::iterator_constructor_getter::<crate::vm::Vm> as *const (),
-            oxide_runtime_api::iterator::iterator_constructor_setter::<crate::vm::Vm> as *const (),
+            oxide_builtins_core::iterator::iterator_constructor_getter::<crate::vm::Vm> as *const (),
+            oxide_builtins_core::iterator::iterator_constructor_setter::<crate::vm::Vm> as *const (),
         );
     }
     let sym_to_string_tag = oxide_types::private_key::encode_symbol_key(
@@ -598,8 +598,8 @@ fn bind_iterator_protos(env: BindEnv<'_>) {
             sym_to_string_tag,
             "get [Symbol.toStringTag]",
             "set [Symbol.toStringTag]",
-            oxide_runtime_api::iterator::iterator_to_string_tag_getter::<crate::vm::Vm> as *const (),
-            oxide_runtime_api::iterator::iterator_to_string_tag_setter::<crate::vm::Vm> as *const (),
+            oxide_builtins_core::iterator::iterator_to_string_tag_getter::<crate::vm::Vm> as *const (),
+            oxide_builtins_core::iterator::iterator_to_string_tag_setter::<crate::vm::Vm> as *const (),
         );
     }
 
@@ -703,15 +703,19 @@ fn bind_iterator_protos(env: BindEnv<'_>) {
             env,
             helper_proto,
             &[
-                ("next", oxide_runtime_api::iterator::iterator_helper_next::<crate::vm::Vm> as *const (), 0),
+                (
+                    "next",
+                    oxide_builtins_core::iterator::iterator_helper_next::<crate::vm::Vm> as *const (),
+                    0,
+                ),
                 (
                     "return",
-                    oxide_runtime_api::iterator::iterator_helper_return::<crate::vm::Vm> as *const (),
+                    oxide_builtins_core::iterator::iterator_helper_return::<crate::vm::Vm> as *const (),
                     0,
                 ),
                 (
                     "throw",
-                    oxide_runtime_api::iterator::iterator_helper_throw::<crate::vm::Vm> as *const (),
+                    oxide_builtins_core::iterator::iterator_helper_throw::<crate::vm::Vm> as *const (),
                     1,
                 ),
             ],
@@ -737,12 +741,12 @@ fn bind_iterator_protos(env: BindEnv<'_>) {
     bind_iterator_proto_next(
         env,
         world.map_iterator_proto.as_ptr() as *mut JsObject,
-        oxide_runtime_api::iterator::map_set_iterator_next::<crate::vm::Vm> as *const (),
+        oxide_builtins_core::iterator::map_set_iterator_next::<crate::vm::Vm> as *const (),
     );
     bind_iterator_proto_next(
         env,
         world.set_iterator_proto.as_ptr() as *mut JsObject,
-        oxide_runtime_api::iterator::map_set_iterator_next::<crate::vm::Vm> as *const (),
+        oxide_builtins_core::iterator::map_set_iterator_next::<crate::vm::Vm> as *const (),
     );
     bind_iterator_proto_next(
         env,

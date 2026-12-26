@@ -336,7 +336,7 @@ pub fn worker_event_handler_setter(vm: &mut Vm, args: &[u8]) -> NativeResult {
         }
     }
     // 值为可调用时登记新属性监听器条目。
-    if oxide_runtime_api::iterator::is_callable(value) {
+    if oxide_runtime_api::is_callable(value) {
         vm.et_register(
             this_ptr,
             ListenerEntry {

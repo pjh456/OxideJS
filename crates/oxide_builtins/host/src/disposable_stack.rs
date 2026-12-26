@@ -128,7 +128,7 @@ fn stack_constructor_impl<H: VmHost>(vm: &mut H, args: &[u8], proto_val: JsValue
         let proto_si = vm.perm_intern("prototype");
         let proto = match vm.ordinary_get(nt_obj, proto_si, new_target) {
             Ok(v) => v,
-            Err(err) => return NativeResult::Err(oxide_runtime_api::iterator::engine_error(vm, &err)),
+            Err(err) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &err)),
         };
         if proto.is_object() {
             proto
@@ -182,9 +182,9 @@ pub fn disposable_stack_use<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
     let dispose_key = oxide_types::private_key::encode_symbol_key(vm.realm_id(), 12);
     let method = match vm.ordinary_get(value_obj, dispose_key, value) {
         Ok(m) => m,
-        Err(err) => return NativeResult::Err(oxide_runtime_api::iterator::engine_error(vm, &err)),
+        Err(err) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &err)),
     };
-    if method.is_null() || method.is_undefined() || !oxide_runtime_api::iterator::is_callable(method) {
+    if method.is_null() || method.is_undefined() || !oxide_runtime_api::is_callable(method) {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "value[Symbol.dispose] is not callable",
@@ -217,7 +217,7 @@ pub fn disposable_stack_adopt<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResul
     }
     let value = vm.reg(if args.len() > 1 { args[1] } else { 0 });
     let on_dispose = vm.reg(if args.len() > 2 { args[2] } else { 0 });
-    if !oxide_runtime_api::iterator::is_callable(on_dispose) {
+    if !oxide_runtime_api::is_callable(on_dispose) {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "onDispose is not callable"));
     }
     cap_ref.entries.push(DisposeEntry {
@@ -270,14 +270,14 @@ pub fn async_disposable_stack_use<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeR
     let async_dispose_key = encode_symbol_key(vm.realm_id(), 11);
     let method = match vm.ordinary_get(value_obj, async_dispose_key, value) {
         Ok(m) => m,
-        Err(err) => return NativeResult::Err(oxide_runtime_api::iterator::engine_error(vm, &err)),
+        Err(err) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &err)),
     };
     if method.is_null() || method.is_undefined() {
         // 键 11 缺失：回落读 @@dispose（读取顺序测试断言键 11 先、键 12 后）。
         let dispose_key = encode_symbol_key(vm.realm_id(), 12);
         let sync_method = match vm.ordinary_get(value_obj, dispose_key, value) {
             Ok(m) => m,
-            Err(err) => return NativeResult::Err(oxide_runtime_api::iterator::engine_error(vm, &err)),
+            Err(err) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &err)),
         };
         if sync_method.is_null() || sync_method.is_undefined() {
             return NativeResult::Err(oxide_runtime_api::error::create_type_error(
@@ -285,7 +285,7 @@ pub fn async_disposable_stack_use<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeR
                 "value has no callable Symbol.asyncDispose or Symbol.dispose method",
             ));
         }
-        if !oxide_runtime_api::iterator::is_callable(sync_method) {
+        if !oxide_runtime_api::is_callable(sync_method) {
             return NativeResult::Err(oxide_runtime_api::error::create_type_error(
                 vm,
                 "value[Symbol.dispose] is not callable",
@@ -300,7 +300,7 @@ pub fn async_disposable_stack_use<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeR
         });
         return NativeResult::Ok(value);
     }
-    if !oxide_runtime_api::iterator::is_callable(method) {
+    if !oxide_runtime_api::is_callable(method) {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "value[Symbol.asyncDispose] is not callable",
@@ -334,7 +334,7 @@ pub fn async_disposable_stack_adopt<H: VmHost>(vm: &mut H, args: &[u8]) -> Nativ
     }
     let value = vm.reg(if args.len() > 1 { args[1] } else { 0 });
     let on_dispose = vm.reg(if args.len() > 2 { args[2] } else { 0 });
-    if !oxide_runtime_api::iterator::is_callable(on_dispose) {
+    if !oxide_runtime_api::is_callable(on_dispose) {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "onDisposeAsync is not callable"));
     }
     cap_ref.entries.push(DisposeEntry {
@@ -363,7 +363,7 @@ pub fn async_disposable_stack_defer<H: VmHost>(vm: &mut H, args: &[u8]) -> Nativ
         return NativeResult::Err(disposed_reference_error(vm));
     }
     let on_dispose = vm.reg(if args.len() > 1 { args[1] } else { 0 });
-    if !oxide_runtime_api::iterator::is_callable(on_dispose) {
+    if !oxide_runtime_api::is_callable(on_dispose) {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "onDisposeAsync is not callable"));
     }
     cap_ref.entries.push(DisposeEntry {
@@ -392,7 +392,7 @@ pub fn disposable_stack_defer<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResul
         return NativeResult::Err(disposed_reference_error(vm));
     }
     let on_dispose = vm.reg(if args.len() > 1 { args[1] } else { 0 });
-    if !oxide_runtime_api::iterator::is_callable(on_dispose) {
+    if !oxide_runtime_api::is_callable(on_dispose) {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "onDispose is not callable"));
     }
     cap_ref.entries.push(DisposeEntry {

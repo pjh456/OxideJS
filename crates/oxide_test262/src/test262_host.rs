@@ -127,7 +127,7 @@ fn build_abstract_module_source_ctor(env: BindEnv<'_>) -> *mut JsObject {
     ctor.set_function(true);
     ctor.type_tag = JsObject::OBJ_TYPE_CONSTRUCTOR;
     ctor.set_native_fn(Some(unsafe {
-        NativeFnPtr::from_raw(oxide_runtime_api::module::abstract_module_source_ctor::<oxide_vm::vm::Vm> as *const ())
+        NativeFnPtr::from_raw(oxide_builtins_core::module::abstract_module_source_ctor::<oxide_vm::vm::Vm> as *const ())
     }));
     ctor.set_native_arg_count(0);
 
@@ -165,7 +165,7 @@ fn build_abstract_module_source_ctor(env: BindEnv<'_>) -> *mut JsObject {
         proto_ref,
         tag_key,
         "get [Symbol.toStringTag]",
-        oxide_runtime_api::module::abstract_module_source_to_string_tag::<oxide_vm::vm::Vm> as *const (),
+        oxide_builtins_core::module::abstract_module_source_to_string_tag::<oxide_vm::vm::Vm> as *const (),
     );
 
     world.track_leaked_object(ctor_ptr);

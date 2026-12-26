@@ -417,7 +417,7 @@ fn promise_constructor(vm: &mut Vm, args: &[u8]) -> NativeResult {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "Promise must be called with new"));
     }
     let executor = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
-    if !oxide_runtime_api::iterator::is_callable(executor) {
+    if !oxide_runtime_api::is_callable(executor) {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "Promise executor is not a function",

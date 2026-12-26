@@ -15,7 +15,7 @@ use oxide_builtins_collections::{map, set, weak_map, weak_set};
 use oxide_builtins_host::{broadcast_channel, disposable_stack, event, message_channel};
 use oxide_builtins_primitives::{data_view, typed_array};
 use oxide_builtins_string::regexp;
-use oxide_runtime_api::{array_buffer, module};
+use oxide_runtime_api::{array_buffer, module_ns};
 
 /// session 级 mark-sweep GC 的状态与统计。
 ///
@@ -120,7 +120,7 @@ impl SessionGc {
 
         bytes += map::map_native_size(obj);
         bytes += set::set_native_size(obj);
-        bytes += module::module_ns_native_size(obj);
+        bytes += module_ns::module_ns_native_size(obj);
         bytes += disposable_stack::disposable_stack_native_size(obj);
         bytes += array_buffer::array_buffer_native_size(obj);
         bytes += array_buffer::shared_array_buffer_native_size(obj);
@@ -346,7 +346,7 @@ impl SessionGc {
             }
         }
         if obj.is_module_namespace() {
-            for value in module::module_ns_native_edges(obj) {
+            for value in module_ns::module_ns_native_edges(obj) {
                 if value.is_string() {
                     Self::mark_string_live(live, value.as_string_ptr_mut());
                 }
@@ -591,7 +591,7 @@ impl SessionGc {
 
             freed_bytes += map::drop_map_native(obj);
             freed_bytes += set::drop_set_native(obj);
-            freed_bytes += module::drop_module_ns_native(obj);
+            freed_bytes += module_ns::drop_module_ns_native(obj);
             freed_bytes += disposable_stack::drop_dispose_native(obj);
             freed_bytes += array_buffer::drop_array_buffer_native(obj);
             freed_bytes += array_buffer::drop_shared_array_buffer_native(obj);

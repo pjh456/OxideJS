@@ -10,15 +10,17 @@
 //! trait 面向泛型而非对象安全：单态化 `H = Vm` 使每个 `host.*()` 调用内联，
 //! 相对 builtins 直接位于 `oxide_vm` 内部没有运行时开销。
 //!
-//! 内置实现模块（error、iterator、object 等）落本 crate；原始值域
+//! 内置实现模块（error、object 等）落本 crate；原始值域
 //! （number、math、boolean、symbol、date）与 TypedArray/DataView、
 //! `builtin_specs` 表落 `oxide_builtins_primitives`，String 与 RegExp 落
 //! `oxide_builtins_string`，Array 落 `oxide_builtins_array`，Event 族、
 //! MessageChannel/MessageValue/BroadcastChannel、structuredClone 与
-//! DisposableStack 落 `oxide_builtins_host`（均为 `oxide_builtins` 的嵌套
+//! DisposableStack 落 `oxide_builtins_host`，Iterator、JSON、模块命名空间
+//! native 组与 toSource 落 `oxide_builtins_core`（均为 `oxide_builtins` 的嵌套
 //! crate）。Array 域共享助手（`from_engine_error`、`create_new_array`、
 //! `to_integer_or_infinity_bounded`、`is_constructor_value`、
-//! `arraylike_get`）留本 crate 常驻模块。
+//! `arraylike_get`）与异常恢复助手（`engine_error`、`is_callable`）留本
+//! crate 常驻模块。模块命名空间条目表机制落本 crate `module_ns`。
 //! `oxide_builtins` 转出各 crate 的模块，内置 spec 表由入口侧
 //! （Engine）组装注入。
 
@@ -43,15 +45,12 @@ pub mod function;
 pub mod global;
 /// Intl 特性域（骨架阶段）：命名空间、十组构造器/原型对、getCanonicalLocales。
 pub mod intl;
-/// 迭代器相关实现（Iterator 包装、for-of 底层迭代逻辑）。
-pub mod iterator;
-/// JSON 内置对象实现（parse/stringify）。
-pub mod json;
 /// Map 存储结构常驻模块（`MapInner` 槽表与容量访问器）；Map 内置方法与 GC
 /// 接线函数族在 `oxide_builtins_collections::map`。
 pub mod map;
-/// 模块命名空间与求值辅助（import 实现内部用）。
-pub mod module;
+/// 模块命名空间条目表机制（`ModuleNsTable` 家族、deferred 状态盒与 GC/账目
+/// 助手）；`__module*` native 组在 `oxide_builtins_core::module`。
+pub mod module_ns;
 /// Object 内置对象实现（keys/create/assign/defineProperty 等静态方法）。
 pub mod object;
 /// Proxy 内置对象实现（%Proxy% 构造器、参数与不变量校验、Proxy.revocable 与撤销函数）。
@@ -70,8 +69,6 @@ pub mod ta_codec;
 pub mod ta_view;
 /// Temporal 内置对象实现（目录模块树：Now / Instant / PlainDate / PlainTime / PlainDateTime / PlainMonthDay / PlainYearMonth / ZonedDateTime / Duration）。
 pub mod temporal;
-/// toSource 遗留扩展（九原型 own 方法与 null/undefined this 门禁）。
-pub mod to_source;
 
 /// 内置绑定声明式注册表（`BuiltinSpec` / `BuiltinRegistry` 与静态注入钩子）。
 pub mod builtin_registry;
@@ -102,4 +99,6 @@ pub use host::{
     EvalCallForm, HostAtomics, HostBroadcast, HostCalls, HostCoercion, HostDynamicCompile, HostErrors, HostKernel,
     HostProperties, HostRegisters, HostSymbols, HostValues, ModuleEvalState, ProtoKind, ShapeNode, VmHost,
 };
-pub use native_result::{arraylike_get, create_new_array, from_engine_error, is_constructor_value, NativeResult};
+pub use native_result::{
+    arraylike_get, create_new_array, engine_error, from_engine_error, is_callable, is_constructor_value, NativeResult,
+};

@@ -191,7 +191,7 @@ fn weak_set_proto_ptr<H: VmHost>(vm: &mut H) -> Result<*const JsObject, JsValue>
     let si_weakset = vm.perm_intern("WeakSet");
     let ctor_val = vm
         .ordinary_get(global, si_weakset, global_val)
-        .map_err(|e| oxide_runtime_api::iterator::engine_error(vm, &e))?;
+        .map_err(|e| oxide_runtime_api::engine_error(vm, &e))?;
     let ctor_ptr = ctor_val.as_js_object_ptr();
     if ctor_ptr.is_null() {
         return Err(oxide_runtime_api::error::create_type_error(vm, "WeakSet constructor unavailable"));
@@ -199,7 +199,7 @@ fn weak_set_proto_ptr<H: VmHost>(vm: &mut H) -> Result<*const JsObject, JsValue>
     let si_prototype = vm.perm_intern("prototype");
     let proto_val = vm
         .ordinary_get(unsafe { &*ctor_ptr }, si_prototype, ctor_val)
-        .map_err(|e| oxide_runtime_api::iterator::engine_error(vm, &e))?;
+        .map_err(|e| oxide_runtime_api::engine_error(vm, &e))?;
     let proto_ptr = proto_val.as_js_object_ptr();
     if proto_ptr.is_null() {
         return Err(oxide_runtime_api::error::create_type_error(vm, "WeakSet prototype unavailable"));
@@ -280,18 +280,18 @@ pub fn weak_set_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
             let add_si = vm.perm_intern("add");
             let adder = match vm.ordinary_get(set_ref, add_si, set_val) {
                 Ok(v) => v,
-                Err(err) => return NativeResult::Err(oxide_runtime_api::iterator::engine_error(vm, &err)),
+                Err(err) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &err)),
             };
-            if !oxide_runtime_api::iterator::is_callable(adder) {
+            if !oxide_runtime_api::is_callable(adder) {
                 return NativeResult::Err(oxide_runtime_api::error::create_type_error(
                     vm,
                     "WeakSet.add is not callable",
                 ));
             }
-            if let Err(err) = oxide_runtime_api::iterator::iterate_elements(vm, iterable, |vm, item| {
+            if let Err(err) = oxide_builtins_core::iterator::iterate_elements(vm, iterable, |vm, item| {
                 match vm.call_function_sync(adder, set_val, &[item]) {
                     Ok(_) => Ok(()),
-                    Err(err) => Err(oxide_runtime_api::iterator::engine_error(vm, &err)),
+                    Err(err) => Err(oxide_runtime_api::engine_error(vm, &err)),
                 }
             }) {
                 return NativeResult::Err(err);
@@ -406,7 +406,7 @@ pub fn weak_set_get_or_insert<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResul
     };
     let value = vm.reg(if args.len() > 1 { args[1] } else { 0 });
     let callbackfn = vm.reg(if args.len() > 2 { args[2] } else { 0 });
-    if !oxide_runtime_api::iterator::is_callable(callbackfn) {
+    if !oxide_runtime_api::is_callable(callbackfn) {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "WeakSet.prototype.getOrInsert callbackfn is not callable",
@@ -423,7 +423,7 @@ pub fn weak_set_get_or_insert<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResul
     }
     let new_value = match vm.call_function_sync(callbackfn, JsValue::undefined(), &[value]) {
         Ok(v) => v,
-        Err(err) => return NativeResult::Err(oxide_runtime_api::iterator::engine_error(vm, &err)),
+        Err(err) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &err)),
     };
     let Some(new_key) = held_weak_key(vm, new_value) else {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "WeakSet value must be an object"));
@@ -442,11 +442,11 @@ pub fn weak_set_get_or_insert<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResul
 /// `{ value: undefined, done: true }`。弱族不可迭代，无实际元素产出。
 fn weak_empty_iterator<H: VmHost>(vm: &mut H, this_val: JsValue) -> JsValue {
     let proto_ptr = vm.builtin_proto(ProtoKind::MapIteratorProto);
-    oxide_runtime_api::iterator::make_collection_iterator(
+    oxide_builtins_core::iterator::make_collection_iterator(
         vm,
         this_val,
         JsValue::from_js_object(proto_ptr),
-        oxide_runtime_api::iterator::MapSetMode::WeakEmpty,
+        oxide_builtins_core::iterator::MapSetMode::WeakEmpty,
     )
 }
 

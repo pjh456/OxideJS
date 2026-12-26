@@ -78,7 +78,7 @@ fn check_target_and_handler(target: JsValue, handler: JsValue) -> Result<(), &'s
 /// - 仅当 target 可调用时检查可扩展性。
 fn proxy_create_invariants<H: VmHost>(vm: &mut H, target: JsValue, target_obj: &JsObject) -> Result<(), JsValue> {
     // target 可调用且不可扩展：函数代理的不变量无法满足，抛 TypeError。
-    if crate::iterator::is_callable(target) && !target_obj.is_extensible() {
+    if crate::native_result::is_callable(target) && !target_obj.is_extensible() {
         return Err(crate::error::create_type_error(vm, "Proxy target must be extensible if it is callable"));
     }
     Ok(())
@@ -96,7 +96,7 @@ fn create_proxy_object<H: VmHost>(vm: &mut H, target: JsValue, handler: JsValue)
         revoked: false,
     });
     obj.set_native_data(Box::into_raw(state) as *mut u8);
-    if crate::iterator::is_callable(target) {
+    if crate::native_result::is_callable(target) {
         obj.set_function(true);
     }
     let proxy_obj = vm.alloc_object(obj);
@@ -172,12 +172,12 @@ pub fn proxy_revocable<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     if let Err(e) =
         vm.define_data_property(revoker_ref, length_si, JsValue::int(0), PropAttributes::new(false, false, true))
     {
-        return NativeResult::Err(crate::iterator::engine_error(vm, &e));
+        return NativeResult::Err(crate::native_result::engine_error(vm, &e));
     }
     let name_si = vm.perm_intern("name");
     let empty_name = vm.new_string("");
     if let Err(e) = vm.define_data_property(revoker_ref, name_si, empty_name, PropAttributes::new(false, false, true)) {
-        return NativeResult::Err(crate::iterator::engine_error(vm, &e));
+        return NativeResult::Err(crate::native_result::engine_error(vm, &e));
     }
     // 代理指针存进撤销函数 native_data（GC 边，mark 期经家族表传播）。
     unsafe {

@@ -6,8 +6,9 @@
 //! 循环中继续执行到下一个 `YIELD` 或 `RETURN`。`YIELD` 通过
 //! `Vm::generator_suspended` 信号让内嵌 dispatch 返回，恢复方据此快照挂起状态。
 
+use oxide_builtins_core::iterator::make_iter_result;
 use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
-use oxide_runtime_api::iterator::{is_callable, make_iter_result};
+use oxide_runtime_api::is_callable;
 use oxide_runtime_api::{to_boolean, NativeResult};
 use oxide_types::object::{Cell, JsObject, NativeFnPtr};
 use oxide_types::value::JsValue;
@@ -439,7 +440,7 @@ impl Vm {
             return self.dispatch_yield_star_async(rd);
         }
         let inner = self.regs[rd];
-        let iterator = match oxide_runtime_api::iterator::make_iterator_for_value_without_return(self, inner) {
+        let iterator = match oxide_builtins_core::iterator::make_iterator_for_value_without_return(self, inner) {
             Ok(it) => it,
             Err(exc) => {
                 self.last_uncaught_value = Some(exc);

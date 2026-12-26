@@ -127,7 +127,7 @@ fn parse_transfer_list<H: VmHost>(vm: &mut H, options: JsValue, state: &mut Clon
         return Ok(());
     }
     // ToList：经迭代协议逐元素消费（GetIterator 加步进循环加异常时 IteratorClose）。
-    oxide_runtime_api::iterator::iterate_elements(vm, transfer_val, |vm, e| {
+    oxide_builtins_core::iterator::iterate_elements(vm, transfer_val, |vm, e| {
         if !e.is_object() || !unsafe { &*e.as_js_object_ptr() }.is_array_buffer_obj() {
             return Err(data_clone_error(vm, "transfer list element is not an ArrayBuffer"));
         }

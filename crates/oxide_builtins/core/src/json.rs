@@ -5,7 +5,7 @@ use oxide_types::object::{JsObject, PropAttributes};
 use oxide_types::private_key::{int_key_value, is_int_key, make_int_key};
 use oxide_types::value::JsValue;
 
-use crate::object::walk_own_keys;
+use oxide_runtime_api::object::walk_own_keys;
 
 use oxide_runtime_api::{NativeResult, ProtoKind, VmHost};
 
@@ -17,7 +17,7 @@ use oxide_runtime_api::{NativeResult, ProtoKind, VmHost};
 /// 抛 TypeError，强转期用户异常原值传播。
 pub fn json_parse<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     if args.len() < 2 {
-        return NativeResult::Err(crate::error::create_syntax_error(vm, "JSON.parse requires 1 argument"));
+        return NativeResult::Err(oxide_runtime_api::error::create_syntax_error(vm, "JSON.parse requires 1 argument"));
     }
     let text_val = match oxide_runtime_api::to_string_value_full(vm.reg(args[1]), vm) {
         Ok(v) => v,
@@ -26,7 +26,10 @@ pub fn json_parse<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
             if let Some(exc) = vm.take_uncaught_value() {
                 return NativeResult::Err(exc);
             }
-            return NativeResult::Err(crate::error::create_type_error(vm, "Cannot convert a Symbol value to a string"));
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+                vm,
+                "Cannot convert a Symbol value to a string",
+            ));
         }
     };
     let text = {
@@ -36,7 +39,7 @@ pub fn json_parse<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 
     let parsed = match parse_json(&text) {
         Ok(v) => v,
-        Err(msg) => return NativeResult::Err(crate::error::create_syntax_error(vm, &msg)),
+        Err(msg) => return NativeResult::Err(oxide_runtime_api::error::create_syntax_error(vm, &msg)),
     };
 
     let mut result = build_js_value(vm, &parsed);
@@ -88,7 +91,10 @@ pub fn json_raw_json<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
             if let Some(exc) = vm.take_uncaught_value() {
                 return NativeResult::Err(exc);
             }
-            return NativeResult::Err(crate::error::create_type_error(vm, "Cannot convert a Symbol value to a string"));
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+                vm,
+                "Cannot convert a Symbol value to a string",
+            ));
         }
     };
     let text = {
@@ -102,7 +108,7 @@ pub fn json_raw_json<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         || RAW_JSON_FORBIDDEN_EDGE_UNITS.contains(&units[0])
         || RAW_JSON_FORBIDDEN_EDGE_UNITS.contains(&units[units.len() - 1])
     {
-        return NativeResult::Err(crate::error::create_syntax_error(vm, "Invalid JSON text"));
+        return NativeResult::Err(oxide_runtime_api::error::create_syntax_error(vm, "Invalid JSON text"));
     }
 
     // 合法性校验：解析失败即非合法 JSON 文本；最外层
@@ -112,10 +118,10 @@ pub fn json_raw_json<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
             kind: JsonKind::Object(_) | JsonKind::Array(_),
             ..
         }) => {
-            return NativeResult::Err(crate::error::create_syntax_error(vm, "Invalid JSON text"));
+            return NativeResult::Err(oxide_runtime_api::error::create_syntax_error(vm, "Invalid JSON text"));
         }
         Ok(_) => {}
-        Err(msg) => return NativeResult::Err(crate::error::create_syntax_error(vm, &msg)),
+        Err(msg) => return NativeResult::Err(oxide_runtime_api::error::create_syntax_error(vm, &msg)),
     }
 
     // 建 null 原型对象：rawJSON 属性为唯一自身属性，frozen 形态收尾。
@@ -501,7 +507,7 @@ fn walk_reviver<H: VmHost>(
         Err(msg) => {
             let exc = vm
                 .take_uncaught_value()
-                .unwrap_or_else(|| crate::error::create_type_error(vm, &msg));
+                .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &msg));
             return Err(exc);
         }
     };
@@ -558,14 +564,14 @@ fn walk_reviver<H: VmHost>(
     let context = build_context(vm, val, node);
 
     // 对当前值调用 reviver，返回值上抛由父级施加。
-    let key_val = crate::object::key_si_to_js_value(vm, key_si);
+    let key_val = oxide_runtime_api::object::key_si_to_js_value(vm, key_si);
     match vm.call_function_sync(reviver, holder_val, &[key_val, val, context]) {
         Ok(new_val) => Ok(new_val),
         Err(msg) => {
             // reviver 内抛出的原始值原样传播（不折叠为 TypeError 文本）。
             let exc = vm
                 .take_uncaught_value()
-                .unwrap_or_else(|| crate::error::create_type_error(vm, &msg));
+                .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &msg));
             Err(exc)
         }
     }
@@ -629,7 +635,7 @@ fn apply_child_result<H: VmHost>(vm: &mut H, child_ptr: *mut JsObject, child_si:
     if new_val.is_undefined() {
         // 子节点为 JSON.parse 新建的 plain 对象（非 deferred namespace），触发
         // 恒 no-op；删除失败静默不抛（规范明注）。
-        let _ = crate::object::delete_own_property(vm, unsafe { &mut *child_ptr }, child_si);
+        let _ = oxide_runtime_api::object::delete_own_property(vm, unsafe { &mut *child_ptr }, child_si);
     } else {
         let _ = vm.define_data_property(
             unsafe { &mut *child_ptr },
@@ -725,7 +731,7 @@ fn process_space<H: VmHost>(vm: &mut H, val: JsValue) -> Result<Vec<u16>, JsValu
                     Err(msg) => {
                         return Err(vm
                             .take_uncaught_value()
-                            .unwrap_or_else(|| crate::error::create_type_error(vm, &msg)));
+                            .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &msg)));
                     }
                 };
                 let n = oxide_runtime_api::to_integer_or_infinity(JsValue::float(n));
@@ -738,7 +744,7 @@ fn process_space<H: VmHost>(vm: &mut H, val: JsValue) -> Result<Vec<u16>, JsValu
                     Err(msg) => {
                         return Err(vm
                             .take_uncaught_value()
-                            .unwrap_or_else(|| crate::error::create_type_error(vm, &msg)));
+                            .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &msg)));
                     }
                 };
                 let units = vm.string_units(s);
@@ -802,7 +808,7 @@ fn whitelist_element_name<H: VmHost>(vm: &mut H, elem: JsValue) -> Result<Option
     for m_si in [to_string_si, value_of_si] {
         let m = vm.ordinary_get(obj, m_si, elem).map_err(|msg| {
             vm.take_uncaught_value()
-                .unwrap_or_else(|| crate::error::create_type_error(vm, &msg))
+                .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &msg))
         })?;
         if !m.is_object() {
             continue;
@@ -813,7 +819,7 @@ fn whitelist_element_name<H: VmHost>(vm: &mut H, elem: JsValue) -> Result<Option
         }
         let r = vm.call_function_sync(m, elem, &[]).map_err(|msg| {
             vm.take_uncaught_value()
-                .unwrap_or_else(|| crate::error::create_type_error(vm, &msg))
+                .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &msg))
         })?;
         return Ok(Some(oxide_runtime_api::to_string(r)));
     }
@@ -845,7 +851,7 @@ fn call_to_json<H: VmHost>(vm: &mut H, obj_val: JsValue, key: &[u16]) -> Result<
         Err(msg) => {
             let exc = vm
                 .take_uncaught_value()
-                .unwrap_or_else(|| crate::error::create_type_error(vm, &msg));
+                .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &msg));
             return Err(exc);
         }
     };
@@ -859,7 +865,7 @@ fn call_to_json<H: VmHost>(vm: &mut H, obj_val: JsValue, key: &[u16]) -> Result<
                     // 用户抛出的原始值原样传播（toJSON 抛非 Error 值不降级为 TypeError）。
                     let exc = vm
                         .take_uncaught_value()
-                        .unwrap_or_else(|| crate::error::create_type_error(vm, &msg));
+                        .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &msg));
                     Err(exc)
                 }
             }
@@ -883,7 +889,7 @@ fn read_json_property_value<H: VmHost>(
             Err(msg) => {
                 let exc = vm
                     .take_uncaught_value()
-                    .unwrap_or_else(|| crate::error::create_type_error(vm, &msg));
+                    .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &msg));
                 Err(exc)
             }
         }
@@ -957,7 +963,7 @@ pub fn json_stringify<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
             Err(msg) => {
                 let exc = vm
                     .take_uncaught_value()
-                    .unwrap_or_else(|| crate::error::create_type_error(vm, &msg));
+                    .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &msg));
                 return NativeResult::Err(exc);
             }
         }
@@ -1053,7 +1059,7 @@ fn jsvalue_to_json<H: VmHost>(vm: &mut H, val: JsValue, mut ctx: StringifyCtx<'_
         }
     } else if val.is_bigint() {
         // SerializeJSONProperty 步 10：BigInt 无 JSON 文本形态，抛 TypeError。
-        return Err(crate::error::create_type_error(vm, "Do not know how to serialize a BigInt"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "Do not know how to serialize a BigInt"));
     } else if val.is_string() {
         // SAFETY: val 已确认是字符串值；单元视图按码单元流序列化（见 stringify_string_units）。
         let units = unsafe { (*val.as_string_ptr()).units() };
@@ -1079,7 +1085,7 @@ fn jsvalue_to_json<H: VmHost>(vm: &mut H, val: JsValue, mut ctx: StringifyCtx<'_
         }
 
         if !ctx.visited.insert(obj_ptr as *const JsObject) {
-            return Err(crate::error::create_type_error(vm, "Converting circular structure to JSON"));
+            return Err(oxide_runtime_api::error::create_type_error(vm, "Converting circular structure to JSON"));
         }
 
         let obj = unsafe { &*obj_ptr };
@@ -1090,7 +1096,7 @@ fn jsvalue_to_json<H: VmHost>(vm: &mut H, val: JsValue, mut ctx: StringifyCtx<'_
                 Err(msg) => {
                     let exc = vm
                         .take_uncaught_value()
-                        .unwrap_or_else(|| crate::error::create_type_error(vm, &msg));
+                        .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &msg));
                     ctx.visited.remove(&(obj_ptr as *const JsObject));
                     return Err(exc);
                 }
@@ -1112,7 +1118,7 @@ fn jsvalue_to_json<H: VmHost>(vm: &mut H, val: JsValue, mut ctx: StringifyCtx<'_
         }
         // 步 4d：装箱 BigInt 无条件解包 [[BigIntData]]，后续步 10 抛 TypeError。
         if obj.boxed_value().is_bigint() {
-            return Err(crate::error::create_type_error(vm, "Do not know how to serialize a BigInt"));
+            return Err(oxide_runtime_api::error::create_type_error(vm, "Do not know how to serialize a BigInt"));
         }
         // 步 4c：装箱 String 走完整 ToString（[[StringData]] 臂）：尊重
         // toString/Symbol.toPrimitive 覆盖、不直读载荷，抛出值原样传播。
@@ -1122,7 +1128,7 @@ fn jsvalue_to_json<H: VmHost>(vm: &mut H, val: JsValue, mut ctx: StringifyCtx<'_
                 Err(msg) => {
                     let exc = vm
                         .take_uncaught_value()
-                        .unwrap_or_else(|| crate::error::create_type_error(vm, &msg));
+                        .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &msg));
                     ctx.visited.remove(&(obj_ptr as *const JsObject));
                     return Err(exc);
                 }
@@ -1221,7 +1227,7 @@ fn stringify_object<H: VmHost>(vm: &mut H, obj: &JsObject, mut ctx: StringifyCtx
             Some(pos) => read_json_property_value(vm, obj, obj_val, si, pos)?,
             None => vm.ordinary_get(obj, si, obj_val).map_err(|msg| {
                 vm.take_uncaught_value()
-                    .unwrap_or_else(|| crate::error::create_type_error(vm, &msg))
+                    .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &msg))
             })?,
         };
         let val = call_to_json(vm, val, &units)?;
@@ -1239,7 +1245,7 @@ fn stringify_object<H: VmHost>(vm: &mut H, obj: &JsObject, mut ctx: StringifyCtx
                 Err(msg) => {
                     let exc = vm
                         .take_uncaught_value()
-                        .unwrap_or_else(|| crate::error::create_type_error(vm, &msg));
+                        .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &msg));
                     return Err(exc);
                 }
             }
@@ -1325,7 +1331,7 @@ fn stringify_array<H: VmHost>(vm: &mut H, obj: &JsObject, mut ctx: StringifyCtx<
                 Err(msg) => {
                     let exc = vm
                         .take_uncaught_value()
-                        .unwrap_or_else(|| crate::error::create_type_error(vm, &msg));
+                        .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &msg));
                     return Err(exc);
                 }
             }
@@ -1359,9 +1365,9 @@ fn stringify_array<H: VmHost>(vm: &mut H, obj: &JsObject, mut ctx: StringifyCtx<
 fn stringify_typed_array<H: VmHost>(vm: &mut H, obj: &JsObject, mut ctx: StringifyCtx<'_, '_>) -> Result<(), JsValue> {
     let has_space = !ctx.space.is_empty();
     let this_val = JsValue::from_js_object(obj as *const JsObject as *mut JsObject);
-    let view = (crate::ta_view::ta_vtable().get_data)(vm as *mut H as *mut (), this_val)?;
+    let view = (oxide_runtime_api::ta_view::ta_vtable().get_data)(vm as *mut H as *mut (), this_val)?;
     // live 口径：buffer 收缩/detach 后按当前 live 长度枚举（detached 空对象形态）。
-    let len = (crate::ta_view::ta_vtable().live_length)(view);
+    let len = (oxide_runtime_api::ta_view::ta_vtable().live_length)(view);
     push_ascii(ctx.out, "{");
 
     // 键集：白名单给定时 K = P（列表序，整数索引名读元素、越界名跳过、
@@ -1375,19 +1381,19 @@ fn stringify_typed_array<H: VmHost>(vm: &mut H, obj: &JsObject, mut ctx: Stringi
                 if idx as usize >= len {
                     continue;
                 }
-                (crate::ta_view::ta_vtable().element_get)(vm as *mut H as *mut (), obj, idx)
+                (oxide_runtime_api::ta_view::ta_vtable().element_get)(vm as *mut H as *mut (), obj, idx)
             } else {
                 vm.ordinary_get(obj, si, this_val)
             }
-            .map_err(|msg| crate::error::create_type_error(vm, &msg))?;
+            .map_err(|msg| oxide_runtime_api::error::create_type_error(vm, &msg))?;
             list.push((key_si_to_units(vm, si), val));
         }
         list
     } else {
         let mut list: Vec<(Vec<u16>, JsValue)> = Vec::with_capacity(len);
         for i in 0..len {
-            let val = (crate::ta_view::ta_vtable().element_get)(vm as *mut H as *mut (), obj, i as u32)
-                .map_err(|msg| crate::error::create_type_error(vm, &msg))?;
+            let val = (oxide_runtime_api::ta_view::ta_vtable().element_get)(vm as *mut H as *mut (), obj, i as u32)
+                .map_err(|msg| oxide_runtime_api::error::create_type_error(vm, &msg))?;
             list.push((i.to_string().encode_utf16().collect(), val));
         }
         list
@@ -1410,7 +1416,7 @@ fn stringify_typed_array<H: VmHost>(vm: &mut H, obj: &JsObject, mut ctx: Stringi
                 Err(msg) => {
                     let exc = vm
                         .take_uncaught_value()
-                        .unwrap_or_else(|| crate::error::create_type_error(vm, &msg));
+                        .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &msg));
                     return Err(exc);
                 }
             }

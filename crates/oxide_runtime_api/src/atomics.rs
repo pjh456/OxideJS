@@ -381,7 +381,9 @@ pub fn atomics_wait<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let (store, view, offset, _) = native_try!(resolve_atomic_wait_access(vm, ta_val, index_val, true));
     let value = native_try!((crate::ta_view::ta_vtable().element_value)(vm as *mut H as *mut (), view.kind, value_val));
     // 超时 ToNumber 归一（NaN → +∞、负值 → 0）：单线程下无观察差，只承载毒传播。
-    native_try!(oxide_runtime_api::to_number_full(timeout_val, vm).map_err(|e| crate::iterator::engine_error(vm, &e)));
+    native_try!(
+        oxide_runtime_api::to_number_full(timeout_val, vm).map_err(|e| crate::native_result::engine_error(vm, &e))
+    );
     let old = atomic_read(vm, &store, view.kind, offset).unwrap_or(JsValue::undefined());
     let equal = if is_bigint_kind(view.kind) {
         let old_bi = vm.bigint_value(old).clone();
@@ -603,7 +605,7 @@ pub fn atomics_wait_async<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     }
     // 超时 ToNumber 归一：毒传播 + NaN → +∞、负值 → 0。
     let timeout = native_try!(
-        oxide_runtime_api::to_number_full(timeout_val, vm).map_err(|e| crate::iterator::engine_error(vm, &e))
+        oxide_runtime_api::to_number_full(timeout_val, vm).map_err(|e| crate::native_result::engine_error(vm, &e))
     );
     let normalized = if timeout.is_nan() {
         f64::INFINITY

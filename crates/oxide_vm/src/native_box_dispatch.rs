@@ -13,7 +13,7 @@
 use oxide_builtins_collections::{map, set, weak_map, weak_set};
 use oxide_builtins_host::{disposable_stack, event, message_channel};
 use oxide_builtins_primitives::{data_view, typed_array};
-use oxide_runtime_api::{module, proxy};
+use oxide_runtime_api::{module_ns, proxy};
 use oxide_types::object::{Cell, JsObject, JsString};
 use oxide_types::value::JsValue;
 
@@ -179,9 +179,9 @@ pub(crate) fn ops_for(family: NativeBoxFamily) -> NativeBoxOps {
             cell_edges: None,
         },
         NativeBoxFamily::ModuleNamespace => NativeBoxOps {
-            object_edges: Some(module::module_ns_native_edges),
+            object_edges: Some(module_ns::module_ns_native_edges),
             string_edges: None,
-            cell_edges: Some(module::module_ns_cell_edges),
+            cell_edges: Some(module_ns::module_ns_cell_edges),
         },
         // WeakMap 仅值边进 mark（强边）；键为弱边，不入栈不置位。
         NativeBoxFamily::WeakMap => NativeBoxOps {

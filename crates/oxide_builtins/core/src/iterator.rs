@@ -5,8 +5,8 @@ use oxide_types::string_forge::PermInterner;
 use oxide_types::value::JsValue;
 
 use oxide_runtime_api::{
-    to_object, HostCalls, HostErrors, HostKernel, HostProperties, HostRegisters, HostSymbols, HostValues, NativeResult,
-    ProtoKind, VmHost,
+    engine_error, is_callable, to_object, HostCalls, HostErrors, HostKernel, HostProperties, HostRegisters,
+    HostSymbols, HostValues, NativeResult, ProtoKind, VmHost,
 };
 
 const INNER_PROP: &str = "__inner__";
@@ -51,7 +51,7 @@ const CURRENT_NEXT_PROP: &str = "__current_next__";
 pub fn iterator_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     if !this_val.is_object() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "Iterator is not a constructor"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "Iterator is not a constructor"));
     }
     let ptr = this_val.as_js_object_ptr();
     if !ptr.is_null() {
@@ -62,13 +62,16 @@ pub fn iterator_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
             if !proto_ptr.is_null() {
                 let home = vm.builtin_proto(ProtoKind::IteratorProto);
                 if std::ptr::eq(proto_ptr, home) {
-                    return NativeResult::Err(crate::error::create_type_error(vm, "Iterator is not a constructor"));
+                    return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+                        vm,
+                        "Iterator is not a constructor",
+                    ));
                 }
             }
         }
     }
     if !vm.reg(255).is_object() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "Iterator is not a constructor"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "Iterator is not a constructor"));
     }
     NativeResult::Ok(JsValue::undefined())
 }
@@ -111,11 +114,14 @@ pub fn iterator_to_string_tag_getter<H: VmHost>(vm: &mut H, _args: &[u8]) -> Nat
 fn iterator_setter_ignore_proto_props<H: VmHost>(vm: &mut H, args: &[u8], key: u32) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     if !this_val.is_object() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "Iterator property setter called on non-object"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "Iterator property setter called on non-object",
+        ));
     }
     let home = vm.builtin_proto(ProtoKind::IteratorProto);
     if std::ptr::eq(this_val.as_js_object_ptr(), home) {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "Cannot assign to read only property of Iterator prototype",
         ));
@@ -125,12 +131,12 @@ fn iterator_setter_ignore_proto_props<H: VmHost>(vm: &mut H, args: &[u8], key: u
     if vm.lookup_position(this_obj.shape_id(), key).is_none() {
         match vm.define_data_property(this_obj, key, val, PropAttributes::new(true, true, true)) {
             Ok(()) => NativeResult::Ok(JsValue::undefined()),
-            Err(err) => NativeResult::Err(crate::error::create_type_error(vm, &err)),
+            Err(err) => NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &err)),
         }
     } else {
         match vm.ordinary_set(this_obj, key, val, this_val, true) {
             Ok(()) => NativeResult::Ok(JsValue::undefined()),
-            Err(err) => NativeResult::Err(crate::error::create_type_error(vm, &err)),
+            Err(err) => NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &err)),
         }
     }
 }
@@ -156,7 +162,7 @@ pub fn iterator_to_string_tag_setter<H: VmHost>(vm: &mut H, args: &[u8]) -> Nati
 pub fn iterator_dispose<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     if !this_val.is_object() {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "%IteratorPrototype%[@@dispose] called on non-object",
         ));
@@ -193,11 +199,15 @@ pub(crate) fn validate_terminal_and_get_direct<H: VmHost>(
     vm: &mut H, this_val: JsValue, callback: JsValue,
 ) -> Result<(JsValue, JsValue), JsValue> {
     if !this_val.is_object() {
-        return Err(crate::error::create_type_error(vm, "Iterator.prototype method called on non-object"));
+        return Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "Iterator.prototype method called on non-object",
+        ));
     }
     if !is_callable(callback) {
         // 校验失败仍关底层：NextMethod 未读，IteratorClose 只经 return 方法关闭。
-        let err = crate::error::create_type_error(vm, "Iterator.prototype method requires a callable callback");
+        let err =
+            oxide_runtime_api::error::create_type_error(vm, "Iterator.prototype method requires a callable callback");
         let _ = iterator_close_record(vm, this_val, Some(err));
         return Err(err);
     }
@@ -233,7 +243,7 @@ pub fn iterator_record_step<
 ) -> Result<Option<JsValue>, JsValue> {
     let result = vm.call_function_sync(next, iterated, &[]).map_err(|e| engine_error(vm, &e))?;
     if !result.is_object() {
-        return Err(crate::error::create_type_error(vm, "iterator result is not an object"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "iterator result is not an object"));
     }
     let result_obj = unsafe { &*result.as_js_object_ptr() };
     let done_si = vm.perm_intern("done");
@@ -260,7 +270,7 @@ pub(crate) fn iterator_step_done_only<H: VmHost>(
 ) -> Result<bool, JsValue> {
     let result = vm.call_function_sync(next, iterated, &[]).map_err(|e| engine_error(vm, &e))?;
     if !result.is_object() {
-        return Err(crate::error::create_type_error(vm, "iterator result is not an object"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "iterator result is not an object"));
     }
     let result_obj = unsafe { &*result.as_js_object_ptr() };
     let done_si = vm.perm_intern("done");
@@ -309,7 +319,10 @@ pub fn iterator_close_record<
             // 正常完成：return 结果须为对象，否则 TypeError。
             None => {
                 if !result.is_object() {
-                    return Err(crate::error::create_type_error(vm, "iterator return() result is not an object"));
+                    return Err(oxide_runtime_api::error::create_type_error(
+                        vm,
+                        "iterator return() result is not an object",
+                    ));
                 }
                 Ok(())
             }
@@ -410,7 +423,10 @@ fn validate_limit_and_get_direct<H: VmHost>(
     vm: &mut H, this_val: JsValue, limit: JsValue,
 ) -> Result<(JsValue, JsValue, f64), JsValue> {
     if !this_val.is_object() {
-        return Err(crate::error::create_type_error(vm, "Iterator.prototype method called on non-object"));
+        return Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "Iterator.prototype method called on non-object",
+        ));
     }
     let int_limit = match to_integer_or_infinity(vm, limit) {
         Ok(n) => n,
@@ -420,7 +436,8 @@ fn validate_limit_and_get_direct<H: VmHost>(
         }
     };
     if int_limit.is_nan() || int_limit < 0.0 {
-        let err = crate::error::create_range_error(vm, "Iterator.prototype method requires a non-negative limit");
+        let err =
+            oxide_runtime_api::error::create_range_error(vm, "Iterator.prototype method requires a non-negative limit");
         let _ = iterator_close_record(vm, this_val, Some(err));
         return Err(err);
     }
@@ -443,7 +460,7 @@ fn validate_limit_and_get_direct<H: VmHost>(
 /// - `Ok((iter, next))`：内层迭代器 + GetIteratorDirect 缓存的 next。
 fn get_iterator_flattenable<H: VmHost>(vm: &mut H, value: JsValue) -> Result<(JsValue, JsValue), JsValue> {
     if !value.is_object() {
-        return Err(crate::error::create_type_error(vm, "iterator mapper result is not an object"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "iterator mapper result is not an object"));
     }
     let obj = unsafe { &*value.as_js_object_ptr() };
     let sym_iter_si = encode_symbol_key(vm.realm_id(), 0);
@@ -454,7 +471,7 @@ fn get_iterator_flattenable<H: VmHost>(vm: &mut H, value: JsValue) -> Result<(Js
     let inner = if is_callable(method) {
         let it = vm.call_function_sync(method, value, &[]).map_err(|e| engine_error(vm, &e))?;
         if !it.is_object() {
-            return Err(crate::error::create_type_error(
+            return Err(oxide_runtime_api::error::create_type_error(
                 vm,
                 "iterator mapper result @@iterator returned a non-object",
             ));
@@ -463,7 +480,10 @@ fn get_iterator_flattenable<H: VmHost>(vm: &mut H, value: JsValue) -> Result<(Js
     } else if method.is_undefined() || method.is_null() {
         value
     } else {
-        return Err(crate::error::create_type_error(vm, "iterator mapper result @@iterator is not callable"));
+        return Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "iterator mapper result @@iterator is not callable",
+        ));
     };
     get_iterator_direct(vm, inner)
 }
@@ -489,11 +509,14 @@ fn get_iterator_strict<H: VmHost>(vm: &mut H, what: &str, value: JsValue) -> Res
         Err(err) => return Err(engine_error(vm, &err)),
     };
     if !is_callable(method) {
-        return Err(crate::error::create_type_error(vm, &format!("Iterator.zip {what} is not iterable")));
+        return Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            &format!("Iterator.zip {what} is not iterable"),
+        ));
     }
     let iter = vm.call_function_sync(method, value, &[]).map_err(|e| engine_error(vm, &e))?;
     if !iter.is_object() {
-        return Err(crate::error::create_type_error(
+        return Err(oxide_runtime_api::error::create_type_error(
             vm,
             &format!("Iterator.zip {what} @@iterator returned a non-object"),
         ));
@@ -518,7 +541,7 @@ fn get_iterator_method<H: VmHost>(vm: &mut H, value: JsValue) -> Result<JsValue,
         Err(err) => return Err(engine_error(vm, &err)),
     };
     if !is_callable(method) {
-        return Err(crate::error::create_type_error(
+        return Err(oxide_runtime_api::error::create_type_error(
             vm,
             "Iterable object does not have a callable @@iterator method",
         ));
@@ -535,7 +558,10 @@ fn get_options_object<H: VmHost>(vm: &mut H, options: JsValue) -> Result<JsValue
     if options.is_object() {
         return Ok(options);
     }
-    Err(crate::error::create_type_error(vm, "Iterator.zip options must be undefined or an object"))
+    Err(oxide_runtime_api::error::create_type_error(
+        vm,
+        "Iterator.zip options must be undefined or an object",
+    ))
 }
 
 /// 逐字比较 UTF-16 单元串与 ASCII 文本（mode 严格字符串校验不走 ToPrimitive）。
@@ -588,7 +614,7 @@ fn validate_helper_this<H: VmHost>(
     vm: &mut H, this_val: JsValue, method: &str,
 ) -> Result<(IteratorHelperKind, JsValue), JsValue> {
     if !this_val.is_object() {
-        return Err(crate::error::create_type_error(vm, &format!("{method} called on non-object")));
+        return Err(oxide_runtime_api::error::create_type_error(vm, &format!("{method} called on non-object")));
     }
     let obj = unsafe { &*this_val.as_js_object_ptr() };
     let kind_si = vm.perm_intern(KIND_PROP);
@@ -597,7 +623,10 @@ fn validate_helper_this<H: VmHost>(
         let zips_si = vm.perm_intern(ZIPS_PROP);
         let zips = vm.ordinary_get(obj, zips_si, this_val).map_err(|e| engine_error(vm, &e))?;
         if !zips.is_object() {
-            return Err(crate::error::create_type_error(vm, &format!("{method} called on non-iterator-helper")));
+            return Err(oxide_runtime_api::error::create_type_error(
+                vm,
+                &format!("{method} called on non-iterator-helper"),
+            ));
         }
         return Ok((kind, zips));
     }
@@ -605,14 +634,20 @@ fn validate_helper_this<H: VmHost>(
         let items_si = vm.perm_intern(ITEMS_PROP);
         let items = vm.ordinary_get(obj, items_si, this_val).map_err(|e| engine_error(vm, &e))?;
         if !items.is_object() {
-            return Err(crate::error::create_type_error(vm, &format!("{method} called on non-iterator-helper")));
+            return Err(oxide_runtime_api::error::create_type_error(
+                vm,
+                &format!("{method} called on non-iterator-helper"),
+            ));
         }
         return Ok((kind, items));
     }
     let inner_si = vm.perm_intern(INNER_PROP);
     let inner = vm.ordinary_get(obj, inner_si, this_val).map_err(|e| engine_error(vm, &e))?;
     if !inner.is_object() {
-        return Err(crate::error::create_type_error(vm, &format!("{method} called on non-iterator-helper")));
+        return Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            &format!("{method} called on non-iterator-helper"),
+        ));
     }
     Ok((kind, inner))
 }
@@ -791,7 +826,7 @@ pub fn iterator_reduce<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         match iterator_record_step(vm, next, iterated) {
             Ok(Some(first)) => (first, 1),
             Ok(None) => {
-                return NativeResult::Err(crate::error::create_type_error(
+                return NativeResult::Err(oxide_runtime_api::error::create_type_error(
                     vm,
                     "Reduce of empty iterator with no initial value",
                 ))
@@ -826,7 +861,7 @@ pub fn iterator_reduce<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 pub fn iterator_to_array<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     if !this_val.is_object() {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "Iterator.prototype method called on non-object",
         ));
@@ -1007,7 +1042,10 @@ pub fn iterator_helper_next<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
         return NativeResult::Ok(make_iter_result(vm, JsValue::undefined(), true));
     }
     if state == 1 {
-        return NativeResult::Err(crate::error::create_type_error(vm, "Iterator helper is already executing"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "Iterator helper is already executing",
+        ));
     }
     vm.set_or_create_prop_value(helper, state_si, JsValue::int(1));
     let next_si = vm.perm_intern(NEXT_CACHE_PROP);
@@ -1065,7 +1103,10 @@ pub fn iterator_helper_return<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResul
         return NativeResult::Ok(make_iter_result(vm, JsValue::undefined(), true));
     }
     if state == 1 {
-        return NativeResult::Err(crate::error::create_type_error(vm, "Iterator helper is already executing"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "Iterator helper is already executing",
+        ));
     }
     vm.set_or_create_prop_value(helper, state_si, JsValue::int(2));
     if kind == IteratorHelperKind::Zip {
@@ -1146,7 +1187,10 @@ pub fn iterator_helper_throw<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult
         return NativeResult::Err(value);
     }
     if state == 1 {
-        return NativeResult::Err(crate::error::create_type_error(vm, "Iterator helper is already executing"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "Iterator helper is already executing",
+        ));
     }
     vm.set_or_create_prop_value(helper, state_si, JsValue::int(2));
     if kind == IteratorHelperKind::Zip {
@@ -1387,7 +1431,10 @@ pub fn iterator_zip<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let iterables = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
     let options = if args.len() > 2 { vm.reg(args[2]) } else { JsValue::undefined() };
     if !iterables.is_object() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "Iterator.zip iterables must be an object"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "Iterator.zip iterables must be an object",
+        ));
     }
     let options_obj = match get_options_object(vm, options) {
         Ok(o) => o,
@@ -1410,13 +1457,13 @@ pub fn iterator_zip<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         } else if is_ascii_str(&units, "strict") {
             2
         } else {
-            return NativeResult::Err(crate::error::create_type_error(
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(
                 vm,
                 "Iterator.zip mode must be \"shortest\", \"longest\", or \"strict\"",
             ));
         }
     } else {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "Iterator.zip mode must be \"shortest\", \"longest\", or \"strict\"",
         ));
@@ -1428,7 +1475,7 @@ pub fn iterator_zip<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
             Err(err) => return NativeResult::Err(engine_error(vm, &err)),
         };
         if !p.is_undefined() && !p.is_object() {
-            return NativeResult::Err(crate::error::create_type_error(
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(
                 vm,
                 "Iterator.zip padding must be undefined or an object",
             ));
@@ -1524,7 +1571,10 @@ pub fn iterator_zip_keyed<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let iterables = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
     let options = if args.len() > 2 { vm.reg(args[2]) } else { JsValue::undefined() };
     if !iterables.is_object() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "Iterator.zipKeyed iterables must be an object"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "Iterator.zipKeyed iterables must be an object",
+        ));
     }
     let options_obj = match get_options_object(vm, options) {
         Ok(o) => o,
@@ -1547,13 +1597,13 @@ pub fn iterator_zip_keyed<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         } else if is_ascii_str(&units, "strict") {
             2
         } else {
-            return NativeResult::Err(crate::error::create_type_error(
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(
                 vm,
                 "Iterator.zipKeyed mode must be \"shortest\", \"longest\", or \"strict\"",
             ));
         }
     } else {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "Iterator.zipKeyed mode must be \"shortest\", \"longest\", or \"strict\"",
         ));
@@ -1565,7 +1615,7 @@ pub fn iterator_zip_keyed<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
             Err(err) => return NativeResult::Err(engine_error(vm, &err)),
         };
         if !p.is_undefined() && !p.is_object() {
-            return NativeResult::Err(crate::error::create_type_error(
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(
                 vm,
                 "Iterator.zipKeyed padding must be undefined or an object",
             ));
@@ -1879,7 +1929,7 @@ fn helper_step_zip<H: VmHost>(
                     // strict：i 非 0 done → 逆序关全部开放迭代器（throw 完成，新
                     // TypeError 胜出）后抛新 TypeError。
                     if i != 0 {
-                        let type_err = crate::error::create_type_error(
+                        let type_err = oxide_runtime_api::error::create_type_error(
                             vm,
                             "Iterator.zip strict mode: iterators are not all the same length",
                         );
@@ -1911,7 +1961,7 @@ fn helper_step_zip<H: VmHost>(
                                 vm.set_or_create_prop_value(helper, open_si, JsValue::int(open));
                             }
                             Ok(false) => {
-                                let type_err = crate::error::create_type_error(
+                                let type_err = oxide_runtime_api::error::create_type_error(
                                     vm,
                                     "Iterator.zip strict mode: iterators are not all the same length",
                                 );
@@ -1993,7 +2043,10 @@ pub fn iterator_concat<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     for &reg in args.iter().skip(1) {
         let item = vm.reg(reg);
         if !item.is_object() {
-            return NativeResult::Err(crate::error::create_type_error(vm, "Iterator.concat argument is not an object"));
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+                vm,
+                "Iterator.concat argument is not an object",
+            ));
         }
         let method = match get_iterator_method(vm, item) {
             Ok(m) => m,
@@ -2088,7 +2141,7 @@ fn helper_step_concat<H: VmHost>(
             // 懒开：本段首次 next 才调用方法（构造期只缓存不调用）。
             let inner = vm.call_function_sync(method, iterable, &[]).map_err(|e| engine_error(vm, &e))?;
             if !inner.is_object() {
-                return Err(crate::error::create_type_error(
+                return Err(oxide_runtime_api::error::create_type_error(
                     vm,
                     "Iterator.concat iterable @@iterator returned a non-object",
                 ));
@@ -2135,7 +2188,7 @@ pub fn iterator_from<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     // 区别于 Array.from 的 GetIterator 装箱路径）。字符串保留原始值，由 String
     // 臂以原始值 receiver 读 @@iterator（typeof this === 'string'）。
     if !iterable.is_object() && !iterable.is_string() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "value is not an object"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "value is not an object"));
     }
     match make_iterator_for_value(vm, iterable) {
         Ok(iterator) => NativeResult::Ok(iterator),
@@ -2152,7 +2205,7 @@ pub fn make_iterator_for_value<
 ) -> Result<JsValue, JsValue> {
     match try_make_iterator_inner(vm, value, true) {
         Ok(Some(iterator)) => Ok(iterator),
-        Ok(None) => Err(crate::error::create_type_error(vm, "value is not iterable")),
+        Ok(None) => Err(oxide_runtime_api::error::create_type_error(vm, "value is not iterable")),
         Err(err) => Err(err),
     }
 }
@@ -2162,7 +2215,7 @@ pub fn make_iterator_for_value<
 pub fn make_iterator_for_value_without_return<H: VmHost>(vm: &mut H, value: JsValue) -> Result<JsValue, JsValue> {
     match try_make_iterator_inner(vm, value, false) {
         Ok(Some(iterator)) => Ok(iterator),
-        Ok(None) => Err(crate::error::create_type_error(vm, "value is not iterable")),
+        Ok(None) => Err(oxide_runtime_api::error::create_type_error(vm, "value is not iterable")),
         Err(err) => Err(err),
     }
 }
@@ -2299,7 +2352,12 @@ fn iterator_wrapper_return<
             return NativeResult::Ok(JsValue::from_js_object(obj));
         }
         // 已定义不可调用值：GetMethod 抛 TypeError。
-        Ok(_) => return NativeResult::Err(crate::error::create_type_error(vm, "iterator return is not a function")),
+        Ok(_) => {
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+                vm,
+                "iterator return is not a function",
+            ))
+        }
         Err(err) => return NativeResult::Err(engine_error(vm, &err)),
     };
     // 默认零参（IteratorClose 步 4c）；调用方显式传参时转发（Iterator.prototype.return
@@ -2313,7 +2371,7 @@ fn iterator_wrapper_return<
         Ok(result) => NativeResult::Ok(result),
         Err(err) => match vm.take_uncaught_value() {
             Some(original) => NativeResult::Err(original),
-            None => NativeResult::Err(crate::error::create_type_error(vm, &err)),
+            None => NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &err)),
         },
     }
 }
@@ -2328,7 +2386,10 @@ pub fn iterator_wrapper_next<
 ) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     if !this_val.is_object() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "Iterator wrapper next called on non-object"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "Iterator wrapper next called on non-object",
+        ));
     }
 
     let wrapper = unsafe { &mut *this_val.as_js_object_ptr() };
@@ -2336,7 +2397,12 @@ pub fn iterator_wrapper_next<
     let index_si = vm.perm_intern(INDEX_PROP);
     let inner = match vm.ordinary_get(wrapper, inner_si, this_val) {
         Ok(inner) if !inner.is_undefined() => inner,
-        _ => return NativeResult::Err(crate::error::create_type_error(vm, "Iterator wrapper has no inner iterator")),
+        _ => {
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+                vm,
+                "Iterator wrapper has no inner iterator",
+            ))
+        }
     };
 
     match next_array_like(vm, wrapper, inner, index_si) {
@@ -2356,7 +2422,7 @@ pub fn iterator_wrapper_next<
                 // `__next__` 槽读取抛错：透传原异常，不重新包装成 TypeError。
                 return match vm.take_uncaught_value() {
                     Some(original) => NativeResult::Err(original),
-                    None => NativeResult::Err(crate::error::create_type_error(vm, &err)),
+                    None => NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &err)),
                 };
             }
         };
@@ -2371,7 +2437,7 @@ pub fn iterator_wrapper_next<
                     // GetMethod 的 next getter 抛错：透传原异常，不重新包装成 TypeError。
                     return match vm.take_uncaught_value() {
                         Some(original) => NativeResult::Err(original),
-                        None => NativeResult::Err(crate::error::create_type_error(vm, &err)),
+                        None => NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &err)),
                     };
                 }
             }
@@ -2389,12 +2455,12 @@ pub fn iterator_wrapper_next<
             // 使外围 try/catch 能看到真正的错误。
             Err(err) => match vm.take_uncaught_value() {
                 Some(original) => NativeResult::Err(original),
-                None => NativeResult::Err(crate::error::create_type_error(vm, &err)),
+                None => NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &err)),
             },
         };
     }
 
-    NativeResult::Err(crate::error::create_type_error(vm, "value is not iterable"))
+    NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "value is not iterable"))
 }
 
 /// 只读取 value 的 `@@iterator` 方法而不调用，按 GetMethod-可选入口的三态语义
@@ -2429,7 +2495,7 @@ pub fn peek_iterator_method<H: VmHost>(vm: &mut H, value: JsValue) -> Result<boo
                 // GetMethod 取 @@iterator 时 getter 抛出：透传原值，不落入 array-like。
                 let exc = vm
                     .take_uncaught_value()
-                    .unwrap_or_else(|| crate::error::create_type_error(vm, &err));
+                    .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &err));
                 return Err(exc);
             }
         };
@@ -2438,7 +2504,7 @@ pub fn peek_iterator_method<H: VmHost>(vm: &mut H, value: JsValue) -> Result<boo
         }
         // GetMethod 步 4：非空不可调用方法是 TypeError，不落入 array-like 臂。
         if !method.is_null() && !method.is_undefined() {
-            return Err(crate::error::create_type_error(vm, "value is not iterable"));
+            return Err(oxide_runtime_api::error::create_type_error(vm, "value is not iterable"));
         }
         // null/undefined：原始串的临时 wrapper 无自身可调用 next，落 array-like。
         return Ok(false);
@@ -2463,7 +2529,7 @@ pub fn peek_iterator_method<H: VmHost>(vm: &mut H, value: JsValue) -> Result<boo
                 // GetMethod 取 @@iterator 时 getter 抛出：透传原值，不落入鸭子回退。
                 let exc = vm
                     .take_uncaught_value()
-                    .unwrap_or_else(|| crate::error::create_type_error(vm, &err));
+                    .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &err));
                 return Err(exc);
             }
         };
@@ -2473,7 +2539,7 @@ pub fn peek_iterator_method<H: VmHost>(vm: &mut H, value: JsValue) -> Result<boo
         // GetMethod 步 4：非空不可调用方法是 TypeError（不落入鸭子回退与
         // array-like 臂）；null/undefined 才放行到回退判定。
         if !method.is_null() && !method.is_undefined() {
-            return Err(crate::error::create_type_error(vm, "value is not iterable"));
+            return Err(oxide_runtime_api::error::create_type_error(vm, "value is not iterable"));
         }
         // 鸭子回退：@@iterator 解析为 null/undefined 且对象自身有可调用 next。
         // 装箱串不套用：get_iterator 的 String 臂无 duck-next 回退，规范也只看
@@ -2565,7 +2631,7 @@ fn get_iterator<H: HostCalls + HostErrors + HostKernel + HostProperties + HostRe
                 // GetMethod 取 @@iterator 时 getter 抛出：透传原值，不落入码元快速路径。
                 let exc = vm
                     .take_uncaught_value()
-                    .unwrap_or_else(|| crate::error::create_type_error(vm, &err));
+                    .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &err));
                 return Err(exc);
             }
         };
@@ -2597,12 +2663,12 @@ fn get_iterator<H: HostCalls + HostErrors + HostKernel + HostProperties + HostRe
                 Err(err) => {
                     let exc = vm
                         .take_uncaught_value()
-                        .unwrap_or_else(|| crate::error::create_type_error(vm, &err));
+                        .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &err));
                     return Err(exc);
                 }
             };
             if !iterator.is_object() {
-                return Err(crate::error::create_type_error(
+                return Err(oxide_runtime_api::error::create_type_error(
                     vm,
                     "Result of the Symbol.iterator method is not an object",
                 ));
@@ -2611,7 +2677,7 @@ fn get_iterator<H: HostCalls + HostErrors + HostKernel + HostProperties + HostRe
         }
         if !method.is_null() && !method.is_undefined() {
             // GetMethod 步 4：非空不可调用方法 → TypeError。
-            return Err(crate::error::create_type_error(vm, "value is not iterable"));
+            return Err(oxide_runtime_api::error::create_type_error(vm, "value is not iterable"));
         }
         // @@iterator 解析为 null/undefined：String 不再恒可迭代。返回不可迭代由
         // make_iterator_for_value 统一折成 TypeError；Array.from/%TypedArray%.from
@@ -2647,7 +2713,7 @@ fn get_iterator<H: HostCalls + HostErrors + HostKernel + HostProperties + HostRe
             // GetMethod 取 @@iterator 时 getter 抛出：透传原值，不落入鸭子回退。
             let exc = vm
                 .take_uncaught_value()
-                .unwrap_or_else(|| crate::error::create_type_error(vm, &err));
+                .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &err));
             return Err(exc);
         }
     };
@@ -2665,12 +2731,12 @@ fn get_iterator<H: HostCalls + HostErrors + HostKernel + HostProperties + HostRe
             Err(err) => {
                 let exc = vm
                     .take_uncaught_value()
-                    .unwrap_or_else(|| crate::error::create_type_error(vm, &err));
+                    .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &err));
                 return Err(exc);
             }
         };
         if !iterator.is_object() {
-            return Err(crate::error::create_type_error(
+            return Err(oxide_runtime_api::error::create_type_error(
                 vm,
                 "Result of the Symbol.iterator method is not an object",
             ));
@@ -2686,7 +2752,7 @@ fn get_iterator<H: HostCalls + HostErrors + HostKernel + HostProperties + HostRe
             // GetMethod 取 next 时 getter 抛出：透传原值，不降级为 "not iterable"。
             let exc = vm
                 .take_uncaught_value()
-                .unwrap_or_else(|| crate::error::create_type_error(vm, &err));
+                .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &err));
             return Err(exc);
         }
     };
@@ -2799,7 +2865,7 @@ fn step_builtin_inner<
                 Err(err) => {
                     let exc = vm
                         .take_uncaught_value()
-                        .unwrap_or_else(|| crate::error::create_from_text(vm, &err));
+                        .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &err));
                     return Err(exc);
                 }
             };
@@ -2856,14 +2922,16 @@ fn step_builtin_inner<
         let index = cursor;
         let obj = unsafe { &*inner.as_js_object_ptr() };
         // 每次 next 入口校验：detach/越界抛 TypeError，auto 收缩按 live 长度停。
-        let view = (crate::ta_view::ta_vtable().get_data)(vm as *mut H as *mut (), inner)?;
-        let view = (crate::ta_view::ta_vtable().validate)(vm as *mut H as *mut (), view, false)?;
-        let len = (crate::ta_view::ta_vtable().live_length)(view);
+        let view = (oxide_runtime_api::ta_view::ta_vtable().get_data)(vm as *mut H as *mut (), inner)?;
+        let view = (oxide_runtime_api::ta_view::ta_vtable().validate)(vm as *mut H as *mut (), view, false)?;
+        let len = (oxide_runtime_api::ta_view::ta_vtable().live_length)(view);
         if index < len {
-            let value = match (crate::ta_view::ta_vtable().element_get)(vm as *mut H as *mut (), obj, index as u32) {
-                Ok(v) => v,
-                Err(e) => return Err(crate::error::create_type_error(vm, &e)),
-            };
+            let value =
+                match (oxide_runtime_api::ta_view::ta_vtable().element_get)(vm as *mut H as *mut (), obj, index as u32)
+                {
+                    Ok(v) => v,
+                    Err(e) => return Err(oxide_runtime_api::error::create_type_error(vm, &e)),
+                };
             return Ok(Some((value, false, index + 1)));
         }
         return Ok(Some((JsValue::undefined(), true, cursor)));
@@ -2979,26 +3047,6 @@ fn is_typed_array_value(value: JsValue) -> bool {
     !ptr.is_null() && unsafe { &*ptr }.is_typed_array_obj()
 }
 
-/// 判断值是否为可调用对象（native 或字节码函数）。
-pub fn is_callable(value: JsValue) -> bool {
-    if !value.is_object() {
-        return false;
-    }
-    let ptr = value.as_js_object_ptr();
-    !ptr.is_null() && unsafe { &*ptr }.is_function()
-}
-
-/// 把 `call_function_sync` 返回的 `Err` 文本恢复为原始异常值；
-/// 无保留的 uncaught 值时回退为普通 TypeError。
-pub fn engine_error<
-    H: HostCalls + HostErrors + HostKernel + HostProperties + HostRegisters + HostSymbols + HostValues,
->(
-    vm: &mut H, err: &str,
-) -> JsValue {
-    vm.take_uncaught_value()
-        .unwrap_or_else(|| crate::error::create_from_text(vm, err))
-}
-
 /// IteratorClose：异常退出时调用迭代器包装器的 `return()`（转发给内层迭代器），
 /// 丢弃 return 自身抛出的错误，保留在途异常。
 pub fn close_iterator<H: VmHost>(vm: &mut H, iterator: JsValue) {
@@ -3055,7 +3103,7 @@ where
                 .call_function_sync(next_fn, iterator, &[])
                 .map_err(|e| engine_error(vm, &e))?;
             if !result.is_object() {
-                return Err(crate::error::create_type_error(vm, "iterator result is not an object"));
+                return Err(oxide_runtime_api::error::create_type_error(vm, "iterator result is not an object"));
             }
             let result_obj = unsafe { &*result.as_js_object_ptr() };
             let done = vm.ordinary_get(result_obj, done_si, result).map_err(|e| engine_error(vm, &e))?;
@@ -3158,7 +3206,7 @@ fn map_set_step_core<
         if obj_ptr.is_null() {
             (None, 0)
         } else if is_map {
-            let p = (*obj_ptr).native_data() as *const crate::map::MapInner;
+            let p = (*obj_ptr).native_data() as *const oxide_runtime_api::map::MapInner;
             if p.is_null() {
                 (None, 0)
             } else {
@@ -3181,7 +3229,7 @@ fn map_set_step_core<
                 }
             }
         } else {
-            let p = (*obj_ptr).native_data() as *const crate::set::SetInner;
+            let p = (*obj_ptr).native_data() as *const oxide_runtime_api::set::SetInner;
             if p.is_null() {
                 (None, 0)
             } else {
@@ -3230,7 +3278,10 @@ fn map_set_step<H: VmHost>(
 pub fn map_set_iterator_next<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     if !this_val.is_object() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "iterator next called on non-object"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "iterator next called on non-object",
+        ));
     }
     let wrapper = unsafe { &mut *this_val.as_js_object_ptr() };
     let inner_si = vm.perm_intern(INNER_PROP);
@@ -3238,7 +3289,12 @@ pub fn map_set_iterator_next<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult
     let mode_si = vm.perm_intern(MODE_PROP);
     let inner = match vm.ordinary_get(wrapper, inner_si, this_val) {
         Ok(inner) if !inner.is_undefined() => inner,
-        _ => return NativeResult::Err(crate::error::create_type_error(vm, "iterator has no inner collection")),
+        _ => {
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+                vm,
+                "iterator has no inner collection",
+            ))
+        }
     };
     let mode = vm
         .ordinary_get(wrapper, mode_si, this_val)

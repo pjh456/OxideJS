@@ -15,7 +15,7 @@ use oxide_builtins_host::disposable_stack;
 use oxide_builtins_primitives::{data_view, typed_array};
 use oxide_emit::module::{ModuleKind, ModuleSourceLoader, ResolvedModule};
 use oxide_runtime_api::NativeResult;
-use oxide_runtime_api::{array_buffer, module};
+use oxide_runtime_api::{array_buffer, module_ns};
 
 fn plain_object(vm: &mut Vm) -> *mut JsObject {
     let proto_ptr = vm.realm.session.borrow().builtin_world().object_proto.as_ptr() as *mut JsObject;
@@ -1468,7 +1468,7 @@ fn module_ns_cell_root_survives_collect() {
 
     let ns_val = global_prop_opt(&vm, "__ns").expect("__ns 应挂在 global 上");
     let ns_obj = unsafe { &*ns_val.as_js_object_ptr() };
-    let cell_ptr = module::module_ns_cell_edges(ns_obj)
+    let cell_ptr = module_ns::module_ns_cell_edges(ns_obj)
         .into_iter()
         .next()
         .expect("依赖 ns 应持有 x 的 cell");
@@ -1487,14 +1487,17 @@ fn module_ns_cell_root_survives_collect() {
     // 原地 sweep 不搬移对象：ns 与条目表原地保留，从 global 重取读回。
     let ns_val2 = global_prop_opt(&vm, "__ns").expect("__ns 应挂在 global 上");
     let ns_obj2 = unsafe { &*ns_val2.as_js_object_ptr() };
-    assert!(module::module_ns_cell_edges(ns_obj2).contains(&cell_ptr), "ns 条目表应保留同一 cell 指针");
+    assert!(
+        module_ns::module_ns_cell_edges(ns_obj2).contains(&cell_ptr),
+        "ns 条目表应保留同一 cell 指针"
+    );
     let name_si = vm.kernel_core().perm_interner().intern("x").0;
-    let query = module::module_ns_export(ns_obj2, name_si).expect("x 应可导出");
+    let query = module_ns::module_ns_export(ns_obj2, name_si).expect("x 应可导出");
     match query {
-        module::ModuleNsQuery::Initialized(v) => {
+        module_ns::ModuleNsQuery::Initialized(v) => {
             assert_eq!(v, JsValue::int(42), "模块 ns cell 读回正确");
         }
-        module::ModuleNsQuery::Uninitialized => panic!("x 应已初始化，实得 Uninitialized"),
+        module_ns::ModuleNsQuery::Uninitialized => panic!("x 应已初始化，实得 Uninitialized"),
     }
 }
 

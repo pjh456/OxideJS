@@ -8,7 +8,9 @@ use oxide_types::object::{JsObject, MAX_DENSE_PROPS};
 use oxide_types::value::JsValue;
 
 use crate::error::create_from_text;
-use crate::host::{ProtoKind, VmHost};
+use crate::host::{
+    HostCalls, HostErrors, HostKernel, HostProperties, HostRegisters, HostSymbols, HostValues, ProtoKind, VmHost,
+};
 
 /// 每个 builtin native 函数的返回值。
 pub enum NativeResult {
@@ -81,6 +83,25 @@ pub fn is_constructor_value(c: JsValue) -> bool {
         && !(c_obj.native_fn().is_some()
             && c_obj.type_tag != JsObject::OBJ_TYPE_CONSTRUCTOR
             && c_obj.type_tag != JsObject::OBJ_TYPE_BOUND)
+}
+
+/// 判断值是否为可调用对象（native 或字节码函数）。
+pub fn is_callable(value: JsValue) -> bool {
+    if !value.is_object() {
+        return false;
+    }
+    let ptr = value.as_js_object_ptr();
+    !ptr.is_null() && unsafe { &*ptr }.is_function()
+}
+
+/// 把 `call_function_sync` 返回的 `Err` 文本恢复为原始异常值；
+/// 无保留的 uncaught 值时回退为普通 TypeError。
+pub fn engine_error<
+    H: HostCalls + HostErrors + HostKernel + HostProperties + HostRegisters + HostSymbols + HostValues,
+>(
+    vm: &mut H, err: &str,
+) -> JsValue {
+    vm.take_uncaught_value().unwrap_or_else(|| create_from_text(vm, err))
 }
 
 /// 从 arraylike 读取 index 位置元素（按规范 Get：访问器/原型链/异常完整传播）。

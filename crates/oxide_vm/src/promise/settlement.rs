@@ -60,7 +60,7 @@ impl Vm {
             let j = self.resolve_property(exec_obj, rej_si).unwrap_or(JsValue::undefined());
             (r, j)
         };
-        if !oxide_runtime_api::iterator::is_callable(resolve) || !oxide_runtime_api::iterator::is_callable(reject) {
+        if !oxide_runtime_api::is_callable(resolve) || !oxide_runtime_api::is_callable(reject) {
             return Err(oxide_runtime_api::error::create_type_error(
                 self,
                 "Promise resolve and reject functions must be callable",
@@ -222,7 +222,7 @@ impl Vm {
                     return self.reject_promise(promise, exc);
                 }
             };
-            if oxide_runtime_api::iterator::is_callable(then) {
+            if oxide_runtime_api::is_callable(then) {
                 // thenable 委托期间本 promise 仍未 settle，但 already_resolved 已置位，
                 // 后续 executor 的 resolve/reject 均 no-op。委托用独立结算代理闭包
                 // （绕过 alreadyResolved——委托才是真正结算路径），仍受 state != Pending 守卫。

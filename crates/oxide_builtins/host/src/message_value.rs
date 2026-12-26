@@ -100,7 +100,7 @@ pub fn parse_transfer_list<H: VmHost>(vm: &mut H, transfer: JsValue) -> Result<H
     if transfer.is_undefined() {
         return Ok(set);
     }
-    oxide_runtime_api::iterator::iterate_elements(vm, transfer, |vm, e| {
+    oxide_builtins_core::iterator::iterate_elements(vm, transfer, |vm, e| {
         if !e.is_object() || !unsafe { &*e.as_js_object_ptr() }.is_array_buffer_obj() {
             return Err(crate::structured_clone::data_clone_error(
                 vm,

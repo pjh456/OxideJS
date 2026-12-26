@@ -226,7 +226,7 @@ pub fn install_error_cause<H: VmHost>(host: &mut H, obj: *mut JsObject, options:
     }
     let cause = match host.ordinary_get(opts, si, options) {
         Ok(v) => v,
-        Err(e) => return NativeResult::Err(crate::iterator::engine_error(host, &e)),
+        Err(e) => return NativeResult::Err(crate::native_result::engine_error(host, &e)),
     };
     set_own_data_prop(host, obj, "cause", cause);
     NativeResult::Ok(JsValue::undefined())
@@ -330,18 +330,18 @@ pub fn error_to_string<H: VmHost>(host: &mut H, args: &[u8]) -> NativeResult {
         Ok(v) if v.is_undefined() => "Error".to_string(),
         Ok(v) => match to_string_full(v, host) {
             Ok(s) => s,
-            Err(e) => return NativeResult::Err(crate::iterator::engine_error(host, &e)),
+            Err(e) => return NativeResult::Err(crate::native_result::engine_error(host, &e)),
         },
-        Err(e) => return NativeResult::Err(crate::iterator::engine_error(host, &e)),
+        Err(e) => return NativeResult::Err(crate::native_result::engine_error(host, &e)),
     };
 
     let msg_str = match host.ordinary_get(obj, si_msg, this_val) {
         Ok(v) if v.is_undefined() => String::new(),
         Ok(v) => match to_string_full(v, host) {
             Ok(s) => s,
-            Err(e) => return NativeResult::Err(crate::iterator::engine_error(host, &e)),
+            Err(e) => return NativeResult::Err(crate::native_result::engine_error(host, &e)),
         },
-        Err(e) => return NativeResult::Err(crate::iterator::engine_error(host, &e)),
+        Err(e) => return NativeResult::Err(crate::native_result::engine_error(host, &e)),
     };
 
     let result = if name_str.is_empty() {
@@ -472,26 +472,26 @@ pub fn error_to_json<H: VmHost>(host: &mut H, args: &[u8]) -> NativeResult {
 
     let name_val = match host.ordinary_get(obj, si_name, this_val) {
         Ok(v) => v,
-        Err(e) => return NativeResult::Err(crate::iterator::engine_error(host, &e)),
+        Err(e) => return NativeResult::Err(crate::native_result::engine_error(host, &e)),
     };
     let name_str = if name_val.is_undefined() {
         "Error".to_string()
     } else {
         match to_string_full(name_val, host) {
             Ok(s) => s,
-            Err(e) => return NativeResult::Err(crate::iterator::engine_error(host, &e)),
+            Err(e) => return NativeResult::Err(crate::native_result::engine_error(host, &e)),
         }
     };
     let msg_val = match host.ordinary_get(obj, si_msg, this_val) {
         Ok(v) => v,
-        Err(e) => return NativeResult::Err(crate::iterator::engine_error(host, &e)),
+        Err(e) => return NativeResult::Err(crate::native_result::engine_error(host, &e)),
     };
     let msg_str = if msg_val.is_undefined() {
         String::new()
     } else {
         match to_string_full(msg_val, host) {
             Ok(s) => s,
-            Err(e) => return NativeResult::Err(crate::iterator::engine_error(host, &e)),
+            Err(e) => return NativeResult::Err(crate::native_result::engine_error(host, &e)),
         }
     };
 

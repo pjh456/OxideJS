@@ -8,6 +8,7 @@ description = "OxideJS - Map/Set/WeakMap/WeakSet builtin domain (constructors, p
 
 [dependencies]
 oxide_runtime_api = { path = "../../oxide_runtime_api" }
+oxide_builtins_core = { path = "../core" }
 oxide_types = { path = "../../oxide_types" }
 oxide_kernel = { path = "../../oxide_kernel" }
 oxide_log = { path = "../../oxide_log" }

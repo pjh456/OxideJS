@@ -32,7 +32,7 @@ macro_rules! native_try {
 fn to_index<H: VmHost>(vm: &mut H, value: JsValue, msg: &str) -> Result<usize, JsValue> {
     let n = vm
         .coerce_number_bounded(value)
-        .map_err(|e| oxide_runtime_api::iterator::engine_error(vm, &e))?;
+        .map_err(|e| oxide_runtime_api::engine_error(vm, &e))?;
     if n.is_nan() {
         return Ok(0);
     }
@@ -65,7 +65,7 @@ fn to_index_arg<H: VmHost>(vm: &mut H, args: &[u8], idx: usize) -> Result<usize,
 fn coerce_value_arg<H: VmHost>(vm: &mut H, args: &[u8], idx: usize) -> Result<f64, JsValue> {
     let value = if args.len() > idx { vm.reg(args[idx]) } else { JsValue::undefined() };
     vm.coerce_number_bounded(value)
-        .map_err(|e| oxide_runtime_api::iterator::engine_error(vm, &e))
+        .map_err(|e| oxide_runtime_api::engine_error(vm, &e))
 }
 
 /// ToInt32 回卷：0/±Infinity 归 0，trunc 后对 2^32 取模再按符号解释（位模式口径）。
@@ -325,7 +325,7 @@ pub fn data_view_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult
         let proto_si = vm.perm_intern("prototype");
         let proto_val = match vm.ordinary_get(nt_obj, proto_si, new_target) {
             Ok(v) => v,
-            Err(e) => return NativeResult::Err(oxide_runtime_api::iterator::engine_error(vm, &e)),
+            Err(e) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &e)),
         };
         if proto_val.is_object() {
             proto_val
@@ -708,9 +708,8 @@ pub fn data_view_set_big_int64<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResu
     native_try!(dv_buffer_writable(vm, view));
     let offset = native_try!(to_index_arg(vm, args, 1));
     let value = if args.len() > 2 { vm.reg(args[2]) } else { JsValue::undefined() };
-    let b = native_try!(
-        oxide_runtime_api::to_bigint_full(value, vm).map_err(|e| oxide_runtime_api::iterator::engine_error(vm, &e))
-    );
+    let b =
+        native_try!(oxide_runtime_api::to_bigint_full(value, vm).map_err(|e| oxide_runtime_api::engine_error(vm, &e)));
     let low = low64(vm, b) as i64;
     let bytes = if is_little_endian(vm, args, 3) {
         low.to_le_bytes()
@@ -729,9 +728,8 @@ pub fn data_view_set_big_uint64<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeRes
     native_try!(dv_buffer_writable(vm, view));
     let offset = native_try!(to_index_arg(vm, args, 1));
     let value = if args.len() > 2 { vm.reg(args[2]) } else { JsValue::undefined() };
-    let b = native_try!(
-        oxide_runtime_api::to_bigint_full(value, vm).map_err(|e| oxide_runtime_api::iterator::engine_error(vm, &e))
-    );
+    let b =
+        native_try!(oxide_runtime_api::to_bigint_full(value, vm).map_err(|e| oxide_runtime_api::engine_error(vm, &e)));
     let low = low64(vm, b);
     let bytes = if is_little_endian(vm, args, 3) {
         low.to_le_bytes()

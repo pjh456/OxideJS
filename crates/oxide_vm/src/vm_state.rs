@@ -14,7 +14,7 @@ use std::collections::HashMap;
 
 use crate::session_gc::SessionGc;
 use crate::vm::ForInIter;
-use oxide_runtime_api::iterator::BuiltinIterKind;
+use oxide_builtins_core::iterator::BuiltinIterKind;
 use oxide_types::object::{Cell as UpvalueCell, JsObject, JsString};
 use oxide_types::private_key::WELL_KNOWN_SYMBOL_COUNT;
 use oxide_types::value::JsValue;

@@ -44,12 +44,12 @@ impl Vm {
                 "Method Promise.prototype.then called on incompatible receiver",
             ));
         }
-        let on_fulfilled = if oxide_runtime_api::iterator::is_callable(on_fulfilled) {
+        let on_fulfilled = if oxide_runtime_api::is_callable(on_fulfilled) {
             on_fulfilled
         } else {
             JsValue::undefined()
         };
-        let on_rejected = if oxide_runtime_api::iterator::is_callable(on_rejected) {
+        let on_rejected = if oxide_runtime_api::is_callable(on_rejected) {
             on_rejected
         } else {
             JsValue::undefined()
@@ -235,7 +235,7 @@ pub(super) fn promise_finally(vm: &mut Vm, args: &[u8]) -> NativeResult {
         Ok(c) => c,
         Err(err) => return NativeResult::Err(err),
     };
-    let (then_finally, catch_finally) = if oxide_runtime_api::iterator::is_callable(on_finally) {
+    let (then_finally, catch_finally) = if oxide_runtime_api::is_callable(on_finally) {
         (
             vm.make_finally_handler(on_finally, ctor, false),
             vm.make_finally_handler(on_finally, ctor, true),
@@ -274,7 +274,7 @@ impl Vm {
                 return Err(exc);
             }
         };
-        if !oxide_runtime_api::iterator::is_callable(then) {
+        if !oxide_runtime_api::is_callable(then) {
             return Err(oxide_runtime_api::error::create_type_error(self, "then is not a function"));
         }
         match self.call_function_sync(then, this_val, args) {

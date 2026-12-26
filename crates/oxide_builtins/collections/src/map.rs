@@ -167,16 +167,16 @@ pub fn map_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
             let set_si = vm.perm_intern("set");
             let adder = match vm.ordinary_get(map_ref, set_si, map_val) {
                 Ok(v) => v,
-                Err(err) => return NativeResult::Err(oxide_runtime_api::iterator::engine_error(vm, &err)),
+                Err(err) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &err)),
             };
-            if !oxide_runtime_api::iterator::is_callable(adder) {
+            if !oxide_runtime_api::is_callable(adder) {
                 return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "Map.set is not callable"));
             }
             // entry 读取键按 ToPropertyKey 规范化：数组 entry 的元素区与对象 entry
             // 的 shape 链都走整数键，保证 `[k,v]` 与 `{0:k,1:v}` 两种形态都命中。
             let key_si = vm.property_key_si(JsValue::int(0));
             let value_si = vm.property_key_si(JsValue::int(1));
-            if let Err(err) = oxide_runtime_api::iterator::iterate_elements(vm, iterable, |vm, item| {
+            if let Err(err) = oxide_builtins_core::iterator::iterate_elements(vm, iterable, |vm, item| {
                 if !item.is_object() {
                     return Err(oxide_runtime_api::error::create_type_error(
                         vm,
@@ -186,15 +186,15 @@ pub fn map_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
                 let item_obj = unsafe { &*item.as_js_object_ptr() };
                 let k = match vm.ordinary_get(item_obj, key_si, item) {
                     Ok(v) => v,
-                    Err(err) => return Err(oxide_runtime_api::iterator::engine_error(vm, &err)),
+                    Err(err) => return Err(oxide_runtime_api::engine_error(vm, &err)),
                 };
                 let v = match vm.ordinary_get(item_obj, value_si, item) {
                     Ok(v) => v,
-                    Err(err) => return Err(oxide_runtime_api::iterator::engine_error(vm, &err)),
+                    Err(err) => return Err(oxide_runtime_api::engine_error(vm, &err)),
                 };
                 match vm.call_function_sync(adder, map_val, &[k, v]) {
                     Ok(_) => Ok(()),
-                    Err(err) => Err(oxide_runtime_api::iterator::engine_error(vm, &err)),
+                    Err(err) => Err(oxide_runtime_api::engine_error(vm, &err)),
                 }
             }) {
                 return NativeResult::Err(err);
@@ -274,7 +274,7 @@ pub fn map_get_or_insert_computed<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeR
     let inner = native_try!(get_map_inner(vm, this_val));
     let key = vm.reg(if args.len() > 1 { args[1] } else { 0 });
     let callback = vm.reg(if args.len() > 2 { args[2] } else { 0 });
-    if !oxide_runtime_api::iterator::is_callable(callback) {
+    if !oxide_runtime_api::is_callable(callback) {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "callback is not a function"));
     }
     let key = if key.is_double() && key.as_double() == 0.0 {
@@ -340,7 +340,7 @@ pub fn map_for_each<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     let inner = native_try!(get_map_inner(vm, this_val));
     let callback = vm.reg(if args.len() > 1 { args[1] } else { 0 });
-    if !oxide_runtime_api::iterator::is_callable(callback) {
+    if !oxide_runtime_api::is_callable(callback) {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "callback is not a function"));
     }
     let this_arg = if args.len() > 2 { vm.reg(args[2]) } else { JsValue::undefined() };
@@ -355,7 +355,7 @@ pub fn map_for_each<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         index += 1;
         let Some((key, value)) = entry else { continue };
         if let Err(err) = vm.call_function_sync(callback, this_arg, &[value, key.0, this_val]) {
-            return NativeResult::Err(oxide_runtime_api::iterator::engine_error(vm, &err));
+            return NativeResult::Err(oxide_runtime_api::engine_error(vm, &err));
         }
     }
     NativeResult::Ok(JsValue::undefined())
@@ -373,11 +373,11 @@ pub fn map_entries<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     let _inner = native_try!(get_map_inner(vm, this_val));
     let proto_ptr = vm.builtin_proto(ProtoKind::MapIteratorProto);
-    NativeResult::Ok(oxide_runtime_api::iterator::make_collection_iterator(
+    NativeResult::Ok(oxide_builtins_core::iterator::make_collection_iterator(
         vm,
         this_val,
         JsValue::from_js_object(proto_ptr),
-        oxide_runtime_api::iterator::MapSetMode::MapEntries,
+        oxide_builtins_core::iterator::MapSetMode::MapEntries,
     ))
 }
 
@@ -386,11 +386,11 @@ pub fn map_values<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     let _inner = native_try!(get_map_inner(vm, this_val));
     let proto_ptr = vm.builtin_proto(ProtoKind::MapIteratorProto);
-    NativeResult::Ok(oxide_runtime_api::iterator::make_collection_iterator(
+    NativeResult::Ok(oxide_builtins_core::iterator::make_collection_iterator(
         vm,
         this_val,
         JsValue::from_js_object(proto_ptr),
-        oxide_runtime_api::iterator::MapSetMode::MapValues,
+        oxide_builtins_core::iterator::MapSetMode::MapValues,
     ))
 }
 
@@ -399,11 +399,11 @@ pub fn map_keys<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     let _inner = native_try!(get_map_inner(vm, this_val));
     let proto_ptr = vm.builtin_proto(ProtoKind::MapIteratorProto);
-    NativeResult::Ok(oxide_runtime_api::iterator::make_collection_iterator(
+    NativeResult::Ok(oxide_builtins_core::iterator::make_collection_iterator(
         vm,
         this_val,
         JsValue::from_js_object(proto_ptr),
-        oxide_runtime_api::iterator::MapSetMode::MapKeys,
+        oxide_builtins_core::iterator::MapSetMode::MapKeys,
     ))
 }
 
@@ -416,7 +416,7 @@ pub fn map_group_by<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "Map.groupBy requires 2 arguments"));
     }
     let callback_val = vm.reg(args[2]);
-    if !oxide_runtime_api::iterator::is_callable(callback_val) {
+    if !oxide_runtime_api::is_callable(callback_val) {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "Map.groupBy: callbackFn is not callable",
@@ -435,9 +435,9 @@ pub fn map_group_by<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let sym_iter_si = oxide_types::private_key::encode_symbol_key(vm.realm_id(), 0);
     let iter_method = match unsafe { vm.ordinary_get(&*items_ptr, sym_iter_si, items_val) } {
         Ok(m) => m,
-        Err(e) => return NativeResult::Err(oxide_runtime_api::iterator::engine_error(vm, &e)),
+        Err(e) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &e)),
     };
-    if !oxide_runtime_api::iterator::is_callable(iter_method) {
+    if !oxide_runtime_api::is_callable(iter_method) {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "Map.groupBy: items[Symbol.iterator] is not callable",
@@ -462,21 +462,21 @@ pub fn map_group_by<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let next_si = vm.perm_intern("next");
     let next_fn = match vm.ordinary_get(iter_obj, next_si, iter_val) {
         Ok(f) => f,
-        Err(e) => return NativeResult::Err(oxide_runtime_api::iterator::engine_error(vm, &e)),
+        Err(e) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &e)),
     };
     // 读取 Map.set / Map.get 方法。
     let map_ref = unsafe { &*map_obj };
     let set_si = vm.perm_intern("set");
     let adder = match vm.ordinary_get(map_ref, set_si, map_val) {
         Ok(v) => v,
-        Err(e) => return NativeResult::Err(oxide_runtime_api::iterator::engine_error(vm, &e)),
+        Err(e) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &e)),
     };
     let get_si = vm.perm_intern("get");
     let getter = match vm.ordinary_get(map_ref, get_si, map_val) {
         Ok(v) => v,
-        Err(e) => return NativeResult::Err(oxide_runtime_api::iterator::engine_error(vm, &e)),
+        Err(e) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &e)),
     };
-    if !oxide_runtime_api::iterator::is_callable(adder) || !oxide_runtime_api::iterator::is_callable(getter) {
+    if !oxide_runtime_api::is_callable(adder) || !oxide_runtime_api::is_callable(getter) {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "Map.groupBy: Map.set/get is not callable",
@@ -503,7 +503,7 @@ pub fn map_group_by<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         let done_si = vm.perm_intern("done");
         let done = match vm.ordinary_get(nr, done_si, next_result) {
             Ok(v) => oxide_runtime_api::to_boolean(v),
-            Err(e) => return NativeResult::Err(oxide_runtime_api::iterator::engine_error(vm, &e)),
+            Err(e) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &e)),
         };
         if done {
             break;
@@ -511,7 +511,7 @@ pub fn map_group_by<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         let value_si = vm.perm_intern("value");
         let element = match vm.ordinary_get(nr, value_si, next_result) {
             Ok(v) => v,
-            Err(e) => return NativeResult::Err(oxide_runtime_api::iterator::engine_error(vm, &e)),
+            Err(e) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &e)),
         };
         // 调用 callbackFn(element, counter)：counter 对数组 items 即元素下标 k。
         let group_key =

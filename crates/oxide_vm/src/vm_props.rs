@@ -155,12 +155,12 @@ impl Vm {
                     return self.raise_call_error(&msg);
                 }
                 // 求值后活值在真实 ns 条目表，deferred 对象自身槽位是预注册占位。
-                let target = oxide_runtime_api::module::deferred_ns_read_target(obj);
-                if let Some(state) = oxide_runtime_api::module::module_ns_export(target, prop_name_si) {
+                let target = oxide_runtime_api::module_ns::deferred_ns_read_target(obj);
+                if let Some(state) = oxide_runtime_api::module_ns::module_ns_export(target, prop_name_si) {
                     return match state {
-                        oxide_runtime_api::module::ModuleNsQuery::Initialized(v) => Ok(v),
-                        oxide_runtime_api::module::ModuleNsQuery::Uninitialized => {
-                            let msg = oxide_runtime_api::module::NS_UNINITIALIZED_MESSAGE;
+                        oxide_runtime_api::module_ns::ModuleNsQuery::Initialized(v) => Ok(v),
+                        oxide_runtime_api::module_ns::ModuleNsQuery::Uninitialized => {
+                            let msg = oxide_runtime_api::module_ns::NS_UNINITIALIZED_MESSAGE;
                             if self.native_call_depth == 0 {
                                 self.raise_error_kind("ReferenceError", msg)?;
                             } else {
@@ -2747,7 +2747,7 @@ mod tests {
         vm.set_reg(2, JsValue::undefined());
         let path_str = vm.new_string("p");
         vm.set_reg(3, path_str);
-        oxide_runtime_api::module::module_defer_object(vm, &[0, 1, 2, 3]).unwrap()
+        oxide_builtins_core::module::module_defer_object(vm, &[0, 1, 2, 3]).unwrap()
     }
 
     #[test]
@@ -2757,7 +2757,7 @@ mod tests {
         let ns_ptr = ns_val.as_js_object_ptr();
         // 未求值态。
         let ns = unsafe { &*ns_ptr };
-        assert!(!oxide_runtime_api::module::deferred_state(ns).unwrap().evaluated, "求值前应为 false");
+        assert!(!oxide_runtime_api::module_ns::deferred_state(ns).unwrap().evaluated, "求值前应为 false");
 
         // 读属性触发求值（模块函数返回 42，非对象无妨，只求值完成）。
         let x_si = vm.kernel_core.perm_interner().intern("x").0;
@@ -2766,7 +2766,7 @@ mod tests {
 
         // 求值后 [[Evaluated]] 置真。
         let ns = unsafe { &*ns_ptr };
-        assert!(oxide_runtime_api::module::deferred_state(ns).unwrap().evaluated, "求值后应为 true");
+        assert!(oxide_runtime_api::module_ns::deferred_state(ns).unwrap().evaluated, "求值后应为 true");
     }
 
     #[test]
@@ -2777,7 +2777,7 @@ mod tests {
         vm.set_reg(2, JsValue::undefined());
         let path_str = vm.new_string("p");
         vm.set_reg(3, path_str);
-        let ns_val = oxide_runtime_api::module::module_defer_object(&mut vm, &[0, 1, 2, 3]).unwrap();
+        let ns_val = oxide_builtins_core::module::module_defer_object(&mut vm, &[0, 1, 2, 3]).unwrap();
         let ns_ptr = ns_val.as_js_object_ptr();
 
         // 模拟「正在求值模块」：置 cyclic 守卫标记。
@@ -2801,7 +2801,7 @@ mod tests {
         vm.set_reg(2, JsValue::undefined());
         let path_str = vm.new_string("p");
         vm.set_reg(3, path_str);
-        let ns_val = oxide_runtime_api::module::module_defer_object(&mut vm, &[0, 1, 2, 3]).unwrap();
+        let ns_val = oxide_builtins_core::module::module_defer_object(&mut vm, &[0, 1, 2, 3]).unwrap();
         let ns_ptr = ns_val.as_js_object_ptr();
         let x_si = vm.kernel_core.perm_interner().intern("x").0;
 
@@ -2809,7 +2809,7 @@ mod tests {
         let ns = unsafe { &*ns_ptr };
         assert!(vm.ordinary_get(ns, x_si, ns_val).is_err(), "首次读应抛错");
         let ns = unsafe { &*ns_ptr };
-        let cached_err = oxide_runtime_api::module::deferred_state(ns)
+        let cached_err = oxide_runtime_api::module_ns::deferred_state(ns)
             .unwrap()
             .error
             .expect("失败应缓存错误");
@@ -2839,7 +2839,7 @@ mod tests {
         // 求值未触发：[[Evaluated]] 仍为 false。
         let ns = unsafe { &*ns_ptr };
         assert!(
-            !oxide_runtime_api::module::deferred_state(ns).unwrap().evaluated,
+            !oxide_runtime_api::module_ns::deferred_state(ns).unwrap().evaluated,
             "symbol-like 键不应触发求值"
         );
     }

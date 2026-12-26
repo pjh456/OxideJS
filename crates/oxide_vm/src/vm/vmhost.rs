@@ -501,7 +501,7 @@ impl oxide_runtime_api::HostCalls for Vm {
             }
         }
         // 读状态盒（经 native_data 裸指针，Box 堆分配 GC 不搬移，指针稳定）。
-        let Some(state) = oxide_runtime_api::module::deferred_state_mut(obj) else {
+        let Some(state) = oxide_runtime_api::module_ns::deferred_state_mut(obj) else {
             return Ok(());
         };
         if state.evaluated {

@@ -400,7 +400,7 @@ pub(crate) fn split_limit_to_uint32<H: VmHost>(vm: &mut H, limit_val: JsValue) -
     }
     let n = match oxide_runtime_api::to_number_full(limit_val, vm) {
         Ok(n) => n,
-        Err(e) => return Err(oxide_runtime_api::iterator::engine_error(vm, &e)),
+        Err(e) => return Err(oxide_runtime_api::engine_error(vm, &e)),
     };
     if n.is_nan() || n == 0.0 || n.is_infinite() {
         return Ok(0);

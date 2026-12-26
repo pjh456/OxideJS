@@ -323,7 +323,7 @@ pub fn math_hypot<
         let v = vm.native_arg_at(args, i);
         match to_number_full(v, vm) {
             Ok(x) => vals.push(x),
-            Err(e) => return NativeResult::Err(oxide_runtime_api::iterator::engine_error(vm, &e)),
+            Err(e) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &e)),
         }
     }
     if vals.is_empty() {
@@ -484,7 +484,7 @@ fn to_number_all<
         let v = vm.native_arg_at(args, i);
         match to_number_full(v, vm) {
             Ok(x) => vals.push(x),
-            Err(e) => return Err(oxide_runtime_api::iterator::engine_error(vm, &e)),
+            Err(e) => return Err(oxide_runtime_api::engine_error(vm, &e)),
         }
     }
     Ok(vals)
@@ -696,11 +696,11 @@ pub fn math_sum_precise<
         ));
     }
     // GetIterator（包装器带 next/return），再 GetIteratorDirect 缓存 next。
-    let iterator = match oxide_runtime_api::iterator::make_iterator_for_value(vm, items) {
+    let iterator = match oxide_builtins_core::iterator::make_iterator_for_value(vm, items) {
         Ok(it) => it,
         Err(err) => return NativeResult::Err(err),
     };
-    let (iterated, next) = match oxide_runtime_api::iterator::get_iterator_direct(vm, iterator) {
+    let (iterated, next) = match oxide_builtins_core::iterator::get_iterator_direct(vm, iterator) {
         Ok(pair) => pair,
         Err(err) => return NativeResult::Err(err),
     };
@@ -709,7 +709,7 @@ pub fn math_sum_precise<
     let mut sum = BigInt::zero();
     let mut count = 0u64;
     loop {
-        let elem = match oxide_runtime_api::iterator::iterator_record_step(vm, next, iterated) {
+        let elem = match oxide_builtins_core::iterator::iterator_record_step(vm, next, iterated) {
             Ok(Some(v)) => v,
             Ok(None) => {
                 // done：终态映射。
@@ -724,20 +724,20 @@ pub fn math_sum_precise<
             }
             Err(err) => {
                 // 迭代器自身抛错：先关再传播原异常。
-                let _ = oxide_runtime_api::iterator::iterator_close_record(vm, iterated, Some(err));
+                let _ = oxide_builtins_core::iterator::iterator_close_record(vm, iterated, Some(err));
                 return NativeResult::Err(err);
             }
         };
         count += 1;
         if count >= 1u64 << 53 {
             let err = oxide_runtime_api::error::create_range_error(vm, "too many elements");
-            let _ = oxide_runtime_api::iterator::iterator_close_record(vm, iterated, Some(err));
+            let _ = oxide_builtins_core::iterator::iterator_close_record(vm, iterated, Some(err));
             return NativeResult::Err(err);
         }
         // 元素类型面：非 Number 先关迭代器再抛 TypeError。
         if !elem.is_int() && !elem.is_double() {
             let err = oxide_runtime_api::error::create_type_error(vm, "Math.sumPrecise requires Number elements");
-            let _ = oxide_runtime_api::iterator::iterator_close_record(vm, iterated, Some(err));
+            let _ = oxide_builtins_core::iterator::iterator_close_record(vm, iterated, Some(err));
             return NativeResult::Err(err);
         }
         let x = if elem.is_int() { elem.as_int() as f64 } else { elem.as_double() };

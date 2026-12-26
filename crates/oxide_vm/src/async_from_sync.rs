@@ -5,8 +5,8 @@
 //! 转发内层同步迭代器并把结果包成 Promise（非对象结果按 TypeError 拒绝），
 //! `@@asyncIterator` 返回自身。
 
+use oxide_builtins_core::iterator::make_iter_result;
 use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
-use oxide_runtime_api::iterator::make_iter_result;
 use oxide_runtime_api::NativeResult;
 use oxide_types::object::{JsObject, NativeFnPtr};
 use oxide_types::private_key::encode_symbol_key;
@@ -53,7 +53,7 @@ pub(crate) fn make_async_iterator(vm: &mut Vm, value: JsValue) -> Result<JsValue
             return Err(exc);
         }
     };
-    if oxide_runtime_api::iterator::is_callable(method) {
+    if oxide_runtime_api::is_callable(method) {
         let iterator = match vm.call_function_sync(method, obj_value, &[]) {
             Ok(it) => it,
             Err(e) => {
@@ -76,7 +76,7 @@ pub(crate) fn make_async_iterator(vm: &mut Vm, value: JsValue) -> Result<JsValue
         // GetMethod 步 4：已定义非可调用方法 → TypeError，不落入同步回退。
         return Err(oxide_runtime_api::error::create_type_error(vm, "value is not async iterable"));
     }
-    let sync = oxide_runtime_api::iterator::make_iterator_for_value(vm, value)?;
+    let sync = oxide_builtins_core::iterator::make_iterator_for_value(vm, value)?;
     Ok(vm.create_async_from_sync_iterator(sync))
 }
 
@@ -235,7 +235,7 @@ fn close_sync_iterator(vm: &mut Vm, inner: JsValue) {
         Ok(f) => f,
         Err(_) => return,
     };
-    if oxide_runtime_api::iterator::is_callable(return_fn) {
+    if oxide_runtime_api::is_callable(return_fn) {
         // return() 的抛错被忽略，其值不得外泄进槽覆盖在途异常。
         let saved_uncaught = vm.last_uncaught_value.take();
         let _ = vm.call_function_sync(return_fn, inner, &[]);
@@ -363,7 +363,7 @@ fn async_from_sync_return(vm: &mut Vm, args: &[u8]) -> NativeResult {
             return NativeResult::Err(exc);
         }
     };
-    if !oxide_runtime_api::iterator::is_callable(return_fn) {
+    if !oxide_runtime_api::is_callable(return_fn) {
         let result = make_iter_result(vm, arg, true);
         let (promise, _, _) = vm.new_promise_capability();
         let _ = vm.resolve_promise(promise, result);
@@ -396,7 +396,7 @@ fn async_from_sync_throw(vm: &mut Vm, args: &[u8]) -> NativeResult {
             return NativeResult::Err(exc);
         }
     };
-    if !oxide_runtime_api::iterator::is_callable(throw_fn) {
+    if !oxide_runtime_api::is_callable(throw_fn) {
         let (promise, _, _reject) = vm.new_promise_capability();
         let err = oxide_runtime_api::error::create_type_error(vm, "sync iterator has no throw method");
         let _ = vm.reject_promise(promise, err);
