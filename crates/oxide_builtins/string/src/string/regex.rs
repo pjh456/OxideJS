@@ -1056,7 +1056,7 @@ pub fn string_symbol_iterator<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResul
     // 只由 this 决定，属性表被删除/置 null/被覆盖均不影响已保存引用的直调。
     // 迭代器挂 %StringIteratorPrototype%（链到 %IteratorPrototype%）；串内层不暴露 return。
     let string_iter_proto = vm.builtin_proto(ProtoKind::StringIteratorProto);
-    NativeResult::Ok(oxide_builtins_core::iterator::build_iterator_wrapper(
+    NativeResult::Ok(oxide_builtins_iterators::iterator::build_iterator_wrapper(
         vm,
         s_val,
         None,

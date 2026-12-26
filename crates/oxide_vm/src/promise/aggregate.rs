@@ -140,7 +140,7 @@ impl Vm {
         let ptr = self.alloc_object(JsObject::new_array(EMPTY_SHAPE_ID, array_proto, 0));
         let list = JsValue::from_js_object(ptr);
         let mut index = 0usize;
-        oxide_builtins_core::iterator::iterate_elements(self, errors, |_vm, elem| {
+        oxide_builtins_iterators::iterator::iterate_elements(self, errors, |_vm, elem| {
             // SAFETY: list 是本函数新建的存活数组对象。
             let list_obj = unsafe { &mut *list.as_js_object_ptr() };
             list_obj.set_prop_at(index, elem);
@@ -527,7 +527,7 @@ fn perform_promise_combine(
     let record = vm.make_agg_record(values, resolve, reject);
 
     // GetIterator 失败 → 拒绝（尚无迭代器可关闭）。
-    let iterator = match oxide_builtins_core::iterator::make_iterator_for_value(vm, iterable) {
+    let iterator = match oxide_builtins_iterators::iterator::make_iterator_for_value(vm, iterable) {
         Ok(it) => it,
         Err(err) => {
             let _ = vm.call_function_sync(reject, JsValue::undefined(), &[err]);

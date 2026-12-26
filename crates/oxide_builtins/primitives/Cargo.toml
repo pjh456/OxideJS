@@ -12,6 +12,7 @@ oxide_builtins_array = { path = "../array" }
 oxide_builtins_collections = { path = "../collections" }
 oxide_builtins_core = { path = "../core" }
 oxide_builtins_host = { path = "../host" }
+oxide_builtins_iterators = { path = "../iterators" }
 oxide_builtins_string = { path = "../string" }
 oxide_types = { path = "../../oxide_types" }
 oxide_kernel = { path = "../../oxide_kernel" }

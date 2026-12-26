@@ -1008,28 +1008,28 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
         BuiltinCtorSlot::IteratorConstructor,
         0,
         0,
-        oxide_builtins_core::iterator::iterator_constructor::<V> as *const (),
+        oxide_builtins_iterators::iterator::iterator_constructor::<V> as *const (),
     ));
     for (name, fn_ptr, nargs) in [
-        ("from", oxide_builtins_core::iterator::iterator_from::<V> as *const (), 1),
-        ("zip", oxide_builtins_core::iterator::iterator_zip::<V> as *const (), 1),
-        ("zipKeyed", oxide_builtins_core::iterator::iterator_zip_keyed::<V> as *const (), 1),
-        ("concat", oxide_builtins_core::iterator::iterator_concat::<V> as *const (), 0),
+        ("from", oxide_builtins_iterators::iterator::iterator_from::<V> as *const (), 1),
+        ("zip", oxide_builtins_iterators::iterator::iterator_zip::<V> as *const (), 1),
+        ("zipKeyed", oxide_builtins_iterators::iterator::iterator_zip_keyed::<V> as *const (), 1),
+        ("concat", oxide_builtins_iterators::iterator::iterator_concat::<V> as *const (), 0),
     ] {
         specs.push(BuiltinSpec::iterator_static_method(name, nargs, fn_ptr));
     }
     for (name, fn_ptr, nargs) in [
-        ("forEach", oxide_builtins_core::iterator::iterator_for_each::<V> as *const (), 1),
-        ("every", oxide_builtins_core::iterator::iterator_every::<V> as *const (), 1),
-        ("some", oxide_builtins_core::iterator::iterator_some::<V> as *const (), 1),
-        ("find", oxide_builtins_core::iterator::iterator_find::<V> as *const (), 1),
-        ("reduce", oxide_builtins_core::iterator::iterator_reduce::<V> as *const (), 1),
-        ("toArray", oxide_builtins_core::iterator::iterator_to_array::<V> as *const (), 0),
-        ("map", oxide_builtins_core::iterator::iterator_map::<V> as *const (), 1),
-        ("filter", oxide_builtins_core::iterator::iterator_filter::<V> as *const (), 1),
-        ("take", oxide_builtins_core::iterator::iterator_take::<V> as *const (), 1),
-        ("drop", oxide_builtins_core::iterator::iterator_drop::<V> as *const (), 1),
-        ("flatMap", oxide_builtins_core::iterator::iterator_flat_map::<V> as *const (), 1),
+        ("forEach", oxide_builtins_iterators::iterator::iterator_for_each::<V> as *const (), 1),
+        ("every", oxide_builtins_iterators::iterator::iterator_every::<V> as *const (), 1),
+        ("some", oxide_builtins_iterators::iterator::iterator_some::<V> as *const (), 1),
+        ("find", oxide_builtins_iterators::iterator::iterator_find::<V> as *const (), 1),
+        ("reduce", oxide_builtins_iterators::iterator::iterator_reduce::<V> as *const (), 1),
+        ("toArray", oxide_builtins_iterators::iterator::iterator_to_array::<V> as *const (), 0),
+        ("map", oxide_builtins_iterators::iterator::iterator_map::<V> as *const (), 1),
+        ("filter", oxide_builtins_iterators::iterator::iterator_filter::<V> as *const (), 1),
+        ("take", oxide_builtins_iterators::iterator::iterator_take::<V> as *const (), 1),
+        ("drop", oxide_builtins_iterators::iterator::iterator_drop::<V> as *const (), 1),
+        ("flatMap", oxide_builtins_iterators::iterator::iterator_flat_map::<V> as *const (), 1),
     ] {
         specs.push(BuiltinSpec::proto_method(name, BuiltinCtorSlot::IteratorConstructor, nargs, fn_ptr));
     }
@@ -1038,14 +1038,14 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
         BuiltinCtorSlot::IteratorConstructor,
         oxide_types::private_key::WELL_KNOWN_SYMBOL_ITERATOR,
         0,
-        oxide_builtins_core::iterator::iterator_symbol_iterator::<V> as *const (),
+        oxide_builtins_iterators::iterator::iterator_symbol_iterator::<V> as *const (),
     ));
     specs.push(BuiltinSpec::proto_symbol_method(
         "[Symbol.dispose]",
         BuiltinCtorSlot::IteratorConstructor,
         oxide_types::private_key::WELL_KNOWN_SYMBOL_DISPOSE,
         0,
-        oxide_builtins_core::iterator::iterator_dispose::<V> as *const (),
+        oxide_builtins_iterators::iterator::iterator_dispose::<V> as *const (),
     ));
     // ArrayBuffer 构造器、静态 isView、species 访问器、原型方法与五枚只读访问器。
     specs.push(BuiltinSpec::global_constructor(

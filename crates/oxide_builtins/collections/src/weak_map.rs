@@ -361,7 +361,7 @@ pub fn weak_map_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
             // entry 的 shape 链都走整数键，`[k,v]` 与 `{0:k,1:v}` 两形态都命中。
             let key_si = vm.property_key_si(JsValue::int(0));
             let value_si = vm.property_key_si(JsValue::int(1));
-            if let Err(err) = oxide_builtins_core::iterator::iterate_elements(vm, iterable, |vm, item| {
+            if let Err(err) = oxide_builtins_iterators::iterator::iterate_elements(vm, iterable, |vm, item| {
                 if !item.is_object() {
                     return Err(oxide_runtime_api::error::create_type_error(
                         vm,
@@ -574,11 +574,11 @@ pub fn weak_map_get_or_insert_computed<H: VmHost>(vm: &mut H, args: &[u8]) -> Na
 /// `{ value: undefined, done: true }`。弱族不可迭代，无实际元素产出。
 fn weak_empty_iterator<H: VmHost>(vm: &mut H, this_val: JsValue) -> JsValue {
     let proto_ptr = vm.builtin_proto(ProtoKind::MapIteratorProto);
-    oxide_builtins_core::iterator::make_collection_iterator(
+    oxide_builtins_iterators::iterator::make_collection_iterator(
         vm,
         this_val,
         JsValue::from_js_object(proto_ptr),
-        oxide_builtins_core::iterator::MapSetMode::WeakEmpty,
+        oxide_builtins_iterators::iterator::MapSetMode::WeakEmpty,
     )
 }
 

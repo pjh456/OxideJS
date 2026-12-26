@@ -176,7 +176,7 @@ pub fn map_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
             // 的 shape 链都走整数键，保证 `[k,v]` 与 `{0:k,1:v}` 两种形态都命中。
             let key_si = vm.property_key_si(JsValue::int(0));
             let value_si = vm.property_key_si(JsValue::int(1));
-            if let Err(err) = oxide_builtins_core::iterator::iterate_elements(vm, iterable, |vm, item| {
+            if let Err(err) = oxide_builtins_iterators::iterator::iterate_elements(vm, iterable, |vm, item| {
                 if !item.is_object() {
                     return Err(oxide_runtime_api::error::create_type_error(
                         vm,
@@ -373,11 +373,11 @@ pub fn map_entries<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     let _inner = native_try!(get_map_inner(vm, this_val));
     let proto_ptr = vm.builtin_proto(ProtoKind::MapIteratorProto);
-    NativeResult::Ok(oxide_builtins_core::iterator::make_collection_iterator(
+    NativeResult::Ok(oxide_builtins_iterators::iterator::make_collection_iterator(
         vm,
         this_val,
         JsValue::from_js_object(proto_ptr),
-        oxide_builtins_core::iterator::MapSetMode::MapEntries,
+        oxide_builtins_iterators::iterator::MapSetMode::MapEntries,
     ))
 }
 
@@ -386,11 +386,11 @@ pub fn map_values<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     let _inner = native_try!(get_map_inner(vm, this_val));
     let proto_ptr = vm.builtin_proto(ProtoKind::MapIteratorProto);
-    NativeResult::Ok(oxide_builtins_core::iterator::make_collection_iterator(
+    NativeResult::Ok(oxide_builtins_iterators::iterator::make_collection_iterator(
         vm,
         this_val,
         JsValue::from_js_object(proto_ptr),
-        oxide_builtins_core::iterator::MapSetMode::MapValues,
+        oxide_builtins_iterators::iterator::MapSetMode::MapValues,
     ))
 }
 
@@ -399,11 +399,11 @@ pub fn map_keys<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     let _inner = native_try!(get_map_inner(vm, this_val));
     let proto_ptr = vm.builtin_proto(ProtoKind::MapIteratorProto);
-    NativeResult::Ok(oxide_builtins_core::iterator::make_collection_iterator(
+    NativeResult::Ok(oxide_builtins_iterators::iterator::make_collection_iterator(
         vm,
         this_val,
         JsValue::from_js_object(proto_ptr),
-        oxide_builtins_core::iterator::MapSetMode::MapKeys,
+        oxide_builtins_iterators::iterator::MapSetMode::MapKeys,
     ))
 }
 

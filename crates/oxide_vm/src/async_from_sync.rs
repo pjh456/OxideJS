@@ -5,7 +5,7 @@
 //! 转发内层同步迭代器并把结果包成 Promise（非对象结果按 TypeError 拒绝），
 //! `@@asyncIterator` 返回自身。
 
-use oxide_builtins_core::iterator::make_iter_result;
+use oxide_builtins_iterators::iterator::make_iter_result;
 use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
 use oxide_runtime_api::NativeResult;
 use oxide_types::object::{JsObject, NativeFnPtr};
@@ -76,7 +76,7 @@ pub(crate) fn make_async_iterator(vm: &mut Vm, value: JsValue) -> Result<JsValue
         // GetMethod 步 4：已定义非可调用方法 → TypeError，不落入同步回退。
         return Err(oxide_runtime_api::error::create_type_error(vm, "value is not async iterable"));
     }
-    let sync = oxide_builtins_core::iterator::make_iterator_for_value(vm, value)?;
+    let sync = oxide_builtins_iterators::iterator::make_iterator_for_value(vm, value)?;
     Ok(vm.create_async_from_sync_iterator(sync))
 }
 

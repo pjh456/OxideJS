@@ -1057,7 +1057,7 @@ impl Vm {
         vm_trace!("FOR_OF_INIT r{}={:?}", a, self.regs[a]);
         let iterable = self.regs[a];
         let pc_before = self.pc;
-        match oxide_builtins_core::iterator::make_iterator_for_value(self, iterable) {
+        match oxide_builtins_iterators::iterator::make_iterator_for_value(self, iterable) {
             Ok(iterator) => {
                 // 取迭代器期间源 getter 抛出：深度 0 的 raise_call_error 已就地
                 // unwind（跳转 catch），pc 已改写——迭代器值无效，直接返回，
@@ -1067,7 +1067,7 @@ impl Vm {
                 }
                 // 内置包装器检测：Array/String/TA/Map/Set 走快路径（异步恒慢）。
                 // init 期把 inner 快照入条目，步内不重读 `__inner__` 槽。
-                let (kind, inner) = match oxide_builtins_core::iterator::builtin_iter_kind(self, iterator) {
+                let (kind, inner) = match oxide_builtins_iterators::iterator::builtin_iter_kind(self, iterator) {
                     Some((k, i)) => (Some(k), i),
                     None => (None, JsValue::undefined()),
                 };
@@ -1217,7 +1217,7 @@ impl Vm {
                 (e.fast_inner, e.fast_cursor)
             };
             let stack_len = self.iters.for_of_iters.len();
-            let step = oxide_builtins_core::iterator::builtin_iter_fast_step(self, inner, cursor);
+            let step = oxide_builtins_iterators::iterator::builtin_iter_fast_step(self, inner, cursor);
             // 元素 getter / 访问器抛出：深度 0 的 raise_call_error 已就地 unwind
             // （跳转 catch），条目已弹出、异常值已入异常通道——直接返回，派发循环
             // 自 catch 点续行，不得再触碰迭代器栈。

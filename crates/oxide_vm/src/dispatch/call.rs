@@ -2,7 +2,7 @@ use crate::native::NativeFn;
 use crate::vm::{native_fn_ptr_to_fn, ConstructArgs, FrameArgs, FrameContinuation, Vm};
 use crate::vm_support::FunctionFlags;
 use crate::{vm_debug, vm_trace};
-use oxide_builtins_core::iterator::make_iterator_for_value;
+use oxide_builtins_iterators::iterator::make_iterator_for_value;
 use oxide_bytecode::opcode;
 use oxide_runtime_api::{runtime_api_debug, runtime_api_trace};
 use oxide_runtime_api::{to_boolean, EvalCallForm, HostProperties, NativeResult};

@@ -161,7 +161,7 @@ pub fn set_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
             if !oxide_runtime_api::is_callable(adder) {
                 return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "Set.add is not callable"));
             }
-            if let Err(err) = oxide_builtins_core::iterator::iterate_elements(vm, iterable, |vm, elem| {
+            if let Err(err) = oxide_builtins_iterators::iterator::iterate_elements(vm, iterable, |vm, elem| {
                 match vm.call_function_sync(adder, set_val, &[elem]) {
                     Ok(_) => Ok(()),
                     Err(err) => Err(oxide_runtime_api::engine_error(vm, &err)),
@@ -249,11 +249,11 @@ pub fn set_entries<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     let _inner = native_try!(get_set_inner(vm, this_val));
     let proto_ptr = vm.builtin_proto(ProtoKind::SetIteratorProto);
-    NativeResult::Ok(oxide_builtins_core::iterator::make_collection_iterator(
+    NativeResult::Ok(oxide_builtins_iterators::iterator::make_collection_iterator(
         vm,
         this_val,
         JsValue::from_js_object(proto_ptr),
-        oxide_builtins_core::iterator::MapSetMode::SetEntries,
+        oxide_builtins_iterators::iterator::MapSetMode::SetEntries,
     ))
 }
 
@@ -262,11 +262,11 @@ pub fn set_values<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     let _inner = native_try!(get_set_inner(vm, this_val));
     let proto_ptr = vm.builtin_proto(ProtoKind::SetIteratorProto);
-    NativeResult::Ok(oxide_builtins_core::iterator::make_collection_iterator(
+    NativeResult::Ok(oxide_builtins_iterators::iterator::make_collection_iterator(
         vm,
         this_val,
         JsValue::from_js_object(proto_ptr),
-        oxide_builtins_core::iterator::MapSetMode::SetValues,
+        oxide_builtins_iterators::iterator::MapSetMode::SetValues,
     ))
 }
 
@@ -276,11 +276,11 @@ pub fn set_keys<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let _inner = native_try!(get_set_inner(vm, this_val));
     // Set 的 keys() 是 values() 的别名——返回同样的逐元素迭代器。
     let proto_ptr = vm.builtin_proto(ProtoKind::SetIteratorProto);
-    NativeResult::Ok(oxide_builtins_core::iterator::make_collection_iterator(
+    NativeResult::Ok(oxide_builtins_iterators::iterator::make_collection_iterator(
         vm,
         this_val,
         JsValue::from_js_object(proto_ptr),
-        oxide_builtins_core::iterator::MapSetMode::SetValues,
+        oxide_builtins_iterators::iterator::MapSetMode::SetValues,
     ))
 }
 
@@ -408,7 +408,7 @@ where
         Ok(())
     })();
     if run.is_err() || matches!(flow, KeysFlow::Stop) {
-        oxide_builtins_core::iterator::close_iterator(vm, iter);
+        oxide_builtins_iterators::iterator::close_iterator(vm, iter);
     }
     run.map(|()| flow)
 }

@@ -880,9 +880,9 @@ fn collect_array_like<H: VmHost>(
 
     // 咨询迭代器的入口（构造器）仅在 @@iterator 解析到可调用时走迭代路径，
     // 否则落 array-like 读 length 逐索引取值（方法解析为 null/undefined 时同此）。
-    if consult_iterator && oxide_builtins_core::iterator::peek_iterator_method(vm, value)? {
+    if consult_iterator && oxide_builtins_iterators::iterator::peek_iterator_method(vm, value)? {
         let mut values = Vec::new();
-        oxide_builtins_core::iterator::iterate_elements(vm, value, |_vm, elem| {
+        oxide_builtins_iterators::iterator::iterate_elements(vm, value, |_vm, elem| {
             values.push(elem);
             Ok(())
         })?;
@@ -2534,10 +2534,10 @@ pub fn typed_array_from<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     };
     let this_arg = if args.len() > 3 { vm.reg(args[3]) } else { JsValue::undefined() };
 
-    let values = match oxide_builtins_core::iterator::peek_iterator_method(vm, source) {
+    let values = match oxide_builtins_iterators::iterator::peek_iterator_method(vm, source) {
         Ok(true) => {
             let mut values = Vec::new();
-            match oxide_builtins_core::iterator::iterate_elements(vm, source, |_vm, elem| {
+            match oxide_builtins_iterators::iterator::iterate_elements(vm, source, |_vm, elem| {
                 values.push(elem);
                 Ok(())
             }) {
