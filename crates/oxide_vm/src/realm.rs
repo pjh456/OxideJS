@@ -16,7 +16,8 @@ use std::cell::RefCell;
 
 use oxide_kernel::kernel::KernelSession;
 use oxide_types::mem::P;
-use oxide_types::object::JsObject;
+use oxide_types::object::{Cell, JsObject};
+use oxide_types::value::JsValue;
 
 use crate::session_gc::SessionGc;
 use crate::vm_state::{GcState, SymbolState};
@@ -132,7 +133,13 @@ impl Realm {
         }
         self.free_session_string_heap_data();
         self.free_session_bigint_heap_data();
-        self.gc.borrow_mut().free_cells();
+        for ptr in self.gc.borrow().session_cell_ptrs.borrow_mut().drain(..) {
+            // SAFETY: 每个指针来自 [`crate::heap::Heap::alloc_cell`] 的
+            // Box::into_raw(Box::new(Cell))，且只在这里恰好释放一次。
+            unsafe {
+                drop(Box::from_raw(ptr));
+            }
+        }
     }
 
     /// 释放全部 session 堆 `JsString`。仅在完全隔离重置
@@ -159,5 +166,15 @@ impl Realm {
                 drop(Box::from_raw(ptr));
             }
         }
+    }
+
+    /// 分配一个 upvalue cell：独立堆分配并返回裸指针，脱离 session arena 生命周期。
+    /// cell 指针登记进 `session_cell_ptrs`，在 `full_reset` 统一释放。窄接收者
+    /// `&self`（realm），与 `cell_stack` 等其它 Vm 字段的可变借用并存（分字段借用）。
+    /// [`crate::heap::Heap::alloc_cell`] 委托此入口。
+    pub(crate) fn alloc_cell(&self, value: JsValue, initialized: bool) -> *mut Cell {
+        let ptr = Box::into_raw(Box::new(Cell::new(value, initialized)));
+        self.gc.borrow().session_cell_ptrs.borrow_mut().push(ptr);
+        ptr
     }
 }

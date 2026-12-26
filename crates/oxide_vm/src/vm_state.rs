@@ -67,33 +67,6 @@ pub struct GcState {
     pub(crate) broadcast_channels: HashMap<String, Vec<*mut JsObject>>,
 }
 
-impl GcState {
-    /// 分配一个 upvalue cell：独立堆分配并返回裸指针，脱离 session arena 生命周期。
-    ///
-    /// cell 指针登记进 `session_cell_ptrs`，在 `full_reset` 统一释放。对象
-    /// sweep 原地化不搬移对象、不触碰 cell 结构体（地址稳定），cell 的
-    /// 生死由 mark-sweep 自行裁定（死 cell 随收集释放）。
-    /// `&self` 使调用方可与 `cell_stack` 等其它字段的借用并存（分字段借用）。
-    pub(crate) fn alloc_cell(&self, value: JsValue, initialized: bool) -> *mut UpvalueCell {
-        let ptr = Box::into_raw(Box::new(UpvalueCell::new(value, initialized)));
-        self.session_cell_ptrs.borrow_mut().push(ptr);
-        ptr
-    }
-
-    /// 释放全部 session 堆 upvalue cell box（收尾兜底，幂等）。仅在完全隔离重置
-    /// （`full_reset`）时调用，此时没有存活的 cell_stack / 函数对象 upvalues 会引用
-    /// 它们；mark-sweep 已释放的死 cell 已出表，表内残留为收集后仍登记的存活 cell。
-    pub(crate) fn free_cells(&mut self) {
-        for ptr in self.session_cell_ptrs.borrow_mut().drain(..) {
-            // SAFETY: 每个指针来自 alloc_cell 的 Box::into_raw(Box::new(Cell))，
-            // 且只在这里恰好释放一次。
-            unsafe {
-                drop(Box::from_raw(ptr));
-            }
-        }
-    }
-}
-
 /// 每 realm 一份的 Symbol intern 状态。
 ///
 /// 符号下标是 realm 内局部下标：`0..WELL_KNOWN_SYMBOL_COUNT` 保留给

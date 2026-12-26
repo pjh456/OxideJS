@@ -1,7 +1,7 @@
 //! GC 根遍历与执行期收集钩子：根统一枚举、执行期两档
 //! 收集入口（安全点门控）与 session GC 账目统计访问器。
 
-use oxide_types::object::{Cell, JsObject, JsString};
+use oxide_types::object::JsObject;
 use oxide_types::value::JsValue;
 
 use super::frames::Completion;
@@ -314,9 +314,7 @@ impl Vm {
     /// 属性区（元素/属性向量扩容）增长对其不可见——上限判定须配合
     /// [`Self::run_alloc_bytes_full`] 的深采样层。
     pub(crate) fn run_alloc_bytes(&self) -> usize {
-        self.realm.gc.borrow().session_bytes_allocated
-            + self.realm.gc.borrow().session_bigint_ptrs.borrow().len() * std::mem::size_of::<num_bigint::BigInt>()
-            + self.realm.gc.borrow().session_cell_ptrs.borrow().len() * std::mem::size_of::<Cell>()
+        crate::heap::Heap::run_alloc_bytes(self)
     }
 
     /// 本 run 累计分配字节（O(1) 读）。
@@ -334,26 +332,7 @@ impl Vm {
     /// 与 [`Self::run_alloc_bytes`] 的轻层公式逐位相等。BigInt 表长分量同
     /// 轻层口径：不含模块级装载缓存的常量 BigInt（条目自持存储）。
     pub(crate) fn run_alloc_bytes_full(&self) -> u64 {
-        let mut bytes = 0u64;
-        for &ptr in self.realm.gc.borrow().session_object_ptrs.iter() {
-            if ptr.is_null() {
-                continue;
-            }
-            // SAFETY: ptr 来自对象表登记，dispatch 安全点处仍有效。
-            let obj = unsafe { &*ptr };
-            bytes += std::mem::size_of::<JsObject>() as u64 + SessionGc::object_heap_data_bytes(obj);
-        }
-        for &ptr in &self.realm.gc.borrow().session_string_ptrs {
-            if ptr.is_null() {
-                continue;
-            }
-            // SAFETY: ptr 在字符串表登记，收尾前有效。
-            bytes += (std::mem::size_of::<JsString>() + unsafe { (*ptr).payload_bytes() }) as u64;
-        }
-        bytes += (self.realm.gc.borrow().session_bigint_ptrs.borrow().len() * std::mem::size_of::<num_bigint::BigInt>())
-            as u64;
-        bytes += (self.realm.gc.borrow().session_cell_ptrs.borrow().len() * std::mem::size_of::<Cell>()) as u64;
-        bytes
+        crate::heap::Heap::run_alloc_bytes_full(self)
     }
 
     /// 无条件执行一次完整 session GC（mark + 对象原地清扫 + 串/BigInt 清扫）。

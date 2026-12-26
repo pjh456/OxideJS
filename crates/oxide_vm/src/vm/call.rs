@@ -67,36 +67,16 @@ impl Vm {
         unsafe { (*obj_ptr).is_session_epoch() }
     }
 
-    /// 对象分配统一入口：置 session 归属位与堆载体位，本体经 `Box::into_raw`
-    /// 堆分配，登记 session 对象表并计入堆账目，返回裸指针。
-    ///
-    /// # 步骤
-    /// 1. 置 session 归属位与堆载体位（释放点据此 `Box::from_raw` 释放本体）。
-    /// 2. 本体堆分配，登记 `session_object_ptrs`。
-    /// 3. 计入堆账目（对象头 + 对象堆数据，读分配后的对象）。
-    fn alloc_object_box(&mut self, mut obj: JsObject) -> *mut JsObject {
-        obj.set_session_epoch(true);
-        obj.set_heap_alloc(true);
-        let ptr = Box::into_raw(Box::new(obj));
-        // 直 session 分配计入堆账目（与 promote 同式：对象头 + 对象堆数据）：
-        // 表登记与账目更新合并进同一次借用。
-        let bytes = std::mem::size_of::<JsObject>()
-            + crate::session_gc::SessionGc::object_heap_data_bytes(unsafe { &*ptr }) as usize;
-        let gc = &mut self.realm.gc.borrow_mut();
-        gc.session_object_ptrs.push(ptr);
-        gc.session_bytes_allocated += bytes;
-        ptr
-    }
-
-    /// 分配对象并登记 GC 追踪表，返回裸指针。
+    /// 分配对象并登记 GC 追踪表，返回裸指针。分配本体在 [`crate::heap::Heap`]，
+    /// 此处只转发。
     pub fn alloc_object(&mut self, obj: JsObject) -> *mut JsObject {
-        self.alloc_object_box(obj)
+        crate::heap::Heap::alloc_object(self, obj)
     }
 
     /// 分配对象：置 session 归属位与堆载体位、登记 session 对象表并计入
-    /// 堆账目，返回裸指针。
+    /// 堆账目，返回裸指针。分配本体在 [`crate::heap::Heap`]，此处只转发。
     pub(crate) fn alloc_session_object(&mut self, obj: JsObject) -> *mut JsObject {
-        self.alloc_object_box(obj)
+        crate::heap::Heap::alloc_object(self, obj)
     }
 
     /// native / 字节码函数的统一同步调用入口，返回结果或错误文本。

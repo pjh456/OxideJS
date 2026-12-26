@@ -770,21 +770,9 @@ impl SessionGc {
         vm.realm.gc.borrow_mut().session_object_ptrs = survivors;
 
         // 对象口径重算：存活对象头 + 堆数据求和（串/BigInt/cell 分量不在此口径，
-        // 由各清扫路径按存活补回，与完整收集的最终账目一致）。读入局部变量后
-        // 释放借用再写回，不跨读写持借。
-        let new_bytes: usize = vm
-            .realm
-            .gc
-            .borrow()
-            .session_object_ptrs
-            .iter()
-            .filter(|&&ptr| !ptr.is_null())
-            .map(|&ptr| {
-                // SAFETY: 存活对象在 session 表中，sweep 运行期间有效。
-                let obj = unsafe { &*ptr };
-                size_of::<JsObject>() as u64 + Self::object_heap_data_bytes(obj)
-            })
-            .sum::<u64>() as usize;
+        // 由各清扫路径按存活补回，与完整收集的最终账目一致）。算式在
+        // [`crate::heap::Heap::object_table_bytes`]。
+        let new_bytes = crate::heap::Heap::object_table_bytes(vm) as usize;
         vm.realm.gc.borrow_mut().session_bytes_allocated = new_bytes;
 
         // 统计按对象口径累计（串/BigInt/cell 清扫在其上累加释放字节）。
@@ -1039,19 +1027,9 @@ impl SessionGc {
         #[cfg(debug_assertions)]
         self.debug_assert_marked_object_strings_live(vm);
 
-        // 扣减字符串账目（保留对象账目），再补回存活串字节。
-        let object_bytes: usize = vm
-            .realm
-            .gc
-            .borrow()
-            .session_object_ptrs
-            .iter()
-            .filter(|&&ptr| !ptr.is_null())
-            .map(|&ptr| {
-                let obj = unsafe { &*ptr };
-                size_of::<JsObject>() as u64 + Self::object_heap_data_bytes(obj)
-            })
-            .sum::<u64>() as usize;
+        // 扣减字符串账目（保留对象账目），再补回存活串字节。对象算式与
+        // sweep 路径同源（[`crate::heap::Heap::object_table_bytes`]）。
+        let object_bytes = crate::heap::Heap::object_table_bytes(vm) as usize;
         vm.realm.gc.borrow_mut().session_bytes_allocated = object_bytes;
         let mut freed_bytes = self.sweep_session_strings(vm);
         freed_bytes += self.sweep_session_bigints(vm);

@@ -1002,7 +1002,7 @@ impl Vm {
     /// BigInt 走模块级装载缓存的条目自持存储，不经本入口。
     pub fn new_bigint(&self, v: num_bigint::BigInt) -> JsValue {
         let ptr = Box::into_raw(Box::new(v));
-        self.realm.gc.borrow_mut().session_bigint_ptrs.borrow_mut().push(ptr);
+        crate::heap::Heap::register_bigint(self, ptr);
         JsValue::bigint(ptr)
     }
 

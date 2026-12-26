@@ -8,6 +8,7 @@ use oxide_types::value::JsValue;
 use std::sync::Arc;
 
 use super::*;
+use crate::heap::Heap;
 use crate::vm::{CallFrame, FrameContinuation, RootGroup};
 use oxide_emit::module::{ModuleKind, ModuleSourceLoader, ResolvedModule};
 use oxide_runtime_api::NativeResult;
@@ -1660,7 +1661,7 @@ fn run_alloc_formula_lists_bigint_and_cell_via_tables() {
     let b = vm.new_bigint(num_bigint::BigInt::from(7_i128));
     vm.regs[2] = b;
     // 未根 cell：收集后不可达，随 sweep 出表。
-    vm.realm.gc.borrow().alloc_cell(JsValue::int(9), true);
+    vm.alloc_cell(JsValue::int(9), true);
 
     // 公式 = 手工账目 + BigInt 表长 × 尺寸 + cell 表长 × 尺寸，三分量两两不相交。
     assert_eq!(
