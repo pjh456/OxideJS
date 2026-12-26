@@ -32,7 +32,7 @@ pub fn walk_own_keys<H: VmHost>(vm: &H, obj: &JsObject) -> Vec<(u32, u32)> {
     // 链）；越界（含 detach）live 长 0，键集自然空。哨兵存储下标 u32::MAX =
     // 无槽位（meta 读一律 None，取值消费方按键路由元素读）。
     if obj.is_typed_array_obj() {
-        let len = crate::typed_array::ta_view_length(vm, obj) as u32;
+        let len = (crate::ta_view::ta_vtable().view_length)(vm as *const H as *mut (), obj) as u32;
         for i in 0..len.min(INT_KEY_COUNT) {
             keys.push((make_int_key(i), u32::MAX));
         }
@@ -591,13 +591,13 @@ pub fn delete_own_property_outcome<H: VmHost>(
     // 为 no-op）；非数字串 / symbol 键落下方普通属性路径。live 长 0
     // （detach / 收缩越界）时全数值键自然归数字无效，与读 / 写 / 定义面同口径。
     if obj.is_typed_array_obj() {
-        match crate::typed_array::ta_index_gate(vm, obj, key_si) {
-            crate::typed_array::TaIndexGate::NumericValid(_) => return Ok(DeleteOutcome::NonConfigurable),
-            crate::typed_array::TaIndexGate::NumericInvalid => {
+        match (crate::ta_view::ta_vtable().index_gate)(vm as *mut H as *mut (), obj, key_si) {
+            crate::ta_view::TaIndexGate::NumericValid(_) => return Ok(DeleteOutcome::NonConfigurable),
+            crate::ta_view::TaIndexGate::NumericInvalid => {
                 vm.sync_global_builtin_mirror(obj, key_si, JsValue::undefined());
                 return Ok(DeleteOutcome::Missing);
             }
-            crate::typed_array::TaIndexGate::Ordinary => {}
+            crate::ta_view::TaIndexGate::Ordinary => {}
         }
     }
 
@@ -831,9 +831,8 @@ fn own_property_value<H: VmHost>(
 ) -> Result<JsValue, JsValue> {
     // TA 元素键无存储槽（元素住 buffer）：live 界判含 detach/收缩，直读元素值。
     if obj.is_typed_array_obj() && is_int_key(si) {
-        return Ok(
-            crate::typed_array::typed_array_element_get(vm, obj, int_key_value(si)).unwrap_or(JsValue::undefined())
-        );
+        return Ok((crate::ta_view::ta_vtable().element_get)(vm as *mut H as *mut (), obj, int_key_value(si))
+            .unwrap_or(JsValue::undefined()));
     }
     match namespace_export_get(obj, si) {
         Ok(Some(value)) => return Ok(value),
@@ -1215,8 +1214,8 @@ pub(crate) fn define_from_descriptor<H: VmHost>(
     // （通用描述符）；数字无效索引零副作用直接失败；非规范数字串 / symbol 键
     // 落真实自有属性路径。
     if unsafe { &*obj_ptr }.is_typed_array_obj() {
-        match crate::typed_array::ta_index_gate(vm, unsafe { &*obj_ptr }, key_si) {
-            crate::typed_array::TaIndexGate::NumericValid(index) => {
+        match (crate::ta_view::ta_vtable().index_gate)(vm as *mut H as *mut (), unsafe { &*obj_ptr }, key_si) {
+            crate::ta_view::TaIndexGate::NumericValid(index) => {
                 if has_accessor
                     || writable_field.is_some_and(|w| !oxide_runtime_api::to_boolean(w))
                     || enumerable_field.is_some_and(|e| !oxide_runtime_api::to_boolean(e))
@@ -1228,18 +1227,23 @@ pub(crate) fn define_from_descriptor<H: VmHost>(
                     ));
                 }
                 let value = value_field.unwrap_or_else(|| {
-                    crate::typed_array::typed_array_element_get(vm, unsafe { &*obj_ptr }, index)
+                    (crate::ta_view::ta_vtable().element_get)(vm as *mut H as *mut (), unsafe { &*obj_ptr }, index)
                         .unwrap_or(JsValue::undefined())
                 });
-                return crate::typed_array::typed_array_element_define(vm, unsafe { &mut *obj_ptr }, index, value)
-                    .map_err(DefineDescFailure::Engine);
+                return (crate::ta_view::ta_vtable().element_define)(
+                    vm as *mut H as *mut (),
+                    unsafe { &mut *obj_ptr },
+                    index,
+                    value,
+                )
+                .map_err(DefineDescFailure::Engine);
             }
-            crate::typed_array::TaIndexGate::NumericInvalid => {
+            crate::ta_view::TaIndexGate::NumericInvalid => {
                 return Err(DefineDescFailure::Engine(
                     "cannot define property: TypedArray index out of range".to_string(),
                 ));
             }
-            crate::typed_array::TaIndexGate::Ordinary => {}
+            crate::ta_view::TaIndexGate::Ordinary => {}
         }
     }
 
@@ -1503,9 +1507,11 @@ pub fn own_descriptor_of<H: VmHost>(vm: &mut H, obj: &JsObject, key_si: u32) -> 
     // configurable 恒真）；数字无效与非数字串键落下方槽位路径（真实 own 属性
     // 原样返回，无属性则 None）。
     if obj.is_typed_array_obj() {
-        if let crate::typed_array::TaIndexGate::NumericValid(index) = crate::typed_array::ta_index_gate(vm, obj, key_si)
+        if let crate::ta_view::TaIndexGate::NumericValid(index) =
+            (crate::ta_view::ta_vtable().index_gate)(vm as *mut H as *mut (), obj, key_si)
         {
-            let value = crate::typed_array::typed_array_element_get(vm, obj, index).unwrap_or(JsValue::undefined());
+            let value = (crate::ta_view::ta_vtable().element_get)(vm as *mut H as *mut (), obj, index)
+                .unwrap_or(JsValue::undefined());
             let desc = alloc_desc_object(vm);
             let sh_ptr = vm.shape_forge_ptr() as *const ShapeForge;
             let sf_ptr = vm.perm_interner_ptr() as *const PermInterner;
@@ -2467,8 +2473,8 @@ pub fn object_has_own<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     // 与非数字串键落下方槽位判定。
     if obj.is_typed_array_obj()
         && matches!(
-            crate::typed_array::ta_index_gate(vm, obj, key_si),
-            crate::typed_array::TaIndexGate::NumericValid(_)
+            (crate::ta_view::ta_vtable().index_gate)(vm as *mut H as *mut (), obj, key_si),
+            crate::ta_view::TaIndexGate::NumericValid(_)
         )
     {
         return NativeResult::Ok(JsValue::bool(true));

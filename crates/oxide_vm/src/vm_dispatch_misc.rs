@@ -636,7 +636,7 @@ impl Vm {
             // TA 元素键：整数下标 0..live 长升序排前（尾稳定排序负责序）；
             // 越界（含 detach）live 长 0 零枚；元素住 buffer，不在形状链。
             if arr.is_typed_array_obj() {
-                let len = oxide_runtime_api::typed_array::ta_view_length(self, arr) as u32;
+                let len = oxide_builtins_primitives::typed_array::ta_view_length(self, arr) as u32;
                 for i in 0..len.min(INT_KEY_COUNT) {
                     keys_vec.push((self.new_string(&i.to_string()), make_int_key(i)));
                 }

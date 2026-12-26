@@ -20,7 +20,11 @@ pub fn bind_symbol(env: BindEnv<'_>, global: &mut JsObject) {
     let proto_ptr = env.world().symbol_proto.as_ptr() as *mut JsObject;
     let proto = unsafe { &mut *proto_ptr };
 
-    configure_native_constructor(ctor, oxide_runtime_api::symbol::symbol_constructor::<crate::vm::Vm> as *const (), 1);
+    configure_native_constructor(
+        ctor,
+        oxide_builtins_primitives::symbol::symbol_constructor::<crate::vm::Vm> as *const (),
+        1,
+    );
     install_ctor_methods(env, ctor, slot);
 
     // well-known symbol 以符号原语绑定，下标与内建符号表（0..WELL_KNOWN_SYMBOL_COUNT）

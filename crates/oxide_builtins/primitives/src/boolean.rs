@@ -69,14 +69,14 @@ pub fn boolean_prototype_value_of<H: HostKernel + HostRegisters + HostValues>(vm
         return NativeResult::Ok(this_val);
     }
     if !this_val.is_object() {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "Boolean.prototype.valueOf called on non-Boolean object",
         ));
     }
     let obj = unsafe { &*this_val.as_js_object_ptr() };
     if !obj.is_boolean_obj() {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "Boolean.prototype.valueOf called on non-Boolean object",
         ));
@@ -99,14 +99,14 @@ pub fn boolean_prototype_to_string<H: HostKernel + HostRegisters + HostValues>(
         };
     }
     if !this_val.is_object() {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "Boolean.prototype.toString called on non-Boolean object",
         ));
     }
     let obj = unsafe { &*this_val.as_js_object_ptr() };
     if !obj.is_boolean_obj() {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "Boolean.prototype.toString called on non-Boolean object",
         ));

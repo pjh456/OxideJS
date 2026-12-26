@@ -44,7 +44,7 @@ fn set_timestamp(obj: &mut JsObject, ms: f64) {
 
 fn ensure_date<H: VmHost>(vm: &mut H, obj: &JsObject) -> Result<(), JsValue> {
     if !obj.is_date_obj() {
-        return Err(crate::error::create_type_error(vm, "called on incompatible receiver"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "called on incompatible receiver"));
     }
     Ok(())
 }
@@ -61,11 +61,11 @@ macro_rules! native_try {
 fn date_this_mut<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<*mut JsObject, JsValue> {
     let raw = vm.reg(if args.is_empty() { 0 } else { args[0] });
     if !raw.is_object() {
-        return Err(crate::error::create_type_error(vm, "called on incompatible receiver"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "called on incompatible receiver"));
     }
     let obj_ptr = raw.as_js_object_ptr();
     if obj_ptr.is_null() {
-        return Err(crate::error::create_type_error(vm, "called on incompatible receiver"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "called on incompatible receiver"));
     }
     let obj = unsafe { &*obj_ptr };
     ensure_date(vm, obj)?;
@@ -75,11 +75,11 @@ fn date_this_mut<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<*mut JsObject, Js
 fn date_this<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<*const JsObject, JsValue> {
     let raw = vm.reg(if args.is_empty() { 0 } else { args[0] });
     if !raw.is_object() {
-        return Err(crate::error::create_type_error(vm, "called on incompatible receiver"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "called on incompatible receiver"));
     }
     let obj_ptr = raw.as_js_object_ptr();
     if obj_ptr.is_null() {
-        return Err(crate::error::create_type_error(vm, "called on incompatible receiver"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "called on incompatible receiver"));
     }
     let obj = unsafe { &*obj_ptr };
     ensure_date(vm, obj)?;
@@ -269,7 +269,7 @@ fn finish_local_setter(obj: &mut JsObject, ts: f64) -> NativeResult {
 fn date_arg_number<H: VmHost>(vm: &mut H, val: JsValue) -> Result<f64, JsValue> {
     match oxide_runtime_api::to_number_full(val, vm) {
         Ok(n) => Ok(n),
-        Err(e) => Err(crate::iterator::engine_error(vm, &e)),
+        Err(e) => Err(oxide_runtime_api::iterator::engine_error(vm, &e)),
     }
 }
 
@@ -809,7 +809,7 @@ pub fn date_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
                     if let Some(exc) = vm.take_uncaught_value() {
                         return NativeResult::Err(exc);
                     }
-                    return NativeResult::Err(crate::error::create_type_error(vm, &msg));
+                    return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &msg));
                 }
             };
             if v.is_string() {
@@ -823,7 +823,7 @@ pub fn date_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
                         if let Some(exc) = vm.take_uncaught_value() {
                             return NativeResult::Err(exc);
                         }
-                        return NativeResult::Err(crate::error::create_type_error(
+                        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
                             vm,
                             "Cannot convert value to a number",
                         ));
@@ -848,7 +848,7 @@ pub fn date_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
                 if let Some(exc) = vm.take_uncaught_value() {
                     return NativeResult::Err(exc);
                 }
-                return NativeResult::Err(crate::error::create_type_error(vm, &msg));
+                return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &msg));
             }
         }
     } else {
@@ -1584,11 +1584,11 @@ pub fn date_to_iso_string<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let obj = unsafe { &*native_try!(date_this(vm, args)) };
     let ms = get_timestamp(obj);
     if !ms.is_finite() || ms.abs() > MS_LIMIT as f64 {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid date"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid date"));
     }
     let p = match utc_components(ms) {
         Some(c) => c,
-        None => return NativeResult::Err(crate::error::create_range_error(vm, "invalid date")),
+        None => return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid date")),
     };
     let s = format!(
         "{}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z",
@@ -1621,7 +1621,7 @@ pub fn date_to_json<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
             if let Some(exc) = vm.take_uncaught_value() {
                 return NativeResult::Err(exc);
             }
-            return NativeResult::Err(crate::error::create_type_error(vm, &msg));
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &msg));
         }
     };
     vm.set_reg(0, o_val);
@@ -1632,7 +1632,7 @@ pub fn date_to_json<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
             if let Some(exc) = vm.take_uncaught_value() {
                 return NativeResult::Err(exc);
             }
-            return NativeResult::Err(crate::error::create_type_error(vm, &msg));
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &msg));
         }
     };
     // 有限性检查仅对 Number 结果生效：tv 为非有限 Number 返回 null；
@@ -1655,11 +1655,11 @@ pub fn date_to_json<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
             if let Some(exc) = vm.take_uncaught_value() {
                 return NativeResult::Err(exc);
             }
-            return NativeResult::Err(crate::error::create_type_error(vm, &msg));
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &msg));
         }
     };
-    if !crate::iterator::is_callable(method) {
-        return NativeResult::Err(crate::error::create_type_error(vm, "toISOString is not a function"));
+    if !oxide_runtime_api::iterator::is_callable(method) {
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "toISOString is not a function"));
     }
     let result = match vm.call_function_sync(method, o_val, &[]) {
         Ok(r) => r,
@@ -1667,7 +1667,7 @@ pub fn date_to_json<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
             if let Some(exc) = vm.take_uncaught_value() {
                 return NativeResult::Err(exc);
             }
-            return NativeResult::Err(crate::error::create_type_error(vm, &msg));
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &msg));
         }
     };
     NativeResult::Ok(result)
@@ -1751,10 +1751,10 @@ pub fn date_to_temporal_instant<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeRes
     let obj = unsafe { &*native_try!(date_this(vm, args)) };
     let ms = get_timestamp(obj);
     if !ms.is_finite() {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid date"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid date"));
     }
     let ns = (ms as i128) * 1_000_000;
-    crate::temporal::make_instant(vm, ns)
+    oxide_runtime_api::temporal::make_instant(vm, ns)
 }
 
 /// OrdinaryToPrimitive：按 [first, second] 序逐个查 `toString`/`valueOf`，
@@ -1780,14 +1780,14 @@ fn ordinary_to_primitive<H: VmHost>(vm: &mut H, obj: &JsObject, this_val: JsValu
             Err(msg) => {
                 return NativeResult::Err(
                     vm.take_uncaught_value()
-                        .unwrap_or_else(|| crate::error::create_type_error(vm, &msg)),
+                        .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &msg)),
                 );
             }
         };
         if method.is_undefined() || method.is_null() {
             continue;
         }
-        if !crate::iterator::is_callable(method) {
+        if !oxide_runtime_api::iterator::is_callable(method) {
             continue;
         }
         let result = match vm.call_function_sync(method, this_val, &[]) {
@@ -1795,7 +1795,7 @@ fn ordinary_to_primitive<H: VmHost>(vm: &mut H, obj: &JsObject, this_val: JsValu
             Err(msg) => {
                 return NativeResult::Err(
                     vm.take_uncaught_value()
-                        .unwrap_or_else(|| crate::error::create_type_error(vm, &msg)),
+                        .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &msg)),
                 );
             }
         };
@@ -1803,7 +1803,10 @@ fn ordinary_to_primitive<H: VmHost>(vm: &mut H, obj: &JsObject, this_val: JsValu
             return NativeResult::Ok(result);
         }
     }
-    NativeResult::Err(crate::error::create_type_error(vm, "Cannot convert object to primitive value"))
+    NativeResult::Err(oxide_runtime_api::error::create_type_error(
+        vm,
+        "Cannot convert object to primitive value",
+    ))
 }
 
 /// `Date.prototype[Symbol.toPrimitive](hint)`：OrdinaryToPrimitive 原始值转换。
@@ -1820,24 +1823,24 @@ fn ordinary_to_primitive<H: VmHost>(vm: &mut H, obj: &JsObject, this_val: JsValu
 pub fn date_to_primitive<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     if !this_val.is_object() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "called on incompatible receiver"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "called on incompatible receiver"));
     }
     let obj_ptr = this_val.as_js_object_ptr();
     if obj_ptr.is_null() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "called on incompatible receiver"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "called on incompatible receiver"));
     }
     let obj = unsafe { &*obj_ptr };
 
     let hint_val = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
     if !hint_val.is_string() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "invalid hint"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "invalid hint"));
     }
     // SAFETY: hint_val 已确认是字符串值。
     let hint = unsafe { (*hint_val.as_string_ptr()).to_owned_string() };
     let try_first = match hint.as_str() {
         "string" | "default" => "string",
         "number" => "number",
-        _ => return NativeResult::Err(crate::error::create_type_error(vm, "invalid hint")),
+        _ => return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "invalid hint")),
     };
 
     ordinary_to_primitive(vm, obj, this_val, try_first)

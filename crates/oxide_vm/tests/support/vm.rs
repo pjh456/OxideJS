@@ -20,12 +20,13 @@ fn init_host_once() {
     INIT.get_or_init(|| {
         oxide_host::register_host_hooks();
         if oxide_runtime_api::builtin_registry().is_none() {
-            let mut specs = oxide_runtime_api::builtin_specs::build_builtin_specs::<Vm>().into_specs();
+            let mut specs = oxide_builtins_primitives::builtin_specs::build_builtin_specs::<Vm>().into_specs();
             specs.extend(oxide_vm::bindings::builtin_registry::vm_local_builtin_specs());
             specs.extend(oxide_host::worker_builtin_specs());
             let registry: &'static oxide_runtime_api::BuiltinRegistry =
                 Box::leak(Box::new(oxide_runtime_api::BuiltinRegistry::new(specs)));
             oxide_runtime_api::register_builtin_registry(registry);
+            oxide_builtins_primitives::register_ta_vtable::<Vm>();
         }
     });
 }

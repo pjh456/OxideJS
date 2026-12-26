@@ -134,9 +134,9 @@ pub fn array_values<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 
 /// Array Iterator 的内部 kind 编码：0=values，1=keys，2=entries。
 /// TypedArray 迭代器复用同一编码与 %ArrayIteratorPrototype%（规范同族）。
-pub(crate) const ARRAY_ITER_KIND_VALUES: i32 = 0;
-pub(crate) const ARRAY_ITER_KIND_KEYS: i32 = 1;
-pub(crate) const ARRAY_ITER_KIND_ENTRIES: i32 = 2;
+pub const ARRAY_ITER_KIND_VALUES: i32 = 0;
+pub const ARRAY_ITER_KIND_KEYS: i32 = 1;
+pub const ARRAY_ITER_KIND_ENTRIES: i32 = 2;
 
 const ARRAY_ITER_TARGET_PROP: &str = "__target__";
 const ARRAY_ITER_INDEX_PROP: &str = "__index__";
@@ -145,7 +145,7 @@ const ARRAY_ITER_KIND_PROP: &str = "__kind__";
 /// 创建 Array/TA Iterator 对象：记录目标、当前下标与迭代种类，原型挂
 /// `%ArrayIteratorPrototype%`（链到 `%IteratorPrototype%`，Array 与 TA 共享）。
 /// `next` 不挂实例 own——由原型提供。
-pub(crate) fn make_array_iterator<H: VmHost>(vm: &mut H, this_val: JsValue, kind: i32) -> Result<JsValue, JsValue> {
+pub fn make_array_iterator<H: VmHost>(vm: &mut H, this_val: JsValue, kind: i32) -> Result<JsValue, JsValue> {
     let target = match oxide_runtime_api::to_object(this_val, vm) {
         Ok(v) => v,
         Err(msg) => return Err(array_type_error(vm, &msg)),
@@ -219,20 +219,21 @@ pub fn array_iterator_next<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     // TypedArray 目标走底层 buffer 读取（元素非普通属性，length 语义不同）：
     // 与 Array 共享 %ArrayIteratorPrototype%，须在此分支区分两种取数路径。
     if target_obj.is_typed_array_obj() {
-        let view = match crate::typed_array::get_typed_array_data(vm, target) {
+        let view = match (crate::ta_view::ta_vtable().get_data)(vm as *mut H as *mut (), target) {
             Ok(view) => view,
             Err(err) => return NativeResult::Err(err),
         };
         // 每次 next 入口校验：detach/越界抛 TypeError，auto 收缩按 live 长度停。
-        let view = match crate::typed_array::ta_validate(vm, view, false) {
+        let view = match (crate::ta_view::ta_vtable().validate)(vm as *mut H as *mut (), view, false) {
             Ok(view) => view,
             Err(e) => return NativeResult::Err(e),
         };
-        if (index as usize) >= crate::typed_array::ta_live_length(view) {
+        if (index as usize) >= (crate::ta_view::ta_vtable().live_length)(view) {
             vm.set_or_create_prop_value(iter, target_si, JsValue::undefined());
             return NativeResult::Ok(crate::iterator::make_iter_result(vm, JsValue::undefined(), true));
         }
-        let element = match crate::typed_array::typed_array_element_get(vm, target_obj, index as u32) {
+        let element = match (crate::ta_view::ta_vtable().element_get)(vm as *mut H as *mut (), target_obj, index as u32)
+        {
             Ok(v) => v,
             Err(e) => return NativeResult::Err(crate::error::create_type_error(vm, &e)),
         };

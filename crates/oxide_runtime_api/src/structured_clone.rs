@@ -637,7 +637,7 @@ fn alloc_typed_array_clone<H: VmHost>(
 ) -> Result<*mut JsObject, JsValue> {
     let Some(data_ptr) = src
         .native_fn()
-        .map(|p| p.as_ptr() as *const crate::typed_array::TypedArrayData)
+        .map(|p| p.as_ptr() as *const crate::ta_view::TypedArrayData)
         .filter(|p| !p.is_null())
     else {
         return Err(data_clone_error(vm, "TypedArray internal state invalid"));
@@ -645,9 +645,9 @@ fn alloc_typed_array_clone<H: VmHost>(
     // SAFETY: data_ptr 经对象类型标签校验为存活状态盒；Copy 语义，不跨 JS 调用持借用。
     let data = unsafe { *data_ptr };
     let cloned_buffer = clone_value(vm, state, data.buffer)?;
-    let proto = JsValue::from_js_object(crate::typed_array::typed_array_proto_ptr(vm, data.kind));
-    let clone_ptr = crate::typed_array::create_typed_array(
-        vm,
+    let proto = JsValue::from_js_object((crate::ta_view::ta_vtable().proto_ptr)(vm as *mut H as *mut (), data.kind));
+    let clone_ptr = (crate::ta_view::ta_vtable().create)(
+        vm as *mut H as *mut (),
         data.kind,
         cloned_buffer,
         data.byte_offset,
@@ -665,7 +665,7 @@ fn alloc_data_view_clone<H: VmHost>(
 ) -> Result<*mut JsObject, JsValue> {
     let Some(data_ptr) = src
         .native_fn()
-        .map(|p| p.as_ptr() as *const crate::data_view::DataViewData)
+        .map(|p| p.as_ptr() as *const crate::ta_view::DataViewData)
         .filter(|p| !p.is_null())
     else {
         return Err(data_clone_error(vm, "DataView internal state invalid"));
@@ -676,7 +676,7 @@ fn alloc_data_view_clone<H: VmHost>(
     let proto = JsValue::from_js_object(vm.builtin_proto(ProtoKind::DataViewProto));
     let mut obj = JsObject::new_empty(EMPTY_SHAPE_ID, proto);
     obj.type_tag = JsObject::OBJ_TYPE_DATA_VIEW;
-    let new_data = Box::into_raw(Box::new(crate::data_view::DataViewData {
+    let new_data = Box::into_raw(Box::new(crate::ta_view::DataViewData {
         buffer: cloned_buffer,
         byte_offset: data.byte_offset,
         byte_length: data.byte_length,

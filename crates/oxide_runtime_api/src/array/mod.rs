@@ -4,7 +4,7 @@
 //! `iterate` 高阶迭代、`sort_iterator` 排序与迭代协议、`immutable` ES2023 不可变方法族；各族经本模块重导出。
 
 mod common;
-pub(crate) use common::*;
+pub use common::*;
 
 mod from;
 pub use from::*;

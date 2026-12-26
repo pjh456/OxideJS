@@ -1671,6 +1671,7 @@ dependencies = [
  "num-bigint",
  "num-integer",
  "num-traits",
+ "oxide_builtins_primitives",
  "oxide_compiler",
  "oxide_kernel",
  "oxide_log",
@@ -1682,6 +1683,20 @@ dependencies = [
  "regress",
  "ryu",
  "unicode-normalization",
+]
+
+[[package]]
+name = "oxide_builtins_primitives"
+version = "0.21.86"
+dependencies = [
+ "chrono",
+ "fast-float",
+ "num-bigint",
+ "num-integer",
+ "num-traits",
+ "oxide_kernel",
+ "oxide_runtime_api",
+ "oxide_types",
 ]
 
 [[package]]
@@ -1794,6 +1809,7 @@ name = "oxide_engine"
 version = "0.21.86"
 dependencies = [
  "oxide_builtins",
+ "oxide_builtins_primitives",
  "oxide_bytecode",
  "oxide_compiler",
  "oxide_emit",
@@ -1821,6 +1837,7 @@ dependencies = [
 name = "oxide_host"
 version = "0.21.86"
 dependencies = [
+ "oxide_builtins_primitives",
  "oxide_bytecode",
  "oxide_compiler",
  "oxide_kernel",
@@ -1917,7 +1934,6 @@ name = "oxide_runtime_api"
 version = "0.21.86"
 dependencies = [
  "chrono",
- "fast-float",
  "fixed_decimal",
  "icu",
  "icu_experimental",
@@ -1992,6 +2008,7 @@ dependencies = [
  "num-bigint",
  "num-traits",
  "oxide_builtins",
+ "oxide_builtins_primitives",
  "oxide_bytecode",
  "oxide_compiler",
  "oxide_emit",

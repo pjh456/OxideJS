@@ -153,7 +153,7 @@ pub(crate) fn arraylike_get<H: VmHost>(vm: &mut H, ptr: *mut JsObject, i: usize)
 ///
 /// # 边界
 /// 装箱串载荷非字符串（异常形态）按非字符串源处理；指针为空返回 `None`。
-pub(crate) fn string_arraylike_units<H: VmHost>(vm: &H, value: JsValue) -> Option<Vec<u16>> {
+pub fn string_arraylike_units<H: VmHost>(vm: &H, value: JsValue) -> Option<Vec<u16>> {
     let raw = if value.is_string() {
         value
     } else if value.is_object() {
@@ -178,7 +178,7 @@ pub(crate) fn string_arraylike_units<H: VmHost>(vm: &H, value: JsValue) -> Optio
 }
 
 /// 取单个 UTF-16 单元对应的字符串值：ASCII 单元命中共享 perm 串，其余按单元序列创建。
-pub(crate) fn unit_string_value<H: VmHost>(vm: &mut H, unit: u16) -> JsValue {
+pub fn unit_string_value<H: VmHost>(vm: &mut H, unit: u16) -> JsValue {
     match vm.single_unit(unit) {
         Some(v) => v,
         None => vm.new_string_units(&[unit]),
@@ -246,7 +246,7 @@ pub(crate) fn clamp_relative(rel: f64, n_f: f64, n: usize) -> usize {
 /// native 函数须带构造器 tag；bound 包装恒接受（target 可构造性在
 /// `dispatch_new_bound` 入口复核，此处仅判值形态）。
 #[inline]
-pub(crate) fn is_constructor_value(c: JsValue) -> bool {
+pub fn is_constructor_value(c: JsValue) -> bool {
     if !c.is_object() {
         return false;
     }
@@ -259,7 +259,7 @@ pub(crate) fn is_constructor_value(c: JsValue) -> bool {
 }
 
 /// 校验回调参数为可调用函数对象（判空与 is_function 均须通过），不是则抛 TypeError。
-pub(crate) fn require_callback<H: VmHost>(vm: &mut H, callback_val: JsValue) -> Result<JsValue, JsValue> {
+pub fn require_callback<H: VmHost>(vm: &mut H, callback_val: JsValue) -> Result<JsValue, JsValue> {
     if !callback_val.is_object() {
         return Err(array_type_error(vm, "callback is not a function"));
     }
@@ -299,7 +299,7 @@ pub(crate) fn array_length_arg<H: VmHost>(vm: &mut H, value: JsValue) -> Result<
 /// native 回调通用调用入口：先校验回调可调用（非对象、空指针、非函数均转
 /// TypeError），再以 this_val 为接收者、cb_args 为实参同步调用用户回调；调用
 /// 失败时优先取回未捕获的原始异常值，无原始值时按错误文本重建异常。
-pub(crate) fn invoke_native_callback<H: VmHost>(
+pub fn invoke_native_callback<H: VmHost>(
     vm: &mut H, callback_val: JsValue, this_val: JsValue, cb_args: &[JsValue],
 ) -> NativeResult {
     if !callback_val.is_object() {

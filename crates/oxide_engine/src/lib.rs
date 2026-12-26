@@ -54,6 +54,7 @@ impl Engine {
             let registry: &'static oxide_runtime_api::BuiltinRegistry =
                 Box::leak(Box::new(oxide_runtime_api::BuiltinRegistry::new(specs)));
             oxide_runtime_api::register_builtin_registry(registry);
+            oxide_builtins_primitives::register_ta_vtable::<Vm>();
         }
         #[cfg(feature = "host")]
         oxide_host::register_host_hooks();

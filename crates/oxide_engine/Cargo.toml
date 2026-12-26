@@ -8,6 +8,7 @@ description = "OxideJS - compile+run convenience layer (Engine)"
 
 [dependencies]
 oxide_bytecode = { path = "../oxide_bytecode" }
+oxide_builtins_primitives = { path = "../oxide_builtins/primitives" }
 oxide_emit = { path = "../oxide_emit" }
 oxide_parser = { path = "../oxide_parser" }
 oxide_compiler = { path = "../oxide_compiler" }

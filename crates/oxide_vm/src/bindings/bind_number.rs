@@ -18,7 +18,11 @@ pub fn bind_number(env: BindEnv<'_>, global: &mut JsObject) {
     let proto_ptr = env.world().number_proto.as_ptr() as *mut JsObject;
     let proto = unsafe { &mut *proto_ptr };
 
-    configure_native_constructor(ctor, oxide_runtime_api::number::number_constructor::<crate::vm::Vm> as *const (), 1);
+    configure_native_constructor(
+        ctor,
+        oxide_builtins_primitives::number::number_constructor::<crate::vm::Vm> as *const (),
+        1,
+    );
     install_ctor_methods(env, ctor, slot);
     install_ctor_consts(env, ctor, slot);
     install_ctor_length(env, ctor, 1);

@@ -209,7 +209,7 @@ pub(crate) fn validate_terminal_and_get_direct<H: VmHost>(
 /// # 边界与前提
 /// - `this_val` 必须是对象（调用方已校验）。
 /// - `next` getter 抛错时透传原异常值。
-pub(crate) fn get_iterator_direct<
+pub fn get_iterator_direct<
     H: HostCalls + HostErrors + HostKernel + HostProperties + HostRegisters + HostSymbols + HostValues,
 >(
     vm: &mut H, this_val: JsValue,
@@ -226,7 +226,7 @@ pub(crate) fn get_iterator_direct<
 /// - `Ok(Some(value))`：有元素产出；
 /// - `Ok(None)`：迭代完成（done=true，不读 value getter）；
 /// - `Err`：next 抛错 / 结果非对象 / done/value getter 抛错（透传原值，不关底层）。
-pub(crate) fn iterator_record_step<
+pub fn iterator_record_step<
     H: HostCalls + HostErrors + HostKernel + HostProperties + HostRegisters + HostSymbols + HostValues,
 >(
     vm: &mut H, next: JsValue, iterated: JsValue,
@@ -278,7 +278,7 @@ pub(crate) fn iterator_step_done_only<H: VmHost>(
 /// # 返回值
 /// - 正常完成时 `Ok(())` 表示关闭成功，`Err` 为 return 相关错误；
 /// - throw completion 时恒返回 `Err(v)`（原异常胜出，return 错误被吞）。
-pub(crate) fn iterator_close_record<
+pub fn iterator_close_record<
     H: HostCalls + HostErrors + HostKernel + HostProperties + HostRegisters + HostSymbols + HostValues,
 >(
     vm: &mut H, iterated: JsValue, completion_err: Option<JsValue>,
@@ -2414,7 +2414,7 @@ pub fn iterator_wrapper_next<
 /// # 注意事项
 /// 三态是 GetMethod-可选入口的规范语义：非空不可调用（含 [[IsHTMLDDA]]
 /// 宿主值等不可调用对象）必须抛错而非静默 array-like。
-pub(crate) fn peek_iterator_method<H: VmHost>(vm: &mut H, value: JsValue) -> Result<bool, JsValue> {
+pub fn peek_iterator_method<H: VmHost>(vm: &mut H, value: JsValue) -> Result<bool, JsValue> {
     // 字符串原始值：读 String.prototype 上的 @@iterator，receiver = 原始值
     // （与 get_iterator 的 String 臂同口径）。默认迭代器被删除/置 null 时须落
     // array-like，而非按"String 恒可迭代"放行迭代路径。
@@ -2856,11 +2856,11 @@ fn step_builtin_inner<
         let index = cursor;
         let obj = unsafe { &*inner.as_js_object_ptr() };
         // 每次 next 入口校验：detach/越界抛 TypeError，auto 收缩按 live 长度停。
-        let view = crate::typed_array::get_typed_array_data(vm, inner)?;
-        let view = crate::typed_array::ta_validate(vm, view, false)?;
-        let len = crate::typed_array::ta_live_length(view);
+        let view = (crate::ta_view::ta_vtable().get_data)(vm as *mut H as *mut (), inner)?;
+        let view = (crate::ta_view::ta_vtable().validate)(vm as *mut H as *mut (), view, false)?;
+        let len = (crate::ta_view::ta_vtable().live_length)(view);
         if index < len {
-            let value = match crate::typed_array::typed_array_element_get(vm, obj, index as u32) {
+            let value = match (crate::ta_view::ta_vtable().element_get)(vm as *mut H as *mut (), obj, index as u32) {
                 Ok(v) => v,
                 Err(e) => return Err(crate::error::create_type_error(vm, &e)),
             };
@@ -2990,7 +2990,7 @@ pub fn is_callable(value: JsValue) -> bool {
 
 /// 把 `call_function_sync` 返回的 `Err` 文本恢复为原始异常值；
 /// 无保留的 uncaught 值时回退为普通 TypeError。
-pub(crate) fn engine_error<
+pub fn engine_error<
     H: HostCalls + HostErrors + HostKernel + HostProperties + HostRegisters + HostSymbols + HostValues,
 >(
     vm: &mut H, err: &str,

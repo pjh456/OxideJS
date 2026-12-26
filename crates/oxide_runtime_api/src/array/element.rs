@@ -644,7 +644,7 @@ pub fn array_to_string<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     // 再按逗号连接（与 join 同口径），Array 臂委托 join。
     let this_ptr = vm.reg(args[0]).as_js_object_ptr();
     if !this_ptr.is_null() && unsafe { &*this_ptr }.is_typed_array_obj() {
-        return crate::typed_array::typed_array_join(vm, &[args[0]]);
+        return (crate::ta_view::ta_vtable().join)(vm as *mut H as *mut (), &[args[0]]);
     }
     array_join(vm, &[args[0]])
 }

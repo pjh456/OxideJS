@@ -5,20 +5,13 @@ use oxide_types::value::JsValue;
 use num_bigint::BigInt;
 use num_traits::ToPrimitive;
 
-use crate::array_buffer::{buffer_store, buffer_store_mut_ptr, buffer_store_ptr, BufferStore, BufferStoreMut};
+use oxide_runtime_api::array_buffer::{
+    buffer_store, buffer_store_mut_ptr, buffer_store_ptr, BufferStore, BufferStoreMut,
+};
 
 use oxide_runtime_api::{NativeResult, ProtoKind, VmHost};
 
-/// DataView 视图状态盒。`byte_length` 语义随 `length_is_auto` 分流：
-/// 定长视图存静态长；auto 视图（构造时 byteLength 缺省且构造期缓冲可 resize）
-/// 存构造期 live − offset 初值，活读一律现算 live − offset。
-#[derive(Clone, Copy)]
-pub struct DataViewData {
-    pub buffer: JsValue,
-    pub byte_offset: usize,
-    pub byte_length: usize,
-    pub length_is_auto: bool,
-}
+pub use oxide_runtime_api::ta_view::DataViewData;
 
 macro_rules! native_try {
     ($expr:expr) => {
@@ -39,16 +32,16 @@ macro_rules! native_try {
 fn to_index<H: VmHost>(vm: &mut H, value: JsValue, msg: &str) -> Result<usize, JsValue> {
     let n = vm
         .coerce_number_bounded(value)
-        .map_err(|e| crate::iterator::engine_error(vm, &e))?;
+        .map_err(|e| oxide_runtime_api::iterator::engine_error(vm, &e))?;
     if n.is_nan() {
         return Ok(0);
     }
     if !n.is_finite() {
-        return Err(crate::error::create_range_error(vm, msg));
+        return Err(oxide_runtime_api::error::create_range_error(vm, msg));
     }
     let truncated = n.trunc();
     if truncated < 0.0 {
-        return Err(crate::error::create_range_error(vm, msg));
+        return Err(oxide_runtime_api::error::create_range_error(vm, msg));
     }
     Ok(truncated as usize)
 }
@@ -72,7 +65,7 @@ fn to_index_arg<H: VmHost>(vm: &mut H, args: &[u8], idx: usize) -> Result<usize,
 fn coerce_value_arg<H: VmHost>(vm: &mut H, args: &[u8], idx: usize) -> Result<f64, JsValue> {
     let value = if args.len() > idx { vm.reg(args[idx]) } else { JsValue::undefined() };
     vm.coerce_number_bounded(value)
-        .map_err(|e| crate::iterator::engine_error(vm, &e))
+        .map_err(|e| oxide_runtime_api::iterator::engine_error(vm, &e))
 }
 
 /// ToInt32 回卷：0/±Infinity 归 0，trunc 后对 2^32 取模再按符号解释（位模式口径）。
@@ -90,22 +83,28 @@ fn to_int32(n: f64) -> i32 {
 
 fn get_data_view_data<H: VmHost>(vm: &mut H, this_val: JsValue) -> Result<DataViewData, JsValue> {
     if !this_val.is_object() {
-        return Err(crate::error::create_type_error(vm, "DataView method called on incompatible receiver"));
+        return Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "DataView method called on incompatible receiver",
+        ));
     }
     let obj_ptr = this_val.as_js_object_ptr();
     if obj_ptr.is_null() {
-        return Err(crate::error::create_type_error(vm, "DataView internal state invalid"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "DataView internal state invalid"));
     }
     let obj = unsafe { &*obj_ptr };
     if !obj.is_data_view_obj() {
-        return Err(crate::error::create_type_error(vm, "DataView method called on incompatible receiver"));
+        return Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "DataView method called on incompatible receiver",
+        ));
     }
     let Some(data_ptr) = obj.native_fn() else {
-        return Err(crate::error::create_type_error(vm, "DataView internal state invalid"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "DataView internal state invalid"));
     };
     let data_ptr = data_ptr.as_ptr() as *const DataViewData;
     if data_ptr.is_null() {
-        return Err(crate::error::create_type_error(vm, "DataView internal state invalid"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "DataView internal state invalid"));
     }
     Ok(unsafe { *data_ptr })
 }
@@ -116,7 +115,7 @@ fn get_data_view_data<H: VmHost>(vm: &mut H, this_val: JsValue) -> Result<DataVi
 /// （auto 视图现算 live − offset，定长视图返静态长）。
 fn dv_view_bounds<H: VmHost>(vm: &mut H, store: &BufferStore, view: DataViewData) -> Result<usize, JsValue> {
     if store.is_detached() {
-        return Err(crate::error::create_type_error(vm, "ArrayBuffer internal state invalid"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "ArrayBuffer internal state invalid"));
     }
     let live = match store {
         BufferStore::Ab(payload) => payload.bytes.len(),
@@ -124,13 +123,13 @@ fn dv_view_bounds<H: VmHost>(vm: &mut H, store: &BufferStore, view: DataViewData
     };
     if view.length_is_auto {
         if view.byte_offset > live {
-            return Err(crate::error::create_type_error(vm, "ArrayBuffer internal state invalid"));
+            return Err(oxide_runtime_api::error::create_type_error(vm, "ArrayBuffer internal state invalid"));
         }
         return Ok(live - view.byte_offset);
     }
     match view.byte_offset.checked_add(view.byte_length) {
         Some(end) if end <= live => Ok(view.byte_length),
-        _ => Err(crate::error::create_type_error(vm, "ArrayBuffer internal state invalid")),
+        _ => Err(oxide_runtime_api::error::create_type_error(vm, "ArrayBuffer internal state invalid")),
     }
 }
 
@@ -140,7 +139,7 @@ fn dv_buffer_writable<H: VmHost>(vm: &mut H, view: DataViewData) -> Result<(), J
     // SAFETY: store 经 buffer_store 校验为合法缓冲区载荷（AB/SAB 双认）。
     if let BufferStore::Ab(payload) = store {
         if payload.immutable {
-            return Err(crate::error::create_type_error(vm, "ArrayBuffer is immutable"));
+            return Err(oxide_runtime_api::error::create_type_error(vm, "ArrayBuffer is immutable"));
         }
     }
     Ok(())
@@ -154,7 +153,7 @@ fn revalidate_buffer<H: VmHost>(vm: &mut H, buf_reg: u8) -> Result<(JsValue, usi
     let store = buffer_store(vm, buffer)?;
     // SAFETY: store 经 buffer_store 校验为合法缓冲区载荷（AB/SAB 双认）。
     if store.is_detached() {
-        return Err(crate::error::create_type_error(vm, "ArrayBuffer internal state invalid"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "ArrayBuffer internal state invalid"));
     }
     let (live, max_byte_length) = match store {
         BufferStore::Ab(payload) => (payload.bytes.len(), payload.max_byte_length),
@@ -172,7 +171,7 @@ fn read_bytes_at<const N: usize, H: VmHost>(vm: &mut H, view: DataViewData, offs
     let view_len = dv_view_bounds(vm, &store, view)?;
     match offset.checked_add(N) {
         Some(end) if end <= view_len => {}
-        _ => return Err(crate::error::create_range_error(vm, "DataView offset out of bounds")),
+        _ => return Err(oxide_runtime_api::error::create_range_error(vm, "DataView offset out of bounds")),
     }
     let abs = view.byte_offset + offset;
     let mut out = [0u8; N];
@@ -191,22 +190,23 @@ fn write_bytes<const N: usize, H: VmHost>(
 ) -> Result<(), JsValue> {
     let buffer_ptr = view.buffer.as_js_object_ptr();
     if buffer_ptr.is_null() {
-        return Err(crate::error::create_type_error(vm, "ArrayBuffer internal state invalid"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "ArrayBuffer internal state invalid"));
     }
     // SAFETY: buffer 对象与视图同生命周期，此处只读写载荷。
     let obj = unsafe { &*buffer_ptr };
     // 界判核（只读克隆）先于可变借用建立，避免活别名。
-    let store = buffer_store_ptr(obj)
-        .ok_or_else(|| crate::error::create_type_error(vm, "ArrayBuffer method called on incompatible receiver"))?;
+    let store = buffer_store_ptr(obj).ok_or_else(|| {
+        oxide_runtime_api::error::create_type_error(vm, "ArrayBuffer method called on incompatible receiver")
+    })?;
     let view_len = dv_view_bounds(vm, &store, view)?;
     match offset.checked_add(N) {
         Some(end) if end <= view_len => {}
-        _ => return Err(crate::error::create_range_error(vm, "DataView offset out of bounds")),
+        _ => return Err(oxide_runtime_api::error::create_range_error(vm, "DataView offset out of bounds")),
     }
     let abs = view.byte_offset + offset;
     // 界判核已拒 detached；此处取可变借用写回对象内载荷。
     let store = buffer_store_mut_ptr(obj)
-        .ok_or_else(|| crate::error::create_type_error(vm, "ArrayBuffer internal state invalid"))?;
+        .ok_or_else(|| oxide_runtime_api::error::create_type_error(vm, "ArrayBuffer internal state invalid"))?;
     match store {
         BufferStoreMut::Ab(b) => {
             b[abs..abs + N].copy_from_slice(&bytes);
@@ -215,7 +215,7 @@ fn write_bytes<const N: usize, H: VmHost>(
             // 界判核已证 abs + N 在活长内，越界为结构性不可达（防御背板）。
             buffer
                 .write_range(abs, &bytes)
-                .map_err(|_| crate::error::create_type_error(vm, "ArrayBuffer internal state invalid"))?;
+                .map_err(|_| oxide_runtime_api::error::create_type_error(vm, "ArrayBuffer internal state invalid"))?;
         }
     }
     Ok(())
@@ -272,11 +272,11 @@ fn has_data_view_proto<H: VmHost>(vm: &mut H, this_val: JsValue) -> bool {
 pub fn data_view_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     if !has_data_view_proto(vm, this_val) {
-        return NativeResult::Err(crate::error::create_type_error(vm, "DataView must be called with new"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "DataView must be called with new"));
     }
     let new_target = vm.reg(255);
     if args.len() < 2 {
-        return NativeResult::Err(crate::error::create_type_error(vm, "DataView requires an ArrayBuffer"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "DataView requires an ArrayBuffer"));
     }
     let buffer = vm.reg(args[1]);
     // 首个载荷取用只做品牌校验，指针即弃，不持借用跨 JS 调用。
@@ -292,7 +292,10 @@ pub fn data_view_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult
     // 已恰好发生一次（规范序）。
     let (_, live, max_byte_length) = native_try!(revalidate_buffer(vm, args[1]));
     if byte_offset > live {
-        return NativeResult::Err(crate::error::create_range_error(vm, "DataView byteOffset out of bounds"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(
+            vm,
+            "DataView byteOffset out of bounds",
+        ));
     }
 
     // byteLength 显式 undefined 视同缺省（ToIndex(undefined) = 0 会吞掉视图长度）；
@@ -305,7 +308,10 @@ pub fn data_view_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult
         // byteLength 强转后的重取，按新 live 复验。
         let (_, live, _) = native_try!(revalidate_buffer(vm, args[1]));
         if byte_offset + byte_length > live {
-            return NativeResult::Err(crate::error::create_range_error(vm, "DataView byteLength out of bounds"));
+            return NativeResult::Err(oxide_runtime_api::error::create_range_error(
+                vm,
+                "DataView byteLength out of bounds",
+            ));
         }
     }
 
@@ -319,7 +325,7 @@ pub fn data_view_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult
         let proto_si = vm.perm_intern("prototype");
         let proto_val = match vm.ordinary_get(nt_obj, proto_si, new_target) {
             Ok(v) => v,
-            Err(e) => return NativeResult::Err(crate::iterator::engine_error(vm, &e)),
+            Err(e) => return NativeResult::Err(oxide_runtime_api::iterator::engine_error(vm, &e)),
         };
         if proto_val.is_object() {
             proto_val
@@ -334,10 +340,16 @@ pub fn data_view_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult
     // 全部判定用 live'；auto 视图存储长按 live' − offset 重算。
     let (buffer, live, _) = native_try!(revalidate_buffer(vm, args[1]));
     if byte_offset > live {
-        return NativeResult::Err(crate::error::create_range_error(vm, "DataView byteOffset out of bounds"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(
+            vm,
+            "DataView byteOffset out of bounds",
+        ));
     }
     if !length_is_auto && byte_offset + byte_length > live {
-        return NativeResult::Err(crate::error::create_range_error(vm, "DataView byteLength out of bounds"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(
+            vm,
+            "DataView byteLength out of bounds",
+        ));
     }
     let byte_length = if length_is_auto { live - byte_offset } else { byte_length };
 
@@ -696,8 +708,9 @@ pub fn data_view_set_big_int64<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResu
     native_try!(dv_buffer_writable(vm, view));
     let offset = native_try!(to_index_arg(vm, args, 1));
     let value = if args.len() > 2 { vm.reg(args[2]) } else { JsValue::undefined() };
-    let b =
-        native_try!(oxide_runtime_api::to_bigint_full(value, vm).map_err(|e| crate::iterator::engine_error(vm, &e)));
+    let b = native_try!(
+        oxide_runtime_api::to_bigint_full(value, vm).map_err(|e| oxide_runtime_api::iterator::engine_error(vm, &e))
+    );
     let low = low64(vm, b) as i64;
     let bytes = if is_little_endian(vm, args, 3) {
         low.to_le_bytes()
@@ -716,8 +729,9 @@ pub fn data_view_set_big_uint64<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeRes
     native_try!(dv_buffer_writable(vm, view));
     let offset = native_try!(to_index_arg(vm, args, 1));
     let value = if args.len() > 2 { vm.reg(args[2]) } else { JsValue::undefined() };
-    let b =
-        native_try!(oxide_runtime_api::to_bigint_full(value, vm).map_err(|e| crate::iterator::engine_error(vm, &e)));
+    let b = native_try!(
+        oxide_runtime_api::to_bigint_full(value, vm).map_err(|e| oxide_runtime_api::iterator::engine_error(vm, &e))
+    );
     let low = low64(vm, b);
     let bytes = if is_little_endian(vm, args, 3) {
         low.to_le_bytes()

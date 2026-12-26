@@ -22,7 +22,10 @@ pub fn symbol_constructor<
                 if !proto_ptr.is_null() {
                     let sp = vm.builtin_proto(ProtoKind::SymbolProto);
                     if std::ptr::eq(proto_ptr, sp) {
-                        return NativeResult::Err(crate::error::create_type_error(vm, "Symbol is not a constructor"));
+                        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+                            vm,
+                            "Symbol is not a constructor",
+                        ));
                     }
                 }
             }
@@ -44,7 +47,10 @@ pub fn symbol_constructor<
                     if let Some(exc) = vm.take_uncaught_value() {
                         return NativeResult::Err(exc);
                     }
-                    return NativeResult::Err(crate::error::create_type_error(vm, "Cannot convert value to a string"));
+                    return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+                        vm,
+                        "Cannot convert value to a string",
+                    ));
                 }
             }
         }
@@ -83,7 +89,7 @@ fn this_symbol_value<
             }
         }
     }
-    Err(crate::error::create_type_error(
+    Err(oxide_runtime_api::error::create_type_error(
         vm,
         "Symbol.prototype method called on incompatible receiver",
     ))
@@ -171,7 +177,10 @@ pub fn symbol_for<H: HostCalls + HostCoercion + HostErrors + HostKernel + HostRe
                 if let Some(exc) = vm.take_uncaught_value() {
                     return NativeResult::Err(exc);
                 }
-                return NativeResult::Err(crate::error::create_type_error(vm, "Cannot convert value to a string"));
+                return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+                    vm,
+                    "Cannot convert value to a string",
+                ));
             }
         }
     } else {
@@ -196,7 +205,7 @@ pub fn symbol_key_for<
 ) -> NativeResult {
     let sym = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
     if !sym.is_symbol() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "is not a symbol"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "is not a symbol"));
     }
 
     let idx = sym.as_symbol_local_index();

@@ -6,24 +6,14 @@ use oxide_types::object::{JsObject, NativeFnPtr, TypedArrayKind};
 use oxide_types::private_key::{encode_symbol_key, int_key_value, is_int_key, WELL_KNOWN_SYMBOL_SPECIES};
 use oxide_types::value::JsValue;
 
-use crate::array_buffer::{
+use oxide_runtime_api::array_buffer::{
     array_buffer_payload_ptr, buffer_store, buffer_store_mut_ptr, buffer_store_ptr, default_array_buffer_proto,
     new_array_buffer, BufferStore, BufferStoreMut, MAX_ARRAY_BUFFER_LENGTH,
 };
 
 use oxide_runtime_api::{HostKernel, HostValues, NativeResult, ProtoKind, VmHost};
 
-#[derive(Clone, Copy)]
-pub struct TypedArrayData {
-    pub kind: TypedArrayKind,
-    pub buffer: JsValue,
-    pub byte_offset: usize,
-    /// `length` 的两种口径：`auto_length` 为 true（构造省略长度、subarray 省略
-    /// end 落于可缩放缓冲）时视图长度随底层 buffer 实时伸缩；false 时
-    /// `length` 为定长，buffer 收缩只触发越界，不改长度。
-    pub length: usize,
-    pub auto_length: bool,
-}
+pub use oxide_runtime_api::ta_view::{TaIndexGate, TypedArrayData};
 
 macro_rules! native_try {
     ($expr:expr) => {
@@ -35,11 +25,11 @@ macro_rules! native_try {
 }
 
 fn type_error<H: HostKernel + HostValues>(vm: &mut H, msg: &str) -> JsValue {
-    crate::error::create_type_error(vm, msg)
+    oxide_runtime_api::error::create_type_error(vm, msg)
 }
 
 fn range_error<H: VmHost>(vm: &mut H, msg: &str) -> JsValue {
-    crate::error::create_range_error(vm, msg)
+    oxide_runtime_api::error::create_range_error(vm, msg)
 }
 
 /// ToIndex（spec 7.1.24）：ToNumber 传播式（Symbol 抛 TypeError、BigInt
@@ -48,7 +38,7 @@ fn range_error<H: VmHost>(vm: &mut H, msg: &str) -> JsValue {
 fn to_index<H: VmHost>(vm: &mut H, value: JsValue, msg: &str) -> Result<usize, JsValue> {
     let n = match oxide_runtime_api::to_number_full(value, vm) {
         Ok(n) => n,
-        Err(e) => return Err(crate::iterator::engine_error(vm, &e)),
+        Err(e) => return Err(oxide_runtime_api::iterator::engine_error(vm, &e)),
     };
     // ToIntegerOrInfinity：NaN → +0，±Infinity 原样，有限值向零截断。
     let integer = if n.is_nan() { 0.0 } else { n.trunc() };
@@ -97,7 +87,7 @@ fn ta_gpf_proto<H: VmHost>(vm: &mut H, kind: TypedArrayKind) -> Result<JsValue, 
     let proto_si = vm.perm_intern("prototype");
     match vm.ordinary_get(nt_obj, proto_si, new_target) {
         Ok(v) => Ok(if v.is_object() { v } else { default_proto }),
-        Err(err) => Err(crate::iterator::engine_error(vm, &err)),
+        Err(err) => Err(oxide_runtime_api::iterator::engine_error(vm, &err)),
     }
 }
 
@@ -328,7 +318,7 @@ pub(crate) fn ta_validate<H: HostKernel + HostValues>(
 pub(crate) fn ta_to_integer_or_infinity<H: VmHost>(vm: &mut H, value: JsValue) -> Result<f64, JsValue> {
     let n = match vm.coerce_number_bounded(value) {
         Ok(n) => n,
-        Err(e) => return Err(crate::iterator::engine_error(vm, &e)),
+        Err(e) => return Err(oxide_runtime_api::iterator::engine_error(vm, &e)),
     };
     Ok(if n.is_nan() { 0.0 } else { n.trunc() })
 }
@@ -381,16 +371,6 @@ pub fn typed_array_element_get<H: HostKernel + HostValues>(
 }
 
 // ── 统一数值键门 ─────────────────────────────────────────────────────────
-
-/// TypedArray 统一数值键门三态：`Ordinary` 非数字串（走普通属性路径）；
-/// `NumericInvalid` 数字无效（负/分数/±Infinity/NaN/越界，含 "-0" 特例）；
-/// `NumericValid` 界内整数索引（携带索引）。
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum TaIndexGate {
-    Ordinary,
-    NumericInvalid,
-    NumericValid(u32),
-}
 
 /// 统一数值键门：消费方唯一入口。谓词 `P === ToString(ToNumber(P))` 全形态
 /// round-trip（"NaN"/±"Infinity" 天然归数字无效臂），`"-0"`（trim 后）独立
@@ -680,14 +660,16 @@ pub(crate) fn ta_element_value<H: VmHost>(
     vm: &mut H, kind: TypedArrayKind, value: JsValue,
 ) -> Result<JsValue, JsValue> {
     if is_bigint_kind(kind) {
-        return oxide_runtime_api::to_bigint_full(value, vm).map_err(|e| crate::iterator::engine_error(vm, &e));
+        return oxide_runtime_api::to_bigint_full(value, vm)
+            .map_err(|e| oxide_runtime_api::iterator::engine_error(vm, &e));
     }
     let prim = oxide_runtime_api::to_primitive(value, oxide_runtime_api::ToPrimitiveHint::Number, vm)
-        .map_err(|e| crate::iterator::engine_error(vm, &e))?;
+        .map_err(|e| oxide_runtime_api::iterator::engine_error(vm, &e))?;
     if prim.is_bigint() {
         return Err(type_error(vm, "Cannot convert a BigInt value to a number"));
     }
-    let n = oxide_runtime_api::to_number_full(prim, vm).map_err(|e| crate::iterator::engine_error(vm, &e))?;
+    let n =
+        oxide_runtime_api::to_number_full(prim, vm).map_err(|e| oxide_runtime_api::iterator::engine_error(vm, &e))?;
     Ok(JsValue::float(n))
 }
 
@@ -885,7 +867,7 @@ fn collect_array_like<H: VmHost>(
         if store.is_detached() {
             // 源 buffer detach：按规范的源缓冲校验步抛 TypeError；各入口的
             // 校验/活长界判先行，此判为防御背板。
-            return Err(crate::error::create_type_error(vm, "ArrayBuffer internal state invalid"));
+            return Err(oxide_runtime_api::error::create_type_error(vm, "ArrayBuffer internal state invalid"));
         }
         let bytes: &[u8] = match &store {
             BufferStore::Ab(payload) => &payload.bytes,
@@ -900,9 +882,9 @@ fn collect_array_like<H: VmHost>(
 
     // 咨询迭代器的入口（构造器）仅在 @@iterator 解析到可调用时走迭代路径，
     // 否则落 array-like 读 length 逐索引取值（方法解析为 null/undefined 时同此）。
-    if consult_iterator && crate::iterator::peek_iterator_method(vm, value)? {
+    if consult_iterator && oxide_runtime_api::iterator::peek_iterator_method(vm, value)? {
         let mut values = Vec::new();
-        crate::iterator::iterate_elements(vm, value, |_vm, elem| {
+        oxide_runtime_api::iterator::iterate_elements(vm, value, |_vm, elem| {
             values.push(elem);
             Ok(())
         })?;
@@ -911,10 +893,10 @@ fn collect_array_like<H: VmHost>(
 
     // 字符串源（装箱串）的 length 与索引未物化，直接按 UTF-16 单元取值：
     // 与 %TypedArray%.from 的 array-like 臂同读法，避免落通用 length 读空。
-    if let Some(units) = crate::array::string_arraylike_units(vm, value) {
+    if let Some(units) = oxide_runtime_api::array::string_arraylike_units(vm, value) {
         let mut values = Vec::with_capacity(units.len());
         for &unit in &units {
-            values.push(crate::array::unit_string_value(vm, unit));
+            values.push(oxide_runtime_api::array::unit_string_value(vm, unit));
         }
         return Ok(values);
     }
@@ -922,8 +904,9 @@ fn collect_array_like<H: VmHost>(
     let length_si = vm.perm_intern("length");
     let len_val = vm
         .ordinary_get(obj, length_si, value)
-        .map_err(|e| crate::iterator::engine_error(vm, &e))?;
-    let n = oxide_runtime_api::to_number_full(len_val, vm).map_err(|e| crate::iterator::engine_error(vm, &e))?;
+        .map_err(|e| oxide_runtime_api::iterator::engine_error(vm, &e))?;
+    let n = oxide_runtime_api::to_number_full(len_val, vm)
+        .map_err(|e| oxide_runtime_api::iterator::engine_error(vm, &e))?;
     // AllocateTypedArrayBuffer 上界：ToLength 值超元素数上界即抛，先于
     // 密集上限截断（截断后的长度永不可触上界，检点必须在此）。
     if let Some(max_elements) = max_elements {
@@ -938,7 +921,7 @@ fn collect_array_like<H: VmHost>(
         let key_si = vm.property_key_si(key);
         let elem = vm
             .ordinary_get(obj, key_si, value)
-            .map_err(|e| crate::iterator::engine_error(vm, &e))?;
+            .map_err(|e| oxide_runtime_api::iterator::engine_error(vm, &e))?;
         values.push(elem);
     }
     Ok(values)
@@ -984,7 +967,10 @@ fn typed_array_new<H: VmHost>(vm: &mut H, args: &[u8], kind: TypedArrayKind) -> 
         // SAB 无 detach 产出路径，载荷恒在（防御背板保留）。
         if first_obj.is_array_buffer_obj() || first_obj.is_shared_array_buffer_obj() {
             let Some(store) = buffer_store_ptr(first_obj) else {
-                return NativeResult::Err(crate::error::create_type_error(vm, "ArrayBuffer internal state invalid"));
+                return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+                    vm,
+                    "ArrayBuffer internal state invalid",
+                ));
             };
             // spec 步序：ToIndex(offset) → offset 模校验 → ToIndex(length) →
             // 重读载荷 detach 检 → 剩余长度/模校验；转换窗口内的 detach
@@ -1050,7 +1036,10 @@ fn typed_array_new<H: VmHost>(vm: &mut H, args: &[u8], kind: TypedArrayKind) -> 
             let obj = unsafe { &*buffer_ptr };
             let Some(payload_ptr) = array_buffer_payload_ptr(obj) else {
                 // 新建 buffer 载荷恒存活（无人可 detach），此臂为防御背板。
-                return NativeResult::Err(crate::error::create_type_error(vm, "ArrayBuffer internal state invalid"));
+                return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+                    vm,
+                    "ArrayBuffer internal state invalid",
+                ));
             };
             // SAFETY: payload_ptr 经 array_buffer_payload_ptr 校验为合法载荷盒，借用止于循环。
             let payload = unsafe { &mut *payload_ptr };
@@ -1245,7 +1234,7 @@ fn typed_array_species_create<H: VmHost>(
     let ctor_key = vm.perm_intern("constructor");
     let c = match vm.ordinary_get(o_obj, ctor_key, o_val) {
         Ok(v) => v,
-        Err(msg) => return Err(crate::iterator::engine_error(vm, &msg)),
+        Err(msg) => return Err(oxide_runtime_api::iterator::engine_error(vm, &msg)),
     };
     let target = if c.is_undefined() {
         typed_array_ctor_value(vm, kind)
@@ -1255,12 +1244,12 @@ fn typed_array_species_create<H: VmHost>(
         let species_key = encode_symbol_key(vm.realm_id(), WELL_KNOWN_SYMBOL_SPECIES);
         let s = match vm.ordinary_get(unsafe { &*c.as_js_object_ptr() }, species_key, c) {
             Ok(v) => v,
-            Err(msg) => return Err(crate::iterator::engine_error(vm, &msg)),
+            Err(msg) => return Err(oxide_runtime_api::iterator::engine_error(vm, &msg)),
         };
         let s = if s.is_null() { JsValue::undefined() } else { s };
         if s.is_undefined() {
             typed_array_ctor_value(vm, kind)
-        } else if !crate::array::is_constructor_value(s) {
+        } else if !oxide_runtime_api::array::is_constructor_value(s) {
             return Err(type_error(vm, "Species constructor not a constructor"));
         } else {
             s
@@ -1422,8 +1411,9 @@ pub fn typed_array_set<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let len = ta_spec_length(view);
     // 源长度在二次校验后读：TA 源按 live 口径，array-like 源读 `length`
     // 属性（ToObject 装箱基元源）。
-    let source_obj =
-        native_try!(oxide_runtime_api::to_object(source, vm).map_err(|e| crate::iterator::engine_error(vm, &e)));
+    let source_obj = native_try!(
+        oxide_runtime_api::to_object(source, vm).map_err(|e| oxide_runtime_api::iterator::engine_error(vm, &e))
+    );
     let (source_len, source_kind) = match get_typed_array_data(vm, source_obj) {
         Ok(sview) => {
             native_try!(ta_validate(vm, sview, false));
@@ -1478,8 +1468,10 @@ enum SetSourceKind {
 fn set_array_like_length<H: VmHost>(vm: &mut H, source: JsValue) -> Result<usize, JsValue> {
     let si = vm.perm_intern("length");
     let ptr = source.as_js_object_ptr();
-    let len_val = unsafe { vm.ordinary_get(&*ptr, si, source) }.map_err(|e| crate::iterator::engine_error(vm, &e))?;
-    let n = oxide_runtime_api::to_number_full(len_val, vm).map_err(|e| crate::iterator::engine_error(vm, &e))?;
+    let len_val =
+        unsafe { vm.ordinary_get(&*ptr, si, source) }.map_err(|e| oxide_runtime_api::iterator::engine_error(vm, &e))?;
+    let n = oxide_runtime_api::to_number_full(len_val, vm)
+        .map_err(|e| oxide_runtime_api::iterator::engine_error(vm, &e))?;
     if n.is_nan() || n <= 0.0 {
         return Ok(0);
     }
@@ -1495,8 +1487,8 @@ fn set_source_get<H: VmHost>(vm: &mut H, source: JsValue, k: usize) -> Result<Js
         if obj.is_array() {
             return Ok(obj.get_prop_at(k));
         }
-        if let Some(units) = crate::array::string_arraylike_units(vm, source) {
-            return Ok(crate::array::unit_string_value(vm, units[k.min(units.len() - 1)]));
+        if let Some(units) = oxide_runtime_api::array::string_arraylike_units(vm, source) {
+            return Ok(oxide_runtime_api::array::unit_string_value(vm, units[k.min(units.len() - 1)]));
         }
     }
     let key = vm.new_string(&k.to_string());
@@ -1504,12 +1496,12 @@ fn set_source_get<H: VmHost>(vm: &mut H, source: JsValue, k: usize) -> Result<Js
     if ptr.is_null() {
         return Ok(JsValue::undefined());
     }
-    unsafe { vm.ordinary_get(&*ptr, key_si, source) }.map_err(|e| crate::iterator::engine_error(vm, &e))
+    unsafe { vm.ordinary_get(&*ptr, key_si, source) }.map_err(|e| oxide_runtime_api::iterator::engine_error(vm, &e))
 }
 
 /// `%TypedArray%` 抽象构造器：不可 new 也不可调用，任何调用方式都抛 TypeError。
 pub fn typed_array_abstract_constructor<H: VmHost>(vm: &mut H, _args: &[u8]) -> NativeResult {
-    NativeResult::Err(crate::error::create_type_error(vm, "TypedArray is not a constructor"))
+    NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "TypedArray is not a constructor"))
 }
 
 /// `%TypedArray%.prototype.buffer` 访问器：返回视图引用的 ArrayBuffer。
@@ -1673,7 +1665,7 @@ fn ta_write<H: VmHost>(vm: &mut H, view: TypedArrayData, index: usize, value: Js
 
 /// 调用 TypedArray 回调并收敛异常：tail call 一律视为内部错误。
 fn invoke_cb<H: VmHost>(vm: &mut H, cb: JsValue, this_arg: JsValue, cb_args: &[JsValue]) -> Result<JsValue, JsValue> {
-    match crate::array::invoke_native_callback(vm, cb, this_arg, cb_args) {
+    match oxide_runtime_api::array::invoke_native_callback(vm, cb, this_arg, cb_args) {
         NativeResult::Ok(v) => Ok(v),
         NativeResult::Err(e) => Err(e),
         NativeResult::TailCall { .. } => Err(type_error(vm, "unexpected tail call in TypedArray callback")),
@@ -1683,7 +1675,7 @@ fn invoke_cb<H: VmHost>(vm: &mut H, cb: JsValue, this_arg: JsValue, cb_args: &[J
 /// ToNumber 并恢复引擎错误为原始异常值（索引类参数转换用；元素转换走
 /// [`ta_element_value`] 按类型分流）。
 fn ta_to_number<H: VmHost>(vm: &mut H, value: JsValue) -> Result<f64, JsValue> {
-    oxide_runtime_api::to_number_full(value, vm).map_err(|e| crate::iterator::engine_error(vm, &e))
+    oxide_runtime_api::to_number_full(value, vm).map_err(|e| oxide_runtime_api::iterator::engine_error(vm, &e))
 }
 
 /// `%TypedArray%.prototype.forEach(callback, thisArg)`：对每个元素调用 callback，返回 undefined。
@@ -1694,7 +1686,7 @@ pub fn typed_array_for_each<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
     if args.len() < 2 {
         return NativeResult::Err(type_error(vm, "callback is not a function"));
     }
-    let callback = native_try!(crate::array::require_callback(vm, vm.reg(args[1])));
+    let callback = native_try!(oxide_runtime_api::array::require_callback(vm, vm.reg(args[1])));
     let this_arg = if args.len() > 2 { vm.reg(args[2]) } else { JsValue::undefined() };
     // 入口见证：循环长度一次捕获，回调期 buffer 伸缩不改本轮范围。
     let len = ta_spec_length(view);
@@ -1714,7 +1706,7 @@ pub fn typed_array_map<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     if args.len() < 2 {
         return NativeResult::Err(type_error(vm, "callback is not a function"));
     }
-    let callback = native_try!(crate::array::require_callback(vm, vm.reg(args[1])));
+    let callback = native_try!(oxide_runtime_api::array::require_callback(vm, vm.reg(args[1])));
     let this_arg = if args.len() > 2 { vm.reg(args[2]) } else { JsValue::undefined() };
     // 入口见证：目标长度 = 源见证长度，回调期 buffer 伸缩不改本轮范围。
     let len = ta_spec_length(view);
@@ -1745,7 +1737,7 @@ pub fn typed_array_filter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     if args.len() < 2 {
         return NativeResult::Err(type_error(vm, "callback is not a function"));
     }
-    let callback = native_try!(crate::array::require_callback(vm, vm.reg(args[1])));
+    let callback = native_try!(oxide_runtime_api::array::require_callback(vm, vm.reg(args[1])));
     let this_arg = if args.len() > 2 { vm.reg(args[2]) } else { JsValue::undefined() };
     // 先全量回调得通过元素（规范序：count 先于目标构造），再经 species
     // 构造目标（长度 = 通过数）并顺序写入；循环走入口见证长度。
@@ -1786,7 +1778,7 @@ pub fn typed_array_reduce<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     if args.len() < 2 {
         return NativeResult::Err(type_error(vm, "callback is not a function"));
     }
-    let callback = native_try!(crate::array::require_callback(vm, vm.reg(args[1])));
+    let callback = native_try!(oxide_runtime_api::array::require_callback(vm, vm.reg(args[1])));
     let (mut accumulator, start_idx) = if args.len() > 2 {
         (vm.reg(args[2]), 0usize)
     } else {
@@ -1817,7 +1809,7 @@ pub fn typed_array_reduce_right<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeRes
     if args.len() < 2 {
         return NativeResult::Err(type_error(vm, "callback is not a function"));
     }
-    let callback = native_try!(crate::array::require_callback(vm, vm.reg(args[1])));
+    let callback = native_try!(oxide_runtime_api::array::require_callback(vm, vm.reg(args[1])));
     let (mut accumulator, start_idx): (JsValue, i32) = if args.len() > 2 {
         (vm.reg(args[2]), len as i32 - 1)
     } else {
@@ -1843,7 +1835,7 @@ pub fn typed_array_every<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     if args.len() < 2 {
         return NativeResult::Err(type_error(vm, "callback is not a function"));
     }
-    let callback = native_try!(crate::array::require_callback(vm, vm.reg(args[1])));
+    let callback = native_try!(oxide_runtime_api::array::require_callback(vm, vm.reg(args[1])));
     let this_arg = if args.len() > 2 { vm.reg(args[2]) } else { JsValue::undefined() };
     let len = ta_spec_length(view);
     for i in 0..len {
@@ -1864,7 +1856,7 @@ pub fn typed_array_some<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     if args.len() < 2 {
         return NativeResult::Err(type_error(vm, "callback is not a function"));
     }
-    let callback = native_try!(crate::array::require_callback(vm, vm.reg(args[1])));
+    let callback = native_try!(oxide_runtime_api::array::require_callback(vm, vm.reg(args[1])));
     let this_arg = if args.len() > 2 { vm.reg(args[2]) } else { JsValue::undefined() };
     let len = ta_spec_length(view);
     for i in 0..len {
@@ -1885,7 +1877,7 @@ pub fn typed_array_find<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     if args.len() < 2 {
         return NativeResult::Err(type_error(vm, "callback is not a function"));
     }
-    let callback = native_try!(crate::array::require_callback(vm, vm.reg(args[1])));
+    let callback = native_try!(oxide_runtime_api::array::require_callback(vm, vm.reg(args[1])));
     let this_arg = if args.len() > 2 { vm.reg(args[2]) } else { JsValue::undefined() };
     let len = ta_spec_length(view);
     for i in 0..len {
@@ -1906,7 +1898,7 @@ pub fn typed_array_find_index<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResul
     if args.len() < 2 {
         return NativeResult::Err(type_error(vm, "callback is not a function"));
     }
-    let callback = native_try!(crate::array::require_callback(vm, vm.reg(args[1])));
+    let callback = native_try!(oxide_runtime_api::array::require_callback(vm, vm.reg(args[1])));
     let this_arg = if args.len() > 2 { vm.reg(args[2]) } else { JsValue::undefined() };
     let len = ta_spec_length(view);
     for i in 0..len {
@@ -1927,7 +1919,7 @@ pub fn typed_array_find_last<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult
     if args.len() < 2 {
         return NativeResult::Err(type_error(vm, "callback is not a function"));
     }
-    let callback = native_try!(crate::array::require_callback(vm, vm.reg(args[1])));
+    let callback = native_try!(oxide_runtime_api::array::require_callback(vm, vm.reg(args[1])));
     let this_arg = if args.len() > 2 { vm.reg(args[2]) } else { JsValue::undefined() };
     let len = ta_spec_length(view);
     for i in (0..len).rev() {
@@ -1949,7 +1941,7 @@ pub fn typed_array_find_last_index<H: VmHost>(vm: &mut H, args: &[u8]) -> Native
     if args.len() < 2 {
         return NativeResult::Err(type_error(vm, "callback is not a function"));
     }
-    let callback = native_try!(crate::array::require_callback(vm, vm.reg(args[1])));
+    let callback = native_try!(oxide_runtime_api::array::require_callback(vm, vm.reg(args[1])));
     let this_arg = if args.len() > 2 { vm.reg(args[2]) } else { JsValue::undefined() };
     let len = ta_spec_length(view);
     for i in (0..len).rev() {
@@ -1966,7 +1958,7 @@ pub fn typed_array_find_last_index<H: VmHost>(vm: &mut H, args: &[u8]) -> Native
 fn normalize_from_index<H: VmHost>(vm: &mut H, value: JsValue, len: usize) -> Result<usize, JsValue> {
     let n = match vm.coerce_number_bounded(value) {
         Ok(n) => n,
-        Err(e) => return Err(crate::iterator::engine_error(vm, &e)),
+        Err(e) => return Err(oxide_runtime_api::iterator::engine_error(vm, &e)),
     };
     if n.is_nan() {
         return Ok(0);
@@ -2027,7 +2019,7 @@ pub fn typed_array_last_index_of<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeRe
         let v = vm.reg(args[2]);
         let f = match vm.coerce_number_bounded(v) {
             Ok(n) => n,
-            Err(e) => return NativeResult::Err(crate::iterator::engine_error(vm, &e)),
+            Err(e) => return NativeResult::Err(oxide_runtime_api::iterator::engine_error(vm, &e)),
         };
         // ToIntegerOrInfinity：NaN 从 0 起找；±Infinity 不截断，正无穷封顶
         // len-1、负无穷直接越界返回 -1，避免饱和成 isize::MIN 后加长度下溢。
@@ -2103,9 +2095,8 @@ pub fn typed_array_join<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     // 分隔符缺省或 undefined 时取 ","（规范：undefined 视同未给）；
     // 其余值过完整 ToString（null → "null"）。
     let sep = if args.len() > 1 && !vm.reg(args[1]).is_undefined() {
-        native_try!(
-            oxide_runtime_api::to_string_full(vm.reg(args[1]), vm).map_err(|e| crate::iterator::engine_error(vm, &e))
-        )
+        native_try!(oxide_runtime_api::to_string_full(vm.reg(args[1]), vm)
+            .map_err(|e| oxide_runtime_api::iterator::engine_error(vm, &e)))
     } else {
         ",".to_string()
     };
@@ -2131,7 +2122,8 @@ pub fn typed_array_values<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     native_try!(ta_validate(vm, view, false));
     // TA 迭代器与 Array 共享 %ArrayIteratorPrototype%（规范 CreateArrayIterator
     // 同族），next 由原型提供；接收者合法性已在上方校验。
-    match crate::array::make_array_iterator(vm, this_val, crate::array::ARRAY_ITER_KIND_VALUES) {
+    match oxide_runtime_api::array::make_array_iterator(vm, this_val, oxide_runtime_api::array::ARRAY_ITER_KIND_VALUES)
+    {
         Ok(iter) => NativeResult::Ok(iter),
         Err(err) => NativeResult::Err(err),
     }
@@ -2142,7 +2134,7 @@ pub fn typed_array_keys<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     let view = native_try!(get_typed_array_data(vm, this_val));
     native_try!(ta_validate(vm, view, false));
-    match crate::array::make_array_iterator(vm, this_val, crate::array::ARRAY_ITER_KIND_KEYS) {
+    match oxide_runtime_api::array::make_array_iterator(vm, this_val, oxide_runtime_api::array::ARRAY_ITER_KIND_KEYS) {
         Ok(iter) => NativeResult::Ok(iter),
         Err(err) => NativeResult::Err(err),
     }
@@ -2153,7 +2145,8 @@ pub fn typed_array_entries<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     let view = native_try!(get_typed_array_data(vm, this_val));
     native_try!(ta_validate(vm, view, false));
-    match crate::array::make_array_iterator(vm, this_val, crate::array::ARRAY_ITER_KIND_ENTRIES) {
+    match oxide_runtime_api::array::make_array_iterator(vm, this_val, oxide_runtime_api::array::ARRAY_ITER_KIND_ENTRIES)
+    {
         Ok(iter) => NativeResult::Ok(iter),
         Err(err) => NativeResult::Err(err),
     }
@@ -2194,7 +2187,7 @@ pub fn typed_array_sort<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         if c.is_undefined() {
             None
         } else {
-            Some(native_try!(crate::array::require_callback(vm, c)))
+            Some(native_try!(oxide_runtime_api::array::require_callback(vm, c)))
         }
     } else {
         None
@@ -2213,14 +2206,14 @@ pub fn typed_array_sort<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
             return std::cmp::Ordering::Equal;
         }
         if let Some(cb) = comparator {
-            match crate::array::invoke_native_callback(vm, cb, JsValue::undefined(), &[*a, *b]) {
+            match oxide_runtime_api::array::invoke_native_callback(vm, cb, JsValue::undefined(), &[*a, *b]) {
                 NativeResult::Ok(r) => {
                     // 规范 CompareTypedArrayElements：结果过完整 ToNumber
                     // （对象触发 toPrimitive），NaN 视同 +0；异常上抛。
                     let n = match oxide_runtime_api::to_number_full(r, vm) {
                         Ok(n) => n,
                         Err(e) => {
-                            sort_error = Some(crate::iterator::engine_error(vm, &e));
+                            sort_error = Some(oxide_runtime_api::iterator::engine_error(vm, &e));
                             return std::cmp::Ordering::Equal;
                         }
                     };
@@ -2237,8 +2230,10 @@ pub fn typed_array_sort<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
                     std::cmp::Ordering::Equal
                 }
                 NativeResult::TailCall { .. } => {
-                    sort_error =
-                        Some(crate::error::create_type_error(vm, "unexpected tail call in typed array callback"));
+                    sort_error = Some(oxide_runtime_api::error::create_type_error(
+                        vm,
+                        "unexpected tail call in typed array callback",
+                    ));
                     std::cmp::Ordering::Equal
                 }
             }
@@ -2338,18 +2333,19 @@ pub fn typed_array_copy_within<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResu
 /// # 注意事项
 /// `toLocaleString` 方法缺失时回退为 ToString 结果（无 Intl 的最小实现）。
 fn invoke_element_to_locale_string<H: VmHost>(vm: &mut H, element: JsValue) -> Result<JsValue, JsValue> {
-    let obj_val = oxide_runtime_api::to_object(element, vm).map_err(|e| crate::iterator::engine_error(vm, &e))?;
+    let obj_val =
+        oxide_runtime_api::to_object(element, vm).map_err(|e| oxide_runtime_api::iterator::engine_error(vm, &e))?;
     let obj = unsafe { &*obj_val.as_js_object_ptr() };
     let method_si = vm.perm_intern("toLocaleString");
     let method = vm
         .ordinary_get(obj, method_si, element)
-        .map_err(|e| crate::iterator::engine_error(vm, &e))?;
-    if !crate::iterator::is_callable(method) {
+        .map_err(|e| oxide_runtime_api::iterator::engine_error(vm, &e))?;
+    if !oxide_runtime_api::iterator::is_callable(method) {
         return Ok(vm.new_string(&oxide_runtime_api::to_string(element)));
     }
     match vm.call_function_sync(method, element, &[]) {
         Ok(r) => Ok(r),
-        Err(e) => Err(crate::iterator::engine_error(vm, &e)),
+        Err(e) => Err(oxide_runtime_api::iterator::engine_error(vm, &e)),
     }
 }
 
@@ -2366,8 +2362,9 @@ pub fn typed_array_to_locale_string<H: VmHost>(vm: &mut H, args: &[u8]) -> Nativ
     for i in 0..len {
         let elem = native_try!(ta_read(vm, view, i));
         let r = native_try!(invoke_element_to_locale_string(vm, elem));
-        let s =
-            native_try!(oxide_runtime_api::to_string_full(r, vm).map_err(|e| crate::iterator::engine_error(vm, &e)));
+        let s = native_try!(
+            oxide_runtime_api::to_string_full(r, vm).map_err(|e| oxide_runtime_api::iterator::engine_error(vm, &e))
+        );
         parts.push(s);
     }
     NativeResult::Ok(vm.new_string(&parts.join(",")))
@@ -2399,7 +2396,7 @@ pub fn typed_array_to_sorted<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult
         if c.is_undefined() {
             None
         } else {
-            Some(native_try!(crate::array::require_callback(vm, c)))
+            Some(native_try!(oxide_runtime_api::array::require_callback(vm, c)))
         }
     } else {
         None
@@ -2415,14 +2412,14 @@ pub fn typed_array_to_sorted<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult
             return std::cmp::Ordering::Equal;
         }
         if let Some(cb) = comparator {
-            match crate::array::invoke_native_callback(vm, cb, JsValue::undefined(), &[*a, *b]) {
+            match oxide_runtime_api::array::invoke_native_callback(vm, cb, JsValue::undefined(), &[*a, *b]) {
                 NativeResult::Ok(r) => {
                     // 规范 CompareTypedArrayElements：结果过完整 ToNumber
                     // （对象触发 toPrimitive），NaN 视同 +0；异常上抛。
                     let n = match oxide_runtime_api::to_number_full(r, vm) {
                         Ok(n) => n,
                         Err(e) => {
-                            sort_error = Some(crate::iterator::engine_error(vm, &e));
+                            sort_error = Some(oxide_runtime_api::iterator::engine_error(vm, &e));
                             return std::cmp::Ordering::Equal;
                         }
                     };
@@ -2439,8 +2436,10 @@ pub fn typed_array_to_sorted<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult
                     std::cmp::Ordering::Equal
                 }
                 NativeResult::TailCall { .. } => {
-                    sort_error =
-                        Some(crate::error::create_type_error(vm, "unexpected tail call in typed array callback"));
+                    sort_error = Some(oxide_runtime_api::error::create_type_error(
+                        vm,
+                        "unexpected tail call in typed array callback",
+                    ));
                     std::cmp::Ordering::Equal
                 }
             }
@@ -2525,17 +2524,17 @@ pub fn typed_array_from<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let mapping = if mapfn_val.is_undefined() {
         None
     } else {
-        match crate::array::require_callback(vm, mapfn_val) {
+        match oxide_runtime_api::array::require_callback(vm, mapfn_val) {
             Ok(cb) => Some(cb),
             Err(e) => return NativeResult::Err(e),
         }
     };
     let this_arg = if args.len() > 3 { vm.reg(args[3]) } else { JsValue::undefined() };
 
-    let values = match crate::iterator::peek_iterator_method(vm, source) {
+    let values = match oxide_runtime_api::iterator::peek_iterator_method(vm, source) {
         Ok(true) => {
             let mut values = Vec::new();
-            match crate::iterator::iterate_elements(vm, source, |_vm, elem| {
+            match oxide_runtime_api::iterator::iterate_elements(vm, source, |_vm, elem| {
                 values.push(elem);
                 Ok(())
             }) {
@@ -2545,26 +2544,26 @@ pub fn typed_array_from<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         }
         Ok(false) => {
             // 字符串源（原始串/装箱串）的 length 与索引未物化，直接按 UTF-16 单元取值。
-            if let Some(units) = crate::array::string_arraylike_units(vm, source) {
+            if let Some(units) = oxide_runtime_api::array::string_arraylike_units(vm, source) {
                 let mut values = Vec::with_capacity(units.len());
                 for &unit in &units {
-                    values.push(crate::array::unit_string_value(vm, unit));
+                    values.push(oxide_runtime_api::array::unit_string_value(vm, unit));
                 }
                 values
             } else {
                 let obj_val = match oxide_runtime_api::to_object(source, vm) {
                     Ok(o) => o,
-                    Err(err) => return NativeResult::Err(crate::error::create_type_error(vm, &err)),
+                    Err(err) => return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &err)),
                 };
                 let obj = unsafe { &*obj_val.as_js_object_ptr() };
                 let length_si = vm.perm_intern("length");
                 let len_val = match vm.ordinary_get(obj, length_si, obj_val) {
                     Ok(v) => v,
-                    Err(e) => return NativeResult::Err(crate::iterator::engine_error(vm, &e)),
+                    Err(e) => return NativeResult::Err(oxide_runtime_api::iterator::engine_error(vm, &e)),
                 };
                 let n = match oxide_runtime_api::to_number_full(len_val, vm) {
                     Ok(n) => n,
-                    Err(e) => return NativeResult::Err(crate::iterator::engine_error(vm, &e)),
+                    Err(e) => return NativeResult::Err(oxide_runtime_api::iterator::engine_error(vm, &e)),
                 };
                 let len = to_collect_len(n);
                 let mut values = Vec::with_capacity(len);
@@ -2573,7 +2572,7 @@ pub fn typed_array_from<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
                     let key_si = vm.property_key_si(key);
                     match vm.ordinary_get(obj, key_si, obj_val) {
                         Ok(v) => values.push(v),
-                        Err(e) => return NativeResult::Err(crate::iterator::engine_error(vm, &e)),
+                        Err(e) => return NativeResult::Err(oxide_runtime_api::iterator::engine_error(vm, &e)),
                     }
                 }
                 values
@@ -2588,7 +2587,12 @@ pub fn typed_array_from<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     };
     for (k, elem) in values.into_iter().enumerate() {
         let mapped = match mapping {
-            Some(cb) => match crate::array::invoke_native_callback(vm, cb, this_arg, &[elem, JsValue::int(k as i32)]) {
+            Some(cb) => match oxide_runtime_api::array::invoke_native_callback(
+                vm,
+                cb,
+                this_arg,
+                &[elem, JsValue::int(k as i32)],
+            ) {
                 NativeResult::Ok(m) => m,
                 NativeResult::Err(e) => return NativeResult::Err(e),
                 NativeResult::TailCall { .. } => {
@@ -2635,7 +2639,7 @@ fn ta_string_option<H: VmHost>(
     let key_si = vm.string_key_si(key);
     let v = vm
         .ordinary_get(opts, key_si, opts_val)
-        .map_err(|e| crate::iterator::engine_error(vm, &e))?;
+        .map_err(|e| oxide_runtime_api::iterator::engine_error(vm, &e))?;
     if v.is_undefined() {
         return Ok(default.to_string());
     }
@@ -2666,11 +2670,11 @@ fn ta_to_boolean(v: JsValue) -> bool {
 /// 取选项中的 alphabet 值并归一到字母表枚举；非 "base64"/"base64url" 抛 TypeError。
 fn ta_alphabet_option<H: VmHost>(
     vm: &mut H, opts: &JsObject, opts_val: JsValue,
-) -> Result<crate::ta_codec::Base64Alphabet, JsValue> {
+) -> Result<oxide_runtime_api::ta_codec::Base64Alphabet, JsValue> {
     let s = ta_string_option(vm, opts, opts_val, "alphabet", "base64")?;
     match s.as_str() {
-        "base64url" => Ok(crate::ta_codec::Base64Alphabet::Url),
-        "base64" => Ok(crate::ta_codec::Base64Alphabet::Standard),
+        "base64url" => Ok(oxide_runtime_api::ta_codec::Base64Alphabet::Url),
+        "base64" => Ok(oxide_runtime_api::ta_codec::Base64Alphabet::Standard),
         _ => Err(type_error(vm, "alphabet must be 'base64' or 'base64url'")),
     }
 }
@@ -2678,12 +2682,12 @@ fn ta_alphabet_option<H: VmHost>(
 /// 取选项中的 lastChunkHandling 值并归一到模式枚举；非三取值抛 TypeError。
 fn ta_handling_option<H: VmHost>(
     vm: &mut H, opts: &JsObject, opts_val: JsValue,
-) -> Result<crate::ta_codec::LastChunkHandling, JsValue> {
+) -> Result<oxide_runtime_api::ta_codec::LastChunkHandling, JsValue> {
     let s = ta_string_option(vm, opts, opts_val, "lastChunkHandling", "loose")?;
     match s.as_str() {
-        "strict" => Ok(crate::ta_codec::LastChunkHandling::Strict),
-        "stop-before-partial" => Ok(crate::ta_codec::LastChunkHandling::StopBeforePartial),
-        "loose" => Ok(crate::ta_codec::LastChunkHandling::Loose),
+        "strict" => Ok(oxide_runtime_api::ta_codec::LastChunkHandling::Strict),
+        "stop-before-partial" => Ok(oxide_runtime_api::ta_codec::LastChunkHandling::StopBeforePartial),
+        "loose" => Ok(oxide_runtime_api::ta_codec::LastChunkHandling::Loose),
         _ => Err(type_error(vm, "lastChunkHandling must be 'loose', 'strict', or 'stop-before-partial'")),
     }
 }
@@ -2698,8 +2702,8 @@ fn ta_decode_base64<H: VmHost>(
         return Err(type_error(vm, "string argument required"));
     }
     let opts = ta_options_object(vm, options)?;
-    let mut alphabet = crate::ta_codec::Base64Alphabet::Standard;
-    let mut handling = crate::ta_codec::LastChunkHandling::Loose;
+    let mut alphabet = oxide_runtime_api::ta_codec::Base64Alphabet::Standard;
+    let mut handling = oxide_runtime_api::ta_codec::LastChunkHandling::Loose;
     if let Some(opts_val) = opts {
         let obj = unsafe { &*opts_val.as_js_object_ptr() };
         // SAFETY: opts_val 来自 ToObject 成功路径，必为活动对象指针。
@@ -2707,9 +2711,13 @@ fn ta_decode_base64<H: VmHost>(
         handling = ta_handling_option(vm, obj, opts_val)?;
     }
     let units = vm.string_units(string).into_owned();
-    match crate::ta_codec::decode_base64(&units, crate::ta_codec::DecodeConfig { alphabet, handling, max_len }, write) {
+    match oxide_runtime_api::ta_codec::decode_base64(
+        &units,
+        oxide_runtime_api::ta_codec::DecodeConfig { alphabet, handling, max_len },
+        write,
+    ) {
         Ok(r) => Ok(r),
-        Err(_) => Err(crate::error::create_syntax_error(vm, "invalid base64 input")),
+        Err(_) => Err(oxide_runtime_api::error::create_syntax_error(vm, "invalid base64 input")),
     }
 }
 
@@ -2731,7 +2739,7 @@ pub fn uint8array_to_base64<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     let view = native_try!(validate_uint8_array(vm, this_val));
     let opts = native_try!(ta_options_object(vm, if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() }));
-    let mut alphabet = crate::ta_codec::Base64Alphabet::Standard;
+    let mut alphabet = oxide_runtime_api::ta_codec::Base64Alphabet::Standard;
     let mut omit_padding = false;
     if let Some(opts_val) = opts {
         let obj = unsafe { &*opts_val.as_js_object_ptr() };
@@ -2740,7 +2748,7 @@ pub fn uint8array_to_base64<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
         let key_si = vm.string_key_si("omitPadding");
         let v = native_try!(vm
             .ordinary_get(obj, key_si, opts_val)
-            .map_err(|e| crate::iterator::engine_error(vm, &e)));
+            .map_err(|e| oxide_runtime_api::iterator::engine_error(vm, &e)));
         omit_padding = ta_to_boolean(v);
     }
     let store = native_try!(buffer_store(vm, view.buffer));
@@ -2748,7 +2756,10 @@ pub fn uint8array_to_base64<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
     if store.is_detached() {
         // buffer detach：按规范的视图校验步抛 TypeError；入口校验先行，
         // 此判为防御背板。
-        return NativeResult::Err(crate::error::create_type_error(vm, "ArrayBuffer internal state invalid"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "ArrayBuffer internal state invalid",
+        ));
     }
     let bytes: &[u8] = match &store {
         BufferStore::Ab(payload) => &payload.bytes,
@@ -2758,7 +2769,11 @@ pub fn uint8array_to_base64<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
     // 视图可越界）。
     let start = view.byte_offset.min(bytes.len());
     let end = (view.byte_offset.saturating_add(ta_live_length(view))).min(bytes.len());
-    NativeResult::Ok(vm.new_string_owned(crate::ta_codec::encode_base64(&bytes[start..end], alphabet, omit_padding)))
+    NativeResult::Ok(vm.new_string_owned(oxide_runtime_api::ta_codec::encode_base64(
+        &bytes[start..end],
+        alphabet,
+        omit_padding,
+    )))
 }
 
 /// `%Uint8Array%.prototype.toHex()`：ValidateUint8Array 后编码小写两位 hex。
@@ -2770,7 +2785,10 @@ pub fn uint8array_to_hex<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     if store.is_detached() {
         // buffer detach：按规范的视图校验步抛 TypeError；入口校验先行，
         // 此判为防御背板。
-        return NativeResult::Err(crate::error::create_type_error(vm, "ArrayBuffer internal state invalid"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "ArrayBuffer internal state invalid",
+        ));
     }
     let bytes: &[u8] = match &store {
         BufferStore::Ab(payload) => &payload.bytes,
@@ -2780,7 +2798,7 @@ pub fn uint8array_to_hex<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     // 视图可越界）。
     let start = view.byte_offset.min(bytes.len());
     let end = (view.byte_offset.saturating_add(ta_live_length(view))).min(bytes.len());
-    NativeResult::Ok(vm.new_string_owned(crate::ta_codec::encode_hex(&bytes[start..end])))
+    NativeResult::Ok(vm.new_string_owned(oxide_runtime_api::ta_codec::encode_hex(&bytes[start..end])))
 }
 
 /// `%Uint8Array%.prototype.setFromBase64(string, options)`：解码写入视图，
@@ -2807,7 +2825,10 @@ pub fn uint8array_set_from_base64<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeR
     let start = view.byte_offset;
     // buffer detach：按规范的视图校验步抛 TypeError；入口校验先行，此判为防御背板。
     let Some(store) = buffer_store_mut_ptr(obj) else {
-        return NativeResult::Err(crate::error::create_type_error(vm, "ArrayBuffer internal state invalid"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "ArrayBuffer internal state invalid",
+        ));
     };
     let (read, written) = match store {
         BufferStoreMut::Ab(bytes) => {
@@ -2857,29 +2878,36 @@ pub fn uint8array_set_from_hex<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResu
     let units = vm.string_units(string).into_owned();
     // buffer detach：按规范的视图校验步抛 TypeError；入口校验先行，此判为防御背板。
     let Some(store) = buffer_store_mut_ptr(obj) else {
-        return NativeResult::Err(crate::error::create_type_error(vm, "ArrayBuffer internal state invalid"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "ArrayBuffer internal state invalid",
+        ));
     };
     let (read, written) = match store {
         BufferStoreMut::Ab(bytes) => {
-            match crate::ta_codec::decode_hex(&units, Some(ta_live_length(view)), &mut |idx, b| {
+            match oxide_runtime_api::ta_codec::decode_hex(&units, Some(ta_live_length(view)), &mut |idx, b| {
                 // 缓冲可被 resize 收缩：目标字节越界时静默不写（live 视图越界语义）。
                 if start + idx < bytes.len() {
                     bytes[start + idx] = b;
                 }
             }) {
                 Ok(r) => r,
-                Err(_) => return NativeResult::Err(crate::error::create_syntax_error(vm, "invalid hex input")),
+                Err(_) => {
+                    return NativeResult::Err(oxide_runtime_api::error::create_syntax_error(vm, "invalid hex input"))
+                }
             }
         }
         BufferStoreMut::Sab(buffer) => {
-            match crate::ta_codec::decode_hex(&units, Some(ta_live_length(view)), &mut |idx, b| {
+            match oxide_runtime_api::ta_codec::decode_hex(&units, Some(ta_live_length(view)), &mut |idx, b| {
                 // 活长可被并发推进：目标字节越界时静默不写（live 视图越界语义）。
                 if start + idx < buffer.len() {
                     let _ = buffer.write_range(start + idx, &[b]);
                 }
             }) {
                 Ok(r) => r,
-                Err(_) => return NativeResult::Err(crate::error::create_syntax_error(vm, "invalid hex input")),
+                Err(_) => {
+                    return NativeResult::Err(oxide_runtime_api::error::create_syntax_error(vm, "invalid hex input"))
+                }
             }
         }
     };
@@ -2915,9 +2943,9 @@ pub fn uint8array_from_hex<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     }
     let units = vm.string_units(string).into_owned();
     let mut bytes = Vec::new();
-    match crate::ta_codec::decode_hex(&units, None, &mut |_, b| bytes.push(b)) {
+    match oxide_runtime_api::ta_codec::decode_hex(&units, None, &mut |_, b| bytes.push(b)) {
         Ok(_) => {}
-        Err(_) => return NativeResult::Err(crate::error::create_syntax_error(vm, "invalid hex input")),
+        Err(_) => return NativeResult::Err(oxide_runtime_api::error::create_syntax_error(vm, "invalid hex input")),
     }
     let len = bytes.len();
     let buffer = JsValue::from_js_object(new_array_buffer(vm, bytes, 0, default_array_buffer_proto(vm)));
@@ -2936,7 +2964,7 @@ pub fn uint8array_from_hex<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::array_buffer::{ArrayBufferPayload, SharedArrayBufferPayload};
+    use oxide_runtime_api::array_buffer::{ArrayBufferPayload, SharedArrayBufferPayload};
     use std::sync::Arc;
 
     fn gate(text: &str, length: usize) -> TaIndexGate {

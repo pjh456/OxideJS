@@ -10,7 +10,7 @@ use oxide_runtime_api::{NativeResult, ProtoKind, VmHost};
 
 use crate::array::to_integer_or_infinity_bounded;
 
-pub(crate) const MAX_ARRAY_BUFFER_LENGTH: usize = 1 << 30;
+pub const MAX_ARRAY_BUFFER_LENGTH: usize = 1 << 30;
 
 /// ArrayBuffer 载荷：字节缓冲与状态位。`detached` 为真即缓冲区已 detach
 /// （detach 时字节区清空、标志置位，与空缓冲可分）；`max_byte_length` 为
@@ -39,7 +39,7 @@ pub struct SharedArrayBufferPayload {
 /// 缓冲区载荷统一双认入口：ArrayBuffer 与 SharedArrayBuffer 载荷盒双标签
 /// 双认，消费方经本枚举统一分流。
 #[derive(Clone)]
-pub(crate) enum BufferStore {
+pub enum BufferStore {
     Ab(ArrayBufferPayload),
     Sab(SharedArrayBufferPayload),
 }
@@ -47,7 +47,7 @@ pub(crate) enum BufferStore {
 impl BufferStore {
     /// detached 探针：AB 臂读 detached 标志（区分 detached 与空缓冲）；
     /// SAB 臂无 detach 路径，恒 false。
-    pub(crate) fn is_detached(&self) -> bool {
+    pub fn is_detached(&self) -> bool {
         match self {
             BufferStore::Ab(payload) => payload.detached,
             BufferStore::Sab(_) => false,
@@ -58,7 +58,7 @@ impl BufferStore {
 /// 缓冲区载荷可变借用（写点专用）：AB 臂为对象字节区独占借用（detached
 /// 不返回），SAB 臂为共享缓冲共享借用（`write_range` 取 `&self`）。与只读
 /// [`BufferStore`] 的克隆语义相区分：写点必须落回对象内载荷，克隆不可写回。
-pub(crate) enum BufferStoreMut<'a> {
+pub enum BufferStoreMut<'a> {
     Ab(&'a mut [u8]),
     Sab(&'a SharedBuffer),
 }
@@ -66,7 +66,7 @@ pub(crate) enum BufferStoreMut<'a> {
 /// 缓冲区载荷可变借用双认入口：AB 臂返回对象字节区独占借用（detached 或
 /// 槽位空 → `None`），SAB 臂返回共享缓冲共享借用；两标签之外（含槽位空）
 /// 返回 `None`。
-pub(crate) fn buffer_store_mut_ptr<'a>(obj: &'a JsObject) -> Option<BufferStoreMut<'a>> {
+pub fn buffer_store_mut_ptr<'a>(obj: &'a JsObject) -> Option<BufferStoreMut<'a>> {
     if obj.is_array_buffer_obj() {
         let ptr = array_buffer_payload_ptr(obj)?;
         if ptr.is_null() {
@@ -152,15 +152,13 @@ fn normalize_index<H: VmHost>(vm: &mut H, value: JsValue, len: usize) -> Result<
 }
 
 /// 默认缓冲区原型 %ArrayBuffer.prototype%（构造器回落路径与各定长建点共用）。
-pub(crate) fn default_array_buffer_proto<H: VmHost>(vm: &H) -> JsValue {
+pub fn default_array_buffer_proto<H: VmHost>(vm: &H) -> JsValue {
     JsValue::from_js_object(vm.builtin_proto(ProtoKind::ArrayBufferProto))
 }
 
 /// 分配携给定 proto 与载荷形态（`max_byte_length` 为存储态：0 定长，非 0 可
 /// resize）的 ArrayBuffer 对象；byteLength 经原型访问器读（不写 own 数据属性）。
-pub(crate) fn new_array_buffer<H: VmHost>(
-    vm: &mut H, data: Vec<u8>, max_byte_length: usize, proto: JsValue,
-) -> *mut JsObject {
+pub fn new_array_buffer<H: VmHost>(vm: &mut H, data: Vec<u8>, max_byte_length: usize, proto: JsValue) -> *mut JsObject {
     let mut obj = JsObject::new_empty(EMPTY_SHAPE_ID, proto);
     obj.type_tag = JsObject::OBJ_TYPE_ARRAY_BUFFER;
     let payload = ArrayBufferPayload {
@@ -254,7 +252,7 @@ pub fn shared_array_buffer_payload_ptr(obj: &JsObject) -> Option<*mut SharedArra
 /// 缓冲区载荷统一双认入口：ArrayBuffer 与 SharedArrayBuffer 双标签双认，
 /// 克隆出统一形态的载荷（AB 臂克隆字节区，SAB 臂仅增 Arc 计数）；两标签
 /// 之外（含槽位空）返回 `None`。
-pub(crate) fn buffer_store_ptr(obj: &JsObject) -> Option<BufferStore> {
+pub fn buffer_store_ptr(obj: &JsObject) -> Option<BufferStore> {
     if obj.is_array_buffer_obj() {
         let ptr = array_buffer_payload_ptr(obj)?;
         if ptr.is_null() {
@@ -281,7 +279,7 @@ pub(crate) fn buffer_store_ptr(obj: &JsObject) -> Option<BufferStore> {
 /// - SAB 无 detach 生产路径，载荷恒在场；detach 分叉由消费方经
 ///   `is_detached()` 探针现读处理。
 /// - 调用方不得跨 JS 调用窗口持有返回载荷（晋升可改写对象，须重取）。
-pub(crate) fn buffer_store<H: VmHost>(vm: &mut H, this_val: JsValue) -> Result<BufferStore, JsValue> {
+pub fn buffer_store<H: VmHost>(vm: &mut H, this_val: JsValue) -> Result<BufferStore, JsValue> {
     if !this_val.is_object() {
         return Err(crate::error::create_type_error(vm, "ArrayBuffer method called on incompatible receiver"));
     }

@@ -10,10 +10,7 @@ use oxide_types::object::{JsObject, TypedArrayKind};
 use oxide_types::value::JsValue;
 
 use crate::array_buffer::{buffer_store_mut_ptr, BufferStoreMut};
-use crate::typed_array::{
-    get_typed_array_data, read_element, ta_element_value, ta_to_integer_or_infinity, ta_validate, write_element,
-    write_element_shared, TypedArrayData,
-};
+use crate::ta_view::TypedArrayData;
 use oxide_runtime_api::{NativeResult, ProtoKind, VmHost};
 
 macro_rules! native_try {
@@ -82,16 +79,16 @@ fn is_bigint_kind(kind: TypedArrayKind) -> bool {
 fn resolve_atomic_access<'a, H: VmHost>(
     vm: &mut H, this_val: JsValue, writable: bool, index_val: JsValue,
 ) -> Result<(BufferStoreMut<'a>, TypedArrayData, usize), JsValue> {
-    let view = get_typed_array_data(vm, this_val)?;
+    let view = (crate::ta_view::ta_vtable().get_data)(vm as *mut H as *mut (), this_val)?;
     if !is_integer_kind(view.kind) {
         return Err(type_error(vm, "Atomics operations require an integer TypedArray type"));
     }
     // 写守卫（不可变缓冲 TypeError）先于索引/值 coercion 求值：守卫抛错时
     // index/value 的 valueOf 不得被调用（语料 calls 序列口径）。
     if writable {
-        ta_validate(vm, view, true)?;
+        (crate::ta_view::ta_vtable().validate)(vm as *mut H as *mut (), view, true)?;
     }
-    let index = ta_to_integer_or_infinity(vm, index_val)?;
+    let index = (crate::ta_view::ta_vtable().to_integer_or_infinity)(vm as *mut H as *mut (), index_val)?;
 
     // 缓冲字节长：AB/SAB 双认，detached 视同 0（越界）。
     let buffer_ptr = view.buffer.as_js_object_ptr();
@@ -122,7 +119,7 @@ fn atomic_read<H: VmHost>(vm: &mut H, store: &BufferStoreMut, kind: TypedArrayKi
         BufferStoreMut::Ab(b) => b,
         BufferStoreMut::Sab(buffer) => buffer.as_slice(),
     };
-    Some(read_element(vm, kind, bytes, offset))
+    Some((crate::ta_view::ta_vtable().read_element)(vm as *mut H as *mut (), kind, bytes, offset))
 }
 
 /// 把已转换值按位模式写入指定偏移（detach 已由 resolve 的越界判收口）。
@@ -132,11 +129,11 @@ fn atomic_write<H: VmHost>(
     // SAFETY: store 经 resolve_atomic_access 校验为存活载荷，只写字节切片。
     match store {
         BufferStoreMut::Ab(bytes) => {
-            write_element(vm, kind, bytes, offset, value);
+            (crate::ta_view::ta_vtable().write_element)(vm as *mut H as *mut (), kind, bytes, offset, value);
         }
         BufferStoreMut::Sab(buffer) => {
             // SAB 臂无 detach 路径，写经共享缓冲（越界静默不写）。
-            write_element_shared(vm, kind, buffer, offset, value);
+            (crate::ta_view::ta_vtable().write_element_shared)(vm as *mut H as *mut (), kind, buffer, offset, value);
         }
     }
 }
@@ -186,7 +183,7 @@ fn sab_buffer<'a>(store: &'a BufferStoreMut<'a>) -> Option<&'a SharedBuffer> {
 /// BigInt 低 64 位），不重实现截断。
 fn value_bits<H: VmHost>(vm: &mut H, kind: TypedArrayKind, value: JsValue) -> u64 {
     let mut bytes = [0u8; 8];
-    write_element(vm, kind, &mut bytes, 0, value);
+    (crate::ta_view::ta_vtable().write_element)(vm as *mut H as *mut (), kind, &mut bytes, 0, value);
     u64::from_ne_bytes(bytes)
 }
 
@@ -194,7 +191,7 @@ fn value_bits<H: VmHost>(vm: &mut H, kind: TypedArrayKind, value: JsValue) -> u6
 /// 元素读路径。
 fn bits_to_value<H: VmHost>(vm: &mut H, kind: TypedArrayKind, bits: u64) -> JsValue {
     let bytes = bits.to_ne_bytes();
-    read_element(vm, kind, &bytes, 0)
+    (crate::ta_view::ta_vtable().read_element)(vm as *mut H as *mut (), kind, &bytes, 0)
 }
 
 /// SAB 臂 fetch 族运算标签。
@@ -339,11 +336,11 @@ fn sab_compare_exchange<H: VmHost>(
 fn resolve_atomic_wait_access<'a, H: VmHost>(
     vm: &mut H, this_val: JsValue, index_val: JsValue, require_sab: bool,
 ) -> Result<(BufferStoreMut<'a>, TypedArrayData, usize, bool), JsValue> {
-    let view = get_typed_array_data(vm, this_val)?;
+    let view = (crate::ta_view::ta_vtable().get_data)(vm as *mut H as *mut (), this_val)?;
     if !matches!(view.kind, TypedArrayKind::Int32 | TypedArrayKind::BigInt64) {
         return Err(type_error(vm, "not an int32 or BigInt64 typed array"));
     }
-    ta_validate(vm, view, false)?;
+    (crate::ta_view::ta_vtable().validate)(vm as *mut H as *mut (), view, false)?;
 
     let buffer_ptr = view.buffer.as_js_object_ptr();
     if buffer_ptr.is_null() {
@@ -362,7 +359,7 @@ fn resolve_atomic_wait_access<'a, H: VmHost>(
         None => 0,
     };
 
-    let index = ta_to_integer_or_infinity(vm, index_val)?;
+    let index = (crate::ta_view::ta_vtable().to_integer_or_infinity)(vm as *mut H as *mut (), index_val)?;
     let esize = view.kind.bytes_per_element() as f64;
     let offset = view.byte_offset as f64 + index * esize;
     if offset < 0.0 || offset + esize > buffer_len as f64 {
@@ -382,7 +379,7 @@ pub fn atomics_wait<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let value_val = arg_at(vm, args, 3);
     let timeout_val = arg_at(vm, args, 4);
     let (store, view, offset, _) = native_try!(resolve_atomic_wait_access(vm, ta_val, index_val, true));
-    let value = native_try!(ta_element_value(vm, view.kind, value_val));
+    let value = native_try!((crate::ta_view::ta_vtable().element_value)(vm as *mut H as *mut (), view.kind, value_val));
     // 超时 ToNumber 归一（NaN → +∞、负值 → 0）：单线程下无观察差，只承载毒传播。
     native_try!(oxide_runtime_api::to_number_full(timeout_val, vm).map_err(|e| crate::iterator::engine_error(vm, &e)));
     let old = atomic_read(vm, &store, view.kind, offset).unwrap_or(JsValue::undefined());
@@ -408,7 +405,7 @@ pub fn atomics_notify<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     // count 实参缺省 → +∞（全唤醒）；显式传入才走强转（毒传播语料钉：
     // 非 SAB 亦先评估 count 再返 0）。
     let count = if args.len() > 3 {
-        native_try!(ta_to_integer_or_infinity(vm, count_val))
+        native_try!((crate::ta_view::ta_vtable().to_integer_or_infinity)(vm as *mut H as *mut (), count_val))
     } else {
         f64::INFINITY
     };
@@ -439,7 +436,7 @@ pub fn atomics_store<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let index_val = arg_at(vm, args, 2);
     let value_val = arg_at(vm, args, 3);
     let (mut store, view, offset) = native_try!(resolve_atomic_access(vm, ta_val, true, index_val));
-    let value = native_try!(ta_element_value(vm, view.kind, value_val));
+    let value = native_try!((crate::ta_view::ta_vtable().element_value)(vm as *mut H as *mut (), view.kind, value_val));
     if let Some(buf) = sab_buffer(&store) {
         return NativeResult::Ok(sab_store(vm, buf, view.kind, offset, value));
     }
@@ -454,7 +451,7 @@ pub fn atomics_exchange<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let index_val = arg_at(vm, args, 2);
     let value_val = arg_at(vm, args, 3);
     let (mut store, view, offset) = native_try!(resolve_atomic_access(vm, ta_val, true, index_val));
-    let value = native_try!(ta_element_value(vm, view.kind, value_val));
+    let value = native_try!((crate::ta_view::ta_vtable().element_value)(vm as *mut H as *mut (), view.kind, value_val));
     if let Some(buf) = sab_buffer(&store) {
         return NativeResult::Ok(sab_exchange(vm, buf, view.kind, offset, value));
     }
@@ -496,7 +493,8 @@ fn atomic_arithmetic<H: VmHost>(vm: &mut H, args: &[u8], op: &str) -> NativeResu
     let value_val = arg_at(vm, args, 3);
     let (mut store, view, offset) = native_try!(resolve_atomic_access(vm, ta_val, true, index_val));
     if let Some(buf) = sab_buffer(&store) {
-        let value = native_try!(ta_element_value(vm, view.kind, value_val));
+        let value =
+            native_try!((crate::ta_view::ta_vtable().element_value)(vm as *mut H as *mut (), view.kind, value_val));
         let fetch_op = match op {
             "add" => SabFetchOp::Add,
             "sub" => SabFetchOp::Sub,
@@ -510,7 +508,7 @@ fn atomic_arithmetic<H: VmHost>(vm: &mut H, args: &[u8], op: &str) -> NativeResu
         return NativeResult::Ok(bits_to_value(vm, view.kind, old_bits));
     }
     let old = atomic_read(vm, &store, view.kind, offset).unwrap_or(JsValue::undefined());
-    let value = native_try!(ta_element_value(vm, view.kind, value_val));
+    let value = native_try!((crate::ta_view::ta_vtable().element_value)(vm as *mut H as *mut (), view.kind, value_val));
     let result = arithmetic_write_value(vm, view.kind, op, old, value);
     atomic_write(vm, &mut store, view.kind, offset, result);
     NativeResult::Ok(old)
@@ -526,9 +524,17 @@ pub fn atomics_compare_exchange<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeRes
     let expected_val = arg_at(vm, args, 3);
     let replacement_val = arg_at(vm, args, 4);
     let (mut store, view, offset) = native_try!(resolve_atomic_access(vm, ta_val, true, index_val));
-    let expected = native_try!(ta_element_value(vm, view.kind, expected_val));
+    let expected = native_try!((crate::ta_view::ta_vtable().element_value)(
+        vm as *mut H as *mut (),
+        view.kind,
+        expected_val
+    ));
     if let Some(buf) = sab_buffer(&store) {
-        let replacement = native_try!(ta_element_value(vm, view.kind, replacement_val));
+        let replacement = native_try!((crate::ta_view::ta_vtable().element_value)(
+            vm as *mut H as *mut (),
+            view.kind,
+            replacement_val
+        ));
         return NativeResult::Ok(sab_compare_exchange(vm, buf, view.kind, offset, expected, replacement));
     }
     let old = atomic_read(vm, &store, view.kind, offset).unwrap_or(JsValue::undefined());
@@ -540,7 +546,11 @@ pub fn atomics_compare_exchange<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeRes
         oxide_runtime_api::to_number(old) == oxide_runtime_api::to_number(expected)
     };
     if matched {
-        let replacement = native_try!(ta_element_value(vm, view.kind, replacement_val));
+        let replacement = native_try!((crate::ta_view::ta_vtable().element_value)(
+            vm as *mut H as *mut (),
+            view.kind,
+            replacement_val
+        ));
         atomic_write(vm, &mut store, view.kind, offset, replacement);
     }
     NativeResult::Ok(old)
@@ -549,7 +559,7 @@ pub fn atomics_compare_exchange<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeRes
 /// `Atomics.isLockFree(size)`：单线程引擎无锁层级，`size ∈ {1,2,4,8}` 恒真，余假。
 pub fn atomics_is_lock_free<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let size_val = arg_at(vm, args, 1);
-    let n = native_try!(ta_to_integer_or_infinity(vm, size_val));
+    let n = native_try!((crate::ta_view::ta_vtable().to_integer_or_infinity)(vm as *mut H as *mut (), size_val));
     NativeResult::Ok(JsValue::bool(matches!(n, 1.0 | 2.0 | 4.0 | 8.0)))
 }
 
@@ -578,7 +588,7 @@ pub fn atomics_wait_async<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let value_val = arg_at(vm, args, 3);
     let timeout_val = arg_at(vm, args, 4);
     let (store, view, offset, _) = native_try!(resolve_atomic_wait_access(vm, ta_val, index_val, true));
-    let value = native_try!(ta_element_value(vm, view.kind, value_val));
+    let value = native_try!((crate::ta_view::ta_vtable().element_value)(vm as *mut H as *mut (), view.kind, value_val));
     let old = atomic_read(vm, &store, view.kind, offset).unwrap_or(JsValue::undefined());
     let equal = if is_bigint_kind(view.kind) {
         let old_bi = vm.bigint_value(old).clone();

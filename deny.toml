@@ -114,6 +114,11 @@ expression = "LicenseRef-MITNC-1.0"
 license-files = [{ path = "../../LICENSE", hash = 0xc56b7979 }]
 
 [[licenses.clarify]]
+crate = "oxide_builtins_primitives"
+expression = "LicenseRef-MITNC-1.0"
+license-files = [{ path = "../../../LICENSE", hash = 0xc56b7979 }]
+
+[[licenses.clarify]]
 crate = "oxide_engine"
 expression = "LicenseRef-MITNC-1.0"
 license-files = [{ path = "../../LICENSE", hash = 0xc56b7979 }]

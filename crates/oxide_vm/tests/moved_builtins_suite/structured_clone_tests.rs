@@ -208,10 +208,10 @@ fn ab_bytes(ab: &JsObject) -> Option<Vec<u8>> {
 }
 
 /// 读 TypedArray 视图状态盒（Copy）。
-fn ta_data(ta: &JsObject) -> oxide_runtime_api::typed_array::TypedArrayData {
+fn ta_data(ta: &JsObject) -> oxide_builtins_primitives::typed_array::TypedArrayData {
     let ptr = ta
         .native_fn()
-        .map(|p| p.as_ptr() as *const oxide_runtime_api::typed_array::TypedArrayData)
+        .map(|p| p.as_ptr() as *const oxide_builtins_primitives::typed_array::TypedArrayData)
         .unwrap();
     // SAFETY: ptr 经对象类型标签校验为存活状态盒。
     unsafe { *ptr }
@@ -293,7 +293,7 @@ fn clone_data_view() {
     assert!(cl.is_data_view_obj());
     let data_ptr = cl
         .native_fn()
-        .map(|p| p.as_ptr() as *const oxide_runtime_api::data_view::DataViewData)
+        .map(|p| p.as_ptr() as *const oxide_builtins_primitives::data_view::DataViewData)
         .unwrap();
     // SAFETY: data_ptr 经对象类型标签校验为存活状态盒。
     let data = unsafe { *data_ptr };

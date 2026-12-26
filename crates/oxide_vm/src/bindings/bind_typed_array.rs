@@ -19,7 +19,7 @@ fn bind_typed_array_abstract_ctor(env: BindEnv<'_>) {
     let ctor = unsafe { &mut *ctor_ptr };
     configure_native_constructor(
         ctor,
-        oxide_runtime_api::typed_array::typed_array_abstract_constructor::<crate::vm::Vm> as *const (),
+        oxide_builtins_primitives::typed_array::typed_array_abstract_constructor::<crate::vm::Vm> as *const (),
         0,
     );
     install_ctor_methods(env, ctor, BuiltinCtorSlot::TypedArrayAbstractConstructor);
@@ -145,7 +145,7 @@ pub fn bind_typed_array(env: BindEnv<'_>, global: &mut JsObject) {
         env.world().int8array_constructor.as_ptr() as *mut JsObject,
         env.world().int8array_proto.as_ptr() as *mut JsObject,
         1,
-        oxide_runtime_api::typed_array::int8array_constructor
+        oxide_builtins_primitives::typed_array::int8array_constructor
     );
     bind_typed_array_constructor!(
         env,
@@ -154,7 +154,7 @@ pub fn bind_typed_array(env: BindEnv<'_>, global: &mut JsObject) {
         env.world().uint8array_constructor.as_ptr() as *mut JsObject,
         env.world().uint8array_proto.as_ptr() as *mut JsObject,
         1,
-        oxide_runtime_api::typed_array::uint8array_constructor
+        oxide_builtins_primitives::typed_array::uint8array_constructor
     );
     bind_typed_array_constructor!(
         env,
@@ -163,7 +163,7 @@ pub fn bind_typed_array(env: BindEnv<'_>, global: &mut JsObject) {
         env.world().uint8clampedarray_constructor.as_ptr() as *mut JsObject,
         env.world().uint8clampedarray_proto.as_ptr() as *mut JsObject,
         1,
-        oxide_runtime_api::typed_array::uint8clampedarray_constructor
+        oxide_builtins_primitives::typed_array::uint8clampedarray_constructor
     );
     bind_typed_array_constructor!(
         env,
@@ -172,7 +172,7 @@ pub fn bind_typed_array(env: BindEnv<'_>, global: &mut JsObject) {
         env.world().int16array_constructor.as_ptr() as *mut JsObject,
         env.world().int16array_proto.as_ptr() as *mut JsObject,
         2,
-        oxide_runtime_api::typed_array::int16array_constructor
+        oxide_builtins_primitives::typed_array::int16array_constructor
     );
     bind_typed_array_constructor!(
         env,
@@ -181,7 +181,7 @@ pub fn bind_typed_array(env: BindEnv<'_>, global: &mut JsObject) {
         env.world().uint16array_constructor.as_ptr() as *mut JsObject,
         env.world().uint16array_proto.as_ptr() as *mut JsObject,
         2,
-        oxide_runtime_api::typed_array::uint16array_constructor
+        oxide_builtins_primitives::typed_array::uint16array_constructor
     );
     bind_typed_array_constructor!(
         env,
@@ -190,7 +190,7 @@ pub fn bind_typed_array(env: BindEnv<'_>, global: &mut JsObject) {
         env.world().int32array_constructor.as_ptr() as *mut JsObject,
         env.world().int32array_proto.as_ptr() as *mut JsObject,
         4,
-        oxide_runtime_api::typed_array::int32array_constructor
+        oxide_builtins_primitives::typed_array::int32array_constructor
     );
     bind_typed_array_constructor!(
         env,
@@ -199,7 +199,7 @@ pub fn bind_typed_array(env: BindEnv<'_>, global: &mut JsObject) {
         env.world().uint32array_constructor.as_ptr() as *mut JsObject,
         env.world().uint32array_proto.as_ptr() as *mut JsObject,
         4,
-        oxide_runtime_api::typed_array::uint32array_constructor
+        oxide_builtins_primitives::typed_array::uint32array_constructor
     );
     bind_typed_array_constructor!(
         env,
@@ -208,7 +208,7 @@ pub fn bind_typed_array(env: BindEnv<'_>, global: &mut JsObject) {
         env.world().float32array_constructor.as_ptr() as *mut JsObject,
         env.world().float32array_proto.as_ptr() as *mut JsObject,
         4,
-        oxide_runtime_api::typed_array::float32array_constructor
+        oxide_builtins_primitives::typed_array::float32array_constructor
     );
     bind_typed_array_constructor!(
         env,
@@ -217,7 +217,7 @@ pub fn bind_typed_array(env: BindEnv<'_>, global: &mut JsObject) {
         env.world().float64array_constructor.as_ptr() as *mut JsObject,
         env.world().float64array_proto.as_ptr() as *mut JsObject,
         8,
-        oxide_runtime_api::typed_array::float64array_constructor
+        oxide_builtins_primitives::typed_array::float64array_constructor
     );
     bind_typed_array_constructor!(
         env,
@@ -226,7 +226,7 @@ pub fn bind_typed_array(env: BindEnv<'_>, global: &mut JsObject) {
         env.world().bigint64array_constructor.as_ptr() as *mut JsObject,
         env.world().bigint64array_proto.as_ptr() as *mut JsObject,
         8,
-        oxide_runtime_api::typed_array::bigint64array_constructor
+        oxide_builtins_primitives::typed_array::bigint64array_constructor
     );
     bind_typed_array_constructor!(
         env,
@@ -235,6 +235,6 @@ pub fn bind_typed_array(env: BindEnv<'_>, global: &mut JsObject) {
         env.world().biguint64array_constructor.as_ptr() as *mut JsObject,
         env.world().biguint64array_proto.as_ptr() as *mut JsObject,
         8,
-        oxide_runtime_api::typed_array::biguint64array_constructor
+        oxide_builtins_primitives::typed_array::biguint64array_constructor
     );
 }

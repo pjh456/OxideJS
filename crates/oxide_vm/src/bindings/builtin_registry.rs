@@ -118,12 +118,13 @@ pub fn register_builtin_specs() {
     if builtin_registry().is_some() {
         return;
     }
-    let mut specs = oxide_runtime_api::builtin_specs::build_builtin_specs::<Vm>().into_specs();
+    let mut specs = oxide_builtins_primitives::builtin_specs::build_builtin_specs::<Vm>().into_specs();
     specs.extend(vm_local_builtin_specs());
     #[cfg(feature = "host")]
     specs.extend(crate::bindings::bind_host_worker::worker_builtin_specs());
     let registry: &'static BuiltinRegistry = Box::leak(Box::new(BuiltinRegistry::new(specs)));
     register_builtin_registry(registry);
+    oxide_builtins_primitives::register_ta_vtable::<Vm>();
 }
 
 /// global 普通函数 spec 幂等安装：名槽已存在则跳过，重复经过不产生双份属性。

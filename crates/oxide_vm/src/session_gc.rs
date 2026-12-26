@@ -11,9 +11,10 @@ use crate::heap::resolve_weak_key_sweep;
 use crate::native_box_dispatch;
 use crate::vm::RootGroup;
 use crate::vm::Vm;
+use oxide_builtins_primitives::{data_view, typed_array};
 use oxide_runtime_api::{
-    array_buffer, broadcast_channel, data_view, disposable_stack, event, map, message_channel, module, regexp, set,
-    typed_array, weak_map, weak_set,
+    array_buffer, broadcast_channel, disposable_stack, event, map, message_channel, module, regexp, set, weak_map,
+    weak_set,
 };
 
 /// session 级 mark-sweep GC 的状态与统计。

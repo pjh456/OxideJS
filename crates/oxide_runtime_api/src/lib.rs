@@ -10,9 +10,11 @@
 //! trait 面向泛型而非对象安全：单态化 `H = Vm` 使每个 `host.*()` 调用内联，
 //! 相对 builtins 直接位于 `oxide_vm` 内部没有运行时开销。
 //!
-//! 内置实现模块（error、iterator、object、string、typed_array 等）与
-//! `builtin_specs` 表均落本 crate：`oxide_builtins` 只转出本 crate 的模块，
-//! `oxide_vm` 常规依赖只到本层，内置 spec 表由入口侧（Engine）组装注入。
+//! 内置实现模块（error、iterator、object、string 等）落本 crate；原始值域
+//! （number、math、boolean、symbol、date）与 TypedArray/DataView、
+//! `builtin_specs` 表落 `oxide_builtins_primitives`（`oxide_builtins` 的嵌套
+//! crate）。`oxide_builtins` 转出两 crate 的模块，内置 spec 表由入口侧
+//! （Engine）组装注入。
 
 // 自引用别名：迁入的内置实现模块保留 `oxide_runtime_api::` 路径写法。
 extern crate self as oxide_runtime_api;
@@ -25,20 +27,12 @@ pub mod array_buffer;
 pub mod atomics;
 /// BigInt 内置对象实现（constructor 与 prototype 的 toString）。
 pub mod bigint;
-/// Boolean 内置对象实现（constructor 与 prototype 的 valueOf/toString）。
-pub mod boolean;
 /// BroadcastChannel 载荷盒（mpsc 发送/接收对与通道名，GC size/drop 两自由函数）。
 pub mod broadcast_channel;
-/// 内置声明式 spec 汇总（global 函数表与 Object 构造器/原型表）。
-pub mod builtin_specs;
 /// builtins 层日志宏（`builtins_error`/`builtins_info` 等），target 为 `oxide::builtins`。
 pub mod builtins_log;
 /// Console 全局对象实现（log/warn/error/info/debug/trace 方法）。
 pub mod console;
-/// DataView 内置对象实现（对 ArrayBuffer 的定点读写视图）。
-pub mod data_view;
-/// Date 内置对象实现（时间戳存取、get/set 系列与 to*String 系列）。
-pub mod date;
 /// DisposableStack/AsyncDisposableStack 内置对象实现（资源栈状态盒与 GC 追踪）。
 pub mod disposable_stack;
 /// Error 内置对象实现（各类 Error 构造函数与 stack/toString）。
@@ -57,8 +51,6 @@ pub mod iterator;
 pub mod json;
 /// Map 内置对象实现（键值集合与 entries/keys/values 迭代）。
 pub mod map;
-/// Math 内置对象实现（数学函数）。
-pub mod math;
 /// MessagePort 载荷盒（mpsc 双端与对端端口边，GC 三自由函数族）。
 pub mod message_channel;
 /// MessageValue 跨 realm 值传递抽象（`detach_message` / `rehydrate_message` 与
@@ -66,8 +58,6 @@ pub mod message_channel;
 pub mod message_value;
 /// 模块命名空间与求值辅助（import 实现内部用）。
 pub mod module;
-/// Number 内置对象实现（constructor 与 toFixed/isInteger 等）。
-pub mod number;
 /// Object 内置对象实现（keys/create/assign/defineProperty 等静态方法）。
 pub mod object;
 /// Proxy 内置对象实现（%Proxy% 构造器、参数与不变量校验、Proxy.revocable 与撤销函数）。
@@ -84,16 +74,15 @@ pub mod string;
 pub mod structured_clone;
 /// 未实现特性的占位 native 实现（统一抛 TypeError）。
 pub mod stubs;
-/// Symbol 内置对象实现（constructor/for/keyFor/toString）。
-pub mod symbol;
 /// TypedArray base64/hex 编解码纯函数（FromBase64/FromHex 状态机与编码输出）。
 pub mod ta_codec;
+/// TypedArray/DataView 载荷类型与 vtable（实现在 `oxide_builtins_primitives`，
+/// runtime_api 属性路径经 vtable 分派，对本 crate 外的 primitives 零依赖）。
+pub mod ta_view;
 /// Temporal 内置对象实现（目录模块树：Now / Instant / PlainDate / PlainTime / PlainDateTime / PlainMonthDay / PlainYearMonth / ZonedDateTime / Duration）。
 pub mod temporal;
 /// toSource 遗留扩展（九原型 own 方法与 null/undefined this 门禁）。
 pub mod to_source;
-/// TypedArray 内置对象实现（元素访问、fill/slice/subarray/set 等）。
-pub mod typed_array;
 /// WeakMap 条目表实现（弱键 → 强值盒与 GC 六站点接线函数族）。
 pub mod weak_map;
 /// WeakSet 条目表实现（弱键集合盒与 GC 四站点接线函数族）。

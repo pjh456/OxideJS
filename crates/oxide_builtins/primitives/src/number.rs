@@ -35,7 +35,10 @@ pub fn number_constructor<H: HostCalls + HostCoercion + HostErrors + HostKernel 
                 if let Some(exc) = vm.take_uncaught_value() {
                     return NativeResult::Err(exc);
                 }
-                return NativeResult::Err(crate::error::create_type_error(vm, "Cannot convert value to a number"));
+                return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+                    vm,
+                    "Cannot convert value to a number",
+                ));
             }
         };
         if prim.is_bigint() {
@@ -44,7 +47,10 @@ pub fn number_constructor<H: HostCalls + HostCoercion + HostErrors + HostKernel 
             if let Some(exc) = vm.take_uncaught_value() {
                 return NativeResult::Err(exc);
             }
-            return NativeResult::Err(crate::error::create_type_error(vm, "Cannot convert a Symbol value to a number"));
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+                vm,
+                "Cannot convert a Symbol value to a number",
+            ));
         } else {
             oxide_runtime_api::to_number(prim)
         }
@@ -169,7 +175,10 @@ pub fn number_parse_int<H: HostCalls + HostCoercion + HostErrors + HostKernel + 
             if let Some(exc) = vm.take_uncaught_value() {
                 return NativeResult::Err(exc);
             }
-            return NativeResult::Err(crate::error::create_type_error(vm, "Cannot convert value to a string"));
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+                vm,
+                "Cannot convert value to a string",
+            ));
         }
     };
     let s = s.trim_start_matches(is_js_ws).trim_end_matches(is_js_ws);
@@ -184,7 +193,10 @@ pub fn number_parse_int<H: HostCalls + HostCoercion + HostErrors + HostKernel + 
                 if let Some(exc) = vm.take_uncaught_value() {
                     return NativeResult::Err(exc);
                 }
-                return NativeResult::Err(crate::error::create_type_error(vm, "Cannot convert radix to a number"));
+                return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+                    vm,
+                    "Cannot convert radix to a number",
+                ));
             }
         }
     } else {
@@ -325,7 +337,10 @@ pub fn number_parse_float<H: HostCalls + HostCoercion + HostErrors + HostKernel 
             if let Some(exc) = vm.take_uncaught_value() {
                 return NativeResult::Err(exc);
             }
-            return NativeResult::Err(crate::error::create_type_error(vm, "Cannot convert value to a string"));
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+                vm,
+                "Cannot convert value to a string",
+            ));
         }
     };
     let s = s.trim_start_matches(is_js_ws).trim_end_matches(is_js_ws);
@@ -370,7 +385,7 @@ fn this_number_value<H: HostCalls + HostCoercion + HostErrors + HostKernel + Hos
             }
         }
     }
-    Err(crate::error::create_type_error(vm, "Cannot convert this value to a number"))
+    Err(oxide_runtime_api::error::create_type_error(vm, "Cannot convert this value to a number"))
 }
 
 /// ToIntegerOrInfinity 数值核（前置完整 ToNumber 后调用）：NaN/±0 归 0，
@@ -397,7 +412,7 @@ fn coerce_to_integer_or_infinity<H: HostCalls + HostCoercion + HostErrors + Host
             if let Some(exc) = vm.take_uncaught_value() {
                 return Err(exc);
             }
-            return Err(crate::error::create_type_error(vm, "Cannot convert argument to a number"));
+            return Err(oxide_runtime_api::error::create_type_error(vm, "Cannot convert argument to a number"));
         }
     };
     Ok(to_integer_or_infinity(raw))
@@ -716,12 +731,15 @@ pub fn number_to_string<H: HostCalls + HostCoercion + HostErrors + HostKernel + 
                     if let Some(exc) = vm.take_uncaught_value() {
                         return NativeResult::Err(exc);
                     }
-                    return NativeResult::Err(crate::error::create_type_error(vm, "Cannot convert radix to a number"));
+                    return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+                        vm,
+                        "Cannot convert radix to a number",
+                    ));
                 }
             };
             let r = to_integer_or_infinity(raw);
             if !(2.0..=36.0).contains(&r) {
-                return NativeResult::Err(crate::error::create_range_error(
+                return NativeResult::Err(oxide_runtime_api::error::create_range_error(
                     vm,
                     "toString() radix must be between 2 and 36",
                 ));
@@ -791,7 +809,7 @@ pub fn number_to_fixed<H: HostCalls + HostCoercion + HostErrors + HostKernel + H
         0.0
     };
     if !(0.0..=100.0).contains(&raw) {
-        return NativeResult::Err(crate::error::create_range_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(
             vm,
             "toFixed() fractionDigits must be between 0 and 100",
         ));
@@ -876,7 +894,7 @@ pub fn number_to_precision<H: HostCalls + HostCoercion + HostErrors + HostKernel
         return NativeResult::Ok(vm.new_string(if n.is_sign_positive() { "Infinity" } else { "-Infinity" }));
     }
     if !(1.0..=100.0).contains(&raw) {
-        return NativeResult::Err(crate::error::create_range_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(
             vm,
             "toPrecision() precision must be between 1 and 100",
         ));
@@ -933,7 +951,7 @@ pub fn number_to_exponential<H: HostCalls + HostCoercion + HostErrors + HostKern
     }
     let has_digits = !raw.is_nan();
     if has_digits && !(0.0..=100.0).contains(&raw) {
-        return NativeResult::Err(crate::error::create_range_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(
             vm,
             "toExponential() fractionDigits must be between 0 and 100",
         ));
@@ -985,7 +1003,7 @@ pub fn number_value_of<H: HostCalls + HostCoercion + HostErrors + HostKernel + H
             }
         }
     }
-    NativeResult::Err(crate::error::create_type_error(
+    NativeResult::Err(oxide_runtime_api::error::create_type_error(
         vm,
         "Number.prototype.valueOf called on incompatible receiver",
     ))

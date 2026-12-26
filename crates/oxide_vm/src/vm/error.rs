@@ -179,7 +179,7 @@ impl Vm {
         if self.native_call_depth == 0 {
             return self.unwind();
         }
-        Err(oxide_runtime_api::typed_array::element_error_text(self, exc))
+        Err(oxide_builtins_primitives::typed_array::element_error_text(self, exc))
     }
 
     /// ToNumber 有界版：先按 number hint 做 ToPrimitive，再转 `f64`。

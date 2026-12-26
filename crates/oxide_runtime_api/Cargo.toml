@@ -15,7 +15,6 @@ num-traits = "0.2"
 num-integer = "0.1"
 oxide_log = { path = "../oxide_log" }
 ryu.workspace = true
-fast-float.workspace = true
 indexmap.workspace = true
 regex.workspace = true
 regress.workspace = true

@@ -17,7 +17,7 @@ pub fn bind_boolean(env: BindEnv<'_>, global: &mut JsObject) {
 
     configure_native_constructor(
         ctor,
-        oxide_runtime_api::boolean::boolean_constructor::<crate::vm::Vm> as *const (),
+        oxide_builtins_primitives::boolean::boolean_constructor::<crate::vm::Vm> as *const (),
         1,
     );
     install_proto_methods(env, proto, slot);

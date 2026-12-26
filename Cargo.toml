@@ -20,6 +20,7 @@ members = [
     "crates/oxide_kernel",
     "crates/oxide_runtime_api",
     "crates/oxide_builtins",
+    "crates/oxide_builtins/primitives",
     "crates/oxide_engine",
     "crates/oxide_cli",
     "crates/oxide_test262",

@@ -353,10 +353,10 @@ impl Vm {
             // 统一数值键门（exotic [[HasProperty]]）：同 `ordinary_get_inner`
             // 的口径，链上每层同口径判定。
             if obj.is_typed_array_obj() {
-                match oxide_runtime_api::typed_array::ta_index_gate(self, obj, prop_name_si) {
-                    oxide_runtime_api::typed_array::TaIndexGate::NumericValid(_) => return Ok(true),
-                    oxide_runtime_api::typed_array::TaIndexGate::NumericInvalid => return Ok(false),
-                    oxide_runtime_api::typed_array::TaIndexGate::Ordinary => {}
+                match oxide_builtins_primitives::typed_array::ta_index_gate(self, obj, prop_name_si) {
+                    oxide_builtins_primitives::typed_array::TaIndexGate::NumericValid(_) => return Ok(true),
+                    oxide_builtins_primitives::typed_array::TaIndexGate::NumericInvalid => return Ok(false),
+                    oxide_builtins_primitives::typed_array::TaIndexGate::Ordinary => {}
                 }
             }
             if self.get_own_property_slot(obj, prop_name_si).is_some() {

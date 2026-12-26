@@ -1359,9 +1359,9 @@ fn stringify_array<H: VmHost>(vm: &mut H, obj: &JsObject, mut ctx: StringifyCtx<
 fn stringify_typed_array<H: VmHost>(vm: &mut H, obj: &JsObject, mut ctx: StringifyCtx<'_, '_>) -> Result<(), JsValue> {
     let has_space = !ctx.space.is_empty();
     let this_val = JsValue::from_js_object(obj as *const JsObject as *mut JsObject);
-    let view = crate::typed_array::get_typed_array_data(vm, this_val)?;
+    let view = (crate::ta_view::ta_vtable().get_data)(vm as *mut H as *mut (), this_val)?;
     // live 口径：buffer 收缩/detach 后按当前 live 长度枚举（detached 空对象形态）。
-    let len = crate::typed_array::ta_live_length(view);
+    let len = (crate::ta_view::ta_vtable().live_length)(view);
     push_ascii(ctx.out, "{");
 
     // 键集：白名单给定时 K = P（列表序，整数索引名读元素、越界名跳过、
@@ -1375,7 +1375,7 @@ fn stringify_typed_array<H: VmHost>(vm: &mut H, obj: &JsObject, mut ctx: Stringi
                 if idx as usize >= len {
                     continue;
                 }
-                crate::typed_array::typed_array_element_get(vm, obj, idx)
+                (crate::ta_view::ta_vtable().element_get)(vm as *mut H as *mut (), obj, idx)
             } else {
                 vm.ordinary_get(obj, si, this_val)
             }
@@ -1386,7 +1386,7 @@ fn stringify_typed_array<H: VmHost>(vm: &mut H, obj: &JsObject, mut ctx: Stringi
     } else {
         let mut list: Vec<(Vec<u16>, JsValue)> = Vec::with_capacity(len);
         for i in 0..len {
-            let val = crate::typed_array::typed_array_element_get(vm, obj, i as u32)
+            let val = (crate::ta_view::ta_vtable().element_get)(vm as *mut H as *mut (), obj, i as u32)
                 .map_err(|msg| crate::error::create_type_error(vm, &msg))?;
             list.push((i.to_string().encode_utf16().collect(), val));
         }
