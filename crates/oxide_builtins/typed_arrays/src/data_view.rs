@@ -498,149 +498,121 @@ pub fn drop_data_view_native(obj: &mut JsObject) -> u64 {
     bytes
 }
 
+/// DataView 读公共前置：receiver 判型 → 取载荷 → offset ToIndex → 读 N 字节。
+fn dv_get_prefix<const N: usize, H: VmHost>(vm: &mut H, args: &[u8]) -> Result<[u8; N], JsValue> {
+    let this_val = recv_reg(vm, args);
+    let view = get_data_view_data(vm, this_val)?;
+    let offset = to_index_arg(vm, args, 1)?;
+    read_bytes_at::<N, H>(vm, view, offset)
+}
+
+/// DataView 写公共前置：receiver 判型 → 取载荷 → immutable 写守卫 → offset ToIndex。
+fn dv_set_prefix<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<(DataViewData, usize), JsValue> {
+    let this_val = recv_reg(vm, args);
+    let view = get_data_view_data(vm, this_val)?;
+    dv_buffer_writable(vm, view)?;
+    let offset = to_index_arg(vm, args, 1)?;
+    Ok((view, offset))
+}
+
+/// 读端序：littleEndian（args[2]）为真原样，为假反转成大端序，统一由 from_le_bytes 解码。
+#[inline]
+fn dv_decode<const N: usize, H: VmHost>(vm: &mut H, args: &[u8], bytes: [u8; N]) -> [u8; N] {
+    if is_little_endian(vm, args, 2) {
+        bytes
+    } else {
+        let mut b = bytes;
+        b.reverse();
+        b
+    }
+}
+
+/// 写端序：littleEndian（args[3]）为真按 le_bytes 原样写，为假反转成大端序。
+#[inline]
+fn dv_encode<const N: usize, H: VmHost>(vm: &mut H, args: &[u8], le_bytes: [u8; N]) -> [u8; N] {
+    if is_little_endian(vm, args, 3) {
+        le_bytes
+    } else {
+        let mut b = le_bytes;
+        b.reverse();
+        b
+    }
+}
+
 /// `DataView.prototype.getInt8(byteOffset)`：读取 1 字节有符号整数。
 pub fn data_view_get_int8<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = recv_reg(vm, args);
-    let view = native_try!(get_data_view_data(vm, this_val));
-    let offset = native_try!(to_index_arg(vm, args, 1));
-    let bytes = native_try!(read_bytes_at::<1, H>(vm, view, offset));
+    let bytes = native_try!(dv_get_prefix::<1, H>(vm, args));
     NativeResult::Ok(JsValue::int(i8::from_ne_bytes(bytes) as i32))
 }
 
 /// `DataView.prototype.getUint8(byteOffset)`：读取 1 字节无符号整数。
 pub fn data_view_get_uint8<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = recv_reg(vm, args);
-    let view = native_try!(get_data_view_data(vm, this_val));
-    let offset = native_try!(to_index_arg(vm, args, 1));
-    let bytes = native_try!(read_bytes_at::<1, H>(vm, view, offset));
+    let bytes = native_try!(dv_get_prefix::<1, H>(vm, args));
     NativeResult::Ok(JsValue::int(bytes[0] as i32))
 }
 
 /// `DataView.prototype.getInt16(byteOffset, littleEndian)`：读取 2 字节有符号整数。
 pub fn data_view_get_int16<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = recv_reg(vm, args);
-    let view = native_try!(get_data_view_data(vm, this_val));
-    let offset = native_try!(to_index_arg(vm, args, 1));
-    let bytes = native_try!(read_bytes_at::<2, H>(vm, view, offset));
-    let n = if is_little_endian(vm, args, 2) {
-        i16::from_le_bytes(bytes)
-    } else {
-        i16::from_be_bytes(bytes)
-    };
+    let bytes = native_try!(dv_get_prefix::<2, H>(vm, args));
+    let n = i16::from_le_bytes(dv_decode(vm, args, bytes));
     NativeResult::Ok(JsValue::int(n as i32))
 }
 
 /// `DataView.prototype.getUint16(byteOffset, littleEndian)`：读取 2 字节无符号整数。
 pub fn data_view_get_uint16<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = recv_reg(vm, args);
-    let view = native_try!(get_data_view_data(vm, this_val));
-    let offset = native_try!(to_index_arg(vm, args, 1));
-    let bytes = native_try!(read_bytes_at::<2, H>(vm, view, offset));
-    let n = if is_little_endian(vm, args, 2) {
-        u16::from_le_bytes(bytes)
-    } else {
-        u16::from_be_bytes(bytes)
-    };
+    let bytes = native_try!(dv_get_prefix::<2, H>(vm, args));
+    let n = u16::from_le_bytes(dv_decode(vm, args, bytes));
     NativeResult::Ok(JsValue::int(n as i32))
 }
 
 /// `DataView.prototype.getInt32(byteOffset, littleEndian)`：读取 4 字节有符号整数。
 pub fn data_view_get_int32<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = recv_reg(vm, args);
-    let view = native_try!(get_data_view_data(vm, this_val));
-    let offset = native_try!(to_index_arg(vm, args, 1));
-    let bytes = native_try!(read_bytes_at::<4, H>(vm, view, offset));
-    let n = if is_little_endian(vm, args, 2) {
-        i32::from_le_bytes(bytes)
-    } else {
-        i32::from_be_bytes(bytes)
-    };
+    let bytes = native_try!(dv_get_prefix::<4, H>(vm, args));
+    let n = i32::from_le_bytes(dv_decode(vm, args, bytes));
     NativeResult::Ok(JsValue::int(n))
 }
 
 /// `DataView.prototype.getUint32(byteOffset, littleEndian)`：读取 4 字节无符号整数。
 pub fn data_view_get_uint32<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = recv_reg(vm, args);
-    let view = native_try!(get_data_view_data(vm, this_val));
-    let offset = native_try!(to_index_arg(vm, args, 1));
-    let bytes = native_try!(read_bytes_at::<4, H>(vm, view, offset));
-    let n = if is_little_endian(vm, args, 2) {
-        u32::from_le_bytes(bytes)
-    } else {
-        u32::from_be_bytes(bytes)
-    };
+    let bytes = native_try!(dv_get_prefix::<4, H>(vm, args));
+    let n = u32::from_le_bytes(dv_decode(vm, args, bytes));
     NativeResult::Ok(JsValue::float(n as f64))
 }
 
 /// `DataView.prototype.getFloat32(byteOffset, littleEndian)`：读取 4 字节单精度浮点。
 pub fn data_view_get_float32<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = recv_reg(vm, args);
-    let view = native_try!(get_data_view_data(vm, this_val));
-    let offset = native_try!(to_index_arg(vm, args, 1));
-    let bytes = native_try!(read_bytes_at::<4, H>(vm, view, offset));
-    let n = if is_little_endian(vm, args, 2) {
-        f32::from_le_bytes(bytes)
-    } else {
-        f32::from_be_bytes(bytes)
-    };
+    let bytes = native_try!(dv_get_prefix::<4, H>(vm, args));
+    let n = f32::from_le_bytes(dv_decode(vm, args, bytes));
     NativeResult::Ok(JsValue::float(n as f64))
 }
 
 /// `DataView.prototype.getFloat16(byteOffset, littleEndian)`：读取 2 字节半精度浮点。
 pub fn data_view_get_float16<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = recv_reg(vm, args);
-    let view = native_try!(get_data_view_data(vm, this_val));
-    let offset = native_try!(to_index_arg(vm, args, 1));
-    let bytes = native_try!(read_bytes_at::<2, H>(vm, view, offset));
-    let bits = if is_little_endian(vm, args, 2) {
-        u16::from_le_bytes(bytes)
-    } else {
-        u16::from_be_bytes(bytes)
-    };
+    let bytes = native_try!(dv_get_prefix::<2, H>(vm, args));
+    let bits = u16::from_le_bytes(dv_decode(vm, args, bytes));
     NativeResult::Ok(JsValue::float(f16_bits_to_f64(bits)))
 }
 
 /// `DataView.prototype.getFloat64(byteOffset, littleEndian)`：读取 8 字节双精度浮点。
 pub fn data_view_get_float64<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = recv_reg(vm, args);
-    let view = native_try!(get_data_view_data(vm, this_val));
-    let offset = native_try!(to_index_arg(vm, args, 1));
-    let bytes = native_try!(read_bytes_at::<8, H>(vm, view, offset));
-    let n = if is_little_endian(vm, args, 2) {
-        f64::from_le_bytes(bytes)
-    } else {
-        f64::from_be_bytes(bytes)
-    };
+    let bytes = native_try!(dv_get_prefix::<8, H>(vm, args));
+    let n = f64::from_le_bytes(dv_decode(vm, args, bytes));
     NativeResult::Ok(JsValue::float(n))
 }
 
 /// `DataView.prototype.getBigInt64(byteOffset, littleEndian)`：读取 8 字节有符号 64 位
 /// 整数并返回 BigInt 值。
 pub fn data_view_get_big_int64<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = recv_reg(vm, args);
-    let view = native_try!(get_data_view_data(vm, this_val));
-    let offset = native_try!(to_index_arg(vm, args, 1));
-    let bytes = native_try!(read_bytes_at::<8, H>(vm, view, offset));
-    let n = if is_little_endian(vm, args, 2) {
-        i64::from_le_bytes(bytes)
-    } else {
-        i64::from_be_bytes(bytes)
-    };
+    let bytes = native_try!(dv_get_prefix::<8, H>(vm, args));
+    let n = i64::from_le_bytes(dv_decode(vm, args, bytes));
     NativeResult::Ok(vm.new_bigint(BigInt::from(n)))
 }
 
 /// `DataView.prototype.getBigUint64(byteOffset, littleEndian)`：读取 8 字节无符号
 /// 64 位整数并返回 BigInt 值。
 pub fn data_view_get_big_uint64<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = recv_reg(vm, args);
-    let view = native_try!(get_data_view_data(vm, this_val));
-    let offset = native_try!(to_index_arg(vm, args, 1));
-    let bytes = native_try!(read_bytes_at::<8, H>(vm, view, offset));
-    let n = if is_little_endian(vm, args, 2) {
-        u64::from_le_bytes(bytes)
-    } else {
-        u64::from_be_bytes(bytes)
-    };
+    let bytes = native_try!(dv_get_prefix::<8, H>(vm, args));
+    let n = u64::from_le_bytes(dv_decode(vm, args, bytes));
     NativeResult::Ok(vm.new_bigint(BigInt::from(n)))
 }
 
@@ -649,10 +621,7 @@ pub fn data_view_get_big_uint64<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeRes
 /// 步序：品牌 → immutable 写守卫 → ToIndex(byteOffset) → ToInt32(value)
 /// 回卷 → 越界 RangeError → 写。
 pub fn data_view_set_int8<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = recv_reg(vm, args);
-    let view = native_try!(get_data_view_data(vm, this_val));
-    native_try!(dv_buffer_writable(vm, view));
-    let offset = native_try!(to_index_arg(vm, args, 1));
+    let (view, offset) = native_try!(dv_set_prefix(vm, args));
     let n = to_int32(native_try!(coerce_value_arg(vm, args, 2)));
     native_try!(write_bytes::<1, H>(vm, view, offset, [n as u8]));
     NativeResult::Ok(JsValue::undefined())
@@ -660,10 +629,7 @@ pub fn data_view_set_int8<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 
 /// `DataView.prototype.setUint8(byteOffset, value)`：写入 1 字节无符号整数。
 pub fn data_view_set_uint8<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = recv_reg(vm, args);
-    let view = native_try!(get_data_view_data(vm, this_val));
-    native_try!(dv_buffer_writable(vm, view));
-    let offset = native_try!(to_index_arg(vm, args, 1));
+    let (view, offset) = native_try!(dv_set_prefix(vm, args));
     let n = to_int32(native_try!(coerce_value_arg(vm, args, 2)));
     native_try!(write_bytes::<1, H>(vm, view, offset, [n as u8]));
     NativeResult::Ok(JsValue::undefined())
@@ -671,76 +637,45 @@ pub fn data_view_set_uint8<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 
 /// `DataView.prototype.setInt16(byteOffset, value, littleEndian)`：写入 2 字节有符号整数。
 pub fn data_view_set_int16<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = recv_reg(vm, args);
-    let view = native_try!(get_data_view_data(vm, this_val));
-    native_try!(dv_buffer_writable(vm, view));
-    let offset = native_try!(to_index_arg(vm, args, 1));
+    let (view, offset) = native_try!(dv_set_prefix(vm, args));
     let n = to_int32(native_try!(coerce_value_arg(vm, args, 2)));
-    let bytes = if is_little_endian(vm, args, 3) {
-        (n as u16).to_le_bytes()
-    } else {
-        (n as u16).to_be_bytes()
-    };
+    let bytes = dv_encode(vm, args, (n as u16).to_le_bytes());
     native_try!(write_bytes::<2, H>(vm, view, offset, bytes));
     NativeResult::Ok(JsValue::undefined())
 }
 
 /// `DataView.prototype.setUint16(byteOffset, value, littleEndian)`：写入 2 字节无符号整数。
 pub fn data_view_set_uint16<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = recv_reg(vm, args);
-    let view = native_try!(get_data_view_data(vm, this_val));
-    native_try!(dv_buffer_writable(vm, view));
-    let offset = native_try!(to_index_arg(vm, args, 1));
+    let (view, offset) = native_try!(dv_set_prefix(vm, args));
     let n = to_int32(native_try!(coerce_value_arg(vm, args, 2)));
-    let bytes = if is_little_endian(vm, args, 3) {
-        (n as u16).to_le_bytes()
-    } else {
-        (n as u16).to_be_bytes()
-    };
+    let bytes = dv_encode(vm, args, (n as u16).to_le_bytes());
     native_try!(write_bytes::<2, H>(vm, view, offset, bytes));
     NativeResult::Ok(JsValue::undefined())
 }
 
 /// `DataView.prototype.setInt32(byteOffset, value, littleEndian)`：写入 4 字节有符号整数。
 pub fn data_view_set_int32<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = recv_reg(vm, args);
-    let view = native_try!(get_data_view_data(vm, this_val));
-    native_try!(dv_buffer_writable(vm, view));
-    let offset = native_try!(to_index_arg(vm, args, 1));
+    let (view, offset) = native_try!(dv_set_prefix(vm, args));
     let n = to_int32(native_try!(coerce_value_arg(vm, args, 2)));
-    let bytes = if is_little_endian(vm, args, 3) { n.to_le_bytes() } else { n.to_be_bytes() };
+    let bytes = dv_encode(vm, args, n.to_le_bytes());
     native_try!(write_bytes::<4, H>(vm, view, offset, bytes));
     NativeResult::Ok(JsValue::undefined())
 }
 
 /// `DataView.prototype.setUint32(byteOffset, value, littleEndian)`：写入 4 字节无符号整数。
 pub fn data_view_set_uint32<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = recv_reg(vm, args);
-    let view = native_try!(get_data_view_data(vm, this_val));
-    native_try!(dv_buffer_writable(vm, view));
-    let offset = native_try!(to_index_arg(vm, args, 1));
+    let (view, offset) = native_try!(dv_set_prefix(vm, args));
     let n = to_int32(native_try!(coerce_value_arg(vm, args, 2)));
-    let bytes = if is_little_endian(vm, args, 3) {
-        (n as u32).to_le_bytes()
-    } else {
-        (n as u32).to_be_bytes()
-    };
+    let bytes = dv_encode(vm, args, (n as u32).to_le_bytes());
     native_try!(write_bytes::<4, H>(vm, view, offset, bytes));
     NativeResult::Ok(JsValue::undefined())
 }
 
 /// `DataView.prototype.setFloat32(byteOffset, value, littleEndian)`：写入单精度浮点。
 pub fn data_view_set_float32<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = recv_reg(vm, args);
-    let view = native_try!(get_data_view_data(vm, this_val));
-    native_try!(dv_buffer_writable(vm, view));
-    let offset = native_try!(to_index_arg(vm, args, 1));
+    let (view, offset) = native_try!(dv_set_prefix(vm, args));
     let value = native_try!(coerce_value_arg(vm, args, 2)) as f32;
-    let bytes = if is_little_endian(vm, args, 3) {
-        value.to_le_bytes()
-    } else {
-        value.to_be_bytes()
-    };
+    let bytes = dv_encode(vm, args, value.to_le_bytes());
     native_try!(write_bytes::<4, H>(vm, view, offset, bytes));
     NativeResult::Ok(JsValue::undefined())
 }
@@ -748,33 +683,19 @@ pub fn data_view_set_float32<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult
 /// `DataView.prototype.setFloat16(byteOffset, value, littleEndian)`：按 IEEE 754
 /// binary16 舍入写入 2 字节半精度浮点（NaN 规范化由 `f64_to_f16_bits` 处理）。
 pub fn data_view_set_float16<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = recv_reg(vm, args);
-    let view = native_try!(get_data_view_data(vm, this_val));
-    native_try!(dv_buffer_writable(vm, view));
-    let offset = native_try!(to_index_arg(vm, args, 1));
+    let (view, offset) = native_try!(dv_set_prefix(vm, args));
     let value = native_try!(coerce_value_arg(vm, args, 2));
     let bits = f64_to_f16_bits(value);
-    let bytes = if is_little_endian(vm, args, 3) {
-        bits.to_le_bytes()
-    } else {
-        bits.to_be_bytes()
-    };
+    let bytes = dv_encode(vm, args, bits.to_le_bytes());
     native_try!(write_bytes::<2, H>(vm, view, offset, bytes));
     NativeResult::Ok(JsValue::undefined())
 }
 
 /// `DataView.prototype.setFloat64(byteOffset, value, littleEndian)`：写入双精度浮点。
 pub fn data_view_set_float64<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = recv_reg(vm, args);
-    let view = native_try!(get_data_view_data(vm, this_val));
-    native_try!(dv_buffer_writable(vm, view));
-    let offset = native_try!(to_index_arg(vm, args, 1));
+    let (view, offset) = native_try!(dv_set_prefix(vm, args));
     let value = native_try!(coerce_value_arg(vm, args, 2));
-    let bytes = if is_little_endian(vm, args, 3) {
-        value.to_le_bytes()
-    } else {
-        value.to_be_bytes()
-    };
+    let bytes = dv_encode(vm, args, value.to_le_bytes());
     native_try!(write_bytes::<8, H>(vm, view, offset, bytes));
     NativeResult::Ok(JsValue::undefined())
 }
@@ -785,19 +706,12 @@ pub fn data_view_set_float64<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult
 /// 步序：品牌 → immutable 写守卫 → ToIndex(byteOffset) → ToBigInt(value)
 /// → 越界 RangeError → 写。
 pub fn data_view_set_big_int64<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = recv_reg(vm, args);
-    let view = native_try!(get_data_view_data(vm, this_val));
-    native_try!(dv_buffer_writable(vm, view));
-    let offset = native_try!(to_index_arg(vm, args, 1));
+    let (view, offset) = native_try!(dv_set_prefix(vm, args));
     let value = if args.len() > 2 { vm.reg(args[2]) } else { JsValue::undefined() };
     let b =
         native_try!(oxide_runtime_api::to_bigint_full(value, vm).map_err(|e| oxide_runtime_api::engine_error(vm, &e)));
     let low = low64(vm, b) as i64;
-    let bytes = if is_little_endian(vm, args, 3) {
-        low.to_le_bytes()
-    } else {
-        low.to_be_bytes()
-    };
+    let bytes = dv_encode(vm, args, low.to_le_bytes());
     native_try!(write_bytes::<8, H>(vm, view, offset, bytes));
     NativeResult::Ok(JsValue::undefined())
 }
@@ -805,19 +719,12 @@ pub fn data_view_set_big_int64<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResu
 /// `DataView.prototype.setBigUint64(byteOffset, value, littleEndian)`：按 ToBigInt
 /// 语义接收值（Number 入参抛 TypeError），取低 64 位位模式写入 8 字节无符号整数。
 pub fn data_view_set_big_uint64<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = recv_reg(vm, args);
-    let view = native_try!(get_data_view_data(vm, this_val));
-    native_try!(dv_buffer_writable(vm, view));
-    let offset = native_try!(to_index_arg(vm, args, 1));
+    let (view, offset) = native_try!(dv_set_prefix(vm, args));
     let value = if args.len() > 2 { vm.reg(args[2]) } else { JsValue::undefined() };
     let b =
         native_try!(oxide_runtime_api::to_bigint_full(value, vm).map_err(|e| oxide_runtime_api::engine_error(vm, &e)));
     let low = low64(vm, b);
-    let bytes = if is_little_endian(vm, args, 3) {
-        low.to_le_bytes()
-    } else {
-        low.to_be_bytes()
-    };
+    let bytes = dv_encode(vm, args, low.to_le_bytes());
     native_try!(write_bytes::<8, H>(vm, view, offset, bytes));
     NativeResult::Ok(JsValue::undefined())
 }
