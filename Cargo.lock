@@ -1672,6 +1672,7 @@ dependencies = [
  "num-integer",
  "num-traits",
  "oxide_builtins_primitives",
+ "oxide_builtins_string",
  "oxide_compiler",
  "oxide_kernel",
  "oxide_log",
@@ -1694,9 +1695,22 @@ dependencies = [
  "num-bigint",
  "num-integer",
  "num-traits",
+ "oxide_builtins_string",
  "oxide_kernel",
  "oxide_runtime_api",
  "oxide_types",
+]
+
+[[package]]
+name = "oxide_builtins_string"
+version = "0.21.86"
+dependencies = [
+ "oxide_kernel",
+ "oxide_log",
+ "oxide_runtime_api",
+ "oxide_types",
+ "regress",
+ "unicode-normalization",
 ]
 
 [[package]]
@@ -1955,7 +1969,6 @@ dependencies = [
  "temporal",
  "timezone_provider",
  "tinystr",
- "unicode-normalization",
  "writeable",
 ]
 
@@ -2009,6 +2022,7 @@ dependencies = [
  "num-traits",
  "oxide_builtins",
  "oxide_builtins_primitives",
+ "oxide_builtins_string",
  "oxide_bytecode",
  "oxide_compiler",
  "oxide_emit",

@@ -10,7 +10,7 @@ use std::cmp::Ordering;
 use oxide_runtime_api::{NativeResult, VmHost};
 use oxide_types::value::JsValue;
 
-use crate::builtins_debug;
+use oxide_runtime_api::builtins_debug;
 
 use super::common::try_string;
 use super::{as_units, map_well_formed_segments, this_units};

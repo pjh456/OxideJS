@@ -217,7 +217,7 @@ pub(crate) fn js_array_index(i: usize) -> JsValue {
 
 /// ToIntegerOrInfinity 的 builtins 版本：对象经 ToPrimitive(number) 后取整，
 /// NaN/±0 → 0，±Inf 保留；转换异常向上传播。
-pub(crate) fn to_integer_or_infinity_bounded<H: VmHost>(vm: &mut H, val: JsValue) -> Result<f64, JsValue> {
+pub fn to_integer_or_infinity_bounded<H: VmHost>(vm: &mut H, val: JsValue) -> Result<f64, JsValue> {
     let n = match vm.coerce_number_bounded(val) {
         Ok(v) => v,
         Err(msg) => return Err(from_engine_error(vm, &msg)),

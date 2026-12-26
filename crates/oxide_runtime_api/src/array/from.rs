@@ -293,7 +293,7 @@ pub fn array_from<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 }
 
 /// 引擎调用边界抛出的错误恢复为原始异常值（透传），否则按错误文本构造对应 kind 的错误。
-pub(crate) fn from_engine_error<H: VmHost>(vm: &mut H, err: &str) -> JsValue {
+pub fn from_engine_error<H: VmHost>(vm: &mut H, err: &str) -> JsValue {
     vm.take_uncaught_value()
         .unwrap_or_else(|| crate::error::create_from_text(vm, err))
 }

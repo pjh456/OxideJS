@@ -8,6 +8,7 @@ description = "OxideJS - Generic builtin JS functions parameterized over VmHost"
 
 [dependencies]
 oxide_builtins_primitives = { path = "./primitives" }
+oxide_builtins_string = { path = "./string" }
 oxide_runtime_api = { path = "../oxide_runtime_api" }
 oxide_types = { path = "../oxide_types" }
 oxide_kernel = { path = "../oxide_kernel" }

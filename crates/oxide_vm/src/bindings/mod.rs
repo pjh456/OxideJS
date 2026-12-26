@@ -747,7 +747,7 @@ fn bind_iterator_protos(env: BindEnv<'_>) {
     bind_iterator_proto_next(
         env,
         world.regexp_string_iterator_proto.as_ptr() as *mut JsObject,
-        oxide_runtime_api::string::string_match_all_next::<crate::vm::Vm> as *const (),
+        oxide_builtins_string::string::string_match_all_next::<crate::vm::Vm> as *const (),
     );
 }
 
@@ -1036,7 +1036,7 @@ pub fn bind_global_builtin_slots(
     );
     configure_existing_ctor(
         &world.regexp_constructor,
-        oxide_runtime_api::regexp::regexp_constructor::<crate::vm::Vm> as *const (),
+        oxide_builtins_string::regexp::regexp_constructor::<crate::vm::Vm> as *const (),
         2,
     );
     configure_existing_ctor(

@@ -2221,7 +2221,7 @@ pub(crate) fn try_make_iterator_inner_proto<
 ///   其 getter，getter 抛错与不可调用判定在关闭期发生。
 /// - 本函数不解析 `@@iterator`：`get_iterator` 派生内层，或默认迭代器函数直接以
 ///   已 ToString 的串为内层构造（其语义只由 `this` 决定，与属性表状态解耦）。
-pub(crate) fn build_iterator_wrapper<
+pub fn build_iterator_wrapper<
     H: HostCalls + HostErrors + HostKernel + HostProperties + HostRegisters + HostSymbols + HostValues,
 >(
     vm: &mut H, inner: JsValue, cached_next: Option<JsValue>, bind_return: bool, wrapper_proto: Option<*mut JsObject>,

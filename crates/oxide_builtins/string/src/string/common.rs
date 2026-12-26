@@ -310,10 +310,16 @@ pub(crate) fn map_well_formed_segments(units: &[u16], mut f: impl FnMut(&str) ->
 pub(crate) fn this_units<'a, H: VmHost>(vm: &'a mut H, args: &[u8]) -> Result<Cow<'a, [u16]>, JsValue> {
     let this_val = vm.reg(args[0]);
     if this_val.is_null() || this_val.is_undefined() {
-        return Err(crate::error::create_type_error(vm, "String.prototype method called on null or undefined"));
+        return Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "String.prototype method called on null or undefined",
+        ));
     }
     if this_val.is_symbol() {
-        return Err(crate::error::create_type_error(vm, "Cannot convert a Symbol value to a string"));
+        return Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "Cannot convert a Symbol value to a string",
+        ));
     }
     if this_val.is_string() {
         return Ok(vm.string_units(this_val));
@@ -326,7 +332,7 @@ pub(crate) fn this_units<'a, H: VmHost>(vm: &'a mut H, args: &[u8]) -> Result<Co
             if let Some(exc) = vm.take_uncaught_value() {
                 return Err(exc);
             }
-            Err(crate::error::create_type_error(vm, "Cannot convert this value to a string"))
+            Err(oxide_runtime_api::error::create_type_error(vm, "Cannot convert this value to a string"))
         }
     }
 }
@@ -337,10 +343,16 @@ pub(crate) fn this_units<'a, H: VmHost>(vm: &'a mut H, args: &[u8]) -> Result<Co
 pub(crate) fn this_text<'a, H: VmHost>(vm: &'a mut H, args: &[u8]) -> Result<MatchText<'a>, JsValue> {
     let this_val = vm.reg(args[0]);
     if this_val.is_null() || this_val.is_undefined() {
-        return Err(crate::error::create_type_error(vm, "String.prototype method called on null or undefined"));
+        return Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "String.prototype method called on null or undefined",
+        ));
     }
     if this_val.is_symbol() {
-        return Err(crate::error::create_type_error(vm, "Cannot convert a Symbol value to a string"));
+        return Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "Cannot convert a Symbol value to a string",
+        ));
     }
     if this_val.is_string() {
         return Ok(MatchText::from_value(this_val));
@@ -351,7 +363,7 @@ pub(crate) fn this_text<'a, H: VmHost>(vm: &'a mut H, args: &[u8]) -> Result<Mat
             if let Some(exc) = vm.take_uncaught_value() {
                 return Err(exc);
             }
-            Err(crate::error::create_type_error(vm, "Cannot convert this value to a string"))
+            Err(oxide_runtime_api::error::create_type_error(vm, "Cannot convert this value to a string"))
         }
     }
 }
@@ -368,7 +380,10 @@ pub(crate) fn as_units<'a, H: VmHost>(vm: &'a mut H, val: JsValue) -> Result<Cow
             if let Some(exc) = vm.take_uncaught_value() {
                 return Err(exc);
             }
-            Err(crate::error::create_type_error(vm, "Cannot convert a Symbol value to a string"))
+            Err(oxide_runtime_api::error::create_type_error(
+                vm,
+                "Cannot convert a Symbol value to a string",
+            ))
         }
     }
 }
@@ -385,7 +400,7 @@ pub(crate) fn split_limit_to_uint32<H: VmHost>(vm: &mut H, limit_val: JsValue) -
     }
     let n = match oxide_runtime_api::to_number_full(limit_val, vm) {
         Ok(n) => n,
-        Err(e) => return Err(crate::iterator::engine_error(vm, &e)),
+        Err(e) => return Err(oxide_runtime_api::iterator::engine_error(vm, &e)),
     };
     if n.is_nan() || n == 0.0 || n.is_infinite() {
         return Ok(0);

@@ -10,10 +10,11 @@
 //! trait 面向泛型而非对象安全：单态化 `H = Vm` 使每个 `host.*()` 调用内联，
 //! 相对 builtins 直接位于 `oxide_vm` 内部没有运行时开销。
 //!
-//! 内置实现模块（error、iterator、object、string 等）落本 crate；原始值域
+//! 内置实现模块（error、iterator、object 等）落本 crate；原始值域
 //! （number、math、boolean、symbol、date）与 TypedArray/DataView、
-//! `builtin_specs` 表落 `oxide_builtins_primitives`（`oxide_builtins` 的嵌套
-//! crate）。`oxide_builtins` 转出两 crate 的模块，内置 spec 表由入口侧
+//! `builtin_specs` 表落 `oxide_builtins_primitives`，String 与 RegExp 落
+//! `oxide_builtins_string`（均为 `oxide_builtins` 的嵌套 crate）。
+//! `oxide_builtins` 转出三 crate 的模块，内置 spec 表由入口侧
 //! （Engine）组装注入。
 
 // 自引用别名：迁入的内置实现模块保留 `oxide_runtime_api::` 路径写法。
@@ -64,12 +65,8 @@ pub mod object;
 pub mod proxy;
 /// Reflect 内置对象实现（属性操作镜像）。
 pub mod reflect;
-/// RegExp 内置对象实现（constructor/test/exec/toString）。
-pub mod regexp;
 /// Set 内置对象实现（值集合与 entries/values/keys 迭代）。
 pub mod set;
-/// String 内置对象实现（目录模块：common 共享工具、basic 基础方法、regex 正则与匹配）。
-pub mod string;
 /// 结构化克隆核（递归遍历加 seen 映射保共享引用、逐类型分派、DataCloneError 报错路径）。
 pub mod structured_clone;
 /// 未实现特性的占位 native 实现（统一抛 TypeError）。

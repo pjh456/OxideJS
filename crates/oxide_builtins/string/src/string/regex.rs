@@ -4,9 +4,9 @@ use oxide_types::value::JsValue;
 
 use oxide_runtime_api::{NativeResult, ProtoKind, VmHost};
 
-use crate::builtins_debug;
-use crate::builtins_error;
 use crate::regexp::build_groups_object;
+use oxide_runtime_api::builtins_debug;
+use oxide_runtime_api::builtins_error;
 
 use super::common::{try_string, MatchText};
 use super::{
@@ -26,12 +26,15 @@ fn call_replacer<H: VmHost>(vm: &mut H, replacer: JsValue, cb_args: &[JsValue]) 
                 if let Some(exc) = vm.take_uncaught_value() {
                     return Err(exc);
                 }
-                Err(crate::error::create_type_error(vm, "Cannot convert a Symbol value to a string"))
+                Err(oxide_runtime_api::error::create_type_error(
+                    vm,
+                    "Cannot convert a Symbol value to a string",
+                ))
             }
         },
         Err(err) => Err(vm
             .take_uncaught_value()
-            .unwrap_or_else(|| crate::error::create_type_error(vm, &format!("replace replacer: {}", err)))),
+            .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &format!("replace replacer: {}", err)))),
     }
 }
 
@@ -75,7 +78,7 @@ pub(crate) fn is_regexp_live<H: VmHost>(vm: &mut H, val: JsValue) -> Result<bool
             if let Some(exc) = vm.take_uncaught_value() {
                 return Err(exc);
             }
-            return Err(crate::error::create_type_error(vm, "cannot read @@match"));
+            return Err(oxide_runtime_api::error::create_type_error(vm, "cannot read @@match"));
         }
     };
     Ok(oxide_runtime_api::to_boolean(b))
@@ -94,14 +97,14 @@ fn rx_get_replace_method<H: VmHost>(
             if let Some(exc) = vm.take_uncaught_value() {
                 return Err(exc);
             }
-            return Err(crate::error::create_type_error(vm, "cannot read @@replace"));
+            return Err(oxide_runtime_api::error::create_type_error(vm, "cannot read @@replace"));
         }
     };
     if func.is_undefined() || func.is_null() {
         return Ok(None);
     }
-    if !crate::iterator::is_callable(func) {
-        return Err(crate::error::create_type_error(vm, "Symbol.replace is not callable"));
+    if !oxide_runtime_api::iterator::is_callable(func) {
+        return Err(oxide_runtime_api::error::create_type_error(vm, "Symbol.replace is not callable"));
     }
     Ok(Some(func))
 }
@@ -175,14 +178,14 @@ fn rx_get_split_method<H: VmHost>(vm: &mut H, sep: JsValue) -> Result<Option<JsV
             if let Some(exc) = vm.take_uncaught_value() {
                 return Err(exc);
             }
-            return Err(crate::error::create_type_error(vm, "cannot read @@split"));
+            return Err(oxide_runtime_api::error::create_type_error(vm, "cannot read @@split"));
         }
     };
     if func.is_undefined() || func.is_null() {
         return Ok(None);
     }
-    if !crate::iterator::is_callable(func) {
-        return Err(crate::error::create_type_error(vm, "Symbol.split is not callable"));
+    if !oxide_runtime_api::iterator::is_callable(func) {
+        return Err(oxide_runtime_api::error::create_type_error(vm, "Symbol.split is not callable"));
     }
     Ok(Some(func))
 }
@@ -215,13 +218,16 @@ pub fn string_split<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     // receiver 前置校验：null/undefined 抛 TypeError（RequireObjectCoercible，
     // 纯 is_* 读取无用户代码，先于一切分叉）；symbol 的 ToString 必败，提前抛。
     if this_val.is_null() || this_val.is_undefined() {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "String.prototype method called on null or undefined",
         ));
     }
     if this_val.is_symbol() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "Cannot convert a Symbol value to a string"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "Cannot convert a Symbol value to a string",
+        ));
     }
 
     let sep_val = if args.len() >= 2 { vm.reg(args[1]) } else { JsValue::undefined() };
@@ -238,7 +244,7 @@ pub fn string_split<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
                     if let Some(exc) = vm.take_uncaught_value() {
                         return NativeResult::Err(exc);
                     }
-                    NativeResult::Err(crate::error::create_type_error(vm, "split matcher call failed"))
+                    NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "split matcher call failed"))
                 }
             };
         }
@@ -322,13 +328,16 @@ fn string_replace_impl<H: VmHost>(vm: &mut H, args: &[u8], all: bool) -> NativeR
     // receiver 前置校验：null/undefined/symbol 抛 TypeError（规范第 1 步
     // RequireObjectCoercible，纯 is_* 读取无用户代码，先于一切分叉）。
     if this_val.is_null() || this_val.is_undefined() {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "String.prototype method called on null or undefined",
         ));
     }
     if this_val.is_symbol() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "Cannot convert a Symbol value to a string"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "Cannot convert a Symbol value to a string",
+        ));
     }
 
     let pattern_val = if args.len() >= 2 { vm.reg(args[1]) } else { JsValue::undefined() };
@@ -353,11 +362,11 @@ fn string_replace_impl<H: VmHost>(vm: &mut H, args: &[u8], all: bool) -> NativeR
                     if let Some(exc) = vm.take_uncaught_value() {
                         return NativeResult::Err(exc);
                     }
-                    return NativeResult::Err(crate::error::create_type_error(vm, "cannot read flags"));
+                    return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "cannot read flags"));
                 }
             };
             if flags_val.is_undefined() || flags_val.is_null() {
-                return NativeResult::Err(crate::error::create_type_error(
+                return NativeResult::Err(oxide_runtime_api::error::create_type_error(
                     vm,
                     "String.prototype.replaceAll called on a regex without the global flag",
                 ));
@@ -368,12 +377,15 @@ fn string_replace_impl<H: VmHost>(vm: &mut H, args: &[u8], all: bool) -> NativeR
                     if let Some(exc) = vm.take_uncaught_value() {
                         return NativeResult::Err(exc);
                     }
-                    return NativeResult::Err(crate::error::create_type_error(vm, "Cannot convert value to a string"));
+                    return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+                        vm,
+                        "Cannot convert value to a string",
+                    ));
                 }
             };
             let flags_str = String::from_utf16_lossy(&vm.string_units(flags));
             if !flags_str.contains('g') {
-                return NativeResult::Err(crate::error::create_type_error(
+                return NativeResult::Err(oxide_runtime_api::error::create_type_error(
                     vm,
                     "String.prototype.replaceAll called on a regex without the global flag",
                 ));
@@ -392,7 +404,7 @@ fn string_replace_impl<H: VmHost>(vm: &mut H, args: &[u8], all: bool) -> NativeR
                     if let Some(exc) = vm.take_uncaught_value() {
                         return NativeResult::Err(exc);
                     }
-                    NativeResult::Err(crate::error::create_type_error(vm, "replace matcher call failed"))
+                    NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "replace matcher call failed"))
                 }
             };
         }
@@ -412,7 +424,10 @@ fn string_replace_impl<H: VmHost>(vm: &mut H, args: &[u8], all: bool) -> NativeR
                 if let Some(exc) = vm.take_uncaught_value() {
                     return NativeResult::Err(exc);
                 }
-                return NativeResult::Err(crate::error::create_type_error(vm, "Cannot convert value to a string"));
+                return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+                    vm,
+                    "Cannot convert value to a string",
+                ));
             }
         };
         // SAFETY: v 为字符串值，借用即时消费。
@@ -432,11 +447,14 @@ fn string_replace_impl<H: VmHost>(vm: &mut H, args: &[u8], all: bool) -> NativeR
                 if let Some(exc) = vm.take_uncaught_value() {
                     return NativeResult::Err(exc);
                 }
-                return NativeResult::Err(crate::error::create_type_error(vm, "Cannot convert value to a string"));
+                return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+                    vm,
+                    "Cannot convert value to a string",
+                ));
             }
         }
     };
-    let functional = crate::iterator::is_callable(replacement_val);
+    let functional = oxide_runtime_api::iterator::is_callable(replacement_val);
     let replacement_units: Vec<u16> = if functional {
         Vec::new()
     } else {
@@ -471,7 +489,7 @@ pub fn string_match_fn<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let is_global = if is_re {
         let re_val = match pattern_val {
             Some(v) => v,
-            None => return NativeResult::Err(crate::error::create_type_error(vm, "expected regexp")),
+            None => return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "expected regexp")),
         };
         let re_ptr = re_val.as_js_object_ptr();
         // SAFETY: is_re 已保证 pattern_val 为非空对象且 proto 恒等 RegExp.prototype。
@@ -517,7 +535,7 @@ pub fn string_match_fn<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         };
         return match vm.call_function_sync(matcher, pattern_val, &[s_val]) {
             Ok(r) => NativeResult::Ok(r),
-            Err(e) => NativeResult::Err(crate::iterator::engine_error(vm, &e)),
+            Err(e) => NativeResult::Err(oxide_runtime_api::iterator::engine_error(vm, &e)),
         };
     }
     // string 值物化一次（text 借用至此结束），供下方两臂共用。
@@ -534,7 +552,7 @@ pub fn string_match_fn<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         if let Some(matcher) = matcher {
             return match vm.call_function_sync(matcher, pattern_val, &[s_val]) {
                 Ok(r) => NativeResult::Ok(r),
-                Err(e) => NativeResult::Err(crate::iterator::engine_error(vm, &e)),
+                Err(e) => NativeResult::Err(oxide_runtime_api::iterator::engine_error(vm, &e)),
             };
         }
     }
@@ -547,7 +565,7 @@ pub fn string_match_fn<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         Err(e) => return NativeResult::Err(e),
     };
     if !rx_val.is_object() {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "match pattern constructor must return an object",
         ));
@@ -558,7 +576,7 @@ pub fn string_match_fn<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     };
     match vm.call_function_sync(matcher, rx_val, &[s_val]) {
         Ok(r) => NativeResult::Ok(r),
-        Err(e) => NativeResult::Err(crate::iterator::engine_error(vm, &e)),
+        Err(e) => NativeResult::Err(oxide_runtime_api::iterator::engine_error(vm, &e)),
     }
 }
 
@@ -568,10 +586,10 @@ fn rx_get_match_method<H: VmHost>(vm: &mut H, rx: *mut JsObject, this_val: JsVal
     let match_key = oxide_types::private_key::encode_symbol_key(vm.realm_id(), 1);
     let matcher = match vm.ordinary_get(unsafe { &*rx }, match_key, this_val) {
         Ok(v) => v,
-        Err(e) => return Err(crate::iterator::engine_error(vm, &e)),
+        Err(e) => return Err(oxide_runtime_api::iterator::engine_error(vm, &e)),
     };
-    if !crate::iterator::is_callable(matcher) {
-        return Err(crate::error::create_type_error(vm, "RegExp @@match is not callable"));
+    if !oxide_runtime_api::iterator::is_callable(matcher) {
+        return Err(oxide_runtime_api::error::create_type_error(vm, "RegExp @@match is not callable"));
     }
     Ok(matcher)
 }
@@ -584,13 +602,13 @@ fn rx_get_match_method_opt<H: VmHost>(
     let match_key = oxide_types::private_key::encode_symbol_key(vm.realm_id(), 1);
     let func = match vm.ordinary_get(unsafe { &*rx }, match_key, this_val) {
         Ok(v) => v,
-        Err(e) => return Err(crate::iterator::engine_error(vm, &e)),
+        Err(e) => return Err(oxide_runtime_api::iterator::engine_error(vm, &e)),
     };
     if func.is_undefined() || func.is_null() {
         return Ok(None);
     }
-    if !crate::iterator::is_callable(func) {
-        return Err(crate::error::create_type_error(vm, "Symbol.match is not callable"));
+    if !oxide_runtime_api::iterator::is_callable(func) {
+        return Err(oxide_runtime_api::error::create_type_error(vm, "Symbol.match is not callable"));
     }
     Ok(Some(func))
 }
@@ -603,13 +621,13 @@ fn rx_get_search_method<H: VmHost>(
     let search_key = oxide_types::private_key::encode_symbol_key(vm.realm_id(), 3);
     let func = match vm.ordinary_get(unsafe { &*rx }, search_key, this_val) {
         Ok(v) => v,
-        Err(e) => return Err(crate::iterator::engine_error(vm, &e)),
+        Err(e) => return Err(oxide_runtime_api::iterator::engine_error(vm, &e)),
     };
     if func.is_undefined() || func.is_null() {
         return Ok(None);
     }
-    if !crate::iterator::is_callable(func) {
-        return Err(crate::error::create_type_error(vm, "Symbol.search is not callable"));
+    if !oxide_runtime_api::iterator::is_callable(func) {
+        return Err(oxide_runtime_api::error::create_type_error(vm, "Symbol.search is not callable"));
     }
     Ok(Some(func))
 }
@@ -645,7 +663,7 @@ pub fn string_search<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         if let Some(searcher) = searcher {
             return match vm.call_function_sync(searcher, pattern_val, &[s_val]) {
                 Ok(r) => NativeResult::Ok(r),
-                Err(e) => NativeResult::Err(crate::iterator::engine_error(vm, &e)),
+                Err(e) => NativeResult::Err(oxide_runtime_api::iterator::engine_error(vm, &e)),
             };
         }
     }
@@ -658,7 +676,7 @@ pub fn string_search<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         Err(e) => return NativeResult::Err(e),
     };
     if !rx_val.is_object() {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "search pattern constructor must return an object",
         ));
@@ -670,9 +688,9 @@ pub fn string_search<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     match searcher {
         Some(searcher) => match vm.call_function_sync(searcher, rx_val, &[s_val]) {
             Ok(r) => NativeResult::Ok(r),
-            Err(e) => NativeResult::Err(crate::iterator::engine_error(vm, &e)),
+            Err(e) => NativeResult::Err(oxide_runtime_api::iterator::engine_error(vm, &e)),
         },
-        None => NativeResult::Err(crate::error::create_type_error(vm, "RegExp @@search is not callable")),
+        None => NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "RegExp @@search is not callable")),
     }
 }
 
@@ -744,7 +762,7 @@ pub fn string_normalize<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     // form 非四合法值抛 RangeError。
     match form_name.as_str() {
         "NFC" | "NFD" | "NFKC" | "NFKD" => {}
-        _ => return NativeResult::Err(crate::error::create_range_error(vm, "normalize form is not valid")),
+        _ => return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "normalize form is not valid")),
     }
     let out = map_well_formed_segments(&s, |seg| match form_name.as_str() {
         "NFD" => seg.nfd().collect(),
@@ -783,13 +801,16 @@ pub fn string_match_all<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     // receiver 前置校验：null/undefined/symbol 抛 TypeError（规范第 1-2 步
     // RequireObjectCoercible，纯 is_* 读取无用户代码，先于一切分叉）。
     if this_val.is_null() || this_val.is_undefined() {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "String.prototype method called on null or undefined",
         ));
     }
     if this_val.is_symbol() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "Cannot convert a Symbol value to a string"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "Cannot convert a Symbol value to a string",
+        ));
     }
     if args.len() < 2 {
         builtins_error!("String.prototype.matchAll: invalid receiver");
@@ -813,10 +834,10 @@ pub fn string_match_all<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
             let flags_si = vm.perm_intern("flags");
             let flags_val = match vm.ordinary_get(re_obj, flags_si, pattern_val) {
                 Ok(v) => v,
-                Err(e) => return NativeResult::err(crate::iterator::engine_error(vm, &e)),
+                Err(e) => return NativeResult::err(oxide_runtime_api::iterator::engine_error(vm, &e)),
             };
             if flags_val.is_undefined() || flags_val.is_null() {
-                return NativeResult::Err(crate::error::create_type_error(
+                return NativeResult::Err(oxide_runtime_api::error::create_type_error(
                     vm,
                     "String.prototype.matchAll: regex must have global flag",
                 ));
@@ -827,11 +848,14 @@ pub fn string_match_all<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
                     if let Some(exc) = vm.take_uncaught_value() {
                         return NativeResult::Err(exc);
                     }
-                    return NativeResult::Err(crate::error::create_type_error(vm, "Cannot convert value to a string"));
+                    return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+                        vm,
+                        "Cannot convert value to a string",
+                    ));
                 }
             };
             if !String::from_utf16_lossy(&vm.string_units(flags_sv)).contains('g') {
-                return NativeResult::Err(crate::error::create_type_error(
+                return NativeResult::Err(oxide_runtime_api::error::create_type_error(
                     vm,
                     "String.prototype.matchAll: regex must have global flag",
                 ));
@@ -842,15 +866,15 @@ pub fn string_match_all<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         let match_all_key = oxide_types::private_key::encode_symbol_key(vm.realm_id(), 7);
         let matcher = match vm.ordinary_get(unsafe { &*pattern_val.as_js_object_ptr() }, match_all_key, pattern_val) {
             Ok(v) => v,
-            Err(e) => return NativeResult::err(crate::iterator::engine_error(vm, &e)),
+            Err(e) => return NativeResult::err(oxide_runtime_api::iterator::engine_error(vm, &e)),
         };
         // GetMethod 返 undefined/null：落构造路径（ToString(thisValue) →
         // RegExpCreate(pattern, "g") → Invoke 产物 @@matchAll）。
         if matcher.is_undefined() || matcher.is_null() {
             return match_all_construct_invoke(vm, this_val, pattern_val);
         }
-        if !crate::iterator::is_callable(matcher) {
-            return NativeResult::Err(crate::error::create_type_error(
+        if !oxide_runtime_api::iterator::is_callable(matcher) {
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(
                 vm,
                 "String.prototype.matchAll: matcher is not a function",
             ));
@@ -858,7 +882,7 @@ pub fn string_match_all<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         // Call(matcher, pattern, « thisValue »)：实参为原始 this 值。
         return match vm.call_function_sync(matcher, pattern_val, &[this_val]) {
             Ok(v) => NativeResult::Ok(v),
-            Err(e) => NativeResult::err(crate::iterator::engine_error(vm, &e)),
+            Err(e) => NativeResult::err(oxide_runtime_api::iterator::engine_error(vm, &e)),
         };
     }
 
@@ -876,7 +900,10 @@ pub fn string_match_all<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         let compiled = match regress::Regex::new(&rx_str) {
             Ok(rx) => rx,
             Err(e) => {
-                return NativeResult::Err(crate::error::create_syntax_error(vm, &format!("Invalid regex: {}", e)));
+                return NativeResult::Err(oxide_runtime_api::error::create_syntax_error(
+                    vm,
+                    &format!("Invalid regex: {}", e),
+                ));
             }
         };
         let object_proto = vm.builtin_proto(ProtoKind::ObjectProto);
@@ -898,7 +925,10 @@ pub fn string_match_all<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
                 if let Some(exc) = vm.take_uncaught_value() {
                     return NativeResult::Err(exc);
                 }
-                return NativeResult::Err(crate::error::create_type_error(vm, "Cannot convert value to a string"));
+                return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+                    vm,
+                    "Cannot convert value to a string",
+                ));
             }
         };
         builder_wrapper(vm, input_val, JsValue::from_js_object(stub_ptr))
@@ -921,7 +951,10 @@ fn match_all_construct_invoke<H: VmHost>(vm: &mut H, this_val: JsValue, pattern_
             if let Some(exc) = vm.take_uncaught_value() {
                 return NativeResult::Err(exc);
             }
-            return NativeResult::Err(crate::error::create_type_error(vm, "Cannot convert value to a string"));
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+                vm,
+                "Cannot convert value to a string",
+            ));
         }
     };
 
@@ -933,7 +966,7 @@ fn match_all_construct_invoke<H: VmHost>(vm: &mut H, this_val: JsValue, pattern_
         Err(e) => return NativeResult::Err(e),
     };
     if !rx_val.is_object() {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "match pattern constructor must return an object",
         ));
@@ -945,17 +978,17 @@ fn match_all_construct_invoke<H: VmHost>(vm: &mut H, this_val: JsValue, pattern_
     let rx_this = JsValue::from_js_object(rx_ptr);
     let matcher = match vm.ordinary_get(unsafe { &*rx_ptr }, match_all_key, rx_this) {
         Ok(v) => v,
-        Err(e) => return NativeResult::err(crate::iterator::engine_error(vm, &e)),
+        Err(e) => return NativeResult::err(oxide_runtime_api::iterator::engine_error(vm, &e)),
     };
-    if matcher.is_undefined() || matcher.is_null() || !crate::iterator::is_callable(matcher) {
-        return NativeResult::Err(crate::error::create_type_error(
+    if matcher.is_undefined() || matcher.is_null() || !oxide_runtime_api::iterator::is_callable(matcher) {
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "RegExp.prototype[Symbol.matchAll] is not a function",
         ));
     }
     match vm.call_function_sync(matcher, rx_this, &[input_val]) {
         Ok(v) => NativeResult::Ok(v),
-        Err(e) => NativeResult::err(crate::iterator::engine_error(vm, &e)),
+        Err(e) => NativeResult::err(oxide_runtime_api::iterator::engine_error(vm, &e)),
     }
 }
 
@@ -1001,7 +1034,7 @@ fn builder_wrapper<H: VmHost>(vm: &mut H, input_val: JsValue, re_obj: JsValue) -
 pub fn string_symbol_iterator<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     if this_val.is_null() || this_val.is_undefined() {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "String.prototype[Symbol.iterator] called on null or undefined",
         ));
@@ -1013,14 +1046,23 @@ pub fn string_symbol_iterator<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResul
             if let Some(exc) = vm.take_uncaught_value() {
                 return NativeResult::Err(exc);
             }
-            return NativeResult::Err(crate::error::create_type_error(vm, "Cannot convert value to a string"));
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+                vm,
+                "Cannot convert value to a string",
+            ));
         }
     };
     // 直构 String 迭代器：内层即 ToString 结果，不再回读 @@iterator。本函数语义
     // 只由 this 决定，属性表被删除/置 null/被覆盖均不影响已保存引用的直调。
     // 迭代器挂 %StringIteratorPrototype%（链到 %IteratorPrototype%）；串内层不暴露 return。
     let string_iter_proto = vm.builtin_proto(ProtoKind::StringIteratorProto);
-    NativeResult::Ok(crate::iterator::build_iterator_wrapper(vm, s_val, None, true, Some(string_iter_proto)))
+    NativeResult::Ok(oxide_runtime_api::iterator::build_iterator_wrapper(
+        vm,
+        s_val,
+        None,
+        true,
+        Some(string_iter_proto),
+    ))
 }
 
 /// `matchAll` 迭代器的 `next`：返回 `{value: 匹配, done: false}`，耗尽后
@@ -1050,7 +1092,10 @@ pub fn string_symbol_iterator<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResul
 pub fn string_match_all_next<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     if !this_val.is_object() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "matchAll next called on non-object"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "matchAll next called on non-object",
+        ));
     }
     let wrapper = unsafe { &mut *this_val.as_js_object_ptr() };
     let input_si = vm.perm_intern(MALL_INPUT);
@@ -1061,7 +1106,7 @@ pub fn string_match_all_next<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult
 
     // 内部槽守卫：五槽同批写入，查一槽即全查；缺失即 TypeError。
     if vm.get_own_property_slot(wrapper, done_si).is_none() {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "matchAll next called on object without internal slots",
         ));
@@ -1070,7 +1115,7 @@ pub fn string_match_all_next<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult
     // [[Done]] 为 true → done 结果。
     let done_val = match vm.ordinary_get(wrapper, done_si, this_val) {
         Ok(v) => v,
-        Err(_) => return NativeResult::Err(crate::iterator::engine_error(vm, "cannot read done slot")),
+        Err(_) => return NativeResult::Err(oxide_runtime_api::iterator::engine_error(vm, "cannot read done slot")),
     };
     if oxide_runtime_api::to_boolean(done_val) {
         return make_match_done_result(vm, JsValue::undefined());
@@ -1079,21 +1124,24 @@ pub fn string_match_all_next<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult
     // 读余下四槽：input / re / global / unicode。
     let input_val = match vm.ordinary_get(wrapper, input_si, this_val) {
         Ok(v) => v,
-        Err(_) => return NativeResult::Err(crate::iterator::engine_error(vm, "cannot read input slot")),
+        Err(_) => return NativeResult::Err(oxide_runtime_api::iterator::engine_error(vm, "cannot read input slot")),
     };
     let re_val = match vm.ordinary_get(wrapper, re_si, this_val) {
         Ok(v) if v.is_object() => v,
         _ => {
-            return NativeResult::Err(crate::error::create_type_error(vm, "matchAll next called on non-object regexp"))
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+                vm,
+                "matchAll next called on non-object regexp",
+            ))
         }
     };
     let is_global = match vm.ordinary_get(wrapper, global_si, this_val) {
         Ok(v) => oxide_runtime_api::to_boolean(v),
-        Err(_) => return NativeResult::Err(crate::iterator::engine_error(vm, "cannot read global slot")),
+        Err(_) => return NativeResult::Err(oxide_runtime_api::iterator::engine_error(vm, "cannot read global slot")),
     };
     let is_unicode = match vm.ordinary_get(wrapper, unicode_si, this_val) {
         Ok(v) => oxide_runtime_api::to_boolean(v),
-        Err(_) => return NativeResult::Err(crate::iterator::engine_error(vm, "cannot read unicode slot")),
+        Err(_) => return NativeResult::Err(oxide_runtime_api::iterator::engine_error(vm, "cannot read unicode slot")),
     };
     let re_ptr = re_val.as_js_object_ptr();
     let re_obj = unsafe { &*re_ptr };
@@ -1105,14 +1153,16 @@ pub fn string_match_all_next<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult
         Ok(v) => v,
         Err(err) => return NativeResult::Err(err),
     };
-    let match_val = if crate::iterator::is_callable(exec_val) {
+    let match_val = if oxide_runtime_api::iterator::is_callable(exec_val) {
         // Call(exec, R, «S»)：调用抛错原值传播；结果非对象非 null 抛 TypeError。
         let result = match vm.call_function_sync(exec_val, re_val, &[input_val]) {
             Ok(r) => r,
-            Err(_) => return NativeResult::Err(crate::iterator::engine_error(vm, "RegExp exec call failed")),
+            Err(_) => {
+                return NativeResult::Err(oxide_runtime_api::iterator::engine_error(vm, "RegExp exec call failed"))
+            }
         };
         if !(result.is_null() || result.is_object()) {
-            return NativeResult::Err(crate::error::create_type_error(
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(
                 vm,
                 "RegExp exec result must be an object or null",
             ));
@@ -1123,7 +1173,12 @@ pub fn string_match_all_next<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult
         // 可走内置搜索核，否则 RequireInternalSlot 失败。
         let fn_ptr = match re_obj.native_fn() {
             Some(p) => p,
-            None => return NativeResult::Err(crate::error::create_type_error(vm, "RegExp exec is not callable")),
+            None => {
+                return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+                    vm,
+                    "RegExp exec is not callable",
+                ))
+            }
         };
         // SAFETY: fn_ptr 持有 regexp_constructor 存放的 `Box<regress::Regex>` 指针。
         let regex = unsafe { &*(fn_ptr.as_ptr() as *const regress::Regex) };
@@ -1170,7 +1225,10 @@ pub fn string_match_all_next<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult
             if let Some(exc) = vm.take_uncaught_value() {
                 return NativeResult::Err(exc);
             }
-            return NativeResult::Err(crate::error::create_type_error(vm, "Cannot convert value to a string"));
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+                vm,
+                "Cannot convert value to a string",
+            ));
         }
     };
     // 空匹配 → lastIndex 读-推进-写（内置臂 lastIndex 为 rx_search 写入的
@@ -1273,11 +1331,14 @@ pub fn string_raw<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     builtins_debug!("String.raw called with {} args", args.len());
     // Step 1: 取 template 参数（args[1] 为 this 区域后的首个实参）。
     if args.len() < 2 {
-        return NativeResult::Err(crate::error::create_type_error(vm, "String.raw: template is required"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "String.raw: template is required"));
     }
     let template_val = vm.reg(args[1]);
     if !template_val.is_object() || template_val.as_js_object_ptr().is_null() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "String.raw: template must be an object"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "String.raw: template must be an object",
+        ));
     }
     let template_ptr = template_val.as_js_object_ptr();
 
@@ -1289,12 +1350,15 @@ pub fn string_raw<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         Err(e) => {
             let exc = vm
                 .take_uncaught_value()
-                .unwrap_or_else(|| crate::error::create_type_error(vm, &e));
+                .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &e));
             return NativeResult::Err(exc);
         }
     };
     if !raw_val.is_object() || raw_val.as_js_object_ptr().is_null() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "String.raw: template.raw must be an object"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "String.raw: template.raw must be an object",
+        ));
     }
     let raw_ptr = raw_val.as_js_object_ptr();
 
@@ -1313,7 +1377,7 @@ pub fn string_raw<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
                 Err(msg) => {
                     let exc = vm
                         .take_uncaught_value()
-                        .unwrap_or_else(|| crate::error::create_type_error(vm, &msg));
+                        .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &msg));
                     return NativeResult::Err(exc);
                 }
             }
@@ -1321,7 +1385,7 @@ pub fn string_raw<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         Err(e) => {
             let exc = vm
                 .take_uncaught_value()
-                .unwrap_or_else(|| crate::error::create_type_error(vm, &e));
+                .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &e));
             return NativeResult::Err(exc);
         }
     };
@@ -1341,7 +1405,7 @@ pub fn string_raw<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
                 Err(msg) => {
                     let exc = vm
                         .take_uncaught_value()
-                        .unwrap_or_else(|| crate::error::create_type_error(vm, &msg));
+                        .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &msg));
                     return NativeResult::Err(exc);
                 }
             },
@@ -1366,7 +1430,7 @@ pub fn string_raw<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
                     Err(msg) => {
                         let exc = vm
                             .take_uncaught_value()
-                            .unwrap_or_else(|| crate::error::create_type_error(vm, &msg));
+                            .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &msg));
                         return NativeResult::Err(exc);
                     }
                 };

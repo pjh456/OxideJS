@@ -21,7 +21,6 @@ regress.workspace = true
 chrono.workspace = true
 temporal.workspace = true
 timezone_provider.workspace = true
-unicode-normalization.workspace = true
 icu.workspace = true
 icu_experimental.workspace = true
 icu_provider_blob.workspace = true

@@ -2,9 +2,9 @@ use oxide_runtime_api::{NativeResult, ProtoKind, VmHost};
 use oxide_types::object::JsObject;
 use oxide_types::value::JsValue;
 
-use crate::array::to_integer_or_infinity_bounded;
-use crate::builtins_debug;
-use crate::builtins_error;
+use oxide_runtime_api::array::to_integer_or_infinity_bounded;
+use oxide_runtime_api::builtins_debug;
+use oxide_runtime_api::builtins_error;
 
 use super::common::try_string;
 use super::{as_units, find_units, is_trim_unit, map_well_formed_segments, rfind_units, this_units};
@@ -29,7 +29,10 @@ pub fn string_from_char_code<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult
         // ToNumber(BigInt) 按规范抛 TypeError；to_number_full 的 BigInt 快路径
         // 静默转换，须在此显式拦截。
         if arg_val.is_bigint() {
-            return NativeResult::Err(crate::error::create_type_error(vm, "Cannot convert a BigInt value to a number"));
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+                vm,
+                "Cannot convert a BigInt value to a number",
+            ));
         }
         let n = match oxide_runtime_api::to_number_full(arg_val, vm) {
             Ok(n) => n,
@@ -37,7 +40,10 @@ pub fn string_from_char_code<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult
                 if let Some(exc) = vm.take_uncaught_value() {
                     return NativeResult::Err(exc);
                 }
-                return NativeResult::Err(crate::error::create_type_error(vm, "Cannot convert value to a number"));
+                return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+                    vm,
+                    "Cannot convert value to a number",
+                ));
             }
         };
         // ToUint16：floorMod(n, 2^16)；NaN/±0/±Infinity 归零。
@@ -70,11 +76,14 @@ pub fn string_from_code_point<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResul
                 if let Some(exc) = vm.take_uncaught_value() {
                     return NativeResult::Err(exc);
                 }
-                return NativeResult::Err(crate::error::create_type_error(vm, "Cannot convert value to a number"));
+                return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+                    vm,
+                    "Cannot convert value to a number",
+                ));
             }
         };
         if !n.is_finite() || n.trunc() != n || n < 0.0 || n > 0x10FFFF as f64 {
-            return NativeResult::Err(crate::error::create_range_error(vm, "Invalid code point"));
+            return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "Invalid code point"));
         }
         let code = n as u32;
         if code < 0x10000 {
@@ -105,7 +114,7 @@ pub fn string_value_of<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         }
     }
     builtins_error!("String.prototype.valueOf: invalid receiver");
-    NativeResult::Err(crate::error::create_type_error(
+    NativeResult::Err(oxide_runtime_api::error::create_type_error(
         vm,
         "String.prototype.valueOf called on non-String object",
     ))
@@ -133,7 +142,10 @@ pub fn string_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         if is_ctor && v.is_symbol() {
             // new String(Symbol)：构造器路径走 ToString（规范步骤 3b），
             // 对 Symbol 抛 TypeError——与函数调用路径（3a 描述串）相异。
-            return NativeResult::Err(crate::error::create_type_error(vm, "Cannot convert a Symbol value to a string"));
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+                vm,
+                "Cannot convert a Symbol value to a string",
+            ));
         }
         // 常量快路径：字符串直通，布尔/null/undefined/NaN/±Infinity 走永久常量表，
         // 0..=99 小整数走小整数永久表，均零分配、不经过转换链。
@@ -181,7 +193,7 @@ pub fn string_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
                     }
                     // 无在途异常时按格式化文本恢复 kind 与消息（装箱 Symbol 走 ToString
                     // 抛 TypeError，消息须与原始异常一致）。
-                    return NativeResult::Err(crate::error::create_from_text(vm, &msg));
+                    return NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &msg));
                 }
             }
         }
@@ -216,7 +228,7 @@ pub fn string_to_string<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
             }
         }
     }
-    NativeResult::Err(crate::error::create_type_error(
+    NativeResult::Err(oxide_runtime_api::error::create_type_error(
         vm,
         "String.prototype.toString called on non-String object",
     ))
@@ -267,7 +279,7 @@ pub fn string_includes<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         Err(e) => return NativeResult::Err(e),
     };
     if is_regexp {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "First argument to String.prototype.includes must not be a regular expression",
         ));
@@ -343,7 +355,10 @@ pub fn string_code_point_at<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
     let pos = if args.len() > 1 {
         let pos_val = vm.reg(args[1]);
         if pos_val.is_symbol() {
-            return NativeResult::Err(crate::error::create_type_error(vm, "Cannot convert a Symbol value to a number"));
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+                vm,
+                "Cannot convert a Symbol value to a number",
+            ));
         }
         match vm.coerce_number_bounded(pos_val) {
             Ok(n) => n,
@@ -352,7 +367,10 @@ pub fn string_code_point_at<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
                 if let Some(exc) = vm.take_uncaught_value() {
                     return NativeResult::Err(exc);
                 }
-                return NativeResult::Err(crate::error::create_type_error(vm, "Cannot convert argument to a number"));
+                return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+                    vm,
+                    "Cannot convert argument to a number",
+                ));
             }
         }
     } else {
@@ -392,7 +410,7 @@ pub fn string_last_index_of<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
     let pos = if args.len() > 2 {
         let p = match vm.coerce_number_bounded(vm.reg(args[2])) {
             Ok(p) => p,
-            Err(msg) => return NativeResult::Err(crate::array::from_engine_error(vm, &msg)),
+            Err(msg) => return NativeResult::Err(oxide_runtime_api::array::from_engine_error(vm, &msg)),
         };
         if p.is_nan() {
             n
@@ -429,7 +447,10 @@ pub fn string_concat<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
                 if let Some(exc) = vm.take_uncaught_value() {
                     return NativeResult::Err(exc);
                 }
-                return NativeResult::Err(crate::error::create_type_error(vm, "Cannot convert value to a string"));
+                return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+                    vm,
+                    "Cannot convert value to a string",
+                ));
             }
         }
     }
@@ -671,7 +692,7 @@ pub fn string_repeat<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
             Err(exc) => return NativeResult::Err(exc),
         };
         if p < 0.0 || p.is_infinite() {
-            return NativeResult::Err(crate::error::create_range_error(vm, "Invalid count argument"));
+            return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "Invalid count argument"));
         }
         p
     } else {
@@ -684,7 +705,7 @@ pub fn string_repeat<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     }
     // 重复后总长超 2^53-1 规范上限抛 RangeError（规范步 9）。
     if (s.len() as f64) * n > 9007199254740991.0 {
-        return NativeResult::Err(crate::error::create_range_error(vm, "Invalid string length"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "Invalid string length"));
     }
     let n = n as usize;
     let mut out = Vec::with_capacity(s.len() * n);
@@ -726,7 +747,7 @@ pub fn string_pad_start<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         return NativeResult::Ok(vm.new_string_units_owned(s));
     }
     if target > MAX_STRING_LENGTH {
-        return NativeResult::Err(crate::error::create_range_error(vm, "Invalid string length"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "Invalid string length"));
     }
     if pad.is_empty() {
         return NativeResult::Ok(vm.new_string_units_owned(s));
@@ -777,7 +798,7 @@ pub fn string_pad_end<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         return NativeResult::Ok(vm.new_string_units_owned(s));
     }
     if target > MAX_STRING_LENGTH {
-        return NativeResult::Err(crate::error::create_range_error(vm, "Invalid string length"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "Invalid string length"));
     }
     if pad.is_empty() {
         return NativeResult::Ok(vm.new_string_units_owned(s));
@@ -810,7 +831,7 @@ pub fn string_starts_with<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         Err(e) => return NativeResult::Err(e),
     };
     if is_regexp {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "First argument to String.prototype.startsWith must not be a regular expression",
         ));
@@ -844,7 +865,7 @@ pub fn string_ends_with<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         Err(e) => return NativeResult::Err(e),
     };
     if is_regexp {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "First argument to String.prototype.endsWith must not be a regular expression",
         ));
