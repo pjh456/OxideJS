@@ -4,7 +4,7 @@ use oxide_types::value::JsValue;
 
 use crate::bind_constructor;
 use crate::bindings::builtin_registry::{
-    install_ctor_global_name, install_ctor_length, install_ctor_methods, install_proto_accessors,
+    append_data_prop, install_ctor_global_name, install_ctor_length, install_ctor_methods, install_proto_accessors,
     install_proto_methods, install_proto_symbol_getters, BindEnv,
 };
 use crate::bindings::{bind_accessor_getter_key, bind_well_known_method_alias, configure_native_constructor};
@@ -57,25 +57,18 @@ fn set_bypes_per_element(env: BindEnv<'_>, ctor_ptr: *mut JsObject, proto_ptr: *
 
     let ctor = unsafe { &mut *ctor_ptr };
     if env.shape_forge().lookup_position(ctor.shape_id(), bpe_si).is_none() {
-        ctor.ensure_hash_props().push(bpe_val);
-        let ctor_pos = ctor.ensure_hash_props().len() - 1;
-        let ctor_shape = env.shape_forge().make_shape(ctor.shape_id(), bpe_si);
-        ctor.set_shape_id(ctor_shape);
-        ctor.set_data_meta(ctor_pos as u32, attrs);
+        append_data_prop(ctor, env.shape_forge(), bpe_si, bpe_val, attrs, true);
     }
 
     let proto = unsafe { &mut *proto_ptr };
     if env.shape_forge().lookup_position(proto.shape_id(), bpe_si).is_none() {
-        let proto_shape = env.shape_forge().make_shape(proto.shape_id(), bpe_si);
-        proto.set_shape_id(proto_shape);
-        let proto_pos = proto.push_prop(bpe_val);
-        proto.set_data_meta(proto_pos, attrs);
+        append_data_prop(proto, env.shape_forge(), bpe_si, bpe_val, attrs, false);
         proto.bump_generation();
     }
 }
 
 macro_rules! bind_typed_array_constructor {
-    ($env:expr, $global:expr, $name:literal, $ctor_ptr:expr, $proto_ptr:expr, $bpe:expr, $ctor_fn:path) => {{
+    ($env:expr, $global:expr, $name:expr, $ctor_ptr:expr, $proto_ptr:expr, $bpe:expr, $ctor_fn:expr) => {{
         let ctor = unsafe { &mut *$ctor_ptr };
         configure_native_constructor(ctor, ($ctor_fn as fn(&mut $crate::vm::Vm, &[u8]) -> oxide_runtime_api::NativeResult) as *const (), 3);
         bind_constructor!($env, $global, $name, $ctor_ptr, $ctor_fn, 3, hash: true);
@@ -86,6 +79,105 @@ macro_rules! bind_typed_array_constructor {
         }
         set_bypes_per_element($env, $ctor_ptr, $proto_ptr, $bpe);
     }};
+}
+
+/// 11 个 TypedArray 构造器配置单表：(global 名, 构造器槽, 原型槽,
+/// BYTES_PER_ELEMENT, native 构造器)。绑定站与 global 重绑站共用本表，
+/// 表序即绑定顺序。
+#[macro_export]
+macro_rules! typed_array_ctor_table {
+    ($world:expr) => {
+        [
+            (
+                "Int8Array",
+                &$world.int8array_constructor,
+                &$world.int8array_proto,
+                1_u32,
+                oxide_builtins_typed_arrays::typed_array::int8array_constructor
+                    as fn(&mut $crate::vm::Vm, &[u8]) -> oxide_runtime_api::NativeResult,
+            ),
+            (
+                "Uint8Array",
+                &$world.uint8array_constructor,
+                &$world.uint8array_proto,
+                1_u32,
+                oxide_builtins_typed_arrays::typed_array::uint8array_constructor
+                    as fn(&mut $crate::vm::Vm, &[u8]) -> oxide_runtime_api::NativeResult,
+            ),
+            (
+                "Uint8ClampedArray",
+                &$world.uint8clampedarray_constructor,
+                &$world.uint8clampedarray_proto,
+                1_u32,
+                oxide_builtins_typed_arrays::typed_array::uint8clampedarray_constructor
+                    as fn(&mut $crate::vm::Vm, &[u8]) -> oxide_runtime_api::NativeResult,
+            ),
+            (
+                "Int16Array",
+                &$world.int16array_constructor,
+                &$world.int16array_proto,
+                2_u32,
+                oxide_builtins_typed_arrays::typed_array::int16array_constructor
+                    as fn(&mut $crate::vm::Vm, &[u8]) -> oxide_runtime_api::NativeResult,
+            ),
+            (
+                "Uint16Array",
+                &$world.uint16array_constructor,
+                &$world.uint16array_proto,
+                2_u32,
+                oxide_builtins_typed_arrays::typed_array::uint16array_constructor
+                    as fn(&mut $crate::vm::Vm, &[u8]) -> oxide_runtime_api::NativeResult,
+            ),
+            (
+                "Int32Array",
+                &$world.int32array_constructor,
+                &$world.int32array_proto,
+                4_u32,
+                oxide_builtins_typed_arrays::typed_array::int32array_constructor
+                    as fn(&mut $crate::vm::Vm, &[u8]) -> oxide_runtime_api::NativeResult,
+            ),
+            (
+                "Uint32Array",
+                &$world.uint32array_constructor,
+                &$world.uint32array_proto,
+                4_u32,
+                oxide_builtins_typed_arrays::typed_array::uint32array_constructor
+                    as fn(&mut $crate::vm::Vm, &[u8]) -> oxide_runtime_api::NativeResult,
+            ),
+            (
+                "Float32Array",
+                &$world.float32array_constructor,
+                &$world.float32array_proto,
+                4_u32,
+                oxide_builtins_typed_arrays::typed_array::float32array_constructor
+                    as fn(&mut $crate::vm::Vm, &[u8]) -> oxide_runtime_api::NativeResult,
+            ),
+            (
+                "Float64Array",
+                &$world.float64array_constructor,
+                &$world.float64array_proto,
+                8_u32,
+                oxide_builtins_typed_arrays::typed_array::float64array_constructor
+                    as fn(&mut $crate::vm::Vm, &[u8]) -> oxide_runtime_api::NativeResult,
+            ),
+            (
+                "BigInt64Array",
+                &$world.bigint64array_constructor,
+                &$world.bigint64array_proto,
+                8_u32,
+                oxide_builtins_typed_arrays::typed_array::bigint64array_constructor
+                    as fn(&mut $crate::vm::Vm, &[u8]) -> oxide_runtime_api::NativeResult,
+            ),
+            (
+                "BigUint64Array",
+                &$world.biguint64array_constructor,
+                &$world.biguint64array_proto,
+                8_u32,
+                oxide_builtins_typed_arrays::typed_array::biguint64array_constructor
+                    as fn(&mut $crate::vm::Vm, &[u8]) -> oxide_runtime_api::NativeResult,
+            ),
+        ]
+    };
 }
 
 /// 把所有 TypedArray 家族构造器（Int8Array/Uint8Array/.../BigUint64Array）与其共享原型绑定到 global。
@@ -138,103 +230,15 @@ pub fn bind_typed_array(env: BindEnv<'_>, global: &mut JsObject) {
     // 把 `%TypedArray%` 抽象构造器暴露为全局 `TypedArray`（具体构造器的 [[Prototype]]）。
     install_ctor_global_name(env, global, slot);
 
-    bind_typed_array_constructor!(
-        env,
-        global,
-        "Int8Array",
-        env.world().int8array_constructor.as_ptr() as *mut JsObject,
-        env.world().int8array_proto.as_ptr() as *mut JsObject,
-        1,
-        oxide_builtins_typed_arrays::typed_array::int8array_constructor
-    );
-    bind_typed_array_constructor!(
-        env,
-        global,
-        "Uint8Array",
-        env.world().uint8array_constructor.as_ptr() as *mut JsObject,
-        env.world().uint8array_proto.as_ptr() as *mut JsObject,
-        1,
-        oxide_builtins_typed_arrays::typed_array::uint8array_constructor
-    );
-    bind_typed_array_constructor!(
-        env,
-        global,
-        "Uint8ClampedArray",
-        env.world().uint8clampedarray_constructor.as_ptr() as *mut JsObject,
-        env.world().uint8clampedarray_proto.as_ptr() as *mut JsObject,
-        1,
-        oxide_builtins_typed_arrays::typed_array::uint8clampedarray_constructor
-    );
-    bind_typed_array_constructor!(
-        env,
-        global,
-        "Int16Array",
-        env.world().int16array_constructor.as_ptr() as *mut JsObject,
-        env.world().int16array_proto.as_ptr() as *mut JsObject,
-        2,
-        oxide_builtins_typed_arrays::typed_array::int16array_constructor
-    );
-    bind_typed_array_constructor!(
-        env,
-        global,
-        "Uint16Array",
-        env.world().uint16array_constructor.as_ptr() as *mut JsObject,
-        env.world().uint16array_proto.as_ptr() as *mut JsObject,
-        2,
-        oxide_builtins_typed_arrays::typed_array::uint16array_constructor
-    );
-    bind_typed_array_constructor!(
-        env,
-        global,
-        "Int32Array",
-        env.world().int32array_constructor.as_ptr() as *mut JsObject,
-        env.world().int32array_proto.as_ptr() as *mut JsObject,
-        4,
-        oxide_builtins_typed_arrays::typed_array::int32array_constructor
-    );
-    bind_typed_array_constructor!(
-        env,
-        global,
-        "Uint32Array",
-        env.world().uint32array_constructor.as_ptr() as *mut JsObject,
-        env.world().uint32array_proto.as_ptr() as *mut JsObject,
-        4,
-        oxide_builtins_typed_arrays::typed_array::uint32array_constructor
-    );
-    bind_typed_array_constructor!(
-        env,
-        global,
-        "Float32Array",
-        env.world().float32array_constructor.as_ptr() as *mut JsObject,
-        env.world().float32array_proto.as_ptr() as *mut JsObject,
-        4,
-        oxide_builtins_typed_arrays::typed_array::float32array_constructor
-    );
-    bind_typed_array_constructor!(
-        env,
-        global,
-        "Float64Array",
-        env.world().float64array_constructor.as_ptr() as *mut JsObject,
-        env.world().float64array_proto.as_ptr() as *mut JsObject,
-        8,
-        oxide_builtins_typed_arrays::typed_array::float64array_constructor
-    );
-    bind_typed_array_constructor!(
-        env,
-        global,
-        "BigInt64Array",
-        env.world().bigint64array_constructor.as_ptr() as *mut JsObject,
-        env.world().bigint64array_proto.as_ptr() as *mut JsObject,
-        8,
-        oxide_builtins_typed_arrays::typed_array::bigint64array_constructor
-    );
-    bind_typed_array_constructor!(
-        env,
-        global,
-        "BigUint64Array",
-        env.world().biguint64array_constructor.as_ptr() as *mut JsObject,
-        env.world().biguint64array_proto.as_ptr() as *mut JsObject,
-        8,
-        oxide_builtins_typed_arrays::typed_array::biguint64array_constructor
-    );
+    for (name, ctor_slot, proto_slot, bpe, ctor_fn) in typed_array_ctor_table!(env.world()) {
+        bind_typed_array_constructor!(
+            env,
+            global,
+            name,
+            ctor_slot.as_ptr() as *mut JsObject,
+            proto_slot.as_ptr() as *mut JsObject,
+            bpe,
+            ctor_fn
+        );
+    }
 }

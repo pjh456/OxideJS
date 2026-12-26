@@ -254,6 +254,13 @@ macro_rules! builtin_family_rows {
             pub fn any(&self) -> bool {
                 self.any_builtin_dirty() || self.global
             }
+
+            /// 按家族查脏位：对 [`BuiltinFamily`] 穷尽匹配，家族表加行自动覆盖。
+            pub const fn is_dirty(&self, fam: BuiltinFamily) -> bool {
+                match fam {
+                    $( BuiltinFamily::$fam => self.$field, )+
+                }
+            }
         }
     };
 }

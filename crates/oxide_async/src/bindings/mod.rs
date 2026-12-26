@@ -81,7 +81,7 @@ pub mod builtin_registry;
 use std::sync::Arc;
 
 use oxide_kernel::builtin::BuiltinWorld;
-use oxide_kernel::kernel::{BuiltinDirtySet, KernelCore, KernelSession};
+use oxide_kernel::kernel::{BuiltinDirtySet, BuiltinFamily, KernelCore, KernelSession};
 use oxide_kernel::shape_forge::{ShapeForge, EMPTY_SHAPE_ID};
 use oxide_types::mem::P;
 use oxide_types::object::{JsObject, NativeFnPtr, PropAttributes};
@@ -166,10 +166,10 @@ pub fn run_host_object_hook(env: BindEnv<'_>, global: &mut JsObject) {
 
 #[macro_export]
 macro_rules! bind_constructor {
-    ($env:expr, $global:expr, $name:literal, $ctor_ptr:expr, $ctor_fn:path, $nargs:literal) => {{
+    ($env:expr, $global:expr, $name:expr, $ctor_ptr:expr, $ctor_fn:expr, $nargs:literal) => {{
         bind_constructor!($env, $global, $name, $ctor_ptr, $ctor_fn, $nargs, hash: false)
     }};
-    ($env:expr, $global:expr, $name:literal, $ctor_ptr:expr, $ctor_fn:path, $nargs:literal, hash: $hash:literal) => {{
+    ($env:expr, $global:expr, $name:expr, $ctor_ptr:expr, $ctor_fn:expr, $nargs:literal, hash: $hash:literal) => {{
         let si = $env.string_forge().intern($name).0;
         let val = $crate::JsValue::from_js_object($ctor_ptr);
         if let Some(pos) = $env.shape_forge().lookup_position($global.shape_id(), si) {
@@ -1098,64 +1098,8 @@ pub fn bind_global_builtin_slots(
         bind_existing_global(core, global, name, value);
     }
 
-    for (name, ctor, native_fn) in [
-        (
-            "Int8Array",
-            &world.int8array_constructor,
-            oxide_builtins_typed_arrays::typed_array::int8array_constructor::<crate::vm::Vm> as *const (),
-        ),
-        (
-            "Uint8Array",
-            &world.uint8array_constructor,
-            oxide_builtins_typed_arrays::typed_array::uint8array_constructor::<crate::vm::Vm> as *const (),
-        ),
-        (
-            "Uint8ClampedArray",
-            &world.uint8clampedarray_constructor,
-            oxide_builtins_typed_arrays::typed_array::uint8clampedarray_constructor::<crate::vm::Vm> as *const (),
-        ),
-        (
-            "Int16Array",
-            &world.int16array_constructor,
-            oxide_builtins_typed_arrays::typed_array::int16array_constructor::<crate::vm::Vm> as *const (),
-        ),
-        (
-            "Uint16Array",
-            &world.uint16array_constructor,
-            oxide_builtins_typed_arrays::typed_array::uint16array_constructor::<crate::vm::Vm> as *const (),
-        ),
-        (
-            "Int32Array",
-            &world.int32array_constructor,
-            oxide_builtins_typed_arrays::typed_array::int32array_constructor::<crate::vm::Vm> as *const (),
-        ),
-        (
-            "Uint32Array",
-            &world.uint32array_constructor,
-            oxide_builtins_typed_arrays::typed_array::uint32array_constructor::<crate::vm::Vm> as *const (),
-        ),
-        (
-            "Float32Array",
-            &world.float32array_constructor,
-            oxide_builtins_typed_arrays::typed_array::float32array_constructor::<crate::vm::Vm> as *const (),
-        ),
-        (
-            "Float64Array",
-            &world.float64array_constructor,
-            oxide_builtins_typed_arrays::typed_array::float64array_constructor::<crate::vm::Vm> as *const (),
-        ),
-        (
-            "BigInt64Array",
-            &world.bigint64array_constructor,
-            oxide_builtins_typed_arrays::typed_array::bigint64array_constructor::<crate::vm::Vm> as *const (),
-        ),
-        (
-            "BigUint64Array",
-            &world.biguint64array_constructor,
-            oxide_builtins_typed_arrays::typed_array::biguint64array_constructor::<crate::vm::Vm> as *const (),
-        ),
-    ] {
-        configure_existing_ctor(ctor, native_fn, 3);
+    for (name, ctor, _proto, _bpe, ctor_fn) in crate::typed_array_ctor_table!(world) {
+        configure_existing_ctor(ctor, ctor_fn as *const (), 3);
         bind_existing_global(core, global, name, JsValue::from_js_object(ctor.as_ptr() as *mut JsObject));
     }
 
@@ -1191,14 +1135,64 @@ pub fn bind_global_builtin_slots(
     bind_existing_global(core, global, "globalThis", global_this);
 }
 
+/// 重绑绑定函数类型：家族表与尾段表共用。
+type RebindFn = fn(BindEnv<'_>, &mut JsObject);
+
+/// 重绑主链映射：家族 → 绑定函数；表序即绑定顺序，array 家族在
+/// TypedArrayFamily 之前，object 家族含连带调用（`bind_object_with_extras`）。
+const REBIND_FAMILIES: &[(BuiltinFamily, RebindFn)] = &[
+    (BuiltinFamily::Object, bind_object_with_extras),
+    (BuiltinFamily::Array, bind_array::bind_array),
+    (BuiltinFamily::ArrayBuffer, bind_array_buffer::bind_array_buffer),
+    (BuiltinFamily::SharedArrayBuffer, bind_shared_array_buffer::bind_shared_array_buffer),
+    (BuiltinFamily::DataView, bind_data_view::bind_data_view),
+    (BuiltinFamily::TypedArrayFamily, bind_typed_array::bind_typed_array),
+    (BuiltinFamily::ErrorFamily, bind_error::bind_error),
+    (BuiltinFamily::String, bind_string::bind_string),
+    (BuiltinFamily::Number, bind_number::bind_number),
+    (BuiltinFamily::Math, bind_math::bind_math),
+    (BuiltinFamily::Atomics, bind_atomics::bind_atomics),
+    (BuiltinFamily::Json, bind_json::bind_json),
+    (BuiltinFamily::Date, bind_date::bind_date),
+    (BuiltinFamily::Set, bind_set::bind_set),
+    (BuiltinFamily::Map, bind_map::bind_map),
+    (BuiltinFamily::Boolean, bind_boolean::bind_boolean),
+    (BuiltinFamily::Function, bind_function::bind_function),
+    (BuiltinFamily::Regexp, bind_regexp::bind_regexp),
+    (BuiltinFamily::SymbolFamily, bind_symbol::bind_symbol),
+    (BuiltinFamily::Temporal, bind_temporal::bind_temporal),
+    (BuiltinFamily::Intl, bind_intl::bind_intl),
+];
+
+/// 重绑尾段映射：stubs 独占块之后的家族；表序即绑定顺序。
+const REBIND_TAIL: &[(BuiltinFamily, RebindFn)] = &[
+    (BuiltinFamily::MessageChannel, bind_message_channel::bind_message_channel),
+    (BuiltinFamily::BroadcastChannel, bind_broadcast_channel::bind_broadcast_channel),
+    (BuiltinFamily::Event, bind_event::bind_event),
+    (BuiltinFamily::Console, bind_console::bind_console),
+];
+
+/// object 家族重绑：object 家族重建连带重建 6 个迭代器原型与两资源栈原型
+/// （其链到新 Object.prototype），须同步安装原型方法并让保留的 global
+/// 构造器指向新原型。
+fn bind_object_with_extras(env: BindEnv<'_>, global: &mut JsObject) {
+    bind_object::bind_object(env, global);
+    bind_iterator_protos(env);
+    sync_iterator_function_prototype(env, global);
+    bind_disposable_stack::bind_disposable_stack_protos(env);
+    bind_disposable_stack::sync_disposable_stack_ctor(env, global);
+    bind_async_disposable_stack::bind_async_disposable_stack_protos(env);
+    bind_async_disposable_stack::sync_async_disposable_stack_ctor(env, global);
+}
+
 /// 按脏标记重绑被污染的内置对象；`dirty` 为 `None` 时绑定全部（初始化路径）。
 ///
 /// `realm_id` 是 session 所属 realm 的编号：well-known 符号键按 (realm 编号,
 /// 局部下标) 编码，realm 编号为 0 时与旧编码逐字节一致。
 ///
 /// # 注意事项
-/// 维护：新增 `BuiltinDirtySet` 分组时，须同步更新本重绑映射、`BuiltinSnapshot` 与
-/// `BuiltinWorld::rebuild_with_dirty()`。
+/// 维护：新增 `BuiltinDirtySet` 分组时，须同步更新 `REBIND_FAMILIES` /
+/// `REBIND_TAIL`、`BuiltinSnapshot` 与 `BuiltinWorld::rebuild_with_dirty()`。
 pub fn rebind_dirty_builtins(
     core: &Arc<KernelCore>, session: &mut KernelSession, dirty: Option<&BuiltinDirtySet>, realm_id: u32,
 ) {
@@ -1210,79 +1204,13 @@ pub fn rebind_dirty_builtins(
         realm_id,
     };
 
-    if dirty.is_none_or(|d| d.object) {
-        bind_object::bind_object(env, global);
-        // object 家族重建连带重建 6 个迭代器原型与两资源栈原型（其链到新
-        // Object.prototype），须同步安装原型方法并让保留的 global 构造器指向新原型。
-        bind_iterator_protos(env);
-        sync_iterator_function_prototype(env, global);
-        bind_disposable_stack::bind_disposable_stack_protos(env);
-        bind_disposable_stack::sync_disposable_stack_ctor(env, global);
-        bind_async_disposable_stack::bind_async_disposable_stack_protos(env);
-        bind_async_disposable_stack::sync_async_disposable_stack_ctor(env, global);
-    }
-    if dirty.is_none_or(|d| d.array) {
-        bind_array::bind_array(env, global);
-    }
-    if dirty.is_none_or(|d| d.array_buffer) {
-        bind_array_buffer::bind_array_buffer(env, global);
-    }
-    if dirty.is_none_or(|d| d.shared_array_buffer) {
-        bind_shared_array_buffer::bind_shared_array_buffer(env, global);
-    }
-    if dirty.is_none_or(|d| d.data_view) {
-        bind_data_view::bind_data_view(env, global);
-    }
-    if dirty.is_none_or(|d| d.typed_array_family) {
-        bind_typed_array::bind_typed_array(env, global);
-    }
-    if dirty.is_none_or(|d| d.error_family) {
-        bind_error::bind_error(env, global);
-    }
-    if dirty.is_none_or(|d| d.string) {
-        bind_string::bind_string(env, global);
-    }
-    if dirty.is_none_or(|d| d.number) {
-        bind_number::bind_number(env, global);
-    }
-    if dirty.is_none_or(|d| d.math) {
-        bind_math::bind_math(env, global);
-    }
-    if dirty.is_none_or(|d| d.atomics) {
-        bind_atomics::bind_atomics(env, global);
-    }
-    if dirty.is_none_or(|d| d.json) {
-        bind_json::bind_json(env, global);
-    }
-    if dirty.is_none_or(|d| d.date) {
-        bind_date::bind_date(env, global);
-    }
-    if dirty.is_none_or(|d| d.set) {
-        bind_set::bind_set(env, global);
-    }
-    if dirty.is_none_or(|d| d.map) {
-        bind_map::bind_map(env, global);
-    }
-    if dirty.is_none_or(|d| d.boolean) {
-        bind_boolean::bind_boolean(env, global);
-    }
-    if dirty.is_none_or(|d| d.function) {
-        bind_function::bind_function(env, global);
-    }
-    if dirty.is_none_or(|d| d.regexp) {
-        bind_regexp::bind_regexp(env, global);
-    }
-    if dirty.is_none_or(|d| d.symbol_family) {
-        bind_symbol::bind_symbol(env, global);
-    }
-    if dirty.is_none_or(|d| d.temporal) {
-        bind_temporal::bind_temporal(env, global);
-    }
-    if dirty.is_none_or(|d| d.intl) {
-        bind_intl::bind_intl(env, global);
+    for &(fam, bind) in REBIND_FAMILIES {
+        if dirty.is_none_or(|d| d.is_dirty(fam)) {
+            bind(env, global);
+        }
     }
     // 独占函数（bind_stubs / bind_weak_set / bind_weak_map）需要 session 的可变
-    // 借用，与 env 的共享借用冲突；env 的最后一次使用在上面的 temporal 分支，
+    // 借用，与 env 的共享借用冲突；env 的最后一次使用在上面的主链循环，
     // 独占调用之后重建 env 供后续分支使用。
     if dirty.is_none_or(|d| d.stubs) {
         bind_stubs::bind_stubs(core, session, global, realm_id);
@@ -1304,17 +1232,10 @@ pub fn rebind_dirty_builtins(
     if dirty.is_none_or(|d| d.stubs) {
         bind_bigint::bind_bigint(env, global);
     }
-    if dirty.is_none_or(|d| d.message_channel) {
-        bind_message_channel::bind_message_channel(env, global);
-    }
-    if dirty.is_none_or(|d| d.broadcast_channel) {
-        bind_broadcast_channel::bind_broadcast_channel(env, global);
-    }
-    if dirty.is_none_or(|d| d.event) {
-        bind_event::bind_event(env, global);
-    }
-    if dirty.is_none_or(|d| d.console) {
-        bind_console::bind_console(env, global);
+    for &(fam, bind) in REBIND_TAIL {
+        if dirty.is_none_or(|d| d.is_dirty(fam)) {
+            bind(env, global);
+        }
     }
     // ShadowRealm 构造器同为 Box 分配对象（不占脏位），无条件重绑，幂等。
     bind_shadow_realm::bind_shadow_realm(env, global);

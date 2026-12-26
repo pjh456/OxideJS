@@ -3,7 +3,9 @@
 pub use oxide_code_cache::CodeForge;
 /// kernel 会话与内置对象 id（本体在 `oxide_builtin_world`，此处再导出保持既有路径有效）。
 pub mod kernel {
-    pub use oxide_builtin_world::kernel::{BuiltinDirtySet, BuiltinId, BuiltinSnapshot, KernelSession, NUM_BUILTINS};
+    pub use oxide_builtin_world::kernel::{
+        BuiltinDirtySet, BuiltinFamily, BuiltinId, BuiltinSnapshot, KernelSession, NUM_BUILTINS,
+    };
     pub use oxide_forge::{KernelConfig, KernelCore};
 }
 /// 内置对象世界（本体在 `oxide_builtin_world`）。
