@@ -118,14 +118,15 @@ struct SendEngine(Arc<Engine>);
 unsafe impl Send for SendEngine {}
 
 /// 子进程 per-test 看门狗预算：非子进程返回 None（并行模式逐位不变）。
-/// 子进程预算取监督者同一 `OXIDE_TEST262_TIMEOUT_SECS`（默认 10）减 1 秒，
-/// 保证子进程看门狗先于父进程超时触发：子进程记 timeout 跳过并续跑，父进程
-/// 看到新心跳不杀进程，重启税归零。下限 1 秒。
+/// 预算上限 5 秒（再慢的测试没有测的意义），且不超过监督者同一
+/// `OXIDE_TEST262_TIMEOUT_SECS`（默认 10）减 1 秒，保证子进程看门狗先于
+/// 父进程超时触发：子进程记 timeout 跳过并续跑，父进程看到新心跳不杀进程，
+/// 重启税归零。下限 1 秒。
 fn watchdog_budget(timeout_secs: Option<u64>, child: bool) -> Option<Duration> {
     if !child {
         return None;
     }
-    Some(Duration::from_secs(timeout_secs.unwrap_or(10).saturating_sub(1).max(1)))
+    Some(Duration::from_secs(timeout_secs.unwrap_or(10).saturating_sub(1).clamp(1, 5)))
 }
 
 /// 在带超时的线程上跑一个测试：到期返回 None（调用方记 timeout 跳过续跑），
@@ -594,8 +595,9 @@ mod tests {
     #[test]
     fn watchdog_budget_rules() {
         assert_eq!(super::watchdog_budget(None, false), None);
-        assert_eq!(super::watchdog_budget(None, true), Some(Duration::from_secs(9)));
-        assert_eq!(super::watchdog_budget(Some(10), true), Some(Duration::from_secs(9)));
+        assert_eq!(super::watchdog_budget(None, true), Some(Duration::from_secs(5)));
+        assert_eq!(super::watchdog_budget(Some(10), true), Some(Duration::from_secs(5)));
+        assert_eq!(super::watchdog_budget(Some(4), true), Some(Duration::from_secs(3)));
         assert_eq!(super::watchdog_budget(Some(1), true), Some(Duration::from_secs(1)));
     }
 
