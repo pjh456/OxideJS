@@ -100,37 +100,16 @@ where
     }
 }
 
-/// 只读核算 WeakSet 条目表字节（不释放），供 GC 账目核算；与
-/// `drop_weak_set_native` 同口径（盒本体 + 桶容量按条目尺寸计）。
-pub fn weak_set_native_size(obj: &JsObject) -> u64 {
-    if !obj.is_weak_set_obj() {
-        return 0;
-    }
-    let inner = weak_set_inner_of(obj);
-    if inner.is_null() {
-        return 0;
-    }
-    unsafe {
-        let inner = &*inner;
-        (std::mem::size_of::<WeakSetInner>() + inner.members.capacity() * std::mem::size_of::<(WeakKey, ())>()) as u64
-    }
-}
+weak_native_size!(
+    weak_set_native_size,
+    is_weak_set_obj,
+    weak_set_inner_of,
+    WeakSetInner,
+    (WeakKey, ()),
+    members
+);
 
-/// 释放 WeakSet 条目表，返回释放字节数供泄漏统计；释放后置空保证对象侧
-/// 幂等（收尾统一释放按表枚举不会再见）。
-pub fn drop_weak_set_native(obj: &mut JsObject) -> u64 {
-    let bytes = weak_set_native_size(obj);
-    if bytes == 0 {
-        return 0;
-    }
-    let inner = obj.native_data() as *mut WeakSetInner;
-    // SAFETY: inner 非空（weak_set_native_size 已验证），Box::from_raw 恰好释放一次。
-    unsafe {
-        drop(Box::from_raw(inner));
-    }
-    obj.set_native_data(std::ptr::null_mut());
-    bytes
-}
+weak_native_drop!(drop_weak_set_native, weak_set_native_size, WeakSetInner);
 
 /// 读条目数（测试探针）：非 WeakSet 或盒缺失返回 0。
 pub fn weak_set_entry_count(obj: &JsObject) -> usize {

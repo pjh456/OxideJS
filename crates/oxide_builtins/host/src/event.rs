@@ -21,6 +21,45 @@ use oxide_types::value::JsValue;
 
 use oxide_runtime_api::{recv_reg, NativeResult, ProtoKind, VmHost};
 
+/// 事件系载荷盒 size 自由函数族：判型取盒指针 → 核算 `Box<Inner>` 字节。
+macro_rules! event_size_fn {
+    ($name:ident, $ptr_fn:ident, $inner:ty) => {
+        /// 只读核算载荷盒字节（不释放）。
+        pub fn $name(obj: &JsObject) -> u64 {
+            let Some(ptr) = $ptr_fn(obj) else {
+                return 0;
+            };
+            if ptr.is_null() {
+                return 0;
+            }
+            mem::size_of::<$inner>() as u64
+        }
+    };
+}
+
+/// 事件系载荷盒 drop 自由函数族：size 判零 → 取盒指针 → `Box::from_raw` 释放
+/// 一次 → 槽置空保证幂等。
+macro_rules! event_drop_fn {
+    ($name:ident, $size_fn:ident, $ptr_fn:ident) => {
+        /// 释放载荷盒，返回释放字节数；槽置空保证重复调用零释放（幂等）。
+        pub fn $name(obj: &mut JsObject) -> u64 {
+            let bytes = $size_fn(obj);
+            if bytes == 0 {
+                return 0;
+            }
+            let Some(ptr) = $ptr_fn(obj) else {
+                return 0;
+            };
+            // SAFETY: ptr 非空（$size_fn 已验证），Box::from_raw 恰好释放一次。
+            unsafe {
+                drop(Box::from_raw(ptr));
+            }
+            obj.set_native_fn(None);
+            bytes
+        }
+    };
+}
+
 /// Event 载荷盒：存于对象 `native_fn` 槽（`Box::into_raw`，realm 局部单线程）。
 /// `r#type` 是事件类型串（GC 字符串边），`target` / `current_target` 是目标
 /// 对象（GC 对象边，初始 null），其余为简单状态位。
@@ -132,36 +171,9 @@ pub fn event_native_edges(obj: &JsObject) -> Vec<JsValue> {
     vec![inner.r#type, inner.target, inner.current_target]
 }
 
-/// 只读核算 Event 载荷盒字节（不释放）。
-pub fn event_native_size(obj: &JsObject) -> u64 {
-    let Some(ptr) = event_payload_ptr(obj) else {
-        return 0;
-    };
-    if ptr.is_null() {
-        return 0;
-    }
-    mem::size_of::<EventInner>() as u64
-}
+event_size_fn!(event_native_size, event_payload_ptr, EventInner);
 
-/// 释放 Event 载荷盒（`Box<EventInner>`），返回释放字节数。
-///
-/// 盒 drop 时 type / target / current_target 的 JsValue 边随盒释放（GC 已
-/// 判定死对象）；槽置空保证重复调用零释放（幂等）。
-pub fn drop_event_native(obj: &mut JsObject) -> u64 {
-    let bytes = event_native_size(obj);
-    if bytes == 0 {
-        return 0;
-    }
-    let Some(ptr) = event_payload_ptr(obj) else {
-        return 0;
-    };
-    // SAFETY: ptr 非空（event_native_size 已验证），Box::from_raw 恰好释放一次。
-    unsafe {
-        drop(Box::from_raw(ptr));
-    }
-    obj.set_native_fn(None);
-    bytes
-}
+event_drop_fn!(drop_event_native, event_native_size, event_payload_ptr);
 
 /// 读事件类型串（GC 字符串边）。非事件系对象或无载荷盒返回 None。
 ///
@@ -594,37 +606,9 @@ pub fn message_event_native_edges(obj: &JsObject) -> Vec<JsValue> {
     edges
 }
 
-/// 只读核算 MessageEvent 载荷盒字节（不释放）。
-pub fn message_event_native_size(obj: &JsObject) -> u64 {
-    let Some(ptr) = message_event_payload_ptr(obj) else {
-        return 0;
-    };
-    if ptr.is_null() {
-        return 0;
-    }
-    mem::size_of::<MessageEventInner>() as u64
-}
+event_size_fn!(message_event_native_size, message_event_payload_ptr, MessageEventInner);
 
-/// 释放 MessageEvent 载荷盒（`Box<MessageEventInner>`），返回释放字节数。
-///
-/// 盒 drop 时基类字段与 data / origin / source / ports 的 JsValue 边随盒释放
-/// （GC 已判定死对象）；槽置空保证重复调用零释放（幂等）。
-pub fn drop_message_event_native(obj: &mut JsObject) -> u64 {
-    let bytes = message_event_native_size(obj);
-    if bytes == 0 {
-        return 0;
-    }
-    let Some(ptr) = message_event_payload_ptr(obj) else {
-        return 0;
-    };
-    // SAFETY: ptr 非空（message_event_native_size 已验证），Box::from_raw 恰好
-    // 释放一次。
-    unsafe {
-        drop(Box::from_raw(ptr));
-    }
-    obj.set_native_fn(None);
-    bytes
-}
+event_drop_fn!(drop_message_event_native, message_event_native_size, message_event_payload_ptr);
 
 /// 建一个 MessageEvent 载荷盒对象（`type` 串与 `data` 值），返回对象指针。
 ///
@@ -959,37 +943,9 @@ pub fn error_event_native_edges(obj: &JsObject) -> Vec<JsValue> {
     edges
 }
 
-/// 只读核算 ErrorEvent 载荷盒字节（不释放）。
-pub fn error_event_native_size(obj: &JsObject) -> u64 {
-    let Some(ptr) = error_event_payload_ptr(obj) else {
-        return 0;
-    };
-    if ptr.is_null() {
-        return 0;
-    }
-    mem::size_of::<ErrorEventInner>() as u64
-}
+event_size_fn!(error_event_native_size, error_event_payload_ptr, ErrorEventInner);
 
-/// 释放 ErrorEvent 载荷盒（`Box<ErrorEventInner>`），返回释放字节数。
-///
-/// 盒 drop 时基类字段与 message / filename / error 的 JsValue 边随盒释放
-/// （GC 已判定死对象）；槽置空保证重复调用零释放（幂等）。
-pub fn drop_error_event_native(obj: &mut JsObject) -> u64 {
-    let bytes = error_event_native_size(obj);
-    if bytes == 0 {
-        return 0;
-    }
-    let Some(ptr) = error_event_payload_ptr(obj) else {
-        return 0;
-    };
-    // SAFETY: ptr 非空（error_event_native_size 已验证），Box::from_raw 恰好
-    // 释放一次。
-    unsafe {
-        drop(Box::from_raw(ptr));
-    }
-    obj.set_native_fn(None);
-    bytes
-}
+event_drop_fn!(drop_error_event_native, error_event_native_size, error_event_payload_ptr);
 
 /// 建一个 ErrorEvent 载荷盒对象（`type` 串与 `message` 串），返回对象指针。
 ///
@@ -1298,37 +1254,9 @@ pub fn custom_event_native_edges(obj: &JsObject) -> Vec<JsValue> {
     edges
 }
 
-/// 只读核算 CustomEvent 载荷盒字节（不释放）。
-pub fn custom_event_native_size(obj: &JsObject) -> u64 {
-    let Some(ptr) = custom_event_payload_ptr(obj) else {
-        return 0;
-    };
-    if ptr.is_null() {
-        return 0;
-    }
-    mem::size_of::<CustomEventInner>() as u64
-}
+event_size_fn!(custom_event_native_size, custom_event_payload_ptr, CustomEventInner);
 
-/// 释放 CustomEvent 载荷盒（`Box<CustomEventInner>`），返回释放字节数。
-///
-/// 盒 drop 时基类字段与 detail 的 JsValue 边随盒释放（GC 已判定死对象）；
-/// 槽置空保证重复调用零释放（幂等）。
-pub fn drop_custom_event_native(obj: &mut JsObject) -> u64 {
-    let bytes = custom_event_native_size(obj);
-    if bytes == 0 {
-        return 0;
-    }
-    let Some(ptr) = custom_event_payload_ptr(obj) else {
-        return 0;
-    };
-    // SAFETY: ptr 非空（custom_event_native_size 已验证），Box::from_raw 恰好
-    // 释放一次。
-    unsafe {
-        drop(Box::from_raw(ptr));
-    }
-    obj.set_native_fn(None);
-    bytes
-}
+event_drop_fn!(drop_custom_event_native, custom_event_native_size, custom_event_payload_ptr);
 
 /// CustomEvent 构造器：`new CustomEvent(type, init)`。
 ///
