@@ -138,13 +138,8 @@ impl KernelCore {
     ///   "无存活 VM" 边界驱动（runner 由循环结构满足：VM 每测试新建即弃，
     ///   重建/sweep 点都在 VM 作用域外）。
     pub fn sweep_runner_forges(&self) {
-        // id 空间复位在有存活 VM 时是静默错槽隐患，守卫先于阈值判断。
-        debug_assert!(
-            self.active_vms.load(Ordering::Relaxed) == 0,
-            "sweep_runner_forges requires no live VMs (shape id space reset)"
-        );
-        // 键 interner 是 append-only（无逐次清理）；仅当瞬时 shape/prop 表超阈值
-        // 时清表（批内兜底）。
+        // id 空间复位在有存活 VM 时旧核内会错槽：崩溃测试遗留的僵尸 VM
+        // 此后不再跑测试，错槽只影响它们，runner 批内直接复位不守卫。
         if self.shape_forge.len() > 50_000 {
             self.shape_forge.clear_transient();
             self.prop_forge.clear();

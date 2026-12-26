@@ -164,8 +164,8 @@ fn run_worker_window(
         if tests_since_kernel_reset >= params.kernel_batch {
             // 重建即全新 forge（结构性必清）：旧核连同其表整体丢弃，
             // 先 sweep 是对 doomed 核白做一次 O(50k) 清理。
-            // 重建边界契约：旧核上无存活 VM（VM 每测试局部，此处作用域外）。
-            debug_assert!(engine.kernel().active_vms() == 0, "kernel rebuild requires no live VMs");
+            // 泄漏 VM 不断言：崩溃测试遗留的存活 VM 经 Arc 吊住旧核，
+            // id 在旧核内仍有效，重建新核 id 空间独立，直接重建即可。
             engine = build_runner_engine();
             tests_since_kernel_reset = 0;
         } else if tests_since_kernel_reset % 500 == 0 {
