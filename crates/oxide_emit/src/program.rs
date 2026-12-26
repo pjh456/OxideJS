@@ -362,7 +362,7 @@ impl Emitter {
     pub fn emit_program(
         &self, program: &oxide_parser::Program, repl_persist: bool, is_eval_script: bool, has_env: bool,
     ) -> Result<IRFunction, String> {
-        crate::emit_debug!("emit_program: {} stmts", program.body.len());
+        emit_debug!("emit_program: {} stmts", program.body.len());
         let mut ctx = CompileCtx::new();
         // 脚本顶层：var/function 声明需落到全局对象，let/const/class 不进全局。
         ctx.is_global_scope = true;

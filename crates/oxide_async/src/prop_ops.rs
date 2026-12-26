@@ -4,8 +4,8 @@
 use crate::vm::{
     canonical_index_of, canonical_index_units, ConstructArgs, FrameArgs, FrameContinuation, Vm, MAX_PROTO_CHAIN_DEPTH,
 };
+use crate::PropOps;
 use crate::SetContract;
-use crate::{ic_trace, vm_trace, PropOps};
 use oxide_bytecode::opcode::{Instr, OpCode};
 use oxide_kernel::prop_forge::PropTemplate;
 use oxide_runtime_api as coercion;

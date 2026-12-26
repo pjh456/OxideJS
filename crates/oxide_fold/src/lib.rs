@@ -21,6 +21,7 @@
 //! `abstract_eq_primitives` / `strict_equality`），与 emit 层字面量折叠同源，
 //! 杜绝两层折叠各自镜像运行时语义的漂移风险。
 
+#[macro_use]
 mod fold_log;
 mod fold_table;
 mod propagate;

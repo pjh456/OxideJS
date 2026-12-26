@@ -29,3 +29,7 @@ pub use subsystem::{SubsystemId, SUBSYSTEM_COUNT};
 
 #[doc(hidden)]
 pub use tracing;
+
+/// `define_crate_log!` 内部用于拼接宏名的 proc 宏，调用方无需直接使用。
+#[doc(hidden)]
+pub use paste::paste;

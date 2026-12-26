@@ -6,7 +6,6 @@ use parking_lot::RwLock;
 use rustc_hash::FxHasher;
 
 use crate::object::JsString;
-use crate::{types_debug, types_trace};
 
 /// 完整 64 位内容哈希。interner 的 hash→候选表碰撞风险可忽略。
 fn hash64(s: &str) -> u64 {

@@ -33,10 +33,13 @@
 // 自引用别名：迁入的内置实现模块保留 `oxide_runtime_api::` 路径写法。
 extern crate self as oxide_runtime_api;
 
+#[macro_use]
+pub mod builtins_log;
+#[macro_use]
+mod runtime_api_log;
+
 /// BigInt 内置对象实现（constructor 与 prototype 的 toString）。
 pub mod bigint;
-/// builtins 层日志宏（`builtins_error`/`builtins_info` 等），target 为 `oxide::builtins`。
-pub mod builtins_log;
 /// Error 内置对象的 `create_*` 构造助手与文本恢复（`split_kinded` 等）；
 /// Error 构造器与原型方法在 `oxide_builtins_core::error`。
 pub mod error;
@@ -61,7 +64,6 @@ mod coercion;
 mod host;
 /// builtin native 函数的三态返回值。
 mod native_result;
-mod runtime_api_log;
 
 pub use builtin_registry::{
     builtin_registry, register_builtin_registry, BuiltinConstValue, BuiltinCtorSlot, BuiltinRegistry, BuiltinSpec,

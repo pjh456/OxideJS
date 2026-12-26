@@ -3,7 +3,6 @@ use std::collections::HashSet;
 use std::mem::size_of;
 use std::time::Instant;
 
-use crate::{vm_debug, vm_info};
 use oxide_types::object::{Cell, JsObject, JsString, PropMetaEntry};
 use oxide_types::value::JsValue;
 use rustc_hash::FxBuildHasher;

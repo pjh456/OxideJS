@@ -11,7 +11,6 @@ use oxide_code_cache::CodeForge;
 use oxide_concurrency::SharedBufferLedger;
 use oxide_types::string_forge::PermInterner;
 
-use crate::kernel_info;
 use crate::prop_forge::PropForge;
 use crate::shape_forge::ShapeForge;
 

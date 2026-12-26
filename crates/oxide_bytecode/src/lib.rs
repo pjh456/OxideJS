@@ -1,6 +1,6 @@
 #![doc = "OxideJS - Shared bytecode protocol and compiled module ABI"]
 
-/// bytecode 日志宏（`bytecode_error`/`bytecode_info` 等），target 为 `oxide::kernel`。
+#[macro_use]
 mod bytecode_log;
 
 /// 编译产物与常量池 ABI（[`CompiledModule`] / [`Constant`]）。

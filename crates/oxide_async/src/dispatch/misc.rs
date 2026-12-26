@@ -1,6 +1,5 @@
 use crate::vm::Vm;
 use crate::PropOps;
-use crate::{vm_error, vm_trace};
 use oxide_bytecode::opcode;
 use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
 use oxide_runtime_api as coercion;

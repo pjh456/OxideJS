@@ -5,8 +5,6 @@ use std::sync::Arc;
 use dashmap::DashMap;
 use parking_lot::RwLock;
 
-use crate::{kernel_debug, kernel_trace};
-
 /// 隐藏类（shape）的整数标识符。
 pub type ShapeId = u32;
 /// 属性名在字符串 intern 表（[`oxide_types::string_forge::PermInterner`]）中的 id。

@@ -1,5 +1,4 @@
 use crate::vm::Vm;
-use crate::vm_trace;
 use num_bigint::{BigInt, Sign};
 use num_traits::ToPrimitive;
 use oxide_runtime_api as coercion;

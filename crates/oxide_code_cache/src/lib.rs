@@ -4,14 +4,15 @@
 //! 缓存自身不解析/编译 JS；键的计算与编译回调均由编译器侧提供。
 //! LRU 上限约束内存，供 eval 循环/REPL 等重复编译场景复用产物。
 
+#[macro_use]
+mod code_cache_log;
+
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 
 use lru::LruCache;
 use oxide_bytecode::CompiledModule;
 use parking_lot::Mutex;
-
-mod code_cache_log;
 
 /// 以调用方提供的安全模块哈希为键的共享编译模块缓存。
 ///

@@ -1,5 +1,4 @@
 use crate::PropOps;
-use crate::{ic_debug, ic_trace, vm_trace};
 use oxide_bytecode::opcode::IC_EXT_WORDS;
 use oxide_runtime_api as coercion;
 use oxide_runtime_api::HostProperties;

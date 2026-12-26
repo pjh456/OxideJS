@@ -119,7 +119,7 @@ impl Compiler {
 
     /// 编译整个 script program：AST → IR（`Emitter::emit_program`）→ 统一 IR 管线。
     pub fn compile(&self, program: &oxide_parser::Program) -> Result<CompiledModule, String> {
-        crate::compiler_debug!("compile: starting...");
+        compiler_debug!("compile: starting...");
         let ir = Emitter::new()
             .with_source_encoded(self.is_source_encoded)
             .with_eval_with_chain(self.eval_with_chain_len)
@@ -136,7 +136,7 @@ impl Compiler {
         &self, program: &oxide_parser::Program, module_path: &str,
         loader: &mut dyn oxide_emit::module::ModuleSourceLoader,
     ) -> Result<CompiledModule, String> {
-        crate::compiler_debug!("compile_module: starting...");
+        compiler_debug!("compile_module: starting...");
         let ir = Emitter::new().emit_program_module(program, module_path, loader)?;
         let mut module = self.compile_ir(ir)?;
         module.is_es_module = true;
@@ -149,7 +149,7 @@ impl Compiler {
     /// 零删除复用由版本号缓存吸收：DCE 零删除把 Pass A CFG 种子进缓存，精确 DCE
     /// 零删除不动版本号，第三轮活集在版本推进后自然重建。
     fn compile_ir(&self, ir: oxide_ir::IRFunction) -> Result<CompiledModule, String> {
-        crate::compiler_debug!("compile_ir: after emit {} insts", ir.insts.len());
+        compiler_debug!("compile_ir: after emit {} insts", ir.insts.len());
         let mut pm = crate::pipeline::PassManager::new(ir);
         // 常量折叠：单向前扫常量传播加就地改写，接在 emit 与 DCE 之间。
         // 不删指令、不重映射 label，改写造成的缓存失效由版本号吸收。
@@ -158,7 +158,7 @@ impl Compiler {
         // 有删除或 DCE 关闭时缓存作废/为空（须重建）。
         if self.enable_dce {
             pm.dce(); // 顶层函数；nested 不递归
-            crate::compiler_debug!("compile: after DCE {} insts", pm.ir().insts.len());
+            compiler_debug!("compile: after DCE {} insts", pm.ir().insts.len());
         }
         if self.enable_regalloc && !pm.ir().const_overflow {
             // 优化管线：liveness → 精确 DCE → 重算 liveness → RegAlloc → 调用窗口编码
@@ -176,9 +176,9 @@ impl Compiler {
             // RegAlloc 改写指令（虚拟寄存器→物理号并插入 spill）后版本号推进，
             // 重建第三轮物理级活集，为调用点存活上界提供输入
             pm.encode_call_window();
-            crate::compiler_debug!("compile: after regalloc {} insts", pm.ir().insts.len());
+            compiler_debug!("compile: after regalloc {} insts", pm.ir().insts.len());
         }
-        crate::compiler_debug!("compile: done, {} instructions", pm.ir().insts.len());
+        compiler_debug!("compile: done, {} instructions", pm.ir().insts.len());
         let mut module = lower_owned(pm.into_ir())?;
         crate::flatten::flatten_submodules(&mut module);
         Ok(module)

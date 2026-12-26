@@ -17,7 +17,7 @@ use crate::IRFunction;
 /// 五个堆字段由克隆改为移动，nested 递归由借用改为移动；
 /// 产物字节码与借用版逐字节完全一致。溢出/标签错误消息串是下游解析的契约键，改动须同步更新下游匹配。
 pub fn lower_owned(f: IRFunction) -> Result<CompiledModule, String> {
-    crate::ir_debug!("lower: {} insts", f.insts.len());
+    ir_debug!("lower: {} insts", f.insts.len());
     // 常量池检查（先于寄存器——超大常量池伴生的海量 vreg 会使后续检查的
     // 稠密 bitset 表示爆内存；常量池超限是更基础的失效，先报它）
     if f.const_overflow || f.constants.len() > u16::MAX as usize {

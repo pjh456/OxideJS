@@ -773,7 +773,7 @@ impl Emitter {
     pub fn emit_program_module(
         &self, program: &oxide_parser::Program, module_path: &str, loader: &mut dyn ModuleSourceLoader,
     ) -> Result<IRFunction, String> {
-        crate::emit_debug!("emit_program_module: {} stmts", program.body.len());
+        emit_debug!("emit_program_module: {} stmts", program.body.len());
         // 顶层模块路径归一为规范绝对路径：自导入身份比较（resolved.path ==
         // module_path）与 base_dir 需与加载器 resolve 的 canonicalize 绝对口径
         // 一致——若保留相对发现路径，自导入比较恒 false、自导入被当外部依赖

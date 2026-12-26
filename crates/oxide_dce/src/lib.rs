@@ -17,6 +17,7 @@
 //! （`Some`，有删除为 `None`），`dce_precise` 返回 `PreciseOutcome`
 //! （`live_reusable` 标记第一轮活集是否仍有效）。
 
+#[macro_use]
 mod dce_log;
 mod iter_sweep;
 mod precise_sweep;

@@ -8,6 +8,7 @@
 //! （异常边）→ `finalize`（exit 哨兵 + preds 反推）。每阶段是独立文件的纯函数，
 //! 中间产物（heads / blocks / exit_id）显式传参，无共享可变状态。
 
+#[macro_use]
 mod cfg_log;
 mod exception;
 mod finalize;

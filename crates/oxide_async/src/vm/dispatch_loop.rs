@@ -9,8 +9,8 @@ use oxide_runtime_api as coercion;
 use oxide_types::value::JsValue;
 
 use super::Vm;
+use crate::binary_arith;
 use crate::dispatch::arithmetic::int_div;
-use crate::{binary_arith, vm_error, vm_trace, vm_warn};
 
 /// 纯转发臂体：单次 dispatch 调用并 `?` 传播，无其他逻辑。
 macro_rules! fwd {

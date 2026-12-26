@@ -5,9 +5,10 @@
 //! liveIn/liveOut 不动点）→ `ranges`（块内反向扫描逐指令 live 集）。gen/kill 直接消费
 //! contract.rs def_reg/use_regs，None→0 / This→254 / NewTarget→255 零重复映射。
 
+#[macro_use]
+mod liveness_log;
 mod dataflow;
 mod live_info;
-mod liveness_log;
 mod ranges;
 
 pub use live_info::{bitset_get, LiveInfo};

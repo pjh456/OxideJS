@@ -1,6 +1,5 @@
 use crate::vm::{Completion, ConstructArgs, FrameArgs, FrameContinuation, PendingAsyncEscape, TryHandler, Vm};
 use crate::vm_dispatch_misc::DisposePhase;
-use crate::vm_trace;
 use crate::PropOps;
 use oxide_bytecode::opcode;
 use oxide_runtime_api::HostCalls;
@@ -40,7 +39,7 @@ impl Vm {
                     let arg_count = (ext & 0xFF) as usize;
                     // ext 高 8 位 = 调用点存活上界（0 = 未编码/全量），压帧窗口按此截断。
                     let call_window = (ext >> 8) as u8;
-                    crate::vm_debug!("CALL rd={} this={} args={} depth={}", rd, this_reg, arg_count, self.frames.len());
+                    vm_debug!("CALL rd={} this={} args={} depth={}", rd, this_reg, arg_count, self.frames.len());
 
                     // Proxy [[Call]]：apply trap 权威（target, thisArgument,
                     // argumentsList）；trap 缺失落穿 target 的普通调用路径。
@@ -134,7 +133,7 @@ impl Vm {
         } else {
             2
         };
-        crate::vm_debug!(
+        vm_debug!(
             "CALL target not callable: rd={} a={} b={} callee={:?} fn_flag={}",
             rd,
             a,
@@ -172,7 +171,7 @@ impl Vm {
         let ext = self.bytecode[self.pc];
         self.pc += 1;
         let arg_count = (ext & 0xFF) as usize;
-        crate::vm_debug!("CALL_NATIVE rd={} args={}", rd, arg_count);
+        vm_debug!("CALL_NATIVE rd={} args={}", rd, arg_count);
         self.dispatch_native_call(obj, callee, this_reg, first_arg_reg, arg_count)
     }
 
@@ -1120,7 +1119,7 @@ impl Vm {
         let rd = opcode::rd(instr) as usize;
         let result = self.regs[rd];
         let (for_of_count, for_in_count, dispose_count) = self.read_escape_counts();
-        crate::vm_debug!(
+        vm_debug!(
             "RETURN depth={} saved_pc={}",
             self.frames.len(),
             self.frames.last().map(|f| f.return_addr).unwrap_or(0)
@@ -1258,7 +1257,7 @@ impl Vm {
     }
 
     pub fn dispatch_try_begin(&mut self, instr: u32) {
-        crate::vm_trace!("TRY_BEGIN frame_depth={}", self.frames.len());
+        vm_trace!("TRY_BEGIN frame_depth={}", self.frames.len());
         let offset = opcode::offset16(instr) as isize;
         let catch_pc = if offset == 0 {
             None

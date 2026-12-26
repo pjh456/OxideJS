@@ -10,7 +10,6 @@ use oxide_bytecode::module::{CompiledModule, Constant};
 use crate::bindings;
 use crate::realm::Realm;
 use crate::vm::{TableGen, Vm};
-use crate::vm_info;
 use crate::vm_state::{GcState, IterState, ProfilingState, SampleState, SymbolState};
 use oxide_kernel::kernel::{KernelConfig, KernelCore, KernelSession};
 use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;

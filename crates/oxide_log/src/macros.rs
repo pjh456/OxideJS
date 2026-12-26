@@ -20,3 +20,37 @@ macro_rules! __log_event {
         }
     }};
 }
+
+/// 生成 crate 的五级日志宏：`define_crate_log!(前缀, "target", 匹配器, 转发表)`
+/// 展开为 `前缀_error!`/`前缀_warn!`/`前缀_info!`/`前缀_debug!`/`前缀_trace!`
+/// 五个 `#[macro_export]` 宏，各自经 [`__log_event!`] 转发，target 为传入字面量。
+///
+/// 匹配器与转发表由调用方原样传入（通常 `($($a:tt)*)` 与 `$($a)*`），宏名经
+/// `paste` 拼接。调用方 crate 须依赖 oxide_log（宏体经 `::oxide_log` 路径引用）。
+#[macro_export]
+macro_rules! define_crate_log {
+    ($prefix:ident, $target:literal, $matcher:tt, $($body:tt)*) => {
+        $crate::paste! {
+            #[macro_export]
+            macro_rules! [< $prefix _error >] {
+                $matcher => { ::oxide_log::__log_event!($target, ::oxide_log::tracing::Level::ERROR, $($body)*) };
+            }
+            #[macro_export]
+            macro_rules! [< $prefix _warn >] {
+                $matcher => { ::oxide_log::__log_event!($target, ::oxide_log::tracing::Level::WARN, $($body)*) };
+            }
+            #[macro_export]
+            macro_rules! [< $prefix _info >] {
+                $matcher => { ::oxide_log::__log_event!($target, ::oxide_log::tracing::Level::INFO, $($body)*) };
+            }
+            #[macro_export]
+            macro_rules! [< $prefix _debug >] {
+                $matcher => { ::oxide_log::__log_event!($target, ::oxide_log::tracing::Level::DEBUG, $($body)*) };
+            }
+            #[macro_export]
+            macro_rules! [< $prefix _trace >] {
+                $matcher => { ::oxide_log::__log_event!($target, ::oxide_log::tracing::Level::TRACE, $($body)*) };
+            }
+        }
+    };
+}

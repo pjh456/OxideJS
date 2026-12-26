@@ -6,12 +6,13 @@ use std::time::Duration;
 
 use arc_swap::ArcSwap;
 
+#[macro_use]
+mod test262_log;
 mod chunked;
 mod config;
 mod discovery;
 mod harness;
 mod runner;
-mod test262_log;
 mod worker;
 use chunked::run_chunked;
 use config::RunConfig;

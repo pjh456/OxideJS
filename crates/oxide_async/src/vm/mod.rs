@@ -17,7 +17,6 @@ use smallvec::SmallVec;
 pub use crate::bindings::init_kernel_builtins;
 use crate::native::NativeFn;
 use crate::realm::Realm;
-use crate::vm_debug;
 use crate::vm_state::{IterState, ProfilingState, SampleState};
 use oxide_kernel::kernel::{KernelCore, KernelSession};
 use oxide_runtime_api::ModuleEvalState;

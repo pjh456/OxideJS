@@ -6,12 +6,13 @@
 //! （指令槽 vreg→phys 重写 + spill 插入 + 参数连续性 MOV + label 重建）+ finish.rs
 //! （元数据回写）。`alloc()` 是完整改写 pass 入口，`color()` 只产决策。
 
+#[macro_use]
+mod regalloc_log;
 mod alloc_map;
 mod call_window;
 mod color;
 mod finish;
 mod graph;
-mod regalloc_log;
 mod rewrite;
 
 pub use alloc_map::{Alloc, AllocMap, FreshKind, FreshVreg, SpillPlan};

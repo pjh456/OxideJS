@@ -4,7 +4,6 @@ use oxide_types::object::JsObject;
 use oxide_types::value::JsValue;
 
 use crate::vm::Vm;
-use crate::vm_trace;
 
 impl Vm {
     pub fn dispatch_member_op(&mut self, op: OpCode, rd: usize, a: usize, b: usize) -> Result<(), String> {

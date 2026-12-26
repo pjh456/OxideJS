@@ -4,7 +4,6 @@
 use oxide_types::value::JsValue;
 
 use crate::vm::Vm;
-use crate::vm_warn;
 
 use super::{Microtask, MAX_DRAIN_JOBS};
 

@@ -1,8 +1,9 @@
 #![doc = "OxideJS - JavaScript parser (oxc_parser re-export)"]
 
+#[macro_use]
+mod parser_log;
 mod call_lhs_rewrite;
 mod error;
-mod parser_log;
 mod redeclaration_filter;
 
 use std::borrow::Cow;

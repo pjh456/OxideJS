@@ -5,6 +5,8 @@
 //! mark-sweep GC、VM 池、native 函数绑定、内置对象初始化与 Promise 运行时
 //! （状态盒 + 微任务队列）。核心入口为 [`vm::Vm`]。
 
+#[macro_use]
+pub mod vm_log;
 mod arguments_gc;
 mod async_disposable;
 mod async_from_sync;
@@ -46,8 +48,6 @@ pub mod suspended;
 pub mod vm;
 pub mod vm_dispatch_ctrl;
 pub mod vm_dispatch_misc;
-/// VM 层日志宏。
-pub mod vm_log;
 /// VM 池：多个 VM 实例的创建、复用与归还（[`vm_pool::VmPool`] / [`vm_pool::VmGuard`]）。
 pub mod vm_pool;
 pub mod vm_props;

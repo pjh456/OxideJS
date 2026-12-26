@@ -2,7 +2,6 @@ use crate::vm::{
     Completion, ConstructArgs, DisposeResumeKind, ForInIter, FrameArgs, FrameContinuation, PendingAsyncDispose,
     TryHandler, Vm, MAX_PROTO_CHAIN_DEPTH,
 };
-use crate::vm_trace;
 use crate::PropOps;
 use oxide_runtime_api::is_callable;
 use oxide_runtime_api::{push_units_to, to_boolean, to_units_full, HostCalls, HostProperties};

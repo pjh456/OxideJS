@@ -11,7 +11,6 @@ use oxide_types::value::JsValue;
 use super::frames::{CallFrame, FrameArgs, FrameContinuation};
 use super::{native_fn_ptr_to_fn, Vm};
 use crate::native::NativeFn;
-use crate::{vm_debug, vm_trace};
 
 /// 压帧构造三元组：构造结果寄存器、构造出的 this、new.target。
 ///

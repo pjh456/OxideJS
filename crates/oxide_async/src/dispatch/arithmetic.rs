@@ -1,5 +1,4 @@
 use crate::vm::Vm;
-use crate::vm_trace;
 use oxide_runtime_api as coercion;
 use oxide_types::value::JsValue;
 use smallvec::SmallVec;

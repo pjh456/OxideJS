@@ -1,5 +1,8 @@
 #![doc = "OxideJS 共享核心类型：ECMAScript 值、对象模型、形状存储、内存抽象与运行时错误类型。"]
 
+#[macro_use]
+mod types_log;
+
 /// mapped arguments 对象同步状态盒（参数寄存器与 arguments 存储值双向同步）。
 pub mod arguments_map;
 /// 运行时错误类型（[`JsError`] / [`JsErrorKind`]）。
@@ -21,9 +24,6 @@ pub mod shape;
 pub mod string_forge;
 /// ECMAScript 值（NaN-boxing 的 `JsValue`）。
 pub mod value;
-
-/// 类型层日志宏（`types_error`/`types_info` 等），target 为 `oxide::kernel`。
-mod types_log;
 
 /// 重导出 [`error`] 模块的运行时错误类型。
 pub use error::{JsError, JsErrorKind};

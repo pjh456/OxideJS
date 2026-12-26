@@ -7,7 +7,6 @@ use oxide_bytecode::opcode::OpCode;
 
 use crate::vm::{CallFrame, ConstructArgs, FrameArgs, FrameContinuation, InlineSyncState, TableGen, Vm};
 use crate::vm_dispatch_misc::DisposePhase;
-use crate::{vm_debug, vm_info, vm_trace, vm_warn};
 use oxide_types::object::{Cell, JsObject};
 use oxide_types::value::JsValue;
 

@@ -5,8 +5,9 @@
 //! （`structural_hash` / `compiled_module_hash`）供结构相等判断；编译缓存键由
 //! `compiled_module_cache_key`（源文本摘要，同键必同模块）计算。
 
-pub mod compiler;
+#[macro_use]
 pub mod compiler_log;
+pub mod compiler;
 pub mod compiler_service;
 pub mod flatten;
 pub mod hash;

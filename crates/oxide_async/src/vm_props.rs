@@ -1,6 +1,5 @@
 use crate::props_api::SetContract;
 use crate::vm::{Vm, MAX_PROTO_CHAIN_DEPTH};
-use crate::vm_trace;
 use crate::PropOps;
 use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
 use oxide_runtime_api as coercion;

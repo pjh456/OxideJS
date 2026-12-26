@@ -8,6 +8,7 @@ description = "OxideJS - Shared bytecode protocol and compiled module ABI"
 
 [dependencies]
 num-bigint = "0.4"
+oxide_log = { path = "../oxide_log" }
 
 [lints]
 workspace = true

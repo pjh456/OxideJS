@@ -11,9 +11,10 @@
 //!
 //! 分析视图（CFG/LiveInfo/AllocMap）是 pass 输出，不住进 IR。
 
+#[macro_use]
+mod ir_log;
 pub mod contract;
 pub mod inst;
-mod ir_log;
 pub mod lower;
 pub mod operand;
 
