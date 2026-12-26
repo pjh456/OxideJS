@@ -789,13 +789,15 @@ impl Vm {
 
     /// 设置逐指令 trace 开关（开启后 dispatch 主循环逐指令向 stderr 写
     /// `pc + opcode + 操作数` 行，pc 为字节码 word 序号，与反汇编 offset 同单位）。
+    /// 观测位域在 dispatch 入口打包：运行中置位到下一次 dispatch 重入生效。
     pub fn set_instruction_trace(&mut self, on: bool) {
         self.trace_instructions = on;
     }
 
     /// 设置 last-pc 现场文件路径（开启后 dispatch 主循环每 2^16 指令追加写一行
     /// `pc/opcode/flat_id/frames`，供监督者超时/崩溃杀子进程后读回挂死点）；
-    /// None 清除。
+    /// None 清除。观测位域在 dispatch 入口打包：运行中置位到下一次 dispatch
+    /// 重入生效。
     pub fn set_pc_watch(&mut self, path: Option<PathBuf>) {
         self.pc_watch = path;
     }

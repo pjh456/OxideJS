@@ -73,10 +73,12 @@ impl Vm {
     ///   槽，槽值仅在 run/帧入口重载，进入循环前须保证已重载。
     ///
     /// # 步骤
-    /// 1. 循环前缓存 `max_steps`/`max_alloc_bytes`，嵌套重入按 hop 计数兜底采样。
+    /// 1. 循环前缓存 `max_steps`/`max_alloc_bytes` 并打包观测位域，嵌套重入按
+    ///    hop 计数兜底采样。
     /// 2. 指令边界采执行期 GC 安全点（仅顶层 `native_call_depth == 0`）。
-    /// 3. 检查步数上限、单 run 分配上限与 pc 越界，超限按错误返回。
-    /// 4. 解码当前指令、递增 pc，按 OpCode 分派到处理器。
+    /// 3. 检查 pc 越界；位域非零时检查步数上限与分配上限，超限按错误返回。
+    /// 4. 解码当前指令、递增 pc，位域非零时执行 trace、pc_watch 与采样。
+    /// 5. 按 OpCode 分派到处理器。
     ///
     /// # 边界与前提
     /// - 嵌套 dispatch（原生 builtin 重入执行 JS）不推进顶层 `steps`，靠重入
@@ -96,6 +98,30 @@ impl Vm {
         // 未设覆盖的宿主（CLI/REPL/bench/test262）读到的值与改动前逐位一致。
         let max_steps = self.max_steps_override.or(self.kernel_core.config.max_steps);
         let max_alloc_bytes = self.kernel_core.config.max_alloc_bytes;
+        // 观测位域：步数上限、分配上限、逐指令 trace、pc_watch 与指令周期采样
+        // 在循环前打包一次，位域全零时热路径每指令只剩一次分支。位域在 dispatch
+        // 重入时打包：运行中经 setter 置位到下一次 dispatch 重入生效。
+        const OBS_STEP: u32 = 1 << 0;
+        const OBS_ALLOC: u32 = 1 << 1;
+        const OBS_TRACE: u32 = 1 << 2;
+        const OBS_WATCH: u32 = 1 << 3;
+        const OBS_SAMPLE: u32 = 1 << 4;
+        let mut obs: u32 = 0;
+        if max_steps.is_some() {
+            obs |= OBS_STEP;
+        }
+        if max_alloc_bytes.is_some() {
+            obs |= OBS_ALLOC;
+        }
+        if self.trace_instructions {
+            obs |= OBS_TRACE;
+        }
+        if self.pc_watch.is_some() {
+            obs |= OBS_WATCH;
+        }
+        if self.sampling.period != 0 {
+            obs |= OBS_SAMPLE;
+        }
         let mut steps: u64 = 0;
         // 小重入泵送盲区：native 终端循环泵送短 JS 重入时，顶层 steps 不推进、
         // 每次重入 dispatch 太短到不了循环内 64 指令采样点，分配上限结构性永不
@@ -164,28 +190,6 @@ impl Vm {
                     self.maybe_collect_in_run();
                 }
             }
-            if let Some(max_steps) = max_steps {
-                if steps > max_steps {
-                    vm_warn!("dispatch: step limit {} exceeded at pc={}", max_steps, self.pc);
-                    self.profiling.set_instruction_count(steps);
-                    return Err(format!("VM step limit exceeded at pc={}", self.pc));
-                }
-            }
-            // 单 run 分配上限：账目盲区（属性区扩容）靠两层采样兜住——轻层每
-            // 64 指令读三个计数器，深层每 2^18 指令全量重算（含逐对象属性区
-            // 重算）；超限 run 按步数超限同款处理（默认 skip / --no-skip 下
-            // fail），防单测试 arena 高水位拖垮宿主。
-            if let Some(cap) = max_alloc_bytes {
-                let deep = (steps & 0x3FFFF) == 0;
-                if deep || (steps & 0x3F) == 0 {
-                    let used = if deep { self.run_alloc_bytes_full() as usize } else { self.run_alloc_bytes() };
-                    if used > cap {
-                        vm_warn!("dispatch: memory limit {cap} exceeded (used {used}) at pc={}", self.pc);
-                        self.profiling.set_instruction_count(steps);
-                        return Err(format!("VM memory limit {cap} exceeded (used {used}) at pc={}", self.pc));
-                    }
-                }
-            }
             if self.pc >= self.bytecode.len() {
                 let tail: Vec<String> = self
                     .bytecode
@@ -228,38 +232,75 @@ impl Vm {
             let b = opcode::b(instr) as usize;
             self.pc = pc + 1;
 
-            // 逐指令 trace：运行时开关短路（默认关闭，零输出零分配）；
-            // pc 为字节码 word 序号，与反汇编 offset 列同单位。
-            if self.trace_instructions {
-                eprintln!("pc={pc:4} {op:>16} rd={rd} a={a} b={b}");
-            }
-
-            // last-pc 现场：开启时每 2^16 指令追加写一行 pc/opcode/flat_id/frames，
-            // 供监督者超时/崩溃杀子进程后读回挂死点（精度 = 距挂死点 2^16 指令内）；
-            // 关闭时零输出零分配。
-            if let Some(watch) = self.pc_watch.as_ref() {
-                if (steps & 0xFFFF) == 0 {
-                    let line =
-                        format!("pc={pc} op={op} flat_id={} frames={}\n", self.active_flat_id, self.frames.len());
-                    let _ = std::fs::OpenOptions::new()
-                        .create(true)
-                        .append(true)
-                        .open(watch)
-                        .and_then(|mut f| f.write_all(line.as_bytes()));
+            // 观测判定：位域全零时全部跳过，热路径每指令只剩这一次分支；任一位
+            // 开启时按原顺序逐项执行。上限检查移到解码后，错误消息的 pc 取解码
+            // 前的局部变量，与改动前输出逐字节一致。
+            if obs != 0 {
+                if obs & OBS_STEP != 0 {
+                    if let Some(max_steps) = max_steps {
+                        if steps > max_steps {
+                            vm_warn!("dispatch: step limit {} exceeded at pc={}", max_steps, pc);
+                            self.profiling.set_instruction_count(steps);
+                            return Err(format!("VM step limit exceeded at pc={pc}"));
+                        }
+                    }
                 }
-            }
-
-            // 指令周期采样：开启时（周期为 2 的幂）每 period 条指令记一条样本
-            // (flat_id, pc, opcode, frames 深度, 表代际)，run 末聚合成 top-K
-            // 直方图；关闭时仅这一条可预测分支，零写零分配。
-            if self.sampling.period != 0 && (steps & (self.sampling.period - 1)) == 0 {
-                self.sampling.records.push((
-                    self.active_flat_id,
-                    pc as u32,
-                    op as u8,
-                    self.frames.len() as u32,
-                    self.active_table_gen,
-                ));
+                // 单 run 分配上限：账目盲区（属性区扩容）靠两层采样兜住——轻层每
+                // 64 指令读三个计数器，深层每 2^18 指令全量重算（含逐对象属性区
+                // 重算）；超限 run 按步数超限同款处理（默认 skip / --no-skip 下
+                // fail），防单测试 arena 高水位拖垮宿主。
+                if obs & OBS_ALLOC != 0 {
+                    if let Some(cap) = max_alloc_bytes {
+                        let deep = (steps & 0x3FFFF) == 0;
+                        if deep || (steps & 0x3F) == 0 {
+                            let used = if deep { self.run_alloc_bytes_full() as usize } else { self.run_alloc_bytes() };
+                            if used > cap {
+                                vm_warn!("dispatch: memory limit {cap} exceeded (used {used}) at pc={pc}");
+                                self.profiling.set_instruction_count(steps);
+                                return Err(format!("VM memory limit {cap} exceeded (used {used}) at pc={pc}"));
+                            }
+                        }
+                    }
+                }
+                // 逐指令 trace：运行时开关短路（默认关闭，零输出零分配）；
+                // pc 为字节码 word 序号，与反汇编 offset 列同单位。
+                if obs & OBS_TRACE != 0 {
+                    eprintln!("pc={pc:4} {op:>16} rd={rd} a={a} b={b}");
+                }
+                // last-pc 现场：开启时每 2^16 指令追加写一行 pc/opcode/flat_id/frames，
+                // 供监督者超时/崩溃杀子进程后读回挂死点（精度 = 距挂死点 2^16 指令内）；
+                // 关闭时零输出零分配。
+                if obs & OBS_WATCH != 0 {
+                    if let Some(watch) = self.pc_watch.as_ref() {
+                        if (steps & 0xFFFF) == 0 {
+                            let line = format!(
+                                "pc={pc} op={op} flat_id={} frames={}\n",
+                                self.active_flat_id,
+                                self.frames.len()
+                            );
+                            let _ = std::fs::OpenOptions::new()
+                                .create(true)
+                                .append(true)
+                                .open(watch)
+                                .and_then(|mut f| f.write_all(line.as_bytes()));
+                        }
+                    }
+                }
+                // 指令周期采样：开启时（周期为 2 的幂）每 period 条指令记一条样本
+                // (flat_id, pc, opcode, frames 深度, 表代际)，run 末聚合成 top-K
+                // 直方图；period 在运行中被清零时此处兜底不再采样。
+                if obs & OBS_SAMPLE != 0 {
+                    let period = self.sampling.period;
+                    if period != 0 && (steps & (period - 1)) == 0 {
+                        self.sampling.records.push((
+                            self.active_flat_id,
+                            pc as u32,
+                            op as u8,
+                            self.frames.len() as u32,
+                            self.active_table_gen,
+                        ));
+                    }
+                }
             }
 
             match op {
