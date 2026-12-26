@@ -76,7 +76,8 @@ pub use host::{
     HostProperties, HostRegisters, HostSymbols, HostValues, ModuleEvalState, ProtoKind, ShapeNode, VmHost,
 };
 pub use native_result::{
-    arraylike_get, create_new_array, engine_error, from_engine_error, is_callable, is_constructor_value, NativeResult,
+    arraylike_get, create_new_array, engine_error, from_engine_error, is_callable, is_constructor_value, recv_reg,
+    NativeResult,
 };
 pub use oxide_compiler_api::{CompilerService, ModuleSourceLoader};
 pub use oxide_ecma_ops::coercion::{

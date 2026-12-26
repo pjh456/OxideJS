@@ -2,7 +2,7 @@ use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
 use oxide_types::object::JsObject;
 use oxide_types::value::JsValue;
 
-use oxide_runtime_api::{NativeResult, ProtoKind, VmHost};
+use oxide_runtime_api::{recv_reg, NativeResult, ProtoKind, VmHost};
 
 use crate::regexp::build_groups_object;
 use oxide_runtime_api::builtins_debug;
@@ -1032,7 +1032,7 @@ fn builder_wrapper<H: VmHost>(vm: &mut H, input_val: JsValue, re_obj: JsValue) -
 /// - 对象 toString 抛出的原始异常原样传播
 /// - 包装器挂 `%StringIteratorPrototype%` → `%IteratorPrototype%` 链
 pub fn string_symbol_iterator<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     if this_val.is_null() || this_val.is_undefined() {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
@@ -1090,7 +1090,7 @@ pub fn string_symbol_iterator<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResul
 /// # 副作用
 /// - 写包装器 `[[Done]]` 槽；空匹配臂写匹配器 lastIndex。
 pub fn string_match_all_next<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     if !this_val.is_object() {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,

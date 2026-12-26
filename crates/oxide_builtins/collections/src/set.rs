@@ -1,6 +1,6 @@
 use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
 use oxide_runtime_api::set::{SetInner, SetKey};
-use oxide_runtime_api::{NativeResult, ProtoKind, VmHost};
+use oxide_runtime_api::{recv_reg, NativeResult, ProtoKind, VmHost};
 use oxide_types::object::JsObject;
 use oxide_types::value::JsValue;
 
@@ -107,7 +107,7 @@ pub fn drop_set_native(obj: &mut JsObject) -> u64 {
 /// # 边界与前提
 /// - 无实参或实参为 null/undefined 时返回空 Set，不触碰 adder。
 pub fn set_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let is_new_call = this_val.is_object() && {
         let set_proto = vm.builtin_proto(ProtoKind::SetProto);
         // 沿原型链查找 Set.prototype：`new Set()` 直接命中，子类 `super()` 经
@@ -170,7 +170,7 @@ pub fn set_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 
 /// `Set.prototype.add(value)`：插入元素，返回 this。
 pub fn set_add<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let inner = native_try!(get_set_inner(vm, this_val));
     let val = vm.reg(if args.len() > 1 { args[1] } else { 0 });
     unsafe {
@@ -181,7 +181,7 @@ pub fn set_add<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 
 /// `Set.prototype.has(value)`：元素是否存在。
 pub fn set_has<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let inner = native_try!(get_set_inner(vm, this_val));
     let val = vm.reg(if args.len() > 1 { args[1] } else { 0 });
     let found = unsafe { (*inner).contains(&SetKey(val)) };
@@ -190,7 +190,7 @@ pub fn set_has<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 
 /// `Set.prototype.delete(value)`：删除元素并返回是否删除成功。
 pub fn set_delete<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let inner = native_try!(get_set_inner(vm, this_val));
     let val = vm.reg(if args.len() > 1 { args[1] } else { 0 });
     let removed = unsafe { (*inner).shift_remove(&SetKey(val)) };
@@ -199,7 +199,7 @@ pub fn set_delete<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 
 /// `Set.prototype.clear()`：清空全部元素，返回 undefined。
 pub fn set_clear<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let inner = native_try!(get_set_inner(vm, this_val));
     unsafe {
         (*inner).clear();
@@ -210,7 +210,7 @@ pub fn set_clear<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 /// `Set.prototype.forEach(callbackfn, thisArg)`：按插入序对每个值调用回调，
 /// 回调参数为 `(value, value, set)`。迭代期间新增的元素也会被访问。
 pub fn set_for_each<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let inner = native_try!(get_set_inner(vm, this_val));
     let callback = vm.reg(if args.len() > 1 { args[1] } else { 0 });
     if !oxide_runtime_api::is_callable(callback) {
@@ -232,14 +232,14 @@ pub fn set_for_each<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 
 /// `Set.prototype.size` getter：返回元素数量。
 pub fn set_size<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let inner = native_try!(get_set_inner(vm, this_val));
     NativeResult::Ok(JsValue::float(unsafe { (*inner).len() } as f64))
 }
 
 /// `Set.prototype.entries()`：返回按插入序迭代 `[value, value]` 对的迭代器。
 pub fn set_entries<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let _inner = native_try!(get_set_inner(vm, this_val));
     let proto_ptr = vm.builtin_proto(ProtoKind::SetIteratorProto);
     NativeResult::Ok(oxide_builtins_iterators::iterator::make_collection_iterator(
@@ -252,7 +252,7 @@ pub fn set_entries<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 
 /// `Set.prototype.values()`：返回按插入序迭代值的迭代器。
 pub fn set_values<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let _inner = native_try!(get_set_inner(vm, this_val));
     let proto_ptr = vm.builtin_proto(ProtoKind::SetIteratorProto);
     NativeResult::Ok(oxide_builtins_iterators::iterator::make_collection_iterator(
@@ -265,7 +265,7 @@ pub fn set_values<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 
 /// `Set.prototype.keys()`：别名 `values()`（Set 无独立键），返回同样的迭代器。
 pub fn set_keys<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let _inner = native_try!(get_set_inner(vm, this_val));
     // Set 的 keys() 是 values() 的别名——返回同样的逐元素迭代器。
     let proto_ptr = vm.builtin_proto(ProtoKind::SetIteratorProto);
@@ -415,7 +415,7 @@ where
 /// # 注意事项
 /// 只调用 other 的 `keys`，不调用 `has`。
 pub fn set_union<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let inner = native_try!(get_set_inner(vm, this_val));
     let other = vm.reg(if args.len() > 1 { args[1] } else { 0 });
     let (rec_set, _size, _has, rec_keys) = match get_set_record(vm, other) {
@@ -441,7 +441,7 @@ pub fn set_union<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 /// 2. this 元素数 ≤ other 时：遍历 this，保留 other 的 `has(e)` 为真的元素（顺序为 this）。
 /// 3. 否则遍历 other 的 `keys()`，保留 this 中含有的元素（顺序为 other）。
 pub fn set_intersection<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let inner = native_try!(get_set_inner(vm, this_val));
     let other = vm.reg(if args.len() > 1 { args[1] } else { 0 });
     let (rec_set, rec_size, rec_has, rec_keys) = match get_set_record(vm, other) {
@@ -483,7 +483,7 @@ pub fn set_intersection<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 /// 2. this 元素数 ≤ other 时：遍历 this，保留 other 的 `has(e)` 为假的元素。
 /// 3. 否则复制 this，经 other 的 `keys()` 逐个移除存在的元素。
 pub fn set_difference<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let inner = native_try!(get_set_inner(vm, this_val));
     let other = vm.reg(if args.len() > 1 { args[1] } else { 0 });
     let (rec_set, rec_size, rec_has, rec_keys) = match get_set_record(vm, other) {
@@ -526,7 +526,7 @@ pub fn set_difference<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 /// 1. 取 SetRecord，复制 this 的 [[SetData]]。
 /// 2. 经 other 的 `keys()`：元素已在结果中则移除，否则追加。
 pub fn set_symmetric_difference<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let inner = native_try!(get_set_inner(vm, this_val));
     let other = vm.reg(if args.len() > 1 { args[1] } else { 0 });
     let (rec_set, _size, _has, rec_keys) = match get_set_record(vm, other) {
@@ -552,7 +552,7 @@ pub fn set_symmetric_difference<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeRes
 /// `Set.prototype.isSubsetOf(other)`：this 的每个元素都在 other 中。
 /// this 元素数 > other 的 size 时直接返回 false；否则遍历 this 调 other 的 `has`。
 pub fn set_is_subset_of<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let inner = native_try!(get_set_inner(vm, this_val));
     let other = vm.reg(if args.len() > 1 { args[1] } else { 0 });
     let (rec_set, rec_size, rec_has, _rec_keys) = match get_set_record(vm, other) {
@@ -579,7 +579,7 @@ pub fn set_is_subset_of<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 /// this 元素数 < other 的 size 时直接返回 false；否则经 other 的 `keys()` 逐元素
 /// 检查，提前发现不在时终止并 IteratorClose。
 pub fn set_is_superset_of<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let inner = native_try!(get_set_inner(vm, this_val));
     let other = vm.reg(if args.len() > 1 { args[1] } else { 0 });
     let (rec_set, rec_size, _has, rec_keys) = match get_set_record(vm, other) {
@@ -605,7 +605,7 @@ pub fn set_is_superset_of<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 /// `Set.prototype.isDisjointFrom(other)`：this 与 other 无公共元素。
 /// this 元素数 ≤ other 时遍历 this 调 other 的 `has`；否则遍历 other 的 `keys()`。
 pub fn set_is_disjoint_from<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let inner = native_try!(get_set_inner(vm, this_val));
     let other = vm.reg(if args.len() > 1 { args[1] } else { 0 });
     let (rec_set, rec_size, rec_has, rec_keys) = match get_set_record(vm, other) {

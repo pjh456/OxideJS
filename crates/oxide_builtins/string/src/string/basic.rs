@@ -1,4 +1,4 @@
-use oxide_runtime_api::{NativeResult, ProtoKind, VmHost};
+use oxide_runtime_api::{recv_reg, NativeResult, ProtoKind, VmHost};
 use oxide_types::object::JsObject;
 use oxide_types::value::JsValue;
 
@@ -124,7 +124,7 @@ pub fn string_value_of<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 /// `[[StringData]]` 包装对象。
 pub fn string_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let string_proto = vm.builtin_proto(ProtoKind::StringProto);
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let is_ctor = if this_val.is_object() {
         let ptr = this_val.as_js_object_ptr();
         if ptr.is_null() {

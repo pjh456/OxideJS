@@ -8,7 +8,7 @@ use oxide_types::private_key::{
 };
 use oxide_types::value::JsValue;
 
-use oxide_runtime_api::{NativeResult, ProtoKind, VmHost};
+use oxide_runtime_api::{recv_reg, NativeResult, ProtoKind, VmHost};
 
 use oxide_runtime_api::builtins_debug;
 
@@ -2792,7 +2792,7 @@ fn is_error_family(ptr: *mut JsObject) -> bool {
 /// 4. 读 `Symbol.toStringTag`：字符串覆盖品牌名，非字符串/缺失回退品牌名，
 ///    getter 抛错透传原异常。
 pub fn object_proto_to_string<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     if this_val.is_undefined() {
         return NativeResult::Ok(vm.new_string("[object Undefined]"));
     }

@@ -3,7 +3,7 @@ pub use oxide_runtime_api::error::{
     create_define_failure, create_error, create_from_text, create_kind_error, create_range_error,
     create_reference_error, create_syntax_error, create_type_error, create_uri_error, split_kinded,
 };
-use oxide_runtime_api::{engine_error, to_string_full, NativeResult, ProtoKind, VmHost};
+use oxide_runtime_api::{engine_error, recv_reg, to_string_full, NativeResult, ProtoKind, VmHost};
 use oxide_types::object::{JsObject, PropAttributes};
 use oxide_types::value::JsValue;
 
@@ -49,7 +49,7 @@ macro_rules! error_ctor {
         /// - 普通调用（如 `TypeError.call(obj)`）：自分配原型基为构造器
         ///   prototype 的新对象，忽略传入的 this。
         pub fn $name<H: VmHost>(host: &mut H, args: &[u8]) -> NativeResult {
-            let this_val = host.reg(if args.is_empty() { 0 } else { args[0] });
+            let this_val = recv_reg(host, args);
             let new_target = host.reg(255);
             let proto_ptr = host.builtin_proto(ProtoKind::$proto_kind);
             let this = if this_val.is_object() && new_target.is_object() {
@@ -132,7 +132,7 @@ pub fn install_error_cause<H: VmHost>(host: &mut H, obj: *mut JsObject, options:
 /// - args[3]=message 走完整 ToString 强制转换：对象经 ToPrimitive（string hint），
 ///   Symbol 抛 TypeError；用户 toString 抛出的异常原样传播。
 pub fn suppressed_error_constructor<H: VmHost>(host: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = host.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(host, args);
     let new_target = host.reg(255);
     let proto_ptr = host.builtin_proto(ProtoKind::SuppressedErrorProto);
     let obj = if this_val.is_object() && new_target.is_object() {
@@ -250,7 +250,7 @@ pub fn error_to_string<H: VmHost>(host: &mut H, args: &[u8]) -> NativeResult {
 ///   遮蔽访问器，到达不了 getter）；
 /// - name/message 经原型链 Get 读取，每次读取现算，不建 own 属性缓存。
 pub fn error_stack_getter<H: VmHost>(host: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = host.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(host, args);
     if !this_val.is_object() {
         return NativeResult::Err(create_type_error(host, "Error.prototype.stack getter called on non-object"));
     }
@@ -292,7 +292,7 @@ pub fn error_stack_getter<H: VmHost>(host: &mut H, args: &[u8]) -> NativeResult 
 /// 5. 有 own "stack" → [[Set]]：own 访问器调其 setter（无 setter → TypeError），
 ///    own 数据只更值并原样保留描述符（non-writable → TypeError）。
 pub fn error_stack_setter<H: VmHost>(host: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = host.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(host, args);
     if !this_val.is_object() {
         return NativeResult::Err(create_type_error(host, "Error.prototype.stack setter called on non-object"));
     }
@@ -347,7 +347,7 @@ pub fn error_is_error<H: VmHost>(host: &mut H, args: &[u8]) -> NativeResult {
 /// 3. property 为 String 且命中 "name"/"message" → 返回对应值；
 /// 4. 否则建普通对象（proto = %Object.prototype%）写 name/message。
 pub fn error_to_json<H: VmHost>(host: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = host.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(host, args);
     if !this_val.is_object() {
         return NativeResult::Err(create_type_error(host, "Error.prototype.toJSON called on non-object"));
     }

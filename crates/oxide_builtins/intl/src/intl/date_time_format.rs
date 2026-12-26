@@ -16,7 +16,9 @@ use icu::datetime::{
 use writeable::{PartsWrite, Writeable};
 
 use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
-use oxide_runtime_api::{to_boolean, to_number_full, to_object, to_string_full, NativeResult, ProtoKind, VmHost};
+use oxide_runtime_api::{
+    recv_reg, to_boolean, to_number_full, to_object, to_string_full, NativeResult, ProtoKind, VmHost,
+};
 use oxide_types::object::{JsObject, PropAttributes};
 use oxide_types::value::JsValue;
 
@@ -675,7 +677,7 @@ fn read_resolved<H: VmHost>(vm: &mut H, dtf: JsValue) -> ResolvedDtf {
 
 /// `get Intl.DateTimeFormat.prototype.format`：返回绑定到当前实例的格式化函数。
 pub fn date_time_format_format_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let dtf = match unwrap_intl(
         vm,
         this_val,

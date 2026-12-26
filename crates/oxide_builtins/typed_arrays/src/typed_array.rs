@@ -11,7 +11,7 @@ use oxide_builtins_typed_arrays::array_buffer::{
     new_array_buffer, BufferStore, BufferStoreMut, MAX_ARRAY_BUFFER_LENGTH,
 };
 
-use oxide_runtime_api::{HostKernel, HostValues, NativeResult, ProtoKind, VmHost};
+use oxide_runtime_api::{recv_reg, HostKernel, HostValues, NativeResult, ProtoKind, VmHost};
 
 pub use oxide_runtime_api::ta_view::{TaIndexGate, TypedArrayData};
 
@@ -105,12 +105,8 @@ fn to_index<H: VmHost>(vm: &mut H, value: JsValue, msg: &str) -> Result<usize, J
         Err(e) => return Err(oxide_runtime_api::engine_error(vm, &e)),
     };
     // ToIntegerOrInfinity：NaN → +0，±Infinity 原样，有限值向零截断。
-    let integer = if n.is_nan() { 0.0 } else { n.trunc() };
     // 合法域 [0, 2^53)：负值与 ≥ 2^53（含 +Infinity）→ RangeError。
-    if !(0.0..9_007_199_254_740_992.0_f64).contains(&integer) {
-        return Err(range_error(vm, msg));
-    }
-    Ok(integer as usize)
+    oxide_runtime_api::error::to_index_range(vm, n, msg, 9_007_199_254_740_992.0_f64)
 }
 
 pub fn typed_array_proto_ptr<H: VmHost>(vm: &mut H, kind: TypedArrayKind) -> *mut JsObject {
@@ -1002,7 +998,7 @@ fn typed_array_new<H: VmHost>(vm: &mut H, args: &[u8], kind: TypedArrayKind) -> 
     if !vm.constructing_native() {
         return NativeResult::Err(type_error(vm, "TypedArray constructor requires new"));
     }
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     // 调用形态取构造入口标记（NEW/SUPER native 臂与 construct_with 三入口调用前
     // 置位、普通调用入口调用前清零），不推断 new.target 寄存器：native 调用与
     // 调用方共享寄存器文件，类构造器帧内 new.target 槽残留类构造器对象，按
@@ -1173,7 +1169,7 @@ typed_array_ctor!(biguint64array_constructor, BigUint64);
 
 /// `TypedArray.prototype.at(index)`：按索引取元素，支持负索引；越界返回 undefined。
 pub fn typed_array_at<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let view = native_try!(get_typed_array_data(vm, this_val));
     native_try!(ta_validate(vm, view, false));
     // 负索引折算与越界判定走规范 TypedArrayLength 口径（auto 随 buffer、定长
@@ -1221,7 +1217,7 @@ pub fn typed_array_at<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 
 /// `TypedArray.prototype.fill(value, start, end)`：用给定值填充区间，返回 this。
 pub fn typed_array_fill<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let view = native_try!(get_typed_array_data(vm, this_val));
     // 入口校验先于任何参数转换（detach 时参数副作用不可观测）；见证长度
     // 取入口口径（value 转换可伸缩 buffer，只影响二次校验后的 live 重读）。
@@ -1346,7 +1342,7 @@ fn typed_array_species_create<H: VmHost>(
 /// 3. 逐元素读→写交错拷贝：源索引越界（构造期收缩）时跳过写入，目标保持
 ///    零初始化；别名级联须看到前一轮写入。
 pub fn typed_array_slice<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let view = native_try!(get_typed_array_data(vm, this_val));
     // 入口校验先于 start/end 转换（detach 时转换副作用不可观测），
     // 见证长度取入口口径。
@@ -1397,7 +1393,7 @@ pub fn typed_array_slice<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 /// 2. TypedArraySpeciesCreate(O, « buffer, byteOffset, count »)：多参
 ///    argumentList 不查长度；默认臂经内建构造器同三参形态产出共享视图。
 pub fn typed_array_subarray<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let view = native_try!(get_typed_array_data(vm, this_val));
     // 见证长度先于 start/end 转换：调用时越界/detach 不抛（源长度记 0），
     // 转换窗口内的 detach 只影响 species 构造，不改入口口径。
@@ -1443,7 +1439,7 @@ pub fn typed_array_subarray<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
 /// 源为 TypedArray 时直读元素区；否则恒按 array-like 索引读
 /// （不咨询源的 `@@iterator`，即便其可调用）。
 pub fn typed_array_set<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let view = native_try!(get_typed_array_data(vm, this_val));
     if args.len() < 2 {
         return NativeResult::Err(type_error(vm, "TypedArray.set source required"));
@@ -1558,7 +1554,7 @@ pub fn typed_array_abstract_constructor<H: VmHost>(vm: &mut H, _args: &[u8]) -> 
 
 /// `%TypedArray%.prototype.buffer` 访问器：返回视图引用的 ArrayBuffer。
 pub fn typed_array_buffer_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let view = native_try!(get_typed_array_data(vm, this_val));
     NativeResult::Ok(view.buffer)
 }
@@ -1566,7 +1562,7 @@ pub fn typed_array_buffer_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeRe
 /// `%TypedArray%.prototype.byteOffset` 访问器：返回视图相对 buffer 起始的
 /// 字节偏移；越界视图（含 detach）读 0。
 pub fn typed_array_byte_offset_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let view = native_try!(get_typed_array_data(vm, this_val));
     let offset = if ta_is_oob(view) { 0 } else { view.byte_offset };
     NativeResult::Ok(JsValue::int(offset as i32))
@@ -1575,7 +1571,7 @@ pub fn typed_array_byte_offset_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> Nat
 /// `%TypedArray%.prototype.byteLength` 访问器：返回视图占用的字节数（live
 /// 长度 × 元素字节数；越界视图读 0）。
 pub fn typed_array_byte_length_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let view = native_try!(get_typed_array_data(vm, this_val));
     let byte_length = ta_live_length(view) * view.kind.bytes_per_element();
     NativeResult::Ok(JsValue::int(byte_length as i32))
@@ -1584,7 +1580,7 @@ pub fn typed_array_byte_length_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> Nat
 /// `%TypedArray%.prototype.length` 访问器：返回元素个数（live 口径；越界
 /// 视图读 0）。
 pub fn typed_array_length_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let view = native_try!(get_typed_array_data(vm, this_val));
     NativeResult::Ok(JsValue::int(ta_live_length(view) as i32))
 }
@@ -1596,7 +1592,7 @@ pub fn typed_array_length_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeRe
 /// - this 非对象、无 `[[TypedArrayName]]` 内部槽（如原型自身）或内部状态无效时
 ///   返回 undefined（规范语义，不抛错）。
 pub fn typed_array_to_string_tag_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let view = match get_typed_array_data(vm, this_val) {
         Ok(view) => view,
         Err(_) => return NativeResult::Ok(JsValue::undefined()),
@@ -1732,7 +1728,7 @@ fn ta_to_number<H: VmHost>(vm: &mut H, value: JsValue) -> Result<f64, JsValue> {
 
 /// `%TypedArray%.prototype.forEach(callback, thisArg)`：对每个元素调用 callback，返回 undefined。
 pub fn typed_array_for_each<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let view = native_try!(get_typed_array_data(vm, this_val));
     native_try!(ta_validate(vm, view, false));
     if args.len() < 2 {
@@ -1752,7 +1748,7 @@ pub fn typed_array_for_each<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
 /// `%TypedArray%.prototype.map(callback, thisArg)`：对每个元素调用 callback，
 /// 结果经 species 构造的目标 TypedArray 按元素类型转换写入。
 pub fn typed_array_map<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let view = native_try!(get_typed_array_data(vm, this_val));
     native_try!(ta_validate(vm, view, false));
     if args.len() < 2 {
@@ -1783,7 +1779,7 @@ pub fn typed_array_map<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 /// `%TypedArray%.prototype.filter(callback, thisArg)`：保留 callback 为真的元素，
 /// 组成经 species 构造的目标 TypedArray。
 pub fn typed_array_filter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let view = native_try!(get_typed_array_data(vm, this_val));
     native_try!(ta_validate(vm, view, false));
     if args.len() < 2 {
@@ -1819,7 +1815,7 @@ pub fn typed_array_filter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 /// `%TypedArray%.prototype.reduce(callback, initialValue)`：从左到右累计归约；
 /// 空数组且无初始值抛 TypeError。
 pub fn typed_array_reduce<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let view = native_try!(get_typed_array_data(vm, this_val));
     native_try!(ta_validate(vm, view, false));
     // 见证长度一次捕获：空检与循环同口径（shrink 到 0 的 auto 视图按空抛错）。
@@ -1850,7 +1846,7 @@ pub fn typed_array_reduce<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 
 /// `%TypedArray%.prototype.reduceRight(callback, initialValue)`：从右到左累计归约。
 pub fn typed_array_reduce_right<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let view = native_try!(get_typed_array_data(vm, this_val));
     native_try!(ta_validate(vm, view, false));
     // 见证长度一次捕获：空检与循环同口径（shrink 到 0 的 auto 视图按空抛错）。
@@ -1881,7 +1877,7 @@ pub fn typed_array_reduce_right<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeRes
 
 /// `%TypedArray%.prototype.every(callback, thisArg)`：所有元素满足 callback 才返回 true。
 pub fn typed_array_every<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let view = native_try!(get_typed_array_data(vm, this_val));
     native_try!(ta_validate(vm, view, false));
     if args.len() < 2 {
@@ -1902,7 +1898,7 @@ pub fn typed_array_every<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 
 /// `%TypedArray%.prototype.some(callback, thisArg)`：任一元素满足 callback 返回 true。
 pub fn typed_array_some<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let view = native_try!(get_typed_array_data(vm, this_val));
     native_try!(ta_validate(vm, view, false));
     if args.len() < 2 {
@@ -1923,7 +1919,7 @@ pub fn typed_array_some<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 
 /// `%TypedArray%.prototype.find(callback, thisArg)`：返回首个 callback 为真的元素，否则 undefined。
 pub fn typed_array_find<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let view = native_try!(get_typed_array_data(vm, this_val));
     native_try!(ta_validate(vm, view, false));
     if args.len() < 2 {
@@ -1944,7 +1940,7 @@ pub fn typed_array_find<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 
 /// `%TypedArray%.prototype.findIndex(callback, thisArg)`：返回首个 callback 为真的索引，否则 -1。
 pub fn typed_array_find_index<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let view = native_try!(get_typed_array_data(vm, this_val));
     native_try!(ta_validate(vm, view, false));
     if args.len() < 2 {
@@ -1965,7 +1961,7 @@ pub fn typed_array_find_index<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResul
 
 /// `%TypedArray%.prototype.findLast(callback, thisArg)`：从后往前返回首个 callback 为真的元素。
 pub fn typed_array_find_last<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let view = native_try!(get_typed_array_data(vm, this_val));
     native_try!(ta_validate(vm, view, false));
     if args.len() < 2 {
@@ -1987,7 +1983,7 @@ pub fn typed_array_find_last<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult
 /// `%TypedArray%.prototype.findLastIndex(callback, thisArg)`：从后往前返回首个 callback
 /// 为真的索引，否则 -1。
 pub fn typed_array_find_last_index<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let view = native_try!(get_typed_array_data(vm, this_val));
     native_try!(ta_validate(vm, view, false));
     if args.len() < 2 {
@@ -2030,7 +2026,7 @@ fn normalize_from_index<H: VmHost>(vm: &mut H, value: JsValue, len: usize) -> Re
 
 /// `%TypedArray%.prototype.indexOf(searchElement, fromIndex)`：用严格相等查找首个匹配索引。
 pub fn typed_array_index_of<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let view = native_try!(get_typed_array_data(vm, this_val));
     native_try!(ta_validate(vm, view, false));
     let len = ta_spec_length(view);
@@ -2059,7 +2055,7 @@ pub fn typed_array_index_of<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
 
 /// `%TypedArray%.prototype.lastIndexOf(searchElement, fromIndex)`：从后往前查找首个匹配索引。
 pub fn typed_array_last_index_of<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let view = native_try!(get_typed_array_data(vm, this_val));
     native_try!(ta_validate(vm, view, false));
     let len = ta_spec_length(view);
@@ -2114,7 +2110,7 @@ pub fn typed_array_last_index_of<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeRe
 /// `%TypedArray%.prototype.includes(searchElement, fromIndex)`：用 SameValueZero 判断是否包含
 /// （NaN 视为存在、+0/-0 视为相同）。
 pub fn typed_array_includes<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let view = native_try!(get_typed_array_data(vm, this_val));
     native_try!(ta_validate(vm, view, false));
     let len = ta_spec_length(view);
@@ -2138,7 +2134,7 @@ pub fn typed_array_includes<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
 
 /// `%TypedArray%.prototype.join(separator)`：用分隔符连接元素字符串（元素恒为数值）。
 pub fn typed_array_join<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let view = native_try!(get_typed_array_data(vm, this_val));
     // 见证先于分隔符转换：转换可伸缩 buffer，循环长度取入口口径（起始长度），
     // 伸缩后的新元素不进本轮。
@@ -2170,7 +2166,7 @@ pub fn typed_array_join<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 
 /// `%TypedArray%.prototype.values()`：返回迭代元素值的迭代器。
 pub fn typed_array_values<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let view = native_try!(get_typed_array_data(vm, this_val));
     native_try!(ta_validate(vm, view, false));
     // TA 迭代器与 Array 共享 %ArrayIteratorPrototype%（规范 CreateArrayIterator
@@ -2187,7 +2183,7 @@ pub fn typed_array_values<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 
 /// `%TypedArray%.prototype.keys()`：返回迭代元素索引的迭代器。
 pub fn typed_array_keys<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let view = native_try!(get_typed_array_data(vm, this_val));
     native_try!(ta_validate(vm, view, false));
     match oxide_builtins_array::array::make_array_iterator(
@@ -2202,7 +2198,7 @@ pub fn typed_array_keys<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 
 /// `%TypedArray%.prototype.entries()`：返回迭代 `[index, element]` 对的迭代器。
 pub fn typed_array_entries<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let view = native_try!(get_typed_array_data(vm, this_val));
     native_try!(ta_validate(vm, view, false));
     match oxide_builtins_array::array::make_array_iterator(
@@ -2243,7 +2239,7 @@ fn default_ta_order(a: f64, b: f64) -> std::cmp::Ordering {
 /// BigInt 类型按 BigInt 值升序）。比较器回调收到的是元素原值（BigInt 类型为
 /// BigInt，数值类型为 Number）。
 pub fn typed_array_sort<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let view = native_try!(get_typed_array_data(vm, this_val));
     let comparator = if args.len() > 1 {
         let c = vm.reg(args[1]);
@@ -2325,7 +2321,7 @@ pub fn typed_array_sort<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 
 /// `%TypedArray%.prototype.reverse()`：原地反转元素顺序，返回 this。
 pub fn typed_array_reverse<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let view = native_try!(get_typed_array_data(vm, this_val));
     native_try!(ta_validate(vm, view, true));
     let len = ta_spec_length(view);
@@ -2344,7 +2340,7 @@ pub fn typed_array_reverse<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 
 /// `%TypedArray%.prototype.copyWithin(target, start, end)`：在数组内部复制元素区间，返回 this。
 pub fn typed_array_copy_within<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let view = native_try!(get_typed_array_data(vm, this_val));
     // 入口校验先于三索引转换（detach 时转换副作用不可观测），见证长度
     // 取入口口径（转换窗口内的 detach 不影响入口长度）。
@@ -2413,7 +2409,7 @@ fn invoke_element_to_locale_string<H: VmHost>(vm: &mut H, element: JsValue) -> R
 
 /// `%TypedArray%.prototype.toLocaleString()`：元素逐个调用 `toLocaleString` 后用 `,` 连接。
 pub fn typed_array_to_locale_string<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let view = native_try!(get_typed_array_data(vm, this_val));
     native_try!(ta_validate(vm, view, false));
     let len = ta_spec_length(view);
@@ -2434,7 +2430,7 @@ pub fn typed_array_to_locale_string<H: VmHost>(vm: &mut H, args: &[u8]) -> Nativ
 /// `%TypedArray%.prototype.toReversed()`：返回元素反转的 TypedArrayCreateSameType
 /// 新 TypedArray（同类型、忽略 species；原对象不变）。
 pub fn typed_array_to_reversed<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let view = native_try!(get_typed_array_data(vm, this_val));
     native_try!(ta_validate(vm, view, false));
     let len = ta_spec_length(view);
@@ -2449,7 +2445,7 @@ pub fn typed_array_to_reversed<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResu
 /// `%TypedArray%.prototype.toSorted(comparefn)`：返回元素排序后的
 /// TypedArrayCreateSameType 新 TypedArray（同类型、忽略 species；原对象不变）。
 pub fn typed_array_to_sorted<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let view = native_try!(get_typed_array_data(vm, this_val));
     native_try!(ta_validate(vm, view, false));
     let comparator = if args.len() > 1 {
@@ -2531,7 +2527,7 @@ pub fn typed_array_to_sorted<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult
 /// 负索引从尾部折算；value 的类型转换（ToNumber/ToBigInt，副作用对后续源元素读
 /// 可见）先于越界 RangeError。
 pub fn typed_array_with<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let view = native_try!(get_typed_array_data(vm, this_val));
     if args.len() < 2 {
         return NativeResult::Err(type_error(vm, "TypedArray.prototype.with requires an index"));
@@ -2793,7 +2789,7 @@ fn ta_read_written_result<H: VmHost>(vm: &mut H, read: usize, written: usize) ->
 /// `%Uint8Array%.prototype.toBase64(options)`：ValidateUint8Array 先于选项
 /// 副作用，按字母表与 omitPadding 编码视图字节。
 pub fn uint8array_to_base64<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let view = native_try!(validate_uint8_array(vm, this_val));
     let opts = native_try!(ta_options_object(vm, if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() }));
     let mut alphabet = crate::ta_codec::Base64Alphabet::Standard;
@@ -2831,7 +2827,7 @@ pub fn uint8array_to_base64<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
 
 /// `%Uint8Array%.prototype.toHex()`：ValidateUint8Array 后编码小写两位 hex。
 pub fn uint8array_to_hex<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let view = native_try!(validate_uint8_array(vm, this_val));
     let store = native_try!(buffer_store(vm, view.buffer));
     // SAFETY: store 来自活动缓冲区对象（AB/SAB 双认），视图范围由构造保证界内。
@@ -2857,7 +2853,7 @@ pub fn uint8array_to_hex<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 /// `%Uint8Array%.prototype.setFromBase64(string, options)`：解码写入视图，
 /// 返回 `{ read, written }`；前块已写入后遇错抛 SyntaxError（前字节保留）。
 pub fn uint8array_set_from_base64<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let view = native_try!(validate_uint8_array(vm, this_val));
     let string = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
     let options = if args.len() > 2 { vm.reg(args[2]) } else { JsValue::undefined() };
@@ -2907,7 +2903,7 @@ pub fn uint8array_set_from_base64<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeR
 /// `%Uint8Array%.prototype.setFromHex(string)`：无选项；奇数长度最前判定
 /// （零写入）抛 SyntaxError；坏字符保留前字节写入后抛。
 pub fn uint8array_set_from_hex<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let view = native_try!(validate_uint8_array(vm, this_val));
     let string = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
     if !string.is_string() {

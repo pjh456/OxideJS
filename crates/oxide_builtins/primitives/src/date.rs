@@ -4,7 +4,7 @@ use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
 use oxide_types::object::JsObject;
 use oxide_types::value::JsValue;
 
-use oxide_runtime_api::{NativeResult, ProtoKind, ToPrimitiveHint, VmHost};
+use oxide_runtime_api::{recv_reg, NativeResult, ProtoKind, ToPrimitiveHint, VmHost};
 
 /// 星期名（0 为周日，与 `(days + 4) mod 7` 的取值对齐）。
 const WEEKDAY_NAMES: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -52,7 +52,7 @@ fn ensure_date<H: VmHost>(vm: &mut H, obj: &JsObject) -> Result<(), JsValue> {
 use oxide_runtime_api::native_try;
 
 fn date_this_mut<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<*mut JsObject, JsValue> {
-    let raw = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let raw = recv_reg(vm, args);
     if !raw.is_object() {
         return Err(oxide_runtime_api::error::create_type_error(vm, "called on incompatible receiver"));
     }
@@ -66,7 +66,7 @@ fn date_this_mut<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<*mut JsObject, Js
 }
 
 fn date_this<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<*const JsObject, JsValue> {
-    let raw = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let raw = recv_reg(vm, args);
     if !raw.is_object() {
         return Err(oxide_runtime_api::error::create_type_error(vm, "called on incompatible receiver"));
     }
@@ -1607,7 +1607,7 @@ pub fn date_to_iso_string<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 /// # 注意事项
 /// 接收者指针跨 ToPrimitive 与 Invoke 窗口钉返回寄存器保活，每窗口后重读。
 pub fn date_to_json<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let o_val = match oxide_runtime_api::to_object(this_val, vm) {
         Ok(o) => o,
         Err(msg) => {
@@ -1814,7 +1814,7 @@ fn ordinary_to_primitive<H: VmHost>(vm: &mut H, obj: &JsObject, this_val: JsValu
 /// 不复用 runtime `to_primitive`：其先查 @@toPrimitive 再走 OrdinaryToPrimitive，
 /// 语义漂移且对 Date 自身会递归。
 pub fn date_to_primitive<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     if !this_val.is_object() {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "called on incompatible receiver"));
     }

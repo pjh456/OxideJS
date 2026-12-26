@@ -98,6 +98,18 @@ pub fn create_range_error<H: HostKernel + HostValues>(host: &mut H, msg: &str) -
     create_kind_error(host, "RangeError", msg)
 }
 
+/// ToIndex 尾段（ECMA-262 §7.1.19 的截断与界检查）：NaN 归 0，向零截断，
+/// 落在 `[0, hi)` 之外抛 RangeError(msg)。`hi` 为开区上界，不需上夹时传
+/// `f64::INFINITY`。调用方负责把值强转成 f64（各域强转入口不同）。
+#[inline]
+pub fn to_index_range<H: HostKernel + HostValues>(vm: &mut H, n: f64, msg: &str, hi: f64) -> Result<usize, JsValue> {
+    let integer = if n.is_nan() { 0.0 } else { n.trunc() };
+    if !(0.0..hi).contains(&integer) {
+        return Err(create_range_error(vm, msg));
+    }
+    Ok(integer as usize)
+}
+
 /// 从 `defineProperty` 通道的错误文本恢复异常对象。
 ///
 /// 数组 length 的 `ArraySetLength` 非法值以 `"RangeError: "` 前缀标记 kind，

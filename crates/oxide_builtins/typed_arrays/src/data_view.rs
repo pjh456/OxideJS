@@ -9,7 +9,7 @@ use oxide_builtins_typed_arrays::array_buffer::{
     buffer_store, buffer_store_mut_ptr, buffer_store_ptr, BufferStore, BufferStoreMut,
 };
 
-use oxide_runtime_api::{NativeResult, ProtoKind, VmHost};
+use oxide_runtime_api::{recv_reg, NativeResult, ProtoKind, VmHost};
 
 pub use oxide_runtime_api::ta_view::DataViewData;
 
@@ -125,17 +125,7 @@ fn to_index<H: VmHost>(vm: &mut H, value: JsValue, msg: &str) -> Result<usize, J
     let n = vm
         .coerce_number_bounded(value)
         .map_err(|e| oxide_runtime_api::engine_error(vm, &e))?;
-    if n.is_nan() {
-        return Ok(0);
-    }
-    if !n.is_finite() {
-        return Err(oxide_runtime_api::error::create_range_error(vm, msg));
-    }
-    let truncated = n.trunc();
-    if truncated < 0.0 {
-        return Err(oxide_runtime_api::error::create_range_error(vm, msg));
-    }
-    Ok(truncated as usize)
+    oxide_runtime_api::error::to_index_range(vm, n, msg, f64::INFINITY)
 }
 
 fn is_little_endian<H: VmHost>(vm: &mut H, args: &[u8], idx: usize) -> bool {
@@ -362,7 +352,7 @@ fn has_data_view_proto<H: VmHost>(vm: &mut H, this_val: JsValue) -> bool {
 /// - NewTarget 非对象（直调/缺省面）时直接回落默认原型，不抛错。
 /// - 每个 JS 调用点后重取缓冲（重读寄存器 + 载荷重取），寄存器值为唯一口径。
 pub fn data_view_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     if !has_data_view_proto(vm, this_val) {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "DataView must be called with new"));
     }
@@ -510,7 +500,7 @@ pub fn drop_data_view_native(obj: &mut JsObject) -> u64 {
 
 /// `DataView.prototype.getInt8(byteOffset)`：读取 1 字节有符号整数。
 pub fn data_view_get_int8<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let view = native_try!(get_data_view_data(vm, this_val));
     let offset = native_try!(to_index_arg(vm, args, 1));
     let bytes = native_try!(read_bytes_at::<1, H>(vm, view, offset));
@@ -519,7 +509,7 @@ pub fn data_view_get_int8<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 
 /// `DataView.prototype.getUint8(byteOffset)`：读取 1 字节无符号整数。
 pub fn data_view_get_uint8<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let view = native_try!(get_data_view_data(vm, this_val));
     let offset = native_try!(to_index_arg(vm, args, 1));
     let bytes = native_try!(read_bytes_at::<1, H>(vm, view, offset));
@@ -528,7 +518,7 @@ pub fn data_view_get_uint8<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 
 /// `DataView.prototype.getInt16(byteOffset, littleEndian)`：读取 2 字节有符号整数。
 pub fn data_view_get_int16<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let view = native_try!(get_data_view_data(vm, this_val));
     let offset = native_try!(to_index_arg(vm, args, 1));
     let bytes = native_try!(read_bytes_at::<2, H>(vm, view, offset));
@@ -542,7 +532,7 @@ pub fn data_view_get_int16<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 
 /// `DataView.prototype.getUint16(byteOffset, littleEndian)`：读取 2 字节无符号整数。
 pub fn data_view_get_uint16<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let view = native_try!(get_data_view_data(vm, this_val));
     let offset = native_try!(to_index_arg(vm, args, 1));
     let bytes = native_try!(read_bytes_at::<2, H>(vm, view, offset));
@@ -556,7 +546,7 @@ pub fn data_view_get_uint16<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
 
 /// `DataView.prototype.getInt32(byteOffset, littleEndian)`：读取 4 字节有符号整数。
 pub fn data_view_get_int32<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let view = native_try!(get_data_view_data(vm, this_val));
     let offset = native_try!(to_index_arg(vm, args, 1));
     let bytes = native_try!(read_bytes_at::<4, H>(vm, view, offset));
@@ -570,7 +560,7 @@ pub fn data_view_get_int32<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 
 /// `DataView.prototype.getUint32(byteOffset, littleEndian)`：读取 4 字节无符号整数。
 pub fn data_view_get_uint32<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let view = native_try!(get_data_view_data(vm, this_val));
     let offset = native_try!(to_index_arg(vm, args, 1));
     let bytes = native_try!(read_bytes_at::<4, H>(vm, view, offset));
@@ -584,7 +574,7 @@ pub fn data_view_get_uint32<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
 
 /// `DataView.prototype.getFloat32(byteOffset, littleEndian)`：读取 4 字节单精度浮点。
 pub fn data_view_get_float32<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let view = native_try!(get_data_view_data(vm, this_val));
     let offset = native_try!(to_index_arg(vm, args, 1));
     let bytes = native_try!(read_bytes_at::<4, H>(vm, view, offset));
@@ -598,7 +588,7 @@ pub fn data_view_get_float32<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult
 
 /// `DataView.prototype.getFloat16(byteOffset, littleEndian)`：读取 2 字节半精度浮点。
 pub fn data_view_get_float16<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let view = native_try!(get_data_view_data(vm, this_val));
     let offset = native_try!(to_index_arg(vm, args, 1));
     let bytes = native_try!(read_bytes_at::<2, H>(vm, view, offset));
@@ -612,7 +602,7 @@ pub fn data_view_get_float16<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult
 
 /// `DataView.prototype.getFloat64(byteOffset, littleEndian)`：读取 8 字节双精度浮点。
 pub fn data_view_get_float64<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let view = native_try!(get_data_view_data(vm, this_val));
     let offset = native_try!(to_index_arg(vm, args, 1));
     let bytes = native_try!(read_bytes_at::<8, H>(vm, view, offset));
@@ -627,7 +617,7 @@ pub fn data_view_get_float64<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult
 /// `DataView.prototype.getBigInt64(byteOffset, littleEndian)`：读取 8 字节有符号 64 位
 /// 整数并返回 BigInt 值。
 pub fn data_view_get_big_int64<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let view = native_try!(get_data_view_data(vm, this_val));
     let offset = native_try!(to_index_arg(vm, args, 1));
     let bytes = native_try!(read_bytes_at::<8, H>(vm, view, offset));
@@ -642,7 +632,7 @@ pub fn data_view_get_big_int64<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResu
 /// `DataView.prototype.getBigUint64(byteOffset, littleEndian)`：读取 8 字节无符号
 /// 64 位整数并返回 BigInt 值。
 pub fn data_view_get_big_uint64<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let view = native_try!(get_data_view_data(vm, this_val));
     let offset = native_try!(to_index_arg(vm, args, 1));
     let bytes = native_try!(read_bytes_at::<8, H>(vm, view, offset));
@@ -659,7 +649,7 @@ pub fn data_view_get_big_uint64<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeRes
 /// 步序：品牌 → immutable 写守卫 → ToIndex(byteOffset) → ToInt32(value)
 /// 回卷 → 越界 RangeError → 写。
 pub fn data_view_set_int8<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let view = native_try!(get_data_view_data(vm, this_val));
     native_try!(dv_buffer_writable(vm, view));
     let offset = native_try!(to_index_arg(vm, args, 1));
@@ -670,7 +660,7 @@ pub fn data_view_set_int8<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 
 /// `DataView.prototype.setUint8(byteOffset, value)`：写入 1 字节无符号整数。
 pub fn data_view_set_uint8<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let view = native_try!(get_data_view_data(vm, this_val));
     native_try!(dv_buffer_writable(vm, view));
     let offset = native_try!(to_index_arg(vm, args, 1));
@@ -681,7 +671,7 @@ pub fn data_view_set_uint8<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 
 /// `DataView.prototype.setInt16(byteOffset, value, littleEndian)`：写入 2 字节有符号整数。
 pub fn data_view_set_int16<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let view = native_try!(get_data_view_data(vm, this_val));
     native_try!(dv_buffer_writable(vm, view));
     let offset = native_try!(to_index_arg(vm, args, 1));
@@ -697,7 +687,7 @@ pub fn data_view_set_int16<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 
 /// `DataView.prototype.setUint16(byteOffset, value, littleEndian)`：写入 2 字节无符号整数。
 pub fn data_view_set_uint16<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let view = native_try!(get_data_view_data(vm, this_val));
     native_try!(dv_buffer_writable(vm, view));
     let offset = native_try!(to_index_arg(vm, args, 1));
@@ -713,7 +703,7 @@ pub fn data_view_set_uint16<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
 
 /// `DataView.prototype.setInt32(byteOffset, value, littleEndian)`：写入 4 字节有符号整数。
 pub fn data_view_set_int32<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let view = native_try!(get_data_view_data(vm, this_val));
     native_try!(dv_buffer_writable(vm, view));
     let offset = native_try!(to_index_arg(vm, args, 1));
@@ -725,7 +715,7 @@ pub fn data_view_set_int32<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 
 /// `DataView.prototype.setUint32(byteOffset, value, littleEndian)`：写入 4 字节无符号整数。
 pub fn data_view_set_uint32<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let view = native_try!(get_data_view_data(vm, this_val));
     native_try!(dv_buffer_writable(vm, view));
     let offset = native_try!(to_index_arg(vm, args, 1));
@@ -741,7 +731,7 @@ pub fn data_view_set_uint32<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
 
 /// `DataView.prototype.setFloat32(byteOffset, value, littleEndian)`：写入单精度浮点。
 pub fn data_view_set_float32<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let view = native_try!(get_data_view_data(vm, this_val));
     native_try!(dv_buffer_writable(vm, view));
     let offset = native_try!(to_index_arg(vm, args, 1));
@@ -758,7 +748,7 @@ pub fn data_view_set_float32<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult
 /// `DataView.prototype.setFloat16(byteOffset, value, littleEndian)`：按 IEEE 754
 /// binary16 舍入写入 2 字节半精度浮点（NaN 规范化由 `f64_to_f16_bits` 处理）。
 pub fn data_view_set_float16<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let view = native_try!(get_data_view_data(vm, this_val));
     native_try!(dv_buffer_writable(vm, view));
     let offset = native_try!(to_index_arg(vm, args, 1));
@@ -775,7 +765,7 @@ pub fn data_view_set_float16<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult
 
 /// `DataView.prototype.setFloat64(byteOffset, value, littleEndian)`：写入双精度浮点。
 pub fn data_view_set_float64<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let view = native_try!(get_data_view_data(vm, this_val));
     native_try!(dv_buffer_writable(vm, view));
     let offset = native_try!(to_index_arg(vm, args, 1));
@@ -795,7 +785,7 @@ pub fn data_view_set_float64<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult
 /// 步序：品牌 → immutable 写守卫 → ToIndex(byteOffset) → ToBigInt(value)
 /// → 越界 RangeError → 写。
 pub fn data_view_set_big_int64<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let view = native_try!(get_data_view_data(vm, this_val));
     native_try!(dv_buffer_writable(vm, view));
     let offset = native_try!(to_index_arg(vm, args, 1));
@@ -815,7 +805,7 @@ pub fn data_view_set_big_int64<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResu
 /// `DataView.prototype.setBigUint64(byteOffset, value, littleEndian)`：按 ToBigInt
 /// 语义接收值（Number 入参抛 TypeError），取低 64 位位模式写入 8 字节无符号整数。
 pub fn data_view_set_big_uint64<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let view = native_try!(get_data_view_data(vm, this_val));
     native_try!(dv_buffer_writable(vm, view));
     let offset = native_try!(to_index_arg(vm, args, 1));
@@ -840,14 +830,14 @@ fn low64<H: VmHost>(vm: &mut H, val: JsValue) -> u64 {
 
 /// `DataView.prototype.toString`：校验 receiver 后返回 `[object DataView]`。
 pub fn data_view_to_string<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     native_try!(get_data_view_data(vm, this_val));
     NativeResult::Ok(vm.new_string("[object DataView]"))
 }
 
 /// `DataView.prototype.buffer` getter：返回该视图所锚定的 ArrayBuffer 对象。
 pub fn data_view_buffer_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let view = native_try!(get_data_view_data(vm, this_val));
     NativeResult::Ok(view.buffer)
 }
@@ -855,7 +845,7 @@ pub fn data_view_buffer_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResu
 /// `DataView.prototype.byteOffset` getter：返回视图起始字节在 buffer 内的偏移。
 /// 缓冲已 detach 或视图越界（live 长口径）→ TypeError。
 pub fn data_view_byte_offset_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let view = native_try!(get_data_view_data(vm, this_val));
     let store = native_try!(buffer_store(vm, view.buffer));
     native_try!(dv_view_bounds(vm, &store, view));
@@ -866,7 +856,7 @@ pub fn data_view_byte_offset_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> Nativ
 /// 缓冲已 detach 或视图越界 → TypeError；auto 视图返 live − offset 活读
 /// （存储值仅构造期语义）。
 pub fn data_view_byte_length_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let view = native_try!(get_data_view_data(vm, this_val));
     let store = native_try!(buffer_store(vm, view.buffer));
     let view_len = native_try!(dv_view_bounds(vm, &store, view));

@@ -12,7 +12,7 @@
 use std::collections::HashMap;
 
 use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
-use oxide_runtime_api::{NativeResult, ProtoKind, VmHost};
+use oxide_runtime_api::{recv_reg, NativeResult, ProtoKind, VmHost};
 use oxide_types::object::JsObject;
 use oxide_types::value::JsValue;
 
@@ -259,7 +259,7 @@ pub fn weak_set_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
         Err(exc) => return NativeResult::Err(exc),
     };
 
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     if !is_new_target_this(this_val, proto_ptr) {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
@@ -328,7 +328,7 @@ fn weak_set_brand_inner(this_val: JsValue) -> Option<*mut WeakSetInner> {
 /// `WeakSet.prototype.add(value)`：值不可弱持（非对象非 symbol、HTML
 /// DDA）抛 TypeError，receiver 非 WeakSet 抛 TypeError；成功后返回 this。
 pub fn weak_set_add<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let Some(inner) = weak_set_brand_inner(this_val) else {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
@@ -347,7 +347,7 @@ pub fn weak_set_add<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 /// `WeakSet.prototype.has(value)`：receiver 非 WeakSet（非对象 / 无内部槽）抛
 /// TypeError；值不可弱持静默返 false；命中返 true。
 pub fn weak_set_has<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let Some(inner) = weak_set_brand_inner(this_val) else {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
@@ -365,7 +365,7 @@ pub fn weak_set_has<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 /// `WeakSet.prototype.delete(value)`：receiver 非 WeakSet 抛 TypeError；值不
 /// 可弱持静默返 false；命中删除返 true。
 pub fn weak_set_delete<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let Some(inner) = weak_set_brand_inner(this_val) else {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
@@ -397,7 +397,7 @@ pub fn weak_set_delete<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 /// 7. 二次扫描：值为成员（回调 add 过同值）则替换为 newValue 并返 newValue。
 /// 8. 未命中则追加 newValue 返 newValue。
 pub fn weak_set_get_or_insert<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let Some(inner) = weak_set_brand_inner(this_val) else {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
@@ -452,7 +452,7 @@ fn weak_empty_iterator<H: VmHost>(vm: &mut H, this_val: JsValue) -> JsValue {
 
 /// `WeakSet.prototype.entries()`：返回空迭代器（弱族不可迭代）。
 pub fn weak_set_entries<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let Some(_inner) = weak_set_brand_inner(this_val) else {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
@@ -464,7 +464,7 @@ pub fn weak_set_entries<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 
 /// `WeakSet.prototype.values()`：返回空迭代器（弱族不可迭代）。
 pub fn weak_set_values<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let Some(_inner) = weak_set_brand_inner(this_val) else {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
@@ -476,7 +476,7 @@ pub fn weak_set_values<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 
 /// `WeakSet.prototype.keys()`：别名 `values()`，返回同样的空迭代器。
 pub fn weak_set_keys<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let Some(_inner) = weak_set_brand_inner(this_val) else {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,

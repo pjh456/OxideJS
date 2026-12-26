@@ -38,6 +38,13 @@ macro_rules! try_string {
     };
 }
 
+/// 读接收者寄存器：args 非空取 `args[0]`，否则回退寄存器 0。
+/// 各 native 函数读 this 的统一入口；只依赖 `reg`，故约束在 HostRegisters。
+#[inline]
+pub fn recv_reg<H: crate::host::HostRegisters>(vm: &mut H, args: &[u8]) -> JsValue {
+    vm.reg(if args.is_empty() { 0 } else { args[0] })
+}
+
 /// 引擎调用边界抛出的错误恢复为原始异常值（透传），否则按错误文本构造对应 kind 的错误。
 pub fn from_engine_error<H: VmHost>(vm: &mut H, err: &str) -> JsValue {
     vm.take_uncaught_value().unwrap_or_else(|| create_from_text(vm, err))

@@ -2,7 +2,7 @@ use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
 use oxide_types::object::{JsObject, NativeFnPtr};
 use oxide_types::value::JsValue;
 
-use oxide_runtime_api::{NativeResult, ProtoKind, VmHost};
+use oxide_runtime_api::{recv_reg, NativeResult, ProtoKind, VmHost};
 
 use crate::string::{make_units_array, MatchText, OwnedText};
 
@@ -498,7 +498,7 @@ pub fn regexp_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     // newTarget.prototype 预分配的 receiver，原型基由 newTarget 决定（子类实例
     // proto = 子类 prototype，与 %RegExp.prototype% 不可恒等）；普通调用
     // （new.target 非对象）自分配 %RegExp.prototype% 基新对象，忽略传入的 this。
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let new_target = vm.reg(255);
     let this_ptr = if this_val.is_object() && new_target.is_object() {
         this_val.as_js_object_ptr()

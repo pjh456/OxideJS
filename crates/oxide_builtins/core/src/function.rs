@@ -2,7 +2,7 @@ use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
 use oxide_types::object::{JsObject, NativeFnPtr, PropAttributes};
 use oxide_types::value::JsValue;
 
-use oxide_runtime_api::{to_integer_or_infinity, to_length, to_units_full, NativeResult, ProtoKind, VmHost};
+use oxide_runtime_api::{recv_reg, to_integer_or_infinity, to_length, to_units_full, NativeResult, ProtoKind, VmHost};
 
 fn invoke_target<H: VmHost>(vm: &mut H, target_val: JsValue, this_val: JsValue, arg_regs: &[u8]) -> NativeResult {
     let args: Vec<JsValue> = arg_regs.iter().map(|&r| vm.reg(r)).collect();
@@ -418,7 +418,7 @@ pub fn throw_type_error<H: VmHost>(vm: &mut H, _args: &[u8]) -> NativeResult {
 ///   （原值经 uncaught 侧通道恢复投递）
 /// - 本引擎不保留字节码源文本，函数体统一为 `[native code]` 占位体
 pub fn function_to_string<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     if !this_val.is_object() {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,

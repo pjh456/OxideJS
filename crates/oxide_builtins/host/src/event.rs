@@ -19,7 +19,7 @@ use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
 use oxide_types::object::{JsObject, NativeFnPtr};
 use oxide_types::value::JsValue;
 
-use oxide_runtime_api::{NativeResult, ProtoKind, VmHost};
+use oxide_runtime_api::{recv_reg, NativeResult, ProtoKind, VmHost};
 
 /// Event 载荷盒：存于对象 `native_fn` 槽（`Box::into_raw`，realm 局部单线程）。
 /// `r#type` 是事件类型串（GC 字符串边），`target` / `current_target` 是目标
@@ -395,7 +395,7 @@ pub fn create_event_box<H: VmHost>(vm: &mut H, type_str: &str) -> *mut JsObject 
 
 /// `Event.prototype.type`：返回事件类型串。
 pub fn event_type_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let Some(inner) = event_inner_of(this_val) else {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
@@ -407,7 +407,7 @@ pub fn event_type_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 
 /// `Event.prototype.target`：返回事件目标对象（未派发时 null）。
 pub fn event_target_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let Some(inner) = event_inner_of(this_val) else {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
@@ -419,7 +419,7 @@ pub fn event_target_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 
 /// `Event.prototype.currentTarget`：返回当前派发目标（未派发时 null）。
 pub fn event_current_target_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let Some(inner) = event_inner_of(this_val) else {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
@@ -431,7 +431,7 @@ pub fn event_current_target_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> Native
 
 /// `Event.prototype.eventPhase`：返回派发阶段（0 未派发 / 1 捕获 / 2 目标 / 3 冒泡）。
 pub fn event_phase_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let Some(inner) = event_inner_of(this_val) else {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
@@ -443,7 +443,7 @@ pub fn event_phase_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 
 /// `Event.prototype.isTrusted`：返回是否由用户操作产生（引擎恒 false）。
 pub fn event_is_trusted_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let Some(inner) = event_inner_of(this_val) else {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
@@ -455,7 +455,7 @@ pub fn event_is_trusted_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResu
 
 /// `Event.prototype.bubbles`：返回是否冒泡。
 pub fn event_bubbles_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let Some(inner) = event_inner_of(this_val) else {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
@@ -467,7 +467,7 @@ pub fn event_bubbles_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
 
 /// `Event.prototype.cancelable`：返回是否可取消。
 pub fn event_cancelable_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let Some(inner) = event_inner_of(this_val) else {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
@@ -479,7 +479,7 @@ pub fn event_cancelable_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResu
 
 /// `Event.prototype.defaultPrevented`：返回默认行为是否已被阻止。
 pub fn event_default_prevented_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let Some(inner) = event_inner_of(this_val) else {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
@@ -491,7 +491,7 @@ pub fn event_default_prevented_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> Nat
 
 /// `Event.prototype.composed`：返回是否跨 Shadow DOM 边界。
 pub fn event_composed_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let Some(inner) = event_inner_of(this_val) else {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
@@ -503,7 +503,7 @@ pub fn event_composed_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult
 
 /// `Event.prototype.preventDefault`：cancelable 时置 defaultPrevented。
 pub fn event_prevent_default<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let Some(inner) = event_inner_of_mut(this_val) else {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
@@ -518,7 +518,7 @@ pub fn event_prevent_default<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult
 
 /// `Event.prototype.stopPropagation`：置传播停止标志。
 pub fn event_stop_propagation<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let Some(inner) = event_inner_of_mut(this_val) else {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
@@ -531,7 +531,7 @@ pub fn event_stop_propagation<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResul
 
 /// `Event.prototype.stopImmediatePropagation`：置传播停止与立即停止双标志。
 pub fn event_stop_immediate_propagation<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let Some(inner) = event_inner_of_mut(this_val) else {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
@@ -545,7 +545,7 @@ pub fn event_stop_immediate_propagation<H: VmHost>(vm: &mut H, args: &[u8]) -> N
 
 /// `Event.prototype.composedPath`：返回事件传播路径（首版仅含 this 自身）。
 pub fn event_composed_path<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let Some(_) = event_inner_of(this_val) else {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
@@ -861,7 +861,7 @@ fn message_event_inner_of<'a>(this_val: JsValue) -> Option<&'a MessageEventInner
 
 /// `MessageEvent.prototype.data`：返回消息数据。
 pub fn message_event_data_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let Some(inner) = message_event_inner_of(this_val) else {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
@@ -873,7 +873,7 @@ pub fn message_event_data_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeRe
 
 /// `MessageEvent.prototype.origin`：返回消息来源源（缺省为空串）。
 pub fn message_event_origin_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let Some(inner) = message_event_inner_of(this_val) else {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
@@ -885,7 +885,7 @@ pub fn message_event_origin_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> Native
 
 /// `MessageEvent.prototype.lastEpoch`：返回最后纪元（引擎恒 0）。
 pub fn message_event_last_epoch_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let Some(inner) = message_event_inner_of(this_val) else {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
@@ -897,7 +897,7 @@ pub fn message_event_last_epoch_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> Na
 
 /// `MessageEvent.prototype.source`：返回消息来源对象（首版恒 null）。
 pub fn message_event_source_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let Some(inner) = message_event_inner_of(this_val) else {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
@@ -909,7 +909,7 @@ pub fn message_event_source_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> Native
 
 /// `MessageEvent.prototype.ports`：返回消息端口数组（首版恒空数组）。
 pub fn message_event_ports_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let Some(inner) = message_event_inner_of(this_val) else {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
@@ -1210,7 +1210,7 @@ fn error_event_inner_of<'a>(this_val: JsValue) -> Option<&'a ErrorEventInner> {
 
 /// `ErrorEvent.prototype.message`：返回错误消息串（缺省为空串）。
 pub fn error_event_message_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let Some(inner) = error_event_inner_of(this_val) else {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
@@ -1222,7 +1222,7 @@ pub fn error_event_message_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeR
 
 /// `ErrorEvent.prototype.filename`：返回错误发生文件名（缺省为空串）。
 pub fn error_event_filename_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let Some(inner) = error_event_inner_of(this_val) else {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
@@ -1234,7 +1234,7 @@ pub fn error_event_filename_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> Native
 
 /// `ErrorEvent.prototype.lineno`：返回错误发生行号（缺省为 0）。
 pub fn error_event_lineno_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let Some(inner) = error_event_inner_of(this_val) else {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
@@ -1246,7 +1246,7 @@ pub fn error_event_lineno_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeRe
 
 /// `ErrorEvent.prototype.colno`：返回错误发生列号（缺省为 0）。
 pub fn error_event_colno_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let Some(inner) = error_event_inner_of(this_val) else {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
@@ -1258,7 +1258,7 @@ pub fn error_event_colno_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeRes
 
 /// `ErrorEvent.prototype.error`：返回错误对象（缺省为 null）。
 pub fn error_event_error_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let Some(inner) = error_event_inner_of(this_val) else {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
@@ -1462,7 +1462,7 @@ fn custom_event_inner_of<'a>(this_val: JsValue) -> Option<&'a CustomEventInner> 
 
 /// `CustomEvent.prototype.detail`：返回事件详情（缺省为 null）。
 pub fn custom_event_detail_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let Some(inner) = custom_event_inner_of(this_val) else {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,

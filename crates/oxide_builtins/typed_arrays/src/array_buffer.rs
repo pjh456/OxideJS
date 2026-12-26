@@ -6,7 +6,7 @@ use oxide_types::object::{JsObject, NativeFnPtr};
 use oxide_types::private_key::{encode_symbol_key, WELL_KNOWN_SYMBOL_SPECIES};
 use oxide_types::value::JsValue;
 
-use oxide_runtime_api::{NativeResult, ProtoKind, VmHost};
+use oxide_runtime_api::{recv_reg, NativeResult, ProtoKind, VmHost};
 
 use oxide_runtime_api::to_integer_or_infinity_bounded;
 
@@ -105,16 +105,8 @@ fn to_index<H: VmHost>(vm: &mut H, value: JsValue) -> Result<usize, JsValue> {
         Ok(n) => n,
         Err(err) => return Err(oxide_runtime_api::engine_error(vm, &err)),
     };
-    // ToInteger：NaN → +0，±Infinity 原样，有限值截断。
-    let integer = if n.is_nan() { 0.0 } else { n.trunc() };
-    if integer < 0.0 {
-        return Err(oxide_runtime_api::error::create_range_error(vm, "invalid ArrayBuffer length"));
-    }
     // ToLength 夹取到 2^53-1：≥ 2^53 的整数与夹取值不可同值，拒绝。
-    if integer >= 9_007_199_254_740_992.0_f64 {
-        return Err(oxide_runtime_api::error::create_range_error(vm, "invalid ArrayBuffer length"));
-    }
-    Ok(integer as usize)
+    oxide_runtime_api::error::to_index_range(vm, n, "invalid ArrayBuffer length", 9_007_199_254_740_992.0_f64)
 }
 
 /// ToIntegerOrInfinity：ToNumber 传播式（用户转换异常原值恢复），NaN → +0、
@@ -455,7 +447,7 @@ pub(crate) fn shared_array_buffer_payload<H: VmHost>(
 /// `SharedArrayBuffer.prototype.byteLength` getter：返回缓冲区活字节数
 /// （定长与 growable 同读活长）。
 pub fn shared_array_buffer_byte_length<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let payload_ptr = native_try!(shared_array_buffer_payload(vm, this_val));
     // SAFETY: payload_ptr 经 shared_array_buffer_payload 校验为合法 SAB 载荷。
     let len = unsafe { &*payload_ptr }.buffer.len();
@@ -466,7 +458,7 @@ pub fn shared_array_buffer_byte_length<H: VmHost>(vm: &mut H, args: &[u8]) -> Na
 /// （载荷 growable 位：构造期 maxByteLength 选项在场）。
 /// 非 SAB receiver 经品牌校验抛 TypeError（RequireInternalSlot 同语义）。
 pub fn shared_array_buffer_growable<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let payload_ptr = native_try!(shared_array_buffer_payload(vm, this_val));
     // SAFETY: payload_ptr 经 shared_array_buffer_payload 校验为合法 SAB 载荷。
     NativeResult::Ok(JsValue::bool(unsafe { &*payload_ptr }.growable))
@@ -475,7 +467,7 @@ pub fn shared_array_buffer_growable<H: VmHost>(vm: &mut H, args: &[u8]) -> Nativ
 /// `SharedArrayBuffer.prototype.maxByteLength` getter：定长返回当前字节数；
 /// growable 返回真实上限（预分配真实上限）。SAB 无 detached 臂（载荷恒在场）。
 pub fn shared_array_buffer_max_byte_length<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let payload_ptr = native_try!(shared_array_buffer_payload(vm, this_val));
     // SAFETY: payload_ptr 经 shared_array_buffer_payload 校验为合法 SAB 载荷。
     let payload = unsafe { &*payload_ptr };
@@ -752,7 +744,7 @@ pub fn array_buffer_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeRes
 /// `ArrayBuffer.prototype.byteLength` getter：返回缓冲区字节数；
 /// detached 缓冲返回 0。
 pub fn array_buffer_byte_length<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let payload_ptr = native_try!(array_buffer_payload(vm, this_val));
     // SAFETY: payload_ptr 经 array_buffer_payload 校验为合法 ArrayBuffer 载荷。
     let payload = unsafe { &*payload_ptr };
@@ -763,7 +755,7 @@ pub fn array_buffer_byte_length<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeRes
 /// `ArrayBuffer.prototype.resizable` getter：返回缓冲区是否可 resize
 /// （载荷存储态上限非 0：0 = 定长，非 0 = 请求上限 + 1）。
 pub fn array_buffer_resizable<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let payload_ptr = native_try!(array_buffer_payload(vm, this_val));
     // SAFETY: payload_ptr 经 array_buffer_payload 校验为合法 ArrayBuffer 载荷。
     let resizable = unsafe { &*payload_ptr }.max_byte_length != 0;
@@ -773,7 +765,7 @@ pub fn array_buffer_resizable<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResul
 /// `ArrayBuffer.prototype.maxByteLength` getter：detached → +0；定长 →
 /// 当前字节数；resizable → 真实上限（存储态 − 1 解码）。
 pub fn array_buffer_max_byte_length<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let payload_ptr = native_try!(array_buffer_payload(vm, this_val));
     // SAFETY: payload_ptr 经 array_buffer_payload 校验为合法 ArrayBuffer 载荷。
     let payload = unsafe { &*payload_ptr };
@@ -790,7 +782,7 @@ pub fn array_buffer_max_byte_length<H: VmHost>(vm: &mut H, args: &[u8]) -> Nativ
 
 /// `ArrayBuffer.prototype.immutable` getter：返回载荷 immutable 标志。
 pub fn array_buffer_immutable<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let payload_ptr = native_try!(array_buffer_payload(vm, this_val));
     // SAFETY: payload_ptr 经 array_buffer_payload 校验为合法 ArrayBuffer 载荷。
     NativeResult::Ok(JsValue::bool(unsafe { &*payload_ptr }.immutable))
@@ -799,7 +791,7 @@ pub fn array_buffer_immutable<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResul
 /// `ArrayBuffer.prototype.detached` getter：detached 判据即载荷 detached
 /// 标志（detach 时字节区清空、标志置位）。
 pub fn array_buffer_detached<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let payload_ptr = native_try!(array_buffer_payload(vm, this_val));
     // SAFETY: payload_ptr 经 array_buffer_payload 校验为合法 ArrayBuffer 载荷。
     NativeResult::Ok(JsValue::bool(unsafe { &*payload_ptr }.detached))
@@ -814,7 +806,7 @@ pub fn array_buffer_detached<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult
 /// 3. resizable（存储态上限非 0）→ TypeError。
 /// 4. 置 immutable 标志并返回 O。
 pub fn array_buffer_mark_immutable<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let payload_ptr = native_try!(array_buffer_payload(vm, this_val));
     // SAFETY: payload_ptr 经 array_buffer_payload 校验为合法 ArrayBuffer 载荷。
     let payload = unsafe { &mut *payload_ptr };
@@ -1289,7 +1281,7 @@ pub fn array_buffer_is_view<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
 
 /// `ArrayBuffer.prototype.toString`：校验 receiver 后返回 `[object ArrayBuffer]`。
 pub fn array_buffer_to_string<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     if array_buffer_payload(vm, this_val).is_err() {
         return type_error(vm, "ArrayBuffer.prototype.toString called on incompatible receiver");
     }

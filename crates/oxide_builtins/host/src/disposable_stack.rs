@@ -16,7 +16,7 @@ use oxide_types::object::JsObject;
 use oxide_types::private_key::encode_symbol_key;
 use oxide_types::value::JsValue;
 
-use oxide_runtime_api::{NativeResult, ProtoKind, VmHost};
+use oxide_runtime_api::{recv_reg, NativeResult, ProtoKind, VmHost};
 
 /// 分配空状态盒并存入新资源栈对象（proto 与 type_tag 按栈类型传入）。
 fn alloc_disposable_stack<H: VmHost>(vm: &mut H, proto_val: JsValue, type_tag: u8) -> *mut JsObject {
@@ -106,7 +106,7 @@ fn receiver_intrinsic_proto(this_val: JsValue, stack_proto_val: JsValue) -> bool
 ///    副作用与异常原值传播）；非对象结果回落本栈类型内建原型。
 /// 3. 建空状态盒对象，proto 与 type_tag 按栈类型传入。
 fn stack_constructor_impl<H: VmHost>(vm: &mut H, args: &[u8], proto_val: JsValue, type_tag: u8) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     if !vm.constructing_native() && !receiver_intrinsic_proto(this_val, proto_val) {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
@@ -157,7 +157,7 @@ pub fn async_disposable_stack_constructor<H: VmHost>(vm: &mut H, args: &[u8]) ->
 ///    非 callable → TypeError。
 /// 5. 入栈 `{value, method, sync, receiver 模式}`，返回 value。
 pub fn disposable_stack_use<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let cap = native_try!(require_dispose_capability(vm, this_val, JsObject::OBJ_TYPE_DISPOSABLE_STACK));
     // SAFETY: cap 由 require 校验，native 执行期间对象存活。
     let cap_ref = unsafe { &mut *cap };
@@ -201,7 +201,7 @@ pub fn disposable_stack_use<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
 /// 3. 入栈 `{value, onDispose, sync, arg-style}`（dispose 时 `Call(onDispose, undefined, «value»)`），
 ///    返回 value。
 pub fn disposable_stack_adopt<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let cap = native_try!(require_dispose_capability(vm, this_val, JsObject::OBJ_TYPE_DISPOSABLE_STACK));
     // SAFETY: cap 由 require 校验，native 执行期间对象存活。
     let cap_ref = unsafe { &mut *cap };
@@ -238,7 +238,7 @@ pub fn disposable_stack_adopt<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResul
 ///    键 12 得 callable → 入栈 `{value, method, async, receiver 模式, wrap_sync=true}`
 ///    （同步方法返回值丢弃、异常异步化）。返回 value。
 pub fn async_disposable_stack_use<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let cap = native_try!(require_dispose_capability(vm, this_val, JsObject::OBJ_TYPE_ASYNC_DISPOSABLE_STACK));
     // SAFETY: cap 由 require 校验，native 执行期间对象存活。
     let cap_ref = unsafe { &mut *cap };
@@ -318,7 +318,7 @@ pub fn async_disposable_stack_use<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeR
 /// 3. 入栈 `{value, onDisposeAsync, async, arg-style}`（dispose 时
 ///    `Call(onDisposeAsync, undefined, «value»)`），返回 value。
 pub fn async_disposable_stack_adopt<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let cap = native_try!(require_dispose_capability(vm, this_val, JsObject::OBJ_TYPE_ASYNC_DISPOSABLE_STACK));
     // SAFETY: cap 由 require 校验，native 执行期间对象存活。
     let cap_ref = unsafe { &mut *cap };
@@ -348,7 +348,7 @@ pub fn async_disposable_stack_adopt<H: VmHost>(vm: &mut H, args: &[u8]) -> Nativ
 /// 3. 入栈 `{undefined, onDisposeAsync, async, receiver 模式}`（dispose 时
 ///    `Call(onDisposeAsync, undefined, «»)`），返回 undefined。
 pub fn async_disposable_stack_defer<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let cap = native_try!(require_dispose_capability(vm, this_val, JsObject::OBJ_TYPE_ASYNC_DISPOSABLE_STACK));
     // SAFETY: cap 由 require 校验，native 执行期间对象存活。
     let cap_ref = unsafe { &mut *cap };
@@ -377,7 +377,7 @@ pub fn async_disposable_stack_defer<H: VmHost>(vm: &mut H, args: &[u8]) -> Nativ
 /// 3. 入栈 `{undefined, onDispose, sync, receiver 模式}`（dispose 时 `Call(onDispose, undefined, «»)`），
 ///    返回 undefined。
 pub fn disposable_stack_defer<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let cap = native_try!(require_dispose_capability(vm, this_val, JsObject::OBJ_TYPE_DISPOSABLE_STACK));
     // SAFETY: cap 由 require 校验，native 执行期间对象存活。
     let cap_ref = unsafe { &mut *cap };
@@ -412,7 +412,7 @@ pub fn disposable_stack_defer<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResul
 /// - 回调抛原始值（含 primitive）经 take_uncaught_value 恢复并存入 SuppressedError；
 /// - 无 uncaught 时回退按错误文本建普通 Error。
 pub fn disposable_stack_dispose<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let cap = native_try!(require_dispose_capability(vm, this_val, JsObject::OBJ_TYPE_DISPOSABLE_STACK));
     // SAFETY: cap 由 require 校验，native 执行期间对象存活。
     let cap_ref = unsafe { &mut *cap };
@@ -466,7 +466,7 @@ fn stack_move_impl<H: VmHost>(vm: &mut H, this_val: JsValue, proto_val: JsValue,
 
 /// `DisposableStack.prototype.move()`：把全部 entries 转移到新 DisposableStack。
 pub fn disposable_stack_move<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let proto_val = JsValue::from_js_object(vm.builtin_proto(ProtoKind::DisposableStackProto));
     stack_move_impl(vm, this_val, proto_val, JsObject::OBJ_TYPE_DISPOSABLE_STACK)
 }
@@ -474,14 +474,14 @@ pub fn disposable_stack_move<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult
 /// `AsyncDisposableStack.prototype.move()`：把全部 entries 转移到新
 /// AsyncDisposableStack（proto 固定为 AsyncDisposableStack.prototype，非子类）。
 pub fn async_disposable_stack_move<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let proto_val = JsValue::from_js_object(vm.builtin_proto(ProtoKind::AsyncDisposableStackProto));
     stack_move_impl(vm, this_val, proto_val, JsObject::OBJ_TYPE_ASYNC_DISPOSABLE_STACK)
 }
 
 /// `get DisposableStack.prototype.disposed`：栈是否已 dispose/move。
 pub fn disposable_stack_disposed_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let cap = native_try!(require_dispose_capability(vm, this_val, JsObject::OBJ_TYPE_DISPOSABLE_STACK));
     // SAFETY: cap 由 require 校验，native 执行期间对象存活。
     let state = unsafe { (*cap).state };
@@ -490,7 +490,7 @@ pub fn disposable_stack_disposed_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> N
 
 /// `get AsyncDisposableStack.prototype.disposed`：栈是否已 disposeAsync/move。
 pub fn async_disposable_stack_disposed_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let cap = native_try!(require_dispose_capability(vm, this_val, JsObject::OBJ_TYPE_ASYNC_DISPOSABLE_STACK));
     // SAFETY: cap 由 require 校验，native 执行期间对象存活。
     let state = unsafe { (*cap).state };

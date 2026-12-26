@@ -222,21 +222,8 @@ fn to_index<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<usize, JsValue> {
     // ToIndex 作用在第一个参数（bits）上；缺省为 undefined。
     let value = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
     let n = coerce_number_or_throw(vm, value)?;
-    if n.is_nan() {
-        return Ok(0);
-    }
     // ToIntegerOrInfinity 先截断（-0.9 → -0，不越界）；再检查有限且 [0, 2^53-1]。
-    let int = if n == 0.0 {
-        0.0
-    } else if n.is_infinite() {
-        n
-    } else {
-        n.trunc()
-    };
-    if !(0.0..=9007199254740991.0).contains(&int) {
-        return Err(crate::error::create_range_error(vm, "Invalid index"));
-    }
-    Ok(int as usize)
+    oxide_runtime_api::error::to_index_range(vm, n, "Invalid index", 9_007_199_254_740_992.0_f64)
 }
 
 /// 取 asIntN/asUintN 的第二个参数；缺省为 undefined。

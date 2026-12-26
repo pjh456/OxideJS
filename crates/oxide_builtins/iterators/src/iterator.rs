@@ -5,7 +5,7 @@ use oxide_types::string_forge::PermInterner;
 use oxide_types::value::JsValue;
 
 use oxide_runtime_api::{
-    engine_error, is_callable, to_object, HostCalls, HostErrors, HostKernel, HostProperties, HostRegisters,
+    engine_error, is_callable, recv_reg, to_object, HostCalls, HostErrors, HostKernel, HostProperties, HostRegisters,
     HostSymbols, HostValues, NativeResult, ProtoKind, VmHost,
 };
 
@@ -49,7 +49,7 @@ const CURRENT_NEXT_PROP: &str = "__current_next__";
 /// 类构造器内调用 `Iterator.call(x)` 时 newTarget 槽为类对象会被放行（规范外
 /// 罕见场景，与 `Symbol` 构造器同款已知边界）。
 pub fn iterator_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     if !this_val.is_object() {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "Iterator is not a constructor"));
     }
@@ -112,7 +112,7 @@ pub fn iterator_to_string_tag_getter<H: VmHost>(vm: &mut H, _args: &[u8]) -> Nat
 /// 3. `this` 无 own 指定键属性 → CreateDataPropertyOrThrow（写全可写可枚举）。
 /// 4. 有 own 属性 → 普通 Set（继承访问器时在此被调用的场景）。
 fn iterator_setter_ignore_proto_props<H: VmHost>(vm: &mut H, args: &[u8], key: u32) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     if !this_val.is_object() {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
@@ -160,7 +160,7 @@ pub fn iterator_to_string_tag_setter<H: VmHost>(vm: &mut H, args: &[u8]) -> Nati
 /// 2. 读 `return` 方法：不可调用（undefined/null）则跳过；getter 抛错透传原值。
 /// 3. 调用 `return()` 成功/抛错均最终返回 undefined 或透传原异常。
 pub fn iterator_dispose<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     if !this_val.is_object() {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
@@ -661,7 +661,7 @@ fn validate_helper_this<H: VmHost>(
 /// 2. 循环取元素，每个元素 `Call(procedure, undefined, «value, counter»)`。
 /// 3. 回调抛错 → IteratorClose 后透传原值；耗尽返回 undefined。
 pub fn iterator_for_each<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let callback = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
     let (iterated, next) = match validate_terminal_and_get_direct(vm, this_val, callback) {
         Ok(pair) => pair,
@@ -691,7 +691,7 @@ pub fn iterator_for_each<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 /// 2. 循环取元素，每个元素 `Call(predicate, undefined, «value, counter»)`。
 /// 3. 谓词 falsy → IteratorClose（正常完成，return 错误胜出）后返回 false；耗尽返回 true。
 pub fn iterator_every<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let callback = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
     let (iterated, next) = match validate_terminal_and_get_direct(vm, this_val, callback) {
         Ok(pair) => pair,
@@ -730,7 +730,7 @@ pub fn iterator_every<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 /// 2. 循环取元素，每个元素 `Call(predicate, undefined, «value, counter»)`。
 /// 3. 谓词 truthy → IteratorClose（正常完成，return 错误胜出）后返回 true；耗尽返回 false。
 pub fn iterator_some<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let callback = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
     let (iterated, next) = match validate_terminal_and_get_direct(vm, this_val, callback) {
         Ok(pair) => pair,
@@ -770,7 +770,7 @@ pub fn iterator_some<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 /// 2. 循环取元素，每个元素 `Call(predicate, undefined, «value, counter»)`。
 /// 3. 谓词 truthy → IteratorClose（正常完成，return 错误胜出）后返回 value；耗尽 undefined。
 pub fn iterator_find<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let callback = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
     let (iterated, next) = match validate_terminal_and_get_direct(vm, this_val, callback) {
         Ok(pair) => pair,
@@ -812,7 +812,7 @@ pub fn iterator_find<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 ///    accumulator；回调抛错 → IteratorClose 后透传原值。
 /// 4. 耗尽返回 accumulator。
 pub fn iterator_reduce<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let callback = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
     let has_initial = args.len() > 2;
     let (iterated, next) = match validate_terminal_and_get_direct(vm, this_val, callback) {
@@ -859,7 +859,7 @@ pub fn iterator_reduce<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 /// 1. `this` 非对象 → TypeError；GetIteratorDirect 取底层迭代器。
 /// 2. 循环收集元素到列表，耗尽后构造数组返回。
 pub fn iterator_to_array<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     if !this_val.is_object() {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
@@ -911,7 +911,7 @@ fn make_array_from_list<H: VmHost>(vm: &mut H, items: &[JsValue]) -> JsValue {
 /// 1. 共享前置：`this` 对象校验 + 回调可调用校验（失败关底层）+ GetIteratorDirect。
 /// 2. 建 Map wrapper（`__kind__`=0，回调存 `__callback__` 槽，计数从 0 起）。
 pub fn iterator_map<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let callback = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
     let (iterated, next) = match validate_terminal_and_get_direct(vm, this_val, callback) {
         Ok(pair) => pair,
@@ -934,7 +934,7 @@ pub fn iterator_map<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 /// 1. 共享前置：`this` 对象校验 + 谓词可调用校验（失败关底层）+ GetIteratorDirect。
 /// 2. 建 Filter wrapper（`__kind__`=1）。
 pub fn iterator_filter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let callback = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
     let (iterated, next) = match validate_terminal_and_get_direct(vm, this_val, callback) {
         Ok(pair) => pair,
@@ -957,7 +957,7 @@ pub fn iterator_filter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 /// 2. 建 Take wrapper（`__counter__` 槽存 f64 remaining，+∞ 哨兵）。
 /// 3. next：remaining 为 0 → 关底层返回 done；否则递减后逐元素产出。
 pub fn iterator_take<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let limit = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
     let (iterated, next, int_limit) = match validate_limit_and_get_direct(vm, this_val, limit) {
         Ok(triple) => triple,
@@ -980,7 +980,7 @@ pub fn iterator_take<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 /// 2. 建 Drop wrapper（`__counter__` 槽存 f64 remaining，+∞ 哨兵）。
 /// 3. next：remaining>0 时循环跳过（耗尽不关底层），之后直通底层。
 pub fn iterator_drop<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let limit = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
     let (iterated, next, int_limit) = match validate_limit_and_get_direct(vm, this_val, limit) {
         Ok(triple) => triple,
@@ -1005,7 +1005,7 @@ pub fn iterator_drop<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 /// 3. next：内层活跃 → 步内层产出；内层耗尽 → 清槽后步外层 → mapper →
 ///    GetIteratorFlattenable 建新内层。
 pub fn iterator_flat_map<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let callback = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
     let (iterated, next) = match validate_terminal_and_get_direct(vm, this_val, callback) {
         Ok(pair) => pair,
@@ -1030,7 +1030,7 @@ pub fn iterator_flat_map<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 /// 3. 置 1 后按 kind 推进：产出值 → 置回 0 返回 `{value, false}`；耗尽/错误 → 置 2
 ///    后返回 done / 透传异常（规范生成器 body 终止即 completed，后续调用短路）。
 pub fn iterator_helper_next<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let (kind, inner) = match validate_helper_this(vm, this_val, "Iterator helper next") {
         Ok(pair) => pair,
         Err(v) => return NativeResult::Err(v),
@@ -1091,7 +1091,7 @@ pub fn iterator_helper_next<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
 /// 3. 置完成；flatMap 先关内层（return 语义：内层关闭错误优先于外层）再关外层；
 ///    关闭抛错 → 传播，此后 next/return/throw 全部短路。
 pub fn iterator_helper_return<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let (kind, inner) = match validate_helper_this(vm, this_val, "Iterator helper return") {
         Ok(pair) => pair,
         Err(v) => return NativeResult::Err(v),
@@ -1174,7 +1174,7 @@ pub fn iterator_helper_return<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResul
 /// 2. 重入（执行中）→ TypeError。
 /// 3. 置完成；flatMap 先内层后外层关底层（原值恒胜出），再抛 value。
 pub fn iterator_helper_throw<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let value = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
     let (kind, inner) = match validate_helper_this(vm, this_val, "Iterator helper throw") {
         Ok(pair) => pair,
@@ -2330,7 +2330,7 @@ fn iterator_wrapper_return<
 >(
     vm: &mut H, args: &[u8],
 ) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     if !this_val.is_object() {
         return NativeResult::Ok(JsValue::undefined());
     }
@@ -2384,7 +2384,7 @@ pub fn iterator_wrapper_next<
 >(
     vm: &mut H, args: &[u8],
 ) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     if !this_val.is_object() {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
@@ -3276,7 +3276,7 @@ fn map_set_step<H: VmHost>(
 /// %MapIteratorPrototype%/%SetIteratorPrototype% 绑定同一实现——家族与模式
 /// 在创建时编码进 `__mode__` 槽，`next` 挂在原型上（wrapper 不设 own next）。
 pub fn map_set_iterator_next<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     if !this_val.is_object() {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,

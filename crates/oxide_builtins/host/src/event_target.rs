@@ -9,7 +9,7 @@
 //! `dispatchEvent` 三原型方法（监听器注册表按 VmHost 三方法操作）。
 
 use crate::event;
-use oxide_runtime_api::{NativeResult, VmHost};
+use oxide_runtime_api::{recv_reg, NativeResult, VmHost};
 use oxide_types::value::JsValue;
 
 /// 单条监听器登记：事件类型 si、回调函数、捕获标志、once 标志、属性 handler 标志。
@@ -81,7 +81,7 @@ fn parse_event_options<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<(bool, bool
 pub fn event_target_add_event_listener<H: VmHost + crate::host::HostEventTarget>(
     vm: &mut H, args: &[u8],
 ) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     if !this_val.is_object() {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
@@ -155,7 +155,7 @@ pub fn event_target_add_event_listener<H: VmHost + crate::host::HostEventTarget>
 pub fn event_target_remove_event_listener<H: VmHost + crate::host::HostEventTarget>(
     vm: &mut H, args: &[u8],
 ) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     if !this_val.is_object() {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
@@ -208,7 +208,7 @@ pub fn event_target_remove_event_listener<H: VmHost + crate::host::HostEventTarg
 /// # 副作用
 /// - 写事件载荷盒（target / currentTarget / eventPhase）；移除 `once` 条目。
 pub fn event_target_dispatch_event<H: VmHost + crate::host::HostEventTarget>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     if !this_val.is_object() {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,

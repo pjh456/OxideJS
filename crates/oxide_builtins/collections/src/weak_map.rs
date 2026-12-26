@@ -12,7 +12,7 @@
 use std::collections::HashMap;
 
 use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
-use oxide_runtime_api::{NativeResult, ProtoKind, VmHost};
+use oxide_runtime_api::{recv_reg, NativeResult, ProtoKind, VmHost};
 use oxide_types::object::JsObject;
 use oxide_types::value::JsValue;
 
@@ -328,7 +328,7 @@ pub fn weak_map_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
         Err(exc) => return NativeResult::Err(exc),
     };
 
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     if !is_new_target_this(this_val, proto_ptr) {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
@@ -416,7 +416,7 @@ fn weak_map_brand_inner(this_val: JsValue) -> Option<*mut WeakMapInner> {
 /// `WeakMap.prototype.set(key, value)`：键不可弱持（非对象非 symbol、HTML
 /// DDA）抛 TypeError，receiver 非 WeakMap 抛 TypeError；成功后返回 this。
 pub fn weak_map_set<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let Some(inner) = weak_map_brand_inner(this_val) else {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
@@ -436,7 +436,7 @@ pub fn weak_map_set<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 /// `WeakMap.prototype.get(key)`：receiver 非 WeakMap（非对象 / 无内部槽）抛
 /// TypeError；键不可弱持静默返 undefined；命中返存储值，未命中返 undefined。
 pub fn weak_map_get<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let Some(inner) = weak_map_brand_inner(this_val) else {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
@@ -454,7 +454,7 @@ pub fn weak_map_get<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 /// `WeakMap.prototype.has(key)`：receiver 非 WeakMap（非对象 / 无内部槽）抛
 /// TypeError；键不可弱持静默返 false；命中返 true。
 pub fn weak_map_has<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let Some(inner) = weak_map_brand_inner(this_val) else {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
@@ -472,7 +472,7 @@ pub fn weak_map_has<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 /// `WeakMap.prototype.delete(key)`：receiver 非 WeakMap 抛 TypeError；键不可
 /// 弱持静默返 false；命中删除返 true。
 pub fn weak_map_delete<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let Some(inner) = weak_map_brand_inner(this_val) else {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
@@ -497,7 +497,7 @@ pub fn weak_map_delete<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 /// 3. 键存在返现值。
 /// 4. 追加 `{ key, value }` 返 value。
 pub fn weak_map_get_or_insert<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let Some(inner) = weak_map_brand_inner(this_val) else {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
@@ -533,7 +533,7 @@ pub fn weak_map_get_or_insert<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResul
 /// 6. 二次扫描：键存在（回调 set 过同键）则覆写其值为 value 并返 value。
 /// 7. 未命中则追加 `{ key, value }` 返 value。
 pub fn weak_map_get_or_insert_computed<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let Some(inner) = weak_map_brand_inner(this_val) else {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
@@ -584,7 +584,7 @@ fn weak_empty_iterator<H: VmHost>(vm: &mut H, this_val: JsValue) -> JsValue {
 
 /// `WeakMap.prototype.entries()`：返回空迭代器（弱族不可迭代）。
 pub fn weak_map_entries<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let Some(_inner) = weak_map_brand_inner(this_val) else {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
@@ -596,7 +596,7 @@ pub fn weak_map_entries<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 
 /// `WeakMap.prototype.values()`：返回空迭代器（弱族不可迭代）。
 pub fn weak_map_values<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let Some(_inner) = weak_map_brand_inner(this_val) else {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
@@ -608,7 +608,7 @@ pub fn weak_map_values<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 
 /// `WeakMap.prototype.keys()`：返回空迭代器（弱族不可迭代）。
 pub fn weak_map_keys<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let Some(_inner) = weak_map_brand_inner(this_val) else {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,

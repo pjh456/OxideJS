@@ -4,7 +4,7 @@ use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
 use oxide_types::object::JsObject;
 use oxide_types::value::JsValue;
 
-use oxide_runtime_api::{arraylike_get, create_new_array, NativeResult, ProtoKind, VmHost};
+use oxide_runtime_api::{arraylike_get, create_new_array, recv_reg, NativeResult, ProtoKind, VmHost};
 
 use oxide_runtime_api::builtins_debug;
 use oxide_runtime_api::builtins_error;
@@ -122,7 +122,7 @@ pub fn array_sort<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 /// `Array.prototype.values()`：返回迭代数组元素的迭代器（%ArrayIteratorPrototype%）。
 pub fn array_values<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     builtins_debug!("Array.prototype.values called with {} args", args.len());
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     match make_array_iterator(vm, this_val, ARRAY_ITER_KIND_VALUES) {
         Ok(iterator) => NativeResult::Ok(iterator),
         Err(err) => {
@@ -165,7 +165,7 @@ pub fn make_array_iterator<H: VmHost>(vm: &mut H, this_val: JsValue, kind: i32) 
 /// Array.prototype.entries()：返回按索引产出 [index, value] 对的迭代器。
 pub fn array_entries<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     builtins_debug!("Array.prototype.entries called with {} args", args.len());
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     match make_array_iterator(vm, this_val, ARRAY_ITER_KIND_ENTRIES) {
         Ok(iter) => NativeResult::Ok(iter),
         Err(err) => NativeResult::Err(err),
@@ -175,7 +175,7 @@ pub fn array_entries<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 /// Array.prototype.keys()：返回按索引产出下标的迭代器。
 pub fn array_keys<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     builtins_debug!("Array.prototype.keys called with {} args", args.len());
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     match make_array_iterator(vm, this_val, ARRAY_ITER_KIND_KEYS) {
         Ok(iter) => NativeResult::Ok(iter),
         Err(err) => NativeResult::Err(err),
@@ -184,7 +184,7 @@ pub fn array_keys<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 
 /// Array Iterator 的 next：读取目标当前下标处的值，按种类产出后推进下标。
 pub fn array_iterator_next<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     if !this_val.is_object() {
         return NativeResult::Err(array_type_error(vm, "Array Iterator next called on non-object"));
     }

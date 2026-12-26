@@ -1,7 +1,7 @@
 use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
 use oxide_runtime_api::map::MapInner;
 use oxide_runtime_api::set::SetKey;
-use oxide_runtime_api::{NativeResult, ProtoKind, VmHost};
+use oxide_runtime_api::{recv_reg, NativeResult, ProtoKind, VmHost};
 use oxide_types::object::JsObject;
 use oxide_types::value::JsValue;
 
@@ -118,7 +118,7 @@ pub fn drop_map_native(obj: &mut JsObject) -> u64 {
 /// - 无实参或实参为 null/undefined 时返回空 Map，不触碰 adder。
 /// - 任一环节抛错先 IteratorClose 再透传。
 pub fn map_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let is_new_call = this_val.is_object() && {
         let map_proto = vm.builtin_proto(ProtoKind::MapProto);
         // 沿原型链查找 Map.prototype：`new Map()` 直接命中，子类 `super()` 经
@@ -200,7 +200,7 @@ pub fn map_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 
 /// `Map.prototype.set(key, value)`：插入/更新键值对，返回 this。
 pub fn map_set<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let inner = native_try!(get_map_inner(vm, this_val));
     let key = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
     let val = if args.len() > 2 { vm.reg(args[2]) } else { JsValue::undefined() };
@@ -212,7 +212,7 @@ pub fn map_set<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 
 /// `Map.prototype.get(key)`：返回 key 对应的值；不存在返回 undefined。
 pub fn map_get<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let inner = native_try!(get_map_inner(vm, this_val));
     let key = vm.reg(if args.len() > 1 { args[1] } else { 0 });
     let found = unsafe { (*inner).get(&SetKey(key)) };
@@ -226,7 +226,7 @@ pub fn map_get<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 /// - 命中判定不区分存储值 undefined：命中即返回现值，不得视为缺失。
 /// - 键按 SameValueZero 语义归一（±0 同键、NaN 自相等），与 set/get 同域。
 pub fn map_get_or_insert<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let inner = native_try!(get_map_inner(vm, this_val));
     let key = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
     let val = if args.len() > 2 { vm.reg(args[2]) } else { JsValue::undefined() };
@@ -263,7 +263,7 @@ pub fn map_get_or_insert<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 /// - 无 thisArg 形参：callback 的 this 恒为 undefined，恰一个实参（规范化键）。
 /// - -0 键规范化为 +0 后才进入存储/扫描/callback 实参。
 pub fn map_get_or_insert_computed<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let inner = native_try!(get_map_inner(vm, this_val));
     let key = vm.reg(if args.len() > 1 { args[1] } else { 0 });
     let callback = vm.reg(if args.len() > 2 { args[2] } else { 0 });
@@ -300,7 +300,7 @@ pub fn map_get_or_insert_computed<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeR
 
 /// `Map.prototype.has(key)`：key 是否存在。
 pub fn map_has<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let inner = native_try!(get_map_inner(vm, this_val));
     let key = vm.reg(if args.len() > 1 { args[1] } else { 0 });
     let found = unsafe { (*inner).contains(&SetKey(key)) };
@@ -309,7 +309,7 @@ pub fn map_has<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 
 /// `Map.prototype.delete(key)`：删除键并返回是否删除成功。
 pub fn map_delete<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let inner = native_try!(get_map_inner(vm, this_val));
     let key = vm.reg(if args.len() > 1 { args[1] } else { 0 });
     let removed = unsafe { (*inner).remove(&SetKey(key)) };
@@ -318,7 +318,7 @@ pub fn map_delete<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 
 /// `Map.prototype.clear()`：清空全部键值对，返回 undefined。
 pub fn map_clear<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let inner = native_try!(get_map_inner(vm, this_val));
     unsafe {
         (*inner).clear();
@@ -330,7 +330,7 @@ pub fn map_clear<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 /// 回调参数为 `(value, key, map)`。活表扫描：空槽跳过，迭代期间新增键值对被访问，
 /// 访问后删除且完成前重加的键再访问。
 pub fn map_for_each<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let inner = native_try!(get_map_inner(vm, this_val));
     let callback = vm.reg(if args.len() > 1 { args[1] } else { 0 });
     if !oxide_runtime_api::is_callable(callback) {
@@ -356,14 +356,14 @@ pub fn map_for_each<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 
 /// `Map.prototype.size` getter：返回键值对数量。
 pub fn map_size<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let inner = native_try!(get_map_inner(vm, this_val));
     NativeResult::Ok(JsValue::float(unsafe { (*inner).len() } as f64))
 }
 
 /// `Map.prototype.entries()`：返回按插入序迭代 `[key, value]` 对的迭代器。
 pub fn map_entries<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let _inner = native_try!(get_map_inner(vm, this_val));
     let proto_ptr = vm.builtin_proto(ProtoKind::MapIteratorProto);
     NativeResult::Ok(oxide_builtins_iterators::iterator::make_collection_iterator(
@@ -376,7 +376,7 @@ pub fn map_entries<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 
 /// `Map.prototype.values()`：返回按插入序迭代值的迭代器。
 pub fn map_values<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let _inner = native_try!(get_map_inner(vm, this_val));
     let proto_ptr = vm.builtin_proto(ProtoKind::MapIteratorProto);
     NativeResult::Ok(oxide_builtins_iterators::iterator::make_collection_iterator(
@@ -389,7 +389,7 @@ pub fn map_values<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 
 /// `Map.prototype.keys()`：返回按插入序迭代键的迭代器。
 pub fn map_keys<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let _inner = native_try!(get_map_inner(vm, this_val));
     let proto_ptr = vm.builtin_proto(ProtoKind::MapIteratorProto);
     NativeResult::Ok(oxide_builtins_iterators::iterator::make_collection_iterator(

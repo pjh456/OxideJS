@@ -6,7 +6,7 @@ use oxide_types::private_key::encode_symbol_key;
 use oxide_types::value::JsValue;
 
 use oxide_runtime_api::{
-    arraylike_get, create_new_array, from_engine_error, is_constructor_value, NativeResult, ProtoKind, VmHost,
+    arraylike_get, create_new_array, from_engine_error, is_constructor_value, recv_reg, NativeResult, ProtoKind, VmHost,
 };
 
 use super::common::{
@@ -18,7 +18,7 @@ use super::common::{
 pub fn array_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let proto = vm.builtin_proto(ProtoKind::ArrayProto);
     let proto_val = JsValue::from_js_object(proto);
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     // 构造形态（newTarget 在场）：产物须为 Array exotic 对象（Array.isArray 认）
     // 且原型取 newTarget.prototype（派生类 / 代理 newTarget 由此拿到子类实例），
     // 原型已由构造入口预写入 receiver，直接读取复用；普通调用形态自建

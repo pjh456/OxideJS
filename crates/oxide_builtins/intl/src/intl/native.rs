@@ -8,7 +8,7 @@
 
 use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
 use oxide_runtime_api::{
-    to_length, to_number_full, to_object, to_string, to_string_full, NativeResult, ProtoKind, VmHost,
+    recv_reg, to_length, to_number_full, to_object, to_string, to_string_full, NativeResult, ProtoKind, VmHost,
 };
 use oxide_types::object::{JsObject, PropAttributes};
 use oxide_types::value::JsValue;
@@ -167,7 +167,7 @@ pub(crate) fn intl_ctor_pick<H: VmHost>(
 ) -> Result<(*mut JsObject, JsValue), JsValue> {
     let proto_ptr = vm.builtin_proto(proto_kind);
     if vm.constructing_native() {
-        let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+        let this_val = recv_reg(vm, args);
         let ptr = this_val.as_js_object_ptr();
         if ptr.is_null() {
             return Err(oxide_runtime_api::error::create_type_error(vm, "Intl instance required"));
@@ -177,7 +177,7 @@ pub(crate) fn intl_ctor_pick<H: VmHost>(
     if !legacy {
         return Err(oxide_runtime_api::error::create_type_error(vm, "constructor requires new"));
     }
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     if !this_val.is_object() {
         let inst = make_intl_instance(vm, proto_ptr);
         let ptr = inst.as_js_object_ptr();

@@ -8,7 +8,7 @@
 use icu::collator::options::{AlternateHandling, CaseLevel, CollatorOptions, MaxVariable, Strength};
 use icu::collator::{Collator, CollatorPreferences};
 use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
-use oxide_runtime_api::{to_boolean, to_object, to_string_full, NativeResult, ProtoKind, VmHost};
+use oxide_runtime_api::{recv_reg, to_boolean, to_object, to_string_full, NativeResult, ProtoKind, VmHost};
 use oxide_types::object::{JsObject, PropAttributes};
 use oxide_types::value::JsValue;
 
@@ -215,7 +215,7 @@ fn read_resolved<H: VmHost>(vm: &mut H, coll: JsValue) -> ResolvedColl {
 
 /// `get Intl.Collator.prototype.compare`：返回绑定到当前实例的比较函数。
 pub fn collator_compare_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let coll = match unwrap_intl(vm, this_val, JsObject::OBJ_TYPE_COLLATOR, ProtoKind::CollatorProto, "compare") {
         Ok(v) => v,
         Err(e) => return NativeResult::Err(e),

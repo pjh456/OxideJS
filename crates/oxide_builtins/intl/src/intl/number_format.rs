@@ -24,7 +24,8 @@ use icu_provider::prelude::*;
 
 use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
 use oxide_runtime_api::{
-    to_boolean, to_integer_or_infinity, to_number_full, to_object, to_string_full, NativeResult, ProtoKind, VmHost,
+    recv_reg, to_boolean, to_integer_or_infinity, to_number_full, to_object, to_string_full, NativeResult, ProtoKind,
+    VmHost,
 };
 use oxide_types::object::{JsObject, PropAttributes};
 use oxide_types::value::JsValue;
@@ -978,7 +979,7 @@ pub(crate) fn unwrap_intl<H: VmHost>(
 pub(crate) fn receiver<H: VmHost>(
     vm: &mut H, args: &[u8], tag: u8, proto_kind: ProtoKind, name: &str,
 ) -> Result<JsValue, JsValue> {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     unwrap_intl(vm, this_val, tag, proto_kind, name)
 }
 
@@ -986,7 +987,7 @@ pub(crate) fn receiver<H: VmHost>(
 /// 绑定函数 own 属性序为 length、name（均不可写不可枚举可配置），nf 经
 /// native_data 盒捕获，不占 own 属性槽。
 pub fn number_format_format_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let nf = match unwrap_intl(vm, this_val, JsObject::OBJ_TYPE_NUMBER_FORMAT, ProtoKind::NumberFormatProto, "format") {
         Ok(v) => v,
         Err(e) => return NativeResult::Err(e),

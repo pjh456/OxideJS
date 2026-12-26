@@ -16,7 +16,7 @@
 
 use num_traits::ToPrimitive;
 use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
-use oxide_runtime_api::{to_number, to_string, NativeResult, ProtoKind, VmHost};
+use oxide_runtime_api::{recv_reg, to_number, to_string, NativeResult, ProtoKind, VmHost};
 use oxide_types::object::JsObject;
 use oxide_types::value::JsValue;
 
@@ -110,7 +110,7 @@ pub(crate) fn ensure_zoned_date_time<H: VmHost>(vm: &mut H, obj: &JsObject) -> R
 }
 
 pub(crate) fn receiver_obj<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<*mut JsObject, JsValue> {
-    let raw = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let raw = recv_reg(vm, args);
     if !raw.is_object() {
         return Err(oxide_runtime_api::error::create_type_error(vm, "called on incompatible receiver"));
     }
@@ -135,7 +135,7 @@ pub(crate) fn initialize_temporal_receiver<H: VmHost, const N: usize>(
 
 /// 读 receiver 是否为构造调用：`new` 时 this 的原型链包含相应构造器的 prototype。
 pub fn is_ctor_call<H: VmHost>(vm: &mut H, args: &[u8], proto_ptr: *const JsObject) -> bool {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     if !this_val.is_object() {
         return false;
     }

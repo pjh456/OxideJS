@@ -1,7 +1,8 @@
 use oxide_types::value::JsValue;
 
 use oxide_runtime_api::{
-    HostCalls, HostCoercion, HostErrors, HostKernel, HostRegisters, HostSymbols, HostValues, NativeResult, ProtoKind,
+    recv_reg, HostCalls, HostCoercion, HostErrors, HostKernel, HostRegisters, HostSymbols, HostValues, NativeResult,
+    ProtoKind,
 };
 
 /// JS `Symbol()` 构造逻辑：以可选 description 创建一个新的唯一 Symbol。
@@ -11,7 +12,7 @@ pub fn symbol_constructor<
 >(
     vm: &mut H, args: &[u8],
 ) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     if this_val.is_object() {
         let ptr = this_val.as_js_object_ptr();
         if !ptr.is_null() {
@@ -152,7 +153,7 @@ pub fn symbol_description_getter<
 >(
     vm: &mut H, args: &[u8],
 ) -> NativeResult {
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     let sym = match this_symbol_value(vm, this_val) {
         Ok(v) => v,
         Err(e) => return NativeResult::Err(e),

@@ -11,7 +11,7 @@ use oxide_runtime_api::module_ns::{
     entry_index, install_ns_table, ns_attrs, ns_table_ptr, push_entry, push_uninitialized_entry,
     push_var_initialized_entry, DeferredNsState, ModuleNsOrigin, ModuleNsState, TO_STRING_TAG_SYMBOL_ID,
 };
-use oxide_runtime_api::{to_string, NativeResult, VmHost};
+use oxide_runtime_api::{recv_reg, to_string, NativeResult, VmHost};
 use oxide_types::object::{JsObject, PropAttributes, PropMetaEntry};
 use oxide_types::private_key::encode_symbol_key;
 use oxide_types::value::JsValue;
@@ -704,7 +704,7 @@ pub fn abstract_module_source_ctor<H: VmHost>(vm: &mut H, _args: &[u8]) -> Nativ
 ///   表示宿主 `[[ModuleSourceClassName]]` 内部槽），非实例对象无此属性。
 pub fn abstract_module_source_to_string_tag<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     // 访问器 getter 的 `this` 在 args[0]（receiver 槽 253），实参区从 args[1] 起。
-    let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
+    let this_val = recv_reg(vm, args);
     if !this_val.is_object() {
         return NativeResult::Ok(JsValue::undefined());
     }
