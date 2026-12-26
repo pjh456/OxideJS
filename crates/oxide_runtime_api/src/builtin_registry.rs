@@ -269,20 +269,31 @@ unsafe impl Send for BuiltinSpec {}
 unsafe impl Sync for BuiltinSpec {}
 
 impl BuiltinSpec {
-    /// global 普通函数 spec。
-    pub const fn global_function(name: &'static str, nargs: u8, fn_ptr: *const ()) -> Self {
+    /// 全默认字段的空白 spec：构造器用结构体更新语法只覆盖差异字段，
+    /// 消除每处 11 字段全量字面量重复。name 由此传入。
+    const fn blank(name: &'static str) -> Self {
         BuiltinSpec {
             name,
             target: BuiltinTarget::GlobalFunction,
             ctor_slot: BuiltinCtorSlot::ObjectConstructor,
-            nargs,
-            native_nargs: nargs,
+            nargs: 0,
+            native_nargs: 0,
             const_value: BuiltinConstValue::None,
-            fn_ptr,
+            fn_ptr: std::ptr::null(),
             fn_ptr2: std::ptr::null(),
             symbol_id: 0,
             alias_name: "",
             site_label: "",
+        }
+    }
+    /// global 普通函数 spec。
+    pub const fn global_function(name: &'static str, nargs: u8, fn_ptr: *const ()) -> Self {
+        BuiltinSpec {
+            target: BuiltinTarget::GlobalFunction,
+            nargs,
+            native_nargs: nargs,
+            fn_ptr,
+            ..Self::blank(name)
         }
     }
     /// 核心构造器 spec（global 槽 + 构造器面）；`native_nargs` 为 native 形参
@@ -291,161 +302,106 @@ impl BuiltinSpec {
         name: &'static str, ctor_slot: BuiltinCtorSlot, nargs: u8, native_nargs: u8, fn_ptr: *const (),
     ) -> Self {
         BuiltinSpec {
-            name,
             target: BuiltinTarget::GlobalConstructor,
             ctor_slot,
             nargs,
             native_nargs,
-            const_value: BuiltinConstValue::None,
             fn_ptr,
-            fn_ptr2: std::ptr::null(),
-            symbol_id: 0,
-            alias_name: "",
-            site_label: "",
+            ..Self::blank(name)
         }
     }
     /// Object 原型命名方法 spec。
     pub const fn object_proto_method(name: &'static str, nargs: u8, fn_ptr: *const ()) -> Self {
         BuiltinSpec {
-            name,
             target: BuiltinTarget::ObjectProtoMethod,
-            ctor_slot: BuiltinCtorSlot::ObjectConstructor,
             nargs,
             native_nargs: nargs,
-            const_value: BuiltinConstValue::None,
             fn_ptr,
-            fn_ptr2: std::ptr::null(),
-            symbol_id: 0,
-            alias_name: "",
-            site_label: "",
+            ..Self::blank(name)
         }
     }
     /// Function 原型命名方法 spec。
     pub const fn function_proto_method(name: &'static str, nargs: u8, fn_ptr: *const ()) -> Self {
         BuiltinSpec {
-            name,
             target: BuiltinTarget::FunctionProtoMethod,
             ctor_slot: BuiltinCtorSlot::FunctionConstructor,
             nargs,
             native_nargs: nargs,
-            const_value: BuiltinConstValue::None,
             fn_ptr,
-            fn_ptr2: std::ptr::null(),
-            symbol_id: 0,
-            alias_name: "",
-            site_label: "",
+            ..Self::blank(name)
         }
     }
     /// Error 原型命名方法 spec。
     pub const fn error_proto_method(name: &'static str, nargs: u8, fn_ptr: *const ()) -> Self {
         BuiltinSpec {
-            name,
             target: BuiltinTarget::ErrorProtoMethod,
             ctor_slot: BuiltinCtorSlot::ErrorConstructor,
             nargs,
             native_nargs: nargs,
-            const_value: BuiltinConstValue::None,
             fn_ptr,
-            fn_ptr2: std::ptr::null(),
-            symbol_id: 0,
-            alias_name: "",
-            site_label: "",
+            ..Self::blank(name)
         }
     }
     /// Reflect 单例方法 spec。
     pub const fn reflect_method(name: &'static str, nargs: u8, fn_ptr: *const ()) -> Self {
         BuiltinSpec {
-            name,
             target: BuiltinTarget::ReflectMethod,
-            ctor_slot: BuiltinCtorSlot::ObjectConstructor,
             nargs,
             native_nargs: nargs,
-            const_value: BuiltinConstValue::None,
             fn_ptr,
-            fn_ptr2: std::ptr::null(),
-            symbol_id: 0,
-            alias_name: "",
-            site_label: "",
+            ..Self::blank(name)
         }
     }
     /// console 方法 spec。
     pub const fn console_method(name: &'static str, nargs: u8, fn_ptr: *const ()) -> Self {
         BuiltinSpec {
-            name,
             target: BuiltinTarget::ConsoleMethod,
-            ctor_slot: BuiltinCtorSlot::ObjectConstructor,
             nargs,
             native_nargs: nargs,
-            const_value: BuiltinConstValue::None,
             fn_ptr,
-            fn_ptr2: std::ptr::null(),
-            symbol_id: 0,
-            alias_name: "",
-            site_label: "",
+            ..Self::blank(name)
         }
     }
     /// ShadowRealm 原型命名方法 spec。
     pub const fn shadow_realm_proto_method(name: &'static str, nargs: u8, fn_ptr: *const ()) -> Self {
         BuiltinSpec {
-            name,
             target: BuiltinTarget::ShadowRealmProtoMethod,
             ctor_slot: BuiltinCtorSlot::ShadowRealm,
             nargs,
             native_nargs: nargs,
-            const_value: BuiltinConstValue::None,
             fn_ptr,
-            fn_ptr2: std::ptr::null(),
-            symbol_id: 0,
-            alias_name: "",
-            site_label: "",
+            ..Self::blank(name)
         }
     }
     /// 构造器/单例对象命名方法 spec（ctor_slot 指明域）。
     pub const fn ctor_method(name: &'static str, ctor_slot: BuiltinCtorSlot, nargs: u8, fn_ptr: *const ()) -> Self {
         BuiltinSpec {
-            name,
             target: BuiltinTarget::CtorMethod,
             ctor_slot,
             nargs,
             native_nargs: nargs,
-            const_value: BuiltinConstValue::None,
             fn_ptr,
-            fn_ptr2: std::ptr::null(),
-            symbol_id: 0,
-            alias_name: "",
-            site_label: "",
+            ..Self::blank(name)
         }
     }
     /// 原型命名方法 spec（ctor_slot 指明域）。
     pub const fn proto_method(name: &'static str, ctor_slot: BuiltinCtorSlot, nargs: u8, fn_ptr: *const ()) -> Self {
         BuiltinSpec {
-            name,
             target: BuiltinTarget::ProtoMethod,
             ctor_slot,
             nargs,
             native_nargs: nargs,
-            const_value: BuiltinConstValue::None,
             fn_ptr,
-            fn_ptr2: std::ptr::null(),
-            symbol_id: 0,
-            alias_name: "",
-            site_label: "",
+            ..Self::blank(name)
         }
     }
     /// 构造器/单例常量数据属性 spec（描述符 {f,f,f} 由安装器统一设置）。
     pub const fn ctor_const(name: &'static str, ctor_slot: BuiltinCtorSlot, const_value: BuiltinConstValue) -> Self {
         BuiltinSpec {
-            name,
             target: BuiltinTarget::CtorConst,
             ctor_slot,
-            nargs: 0,
-            native_nargs: 0,
             const_value,
-            fn_ptr: std::ptr::null(),
-            fn_ptr2: std::ptr::null(),
-            symbol_id: 0,
-            alias_name: "",
-            site_label: "",
+            ..Self::blank(name)
         }
     }
     /// 原型 well-known 符号方法 spec（`name` 为 `[Symbol.x]` 式标签）。
@@ -453,17 +409,13 @@ impl BuiltinSpec {
         name: &'static str, ctor_slot: BuiltinCtorSlot, symbol_id: u32, nargs: u8, fn_ptr: *const (),
     ) -> Self {
         BuiltinSpec {
-            name,
             target: BuiltinTarget::ProtoSymbolMethod,
             ctor_slot,
             nargs,
             native_nargs: nargs,
-            const_value: BuiltinConstValue::None,
             fn_ptr,
-            fn_ptr2: std::ptr::null(),
             symbol_id,
-            alias_name: "",
-            site_label: "",
+            ..Self::blank(name)
         }
     }
     /// 原型 well-known 符号访问器 getter spec（`name` 为 `get [Symbol.x]` 式标签）。
@@ -471,33 +423,20 @@ impl BuiltinSpec {
         name: &'static str, ctor_slot: BuiltinCtorSlot, symbol_id: u32, fn_ptr: *const (),
     ) -> Self {
         BuiltinSpec {
-            name,
             target: BuiltinTarget::ProtoSymbolGetter,
             ctor_slot,
-            nargs: 0,
-            native_nargs: 0,
-            const_value: BuiltinConstValue::None,
             fn_ptr,
-            fn_ptr2: std::ptr::null(),
             symbol_id,
-            alias_name: "",
-            site_label: "",
+            ..Self::blank(name)
         }
     }
     /// 原型字符串键访问器 getter spec。
     pub const fn proto_accessor_getter(name: &'static str, ctor_slot: BuiltinCtorSlot, fn_ptr: *const ()) -> Self {
         BuiltinSpec {
-            name,
             target: BuiltinTarget::ProtoAccessorGetter,
             ctor_slot,
-            nargs: 0,
-            native_nargs: 0,
-            const_value: BuiltinConstValue::None,
             fn_ptr,
-            fn_ptr2: std::ptr::null(),
-            symbol_id: 0,
-            alias_name: "",
-            site_label: "",
+            ..Self::blank(name)
         }
     }
     /// 原型字符串键 get+set 访问器对 spec。
@@ -505,33 +444,20 @@ impl BuiltinSpec {
         name: &'static str, ctor_slot: BuiltinCtorSlot, getter: *const (), setter: *const (),
     ) -> Self {
         BuiltinSpec {
-            name,
             target: BuiltinTarget::ProtoAccessorGetset,
             ctor_slot,
-            nargs: 0,
-            native_nargs: 0,
-            const_value: BuiltinConstValue::None,
             fn_ptr: getter,
             fn_ptr2: setter,
-            symbol_id: 0,
-            alias_name: "",
-            site_label: "",
+            ..Self::blank(name)
         }
     }
     /// 构造器字符串键访问器 getter spec。
     pub const fn ctor_accessor_getter(name: &'static str, ctor_slot: BuiltinCtorSlot, fn_ptr: *const ()) -> Self {
         BuiltinSpec {
-            name,
             target: BuiltinTarget::CtorAccessorGetter,
             ctor_slot,
-            nargs: 0,
-            native_nargs: 0,
-            const_value: BuiltinConstValue::None,
             fn_ptr,
-            fn_ptr2: std::ptr::null(),
-            symbol_id: 0,
-            alias_name: "",
-            site_label: "",
+            ..Self::blank(name)
         }
     }
     /// 构造器字符串键 get+set 访问器对 spec。
@@ -539,17 +465,11 @@ impl BuiltinSpec {
         name: &'static str, ctor_slot: BuiltinCtorSlot, getter: *const (), setter: *const (),
     ) -> Self {
         BuiltinSpec {
-            name,
             target: BuiltinTarget::CtorAccessorGetset,
             ctor_slot,
-            nargs: 0,
-            native_nargs: 0,
-            const_value: BuiltinConstValue::None,
             fn_ptr: getter,
             fn_ptr2: setter,
-            symbol_id: 0,
-            alias_name: "",
-            site_label: "",
+            ..Self::blank(name)
         }
     }
     /// 构造器 well-known 符号访问器 getter spec（`name` 为 `get [Symbol.x]` 式标签）。
@@ -557,81 +477,52 @@ impl BuiltinSpec {
         name: &'static str, ctor_slot: BuiltinCtorSlot, symbol_id: u32, fn_ptr: *const (),
     ) -> Self {
         BuiltinSpec {
-            name,
             target: BuiltinTarget::CtorSymbolGetter,
             ctor_slot,
-            nargs: 0,
-            native_nargs: 0,
-            const_value: BuiltinConstValue::None,
             fn_ptr,
-            fn_ptr2: std::ptr::null(),
             symbol_id,
-            alias_name: "",
-            site_label: "",
+            ..Self::blank(name)
         }
     }
     /// global 单例对象槽位 spec（Math/JSON；fn_ptr 不用）。
     pub const fn global_value(name: &'static str, ctor_slot: BuiltinCtorSlot) -> Self {
         BuiltinSpec {
-            name,
             target: BuiltinTarget::GlobalValue,
             ctor_slot,
-            nargs: 0,
-            native_nargs: 0,
-            const_value: BuiltinConstValue::None,
-            fn_ptr: std::ptr::null(),
-            fn_ptr2: std::ptr::null(),
-            symbol_id: 0,
-            alias_name: "",
-            site_label: "",
+            ..Self::blank(name)
         }
     }
     /// Array.prototype 命名方法 spec（ctor_slot = ArrayConstructor）。
     pub const fn array_proto_method(name: &'static str, nargs: u8, fn_ptr: *const ()) -> Self {
         BuiltinSpec {
-            name,
             target: BuiltinTarget::ArrayProtoMethod,
             ctor_slot: BuiltinCtorSlot::ArrayConstructor,
             nargs,
             native_nargs: nargs,
-            const_value: BuiltinConstValue::None,
             fn_ptr,
-            fn_ptr2: std::ptr::null(),
-            symbol_id: 0,
-            alias_name: "",
-            site_label: "",
+            ..Self::blank(name)
         }
     }
     /// Map.prototype 命名方法 spec（ctor_slot = MapConstructor）。
     pub const fn map_proto_method(name: &'static str, nargs: u8, fn_ptr: *const ()) -> Self {
         BuiltinSpec {
-            name,
             target: BuiltinTarget::MapProtoMethod,
             ctor_slot: BuiltinCtorSlot::MapConstructor,
             nargs,
             native_nargs: nargs,
-            const_value: BuiltinConstValue::None,
             fn_ptr,
-            fn_ptr2: std::ptr::null(),
-            symbol_id: 0,
-            alias_name: "",
-            site_label: "",
+            ..Self::blank(name)
         }
     }
     /// Set.prototype 命名方法 spec（ctor_slot = SetConstructor）。
     pub const fn set_proto_method(name: &'static str, nargs: u8, fn_ptr: *const ()) -> Self {
         BuiltinSpec {
-            name,
             target: BuiltinTarget::SetProtoMethod,
             ctor_slot: BuiltinCtorSlot::SetConstructor,
             nargs,
             native_nargs: nargs,
-            const_value: BuiltinConstValue::None,
             fn_ptr,
-            fn_ptr2: std::ptr::null(),
-            symbol_id: 0,
-            alias_name: "",
-            site_label: "",
+            ..Self::blank(name)
         }
     }
     /// WeakSet.prototype 命名方法 spec（site_label 为族名标签）。
@@ -639,17 +530,13 @@ impl BuiltinSpec {
         name: &'static str, site_label: &'static str, nargs: u8, fn_ptr: *const (),
     ) -> Self {
         BuiltinSpec {
-            name,
             target: BuiltinTarget::WeakSetProtoMethod,
             ctor_slot: BuiltinCtorSlot::WeakSetConstructor,
             nargs,
             native_nargs: nargs,
-            const_value: BuiltinConstValue::None,
             fn_ptr,
-            fn_ptr2: std::ptr::null(),
-            symbol_id: 0,
-            alias_name: "",
             site_label,
+            ..Self::blank(name)
         }
     }
     /// WeakMap.prototype 命名方法 spec（site_label 为族名标签）。
@@ -657,66 +544,42 @@ impl BuiltinSpec {
         name: &'static str, site_label: &'static str, nargs: u8, fn_ptr: *const (),
     ) -> Self {
         BuiltinSpec {
-            name,
             target: BuiltinTarget::WeakMapProtoMethod,
             ctor_slot: BuiltinCtorSlot::WeakMapConstructor,
             nargs,
             native_nargs: nargs,
-            const_value: BuiltinConstValue::None,
             fn_ptr,
-            fn_ptr2: std::ptr::null(),
-            symbol_id: 0,
-            alias_name: "",
             site_label,
+            ..Self::blank(name)
         }
     }
     /// Iterator 构造器静态方法 spec（ctor_slot = IteratorConstructor）。
     pub const fn iterator_static_method(name: &'static str, nargs: u8, fn_ptr: *const ()) -> Self {
         BuiltinSpec {
-            name,
             target: BuiltinTarget::IteratorStaticMethod,
             ctor_slot: BuiltinCtorSlot::IteratorConstructor,
             nargs,
             native_nargs: nargs,
-            const_value: BuiltinConstValue::None,
             fn_ptr,
-            fn_ptr2: std::ptr::null(),
-            symbol_id: 0,
-            alias_name: "",
-            site_label: "",
+            ..Self::blank(name)
         }
     }
     /// well-known 符号数据属性 spec（值为 `name` 内串的 perm_string，
     /// 描述符 {writable:false, enumerable:false, configurable:true}）。
     pub const fn symbol_data_prop(name: &'static str, ctor_slot: BuiltinCtorSlot, symbol_id: u32) -> Self {
         BuiltinSpec {
-            name,
             target: BuiltinTarget::SymbolDataProp,
             ctor_slot,
-            nargs: 0,
-            native_nargs: 0,
-            const_value: BuiltinConstValue::None,
-            fn_ptr: std::ptr::null(),
-            fn_ptr2: std::ptr::null(),
             symbol_id,
-            alias_name: "",
-            site_label: "",
+            ..Self::blank(name)
         }
     }
     /// 命名空间成员 spec（`name` 为命名空间对象上的成员键，ctor_slot 指明成员对象槽）。
     pub const fn namespace_member(name: &'static str, ctor_slot: BuiltinCtorSlot) -> Self {
         BuiltinSpec {
-            name,
             target: BuiltinTarget::NamespaceMember,
             ctor_slot,
-            nargs: 0,
-            native_nargs: 0,
-            const_value: BuiltinConstValue::None,
-            fn_ptr: std::ptr::null(),
-            fn_ptr2: std::ptr::null(),
-            symbol_id: 0,
-            alias_name: "",
-            site_label: "",
+            ..Self::blank(name)
         }
     }
     /// 覆盖别名源属性名（链式）：安装点把该名字下已绑函数对象复制到本 spec 键。
