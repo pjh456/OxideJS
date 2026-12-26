@@ -12,30 +12,30 @@ use std::collections::HashMap;
 /// 全部已运行测试的累计统计：通过/失败/跳过计数、总耗时、失败原因分类
 /// 与逐路径失败记录（fail_records，供汇总区聚合报告）。
 #[derive(Default)]
-pub(crate) struct RunStats {
-    pub(crate) pass: usize,
-    pub(crate) fail: usize,
-    pub(crate) skip: usize,
-    pub(crate) total_ms: u64,
-    pub(crate) fail_categories: HashMap<String, usize>, // 类别名是心跳序列化格式与基线报告的契约键，改动会使旧心跳行对不上
-    pub(crate) categories: Vec<String>,                 // 类别 id 表（FailRecord.category_id 索引）
-    pub(crate) fail_records: Vec<FailRecord>,
-    pub(crate) fail_record_bytes: usize, // 累计 message 字节（OOM cap）
+pub struct RunStats {
+    pub pass: usize,
+    pub fail: usize,
+    pub skip: usize,
+    pub total_ms: u64,
+    pub fail_categories: HashMap<String, usize>, // 类别名是心跳序列化格式与基线报告的契约键，改动会使旧心跳行对不上
+    pub categories: Vec<String>,                 // 类别 id 表（FailRecord.category_id 索引）
+    pub fail_records: Vec<FailRecord>,
+    pub fail_record_bytes: usize, // 累计 message 字节（OOM cap）
     // supervise 模式异常计数：spawn 失败 / try_wait 错误 / 心跳写失败（子进程侧
     // 累计后经心跳第 6 字段回传）。
-    pub(crate) spawn_errors: usize,
-    pub(crate) wait_errors: usize,
-    pub(crate) hb_write_errors: usize,
+    pub spawn_errors: usize,
+    pub wait_errors: usize,
+    pub hb_write_errors: usize,
     /// 超时/崩溃清单：(index, elapsed_ms, scene)；elapsed_ms=0 表示非超时崩溃，
     /// scene 为挂死点的 last-pc 现场行（pc/opcode/flat_id/frames），缺文件/
     /// 解析失败为 None。
-    pub(crate) timeout_crashes: Vec<(usize, u64, Option<String>)>,
+    pub timeout_crashes: Vec<(usize, u64, Option<String>)>,
 }
 
 impl RunStats {
     /// 把另一个 worker 的部分统计并入本对象。用于并行执行后把各 worker 的
     /// 结果合并回单一总计。失败记录的类别 id 按本表重映射（两侧类别表独立编号）。
-    pub(crate) fn merge(&mut self, other: RunStats) {
+    pub fn merge(&mut self, other: RunStats) {
         self.pass += other.pass;
         self.fail += other.fail;
         self.skip += other.skip;
@@ -56,7 +56,7 @@ impl RunStats {
     }
 
     /// 把单个测试结果记入运行累计；失败同时追加逐路径失败记录（含类别）。
-    pub(crate) fn record(&mut self, index: usize, result: &TestResult) {
+    pub fn record(&mut self, index: usize, result: &TestResult) {
         match &result.outcome {
             TestOutcome::Pass(_) => self.pass += 1,
             TestOutcome::Fail(msg) => {
@@ -82,7 +82,7 @@ impl RunStats {
 
     /// 追加一条失败记录：单条消息截断到 2 KiB；累计字节超 64 MiB 后本条
     /// 降级为消息首行摘要且不再累计字节，防止 OOM。
-    pub(crate) fn push_fail_record(&mut self, index: usize, category: String, subkey: String, message: String) {
+    pub fn push_fail_record(&mut self, index: usize, category: String, subkey: String, message: String) {
         let message = message.chars().take(MAX_FAIL_MSG_CHARS).collect::<String>();
         let bytes = message.len();
         let category_id = self.category_id_of(&category);

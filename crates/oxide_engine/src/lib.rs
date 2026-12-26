@@ -17,13 +17,31 @@
 use std::sync::Arc;
 
 use oxide_bytecode::module::CompiledModule;
-use oxide_compiler::compiler::{compiled_module_cache_key, Compiler};
+use oxide_compiler::compiler::compiled_module_cache_key;
 use oxide_compiler::DefaultCompilerService;
-use oxide_kernel::kernel::{KernelConfig, KernelCore};
+use oxide_kernel::kernel::KernelCore;
 use oxide_types::object::JsString;
-use oxide_vm::vm::Vm;
-use oxide_vm::vm_pool::{VmGuard, VmPool};
+use oxide_vm::vm_pool::VmPool;
 use oxide_vm::JsValue;
+
+pub use oxide_compiler::compiler::Compiler;
+pub use oxide_emit::module::{ModuleKind, ModuleSourceLoader, ResolvedModule};
+pub use oxide_kernel::kernel::KernelConfig;
+pub use oxide_vm::vm::Vm;
+pub use oxide_vm::vm_pool::VmGuard;
+
+/// 构建关闭寄存器分配的编译器：runner `no_regalloc` 旗标臂的入口。
+pub fn no_regalloc_compiler() -> Compiler {
+    Compiler::new().with_regalloc(false)
+}
+
+/// 模块臂编译错误：解析期与编译期分变体，调用方分别判定。
+pub enum ModuleCompileError {
+    /// 解析期失败：携带首条错误消息。
+    Parse(String),
+    /// 编译期失败：携带编译器错误串。
+    Compile(String),
+}
 
 pub mod format_value;
 
@@ -122,6 +140,25 @@ impl Engine {
             let mut loader = FileModuleLoader;
             let module = Compiler::new().compile_module(&program, module_path, &mut loader)?;
             Ok(Arc::new(module))
+        })
+    }
+
+    /// 自定义加载器的模块臂编译入口：parse_module + 给定编译器的 `compile_module`，
+    /// 不经 CodeForge（同 [`compile_module_source`] 的缓存边界），旗标经编译器传入。
+    ///
+    /// # 边界与前提
+    /// - 解析失败返回 [`ModuleCompileError::Parse`]，携带首条错误消息；编译失败
+    ///   返回 [`ModuleCompileError::Compile`]，携带编译器错误串。
+    pub fn compile_module_with(
+        &self, source: &str, module_path: &str, compiler: &Compiler, loader: &mut dyn ModuleSourceLoader,
+    ) -> Result<Arc<CompiledModule>, ModuleCompileError> {
+        oxide_parser::with_parse_allocator(|allocator| {
+            let program = oxide_parser::parse_module(allocator, source)
+                .map_err(|errs| ModuleCompileError::Parse(errs[0].message.clone()))?;
+            compiler
+                .compile_module(&program, module_path, loader)
+                .map(Arc::new)
+                .map_err(ModuleCompileError::Compile)
         })
     }
 

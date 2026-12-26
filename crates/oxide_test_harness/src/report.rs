@@ -2,7 +2,7 @@
 //! 全部为纯函数/String builder（可单测），不持有全局状态。
 
 use crate::judge::{categorize_fail, TestOutcome};
-use crate::RunStats;
+use crate::stats::RunStats;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -14,8 +14,7 @@ pub struct FailRecord {
     pub category_id: u16, // RunStats.categories 下标
     pub subkey: String,   // not callable 调用点 / not defined 标识符 / 其余空串
     pub message: String,  // 完整错误文本（≤ 2048 字符）
-    #[expect(dead_code)] // strict 矩阵预留，当前恒 0；启用后赋值
-    pub scenario: u8, // 0 = default（strict 预留）
+    pub scenario: u8,     // 0 = default（strict 预留，当前恒 0；启用后赋值）
 }
 
 /// fail_records 累计 message 字节上限（超过后新记录降级为摘要，不累计字节）。
@@ -83,6 +82,15 @@ pub fn format_fail_categories(stats: &RunStats, paths: &[PathBuf]) -> String {
         }
     }
     out
+}
+
+/// 打印 `--- FAIL categories ---` 段（无类别时静默）；格式化委托
+/// [`format_fail_categories`]。
+pub fn print_fail_categories(stats: &RunStats, paths: &[PathBuf]) {
+    let out = format_fail_categories(stats, paths);
+    if !out.is_empty() {
+        print!("{out}");
+    }
 }
 
 /// `--- FAIL list (N) ---`：每类别 ≤ FAIL_LIST_SAMPLES_PER_CATEGORY 条

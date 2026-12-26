@@ -14,14 +14,14 @@ use std::path::Path;
 /// ≤ index 的全部测试；`DONE`：窗口尾，`index` 为窗口结束下标。
 /// `categories` 为子进程失败分类计数快照（首行之后按 `类别\t计数` 逐行写出）；
 /// `hb_write_errors` 为子进程侧心跳/旁路写失败累计，经第 6 字段回传父进程。
-pub(crate) struct Heartbeat {
-    pub(crate) phase: String,
-    pub(crate) index: usize,
-    pub(crate) pass: usize,
-    pub(crate) fail: usize,
-    pub(crate) skip: usize,
-    pub(crate) categories: HashMap<String, usize>,
-    pub(crate) hb_write_errors: usize, // 子进程侧写失败累计（第 6 字段）
+pub struct Heartbeat {
+    pub phase: String,
+    pub index: usize,
+    pub pass: usize,
+    pub fail: usize,
+    pub skip: usize,
+    pub categories: HashMap<String, usize>,
+    pub hb_write_errors: usize, // 子进程侧写失败累计（第 6 字段）
 }
 
 /// 用单行心跳头（phase index pass fail skip hb_write_errors）+ 失败类别行覆写心跳文件。
@@ -37,7 +37,7 @@ pub(crate) struct Heartbeat {
 /// # 副作用
 /// - 覆写 `path`；失败时可能残留 `path.tmp`（调用方或 supervise 清理兜底）。
 #[expect(clippy::too_many_arguments)]
-pub(crate) fn write_heartbeat(
+pub fn write_heartbeat(
     path: &Path, phase: &str, index: usize, pass: usize, fail: usize, skip: usize, categories: &HashMap<String, usize>,
     hb_write_errors: usize,
 ) -> std::io::Result<()> {
@@ -61,7 +61,7 @@ pub(crate) fn write_heartbeat(
 /// # 边界与前提
 /// - 旧 5 字段 `START` 格式宽容映射为 `COMPLETED(index - 1)`：旧 START(j) 计数
 ///   覆盖 < j 的测试，与 COMPLETED(j-1) 语义等价；index=0 时 saturating_sub 防下溢。
-pub(crate) fn read_heartbeat(path: &Path) -> Option<Heartbeat> {
+pub fn read_heartbeat(path: &Path) -> Option<Heartbeat> {
     let content = std::fs::read_to_string(path).ok()?;
     let mut lines = content.lines();
     let line = lines.next()?;
@@ -97,7 +97,7 @@ pub(crate) fn read_heartbeat(path: &Path) -> Option<Heartbeat> {
 }
 
 /// 把心跳快照并入累计统计（含失败类别与子进程侧写失败计数）。
-pub(crate) fn merge_heartbeat(stats: &mut RunStats, hb: &Heartbeat) {
+pub fn merge_heartbeat(stats: &mut RunStats, hb: &Heartbeat) {
     stats.pass += hb.pass;
     stats.fail += hb.fail;
     stats.skip += hb.skip;

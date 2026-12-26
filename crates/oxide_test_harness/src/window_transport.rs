@@ -14,7 +14,7 @@ use std::process::{Child, Command};
 
 /// 派生窗口子进程失败：spawn 的 io 错误。
 #[derive(Debug)]
-pub(crate) struct SpawnError(pub(crate) std::io::Error);
+pub struct SpawnError(pub std::io::Error);
 
 impl std::fmt::Display for SpawnError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -26,7 +26,7 @@ impl std::fmt::Display for SpawnError {
 /// 三臂在监督策略里处理不同（死亡走心跳裁决、存活继续轮询、错误走 kill 加
 /// 记账），不得压扁。退出码仅用于打印（`ExitStatus` 无公开构造器，远程断连
 /// 合成码 1 走同一打印路径，不参与逻辑分支）。
-pub(crate) enum PollResult {
+pub enum PollResult {
     Exited(usize),
     Alive,
     WaitError(std::io::Error),
@@ -35,7 +35,7 @@ pub(crate) enum PollResult {
 /// 监督窗口传输：六操作（assign/heartbeat/merge_fail/scene/kill/poll）加
 /// 生命周期与日志辅助。LocalFile 臂是现状文件协议，远程臂将来是窗口指派/
 /// 心跳/失败记录/现场/kill/DONE 帧。
-pub(crate) trait WindowTransport {
+pub trait WindowTransport {
     /// 派生一个跑 `[wstart, wend)` 的子进程（LocalFile：十项环境变量加
     /// sidecar 双写，打开失败回退丢弃不中断）。
     fn assign(&mut self, wstart: usize, wend: usize) -> Result<(), SpawnError>;
@@ -61,7 +61,7 @@ pub(crate) trait WindowTransport {
 
 /// 本地文件传输：现状文件协议实现（心跳文件 + 旁路失败行 + last-pc 现场 +
 /// sidecar 日志 + 子进程句柄）。
-pub(crate) struct LocalFileWindowTransport {
+pub struct LocalFileWindowTransport {
     exe: PathBuf,
     args: Vec<String>,
     paths_file: PathBuf,
@@ -78,7 +78,7 @@ pub(crate) struct LocalFileWindowTransport {
 
 impl LocalFileWindowTransport {
     /// 构造传输：按 pid 加 window_id 命名规则算好三个文件路径（与现状一致）。
-    pub(crate) fn new(exe: &Path, args: &[String], paths_file: &Path, window_id: usize, timeout_secs: u64) -> Self {
+    pub fn new(exe: &Path, args: &[String], paths_file: &Path, window_id: usize, timeout_secs: u64) -> Self {
         let hb_path = std::env::temp_dir().join(format!("oxide_t262_hb_{}_{}.txt", std::process::id(), window_id));
         let log_path = hb_path.with_extension("log");
         let pc_path = std::env::temp_dir().join(format!("oxide_t262_pc_{}_{}.txt", std::process::id(), window_id));

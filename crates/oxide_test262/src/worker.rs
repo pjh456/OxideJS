@@ -23,11 +23,13 @@ use arc_swap::ArcSwap;
 
 use crate::config::RunConfig;
 use crate::harness::{HarnessModuleCache, HarnessPrefixCache, HarnessSources, HARNESS};
-use crate::judge::{categorize_fail, TestOutcome};
 use crate::runner::{build_runner_engine, process_path, CURRENT_TEST_PATH};
-use crate::shard_protocol::{encode_event, parse_command, FrameReader, ShardCommand, ShardEvent, AUTH_READ_TIMEOUT};
-use crate::stats::RunStats;
 use oxide_net::Conn;
+use oxide_test_harness::judge::{categorize_fail, TestOutcome};
+use oxide_test_harness::shard_protocol::{
+    encode_event, parse_command, FrameReader, ShardCommand, ShardEvent, AUTH_READ_TIMEOUT,
+};
+use oxide_test_harness::stats::RunStats;
 
 /// 窗口指派帧载荷：窗口起始下标与路径清单（`wend` 与 `timeout_secs` 由
 /// 监督者侧消费，worker 侧按路径清单长度执行，超时由监督者发 kill 帧兜底）。

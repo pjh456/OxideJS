@@ -12,23 +12,19 @@ path = "src/main.rs"
 
 [dependencies]
 oxide_bytecode = { path = "../oxide_bytecode" }
-oxide_compiler = { path = "../oxide_compiler" }
-oxide_emit = { path = "../oxide_emit" }
-oxide_vm = { path = "../oxide_vm" }
-oxide_parser = { path = "../oxide_parser" }
-oxide_kernel = { path = "../oxide_kernel" }
 oxide_engine = { path = "../oxide_engine" }
-oxide_runtime_api = { path = "../oxide_runtime_api" }
-oxide_builtins_module = { path = "../oxide_builtins/module" }
-oxide_builtins_typed_arrays = { path = "../oxide_builtins/typed_arrays" }
+oxide_test_harness = { path = "../oxide_test_harness" }
 oxide_types = { path = "../oxide_types" }
-oxide_log = { path = "../oxide_log" }
 oxide_net = { path = "../oxide_net" }
-serde = { version = "1", features = ["derive"] }
-serde_json.workspace = true
-serde_yaml = "0.9"
+oxide_log = { path = "../oxide_log" }
 walkdir = "2"
 arc-swap.workspace = true
+
+[dev-dependencies]
+oxide_compiler = { path = "../oxide_compiler" }
+oxide_kernel = { path = "../oxide_kernel" }
+oxide_parser = { path = "../oxide_parser" }
+oxide_vm = { path = "../oxide_vm" }
 
 [lints]
 workspace = true

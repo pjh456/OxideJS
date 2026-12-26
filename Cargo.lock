@@ -2237,23 +2237,33 @@ name = "oxide_test262"
 version = "0.21.86"
 dependencies = [
  "arc-swap",
- "oxide_builtins_module",
- "oxide_builtins_typed_arrays",
  "oxide_bytecode",
  "oxide_compiler",
- "oxide_emit",
  "oxide_engine",
  "oxide_kernel",
  "oxide_log",
  "oxide_net",
  "oxide_parser",
+ "oxide_test_harness",
+ "oxide_types",
+ "oxide_vm",
+ "walkdir",
+]
+
+[[package]]
+name = "oxide_test_harness"
+version = "0.21.86"
+dependencies = [
+ "oxide_builtins_module",
+ "oxide_builtins_typed_arrays",
+ "oxide_kernel",
+ "oxide_net",
  "oxide_runtime_api",
  "oxide_types",
  "oxide_vm",
  "serde",
  "serde_json",
  "serde_yaml",
- "walkdir",
 ]
 
 [[package]]

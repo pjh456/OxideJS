@@ -8,15 +8,12 @@ use crate::discovery::{eval_family_excluded, is_skipped, pre_existing_excluded};
 use crate::harness::{
     append_source_chunk, get_harness_module, get_harness_prefix, HarnessModuleCache, HarnessPrefixCache, HarnessSources,
 };
-use crate::judge::{
+use oxide_engine::{no_regalloc_compiler, Compiler, Engine, KernelConfig, ModuleCompileError};
+use oxide_test_harness::judge::{
     classify_compile_error, judge_async_result, judge_vm_error, panic_payload_str, TestOutcome, TestResult,
 };
-use crate::meta::{parse_meta, strip_meta, TestMeta};
-use oxide_compiler::compiler::Compiler;
-use oxide_engine::Engine;
-use oxide_kernel::kernel::KernelConfig;
+use oxide_test_harness::meta::{parse_meta, strip_meta, TestMeta};
 use oxide_types::value::JsValue;
-use oxide_vm::vm::Vm;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
@@ -75,11 +72,11 @@ fn run_test(
 /// 读取磁盘上的 fixture 源码；json/text/bytes 经 import attributes 判定。
 struct Test262ModuleLoader;
 
-impl oxide_emit::module::ModuleSourceLoader for Test262ModuleLoader {
+impl oxide_engine::ModuleSourceLoader for Test262ModuleLoader {
     fn resolve(
         &mut self, base_dir: &str, specifier: &str, attributes: &[(&str, &str)],
-    ) -> Result<oxide_emit::module::ResolvedModule, String> {
-        use oxide_emit::module::{ModuleKind, ResolvedModule};
+    ) -> Result<oxide_engine::ResolvedModule, String> {
+        use oxide_engine::{ModuleKind, ResolvedModule};
         // `<module source>` 是 test262 宿主哨兵说明符（INTERPRETING 约定）：解析为
         // 合成空模块，ModuleSource 对象由宿主在 `import source` 绑定时提供，不读磁盘。
         // 路径回填哨兵本身（稳定规范形态），使自导入身份比较与循环检测不误判。
@@ -122,8 +119,8 @@ impl oxide_emit::module::ModuleSourceLoader for Test262ModuleLoader {
 /// 单测执行主流程：编译 → run → 判定；依据 `negative` 元数据校验期望错误，
 /// 未实现特性按 no_skip 选择跳过或失败。
 ///
-/// module 臂保留本模块的 `parse_module` + 依赖加载器（引擎暂不吸收 module 加载器面），
-/// 前缀与测试体拼为单模块编译。script 臂走两模块方案：前缀模块按 includes 组合
+/// module 臂经引擎 `compile_module_with` 自定义加载器入口，前缀与测试体拼为
+/// 单模块编译。script 臂走两模块方案：前缀模块按 includes 组合
 /// 缓存（免每测试重解析重编译），测试体模块每测试编译，顺序执行。两臂共享同一
 /// compiler，`no_regalloc` 旗标对两臂同口径生效。
 #[expect(clippy::too_many_arguments)]
@@ -139,7 +136,7 @@ fn run_test_inner(
     let is_only_strict = meta.flags.iter().any(|f| f == "onlyStrict");
 
     // compiler 由两臂共享，no_regalloc 旗标对两臂同口径生效。
-    let compiler = if no_regalloc { Compiler::new().with_regalloc(false) } else { Compiler::new() };
+    let compiler = if no_regalloc { no_regalloc_compiler() } else { Compiler::new() };
 
     // 编译模块：module 臂单模块（前缀 + 测试体），script 臂两模块（缓存前缀模块 + 测试体模块）。
     let modules: Vec<Arc<oxide_bytecode::CompiledModule>> = if is_module {
@@ -157,35 +154,29 @@ fn run_test_inner(
                 return TestResult::skip(path.to_path_buf(), e);
             }
         };
-        // 线程本地分配器：解析与编译同闭包内完成，AST 生命周期被闭包边界约束。
-        // 闭包返回模块列表或提前判定的结果，外层拆包：Ok 取模块，Err 直接返回结果。
-        match oxide_parser::with_parse_allocator(|alloc| {
-            // 解析模块：解析失败按 negative 元数据判定 pass/fail，短路返回。
-            let program = oxide_parser::parse_module(alloc, &code).map_err(|errs| {
+        // 模块臂经引擎 compile_module_with 入口：共享编译器 parse_module + compile_module，
+        // 自定义加载器解析相对导入。解析失败按 negative 元数据判定 pass/fail，短路返回。
+        let mut loader = Test262ModuleLoader;
+        match engine.compile_module_with(&code, path.to_string_lossy().as_ref(), &compiler, &mut loader) {
+            Ok(m) => vec![m],
+            Err(ModuleCompileError::Parse(msg)) => {
                 let dur = start.elapsed().as_millis() as u64;
-                let msg = format!("parse error: {}", errs[0].message);
-                if meta.negative.is_some() {
+                let msg = format!("parse error: {msg}");
+                return if meta.negative.is_some() {
                     TestResult::pass(path.to_path_buf(), dur, msg)
                 } else {
                     TestResult::fail(path.to_path_buf(), dur, msg)
-                }
-            })?;
-            let mut loader = Test262ModuleLoader;
-            match compiler.compile_module(&program, path.to_string_lossy().as_ref(), &mut loader) {
-                Ok(m) => Ok(vec![Arc::new(m)]),
-                Err(e) => {
-                    let dur = start.elapsed().as_millis() as u64;
-                    let msg = format!("compile error: {e}");
-                    match classify_compile_error(&msg, meta.negative.is_some(), no_skip) {
-                        TestOutcome::Pass(m) => Err(TestResult::pass(path.to_path_buf(), dur, m)),
-                        TestOutcome::Fail(m) => Err(TestResult::fail(path.to_path_buf(), dur, m)),
-                        TestOutcome::Skip(m) => Err(TestResult::skip(path.to_path_buf(), m)),
-                    }
-                }
+                };
             }
-        }) {
-            Ok(modules) => modules,
-            Err(result) => return result,
+            Err(ModuleCompileError::Compile(e)) => {
+                let dur = start.elapsed().as_millis() as u64;
+                let msg = format!("compile error: {e}");
+                return match classify_compile_error(&msg, meta.negative.is_some(), no_skip) {
+                    TestOutcome::Pass(m) => TestResult::pass(path.to_path_buf(), dur, m),
+                    TestOutcome::Fail(m) => TestResult::fail(path.to_path_buf(), dur, m),
+                    TestOutcome::Skip(m) => TestResult::skip(path.to_path_buf(), m),
+                };
+            }
         }
     } else {
         // script 臂两模块方案：前缀模块按 includes 组合缓存（免每测试重解析重编译），
@@ -272,20 +263,6 @@ fn run_and_judge(
     }
 }
 
-/// 读取异步测试捕获的 `$DONE` 输出字符串。
-pub(crate) fn read_async_output(vm: &Vm) -> String {
-    let si = vm.kernel_core().perm_interner().intern("$__test262_async_result").0;
-    let session = vm.session();
-    let global = session.global_object();
-    let val = vm
-        .kernel_core()
-        .shape_forge()
-        .lookup_position(global.shape_id(), si)
-        .map(|pos| global.get_prop_at(pos))
-        .unwrap_or(JsValue::undefined());
-    vm.lookup_str(val).unwrap_or_default()
-}
-
 /// 串行与并行执行路径共享的每测试管线：
 /// 先应用只看路径串的跳过过滤，再读文件、解析元数据、应用依赖内容的跳过过滤，然后运行。
 /// 恰好返回一个 `TestResult`。
@@ -366,6 +343,6 @@ pub(crate) fn build_runner_engine() -> Engine {
     kernel_config.max_pool_size = Some(1);
     // `$262` 宿主对象经绑定层钩子注入：进程级注册一次，完整初始化与 global
     // 脏替换两条路径都会触发。须在 Engine::new 预热池前注册。
-    crate::test262_host::register_host_hook();
+    oxide_test_harness::test262_host::register_host_hook();
     Engine::new(kernel_config)
 }

@@ -1,10 +1,9 @@
-//! test262 单测试判定与失败分类：`TestOutcome`/`TestResult` 判定模型、compile/vm 错误三态判定、未绑定
+//! 单测试判定与失败分类（通用）：`TestOutcome`/`TestResult` 判定模型、compile/vm 错误三态判定、未绑定
 //! 标识符解析与缺失全局白名单、异步 `$DONE` 判定、panic 载荷文本化、失败类别分类。5 个跨模块被调
-//! 判定/分类函数与判定模型放宽 `pub(crate)`；`classify_vm_error`/`parse_undefined_ident`/`KNOWN_MISSING_GLOBALS` 保持私有。
+//! 判定/分类函数与判定模型放宽 `pub`；`classify_vm_error`/`parse_undefined_ident`/`KNOWN_MISSING_GLOBALS` 保持私有。
 
 use crate::meta::{Negative, TestMeta};
 use crate::report::extract_not_callable_subkey;
-use crate::runner::read_async_output;
 use oxide_types::value::JsValue;
 use oxide_vm::vm::Vm;
 use std::path::{Path, PathBuf};
@@ -12,7 +11,7 @@ use std::path::{Path, PathBuf};
 /// 单个测试的判定结果：通过 / 失败 / 跳过（各带说明消息）。
 #[derive(Debug, PartialEq)]
 #[allow(dead_code)]
-pub(crate) enum TestOutcome {
+pub enum TestOutcome {
     Pass(String),
     Fail(String),
     Skip(String),
@@ -21,15 +20,15 @@ pub(crate) enum TestOutcome {
 /// 单个测试的运行结果：路径、判定与耗时（毫秒）。
 #[derive(Debug)]
 #[allow(dead_code)]
-pub(crate) struct TestResult {
-    pub(crate) path: PathBuf,
-    pub(crate) outcome: TestOutcome,
-    pub(crate) duration_ms: u64,
+pub struct TestResult {
+    pub path: PathBuf,
+    pub outcome: TestOutcome,
+    pub duration_ms: u64,
 }
 
 impl TestResult {
     /// 构造一个通过结果。
-    pub(crate) fn pass(path: PathBuf, dur: u64, msg: impl Into<String>) -> Self {
+    pub fn pass(path: PathBuf, dur: u64, msg: impl Into<String>) -> Self {
         Self {
             path,
             outcome: TestOutcome::Pass(msg.into()),
@@ -38,7 +37,7 @@ impl TestResult {
     }
 
     /// 构造一个失败结果。
-    pub(crate) fn fail(path: PathBuf, dur: u64, msg: impl Into<String>) -> Self {
+    pub fn fail(path: PathBuf, dur: u64, msg: impl Into<String>) -> Self {
         Self {
             path,
             outcome: TestOutcome::Fail(msg.into()),
@@ -47,7 +46,7 @@ impl TestResult {
     }
 
     /// 构造一个跳过结果（不计耗时）。
-    pub(crate) fn skip(path: PathBuf, msg: String) -> Self {
+    pub fn skip(path: PathBuf, msg: String) -> Self {
         Self {
             path,
             outcome: TestOutcome::Skip(msg),
@@ -58,7 +57,7 @@ impl TestResult {
 
 /// 从 catch_unwind 的 panic payload 提取可读文本：`&str` 与 `String` 两种
 /// 常见形态，其余返回占位文本。
-pub(crate) fn panic_payload_str(payload: &Box<dyn std::any::Any + Send>) -> String {
+pub fn panic_payload_str(payload: &Box<dyn std::any::Any + Send>) -> String {
     if let Some(s) = payload.downcast_ref::<&str>() {
         return format!("engine panic: {s}");
     }
@@ -68,12 +67,26 @@ pub(crate) fn panic_payload_str(payload: &Box<dyn std::any::Any + Send>) -> Stri
     "engine panic (non-string payload)".into()
 }
 
+/// 读取异步测试捕获的 `$DONE` 输出字符串。
+pub fn read_async_output(vm: &Vm) -> String {
+    let si = vm.kernel_core().perm_interner().intern("$__test262_async_result").0;
+    let session = vm.session();
+    let global = session.global_object();
+    let val = vm
+        .kernel_core()
+        .shape_forge()
+        .lookup_position(global.shape_id(), si)
+        .map(|pos| global.get_prop_at(pos))
+        .unwrap_or(JsValue::undefined());
+    vm.lookup_str(val).unwrap_or_default()
+}
+
 /// 异步测试判定：`$DONE` 把结果写入捕获串，run() 结束时微任务队列已 drain。
 ///
 /// 失败 marker 优先（`Test262:AsyncTestFailure:<name>: <msg>`）；其次成功 marker
 /// （`Test262:AsyncTestComplete`）；两者都无则测试未在 run() 内同步完成
 /// （需 setTimeout 等异步 runner 的测试在此失败），回退到 run 结果判定。
-pub(crate) fn judge_async_result(
+pub fn judge_async_result(
     path: &Path, run_result: Result<JsValue, String>, vm: &mut Vm, meta: &TestMeta, dur: u64, no_skip: bool,
 ) -> TestResult {
     let output = read_async_output(vm);
@@ -115,7 +128,7 @@ pub(crate) fn judge_async_result(
 }
 
 /// 运行期错误的判定（negative 匹配优先 + 未实现特性跳过分类）。
-pub(crate) fn judge_vm_error(path: &Path, e: &str, meta: &TestMeta, dur: u64, no_skip: bool) -> TestResult {
+pub fn judge_vm_error(path: &Path, e: &str, meta: &TestMeta, dur: u64, no_skip: bool) -> TestResult {
     match classify_vm_error(e, meta.negative.as_ref(), no_skip) {
         TestOutcome::Pass(msg) => TestResult::pass(path.to_path_buf(), dur, msg),
         TestOutcome::Fail(msg) => TestResult::fail(path.to_path_buf(), dur, msg),
@@ -158,7 +171,7 @@ const KNOWN_MISSING_GLOBALS: &[&str] = &["$262", "queueMicrotask", "Intl", "Shad
 
 /// 判定编译期错误结果：compile 错误无条件放行 negative；能力未实现形态
 /// （含白名单内的未绑定标识符）→ Skip（`--no-skip` 下为 Fail）；其余一律 Fail。
-pub(crate) fn classify_compile_error(e: &str, has_negative: bool, no_skip: bool) -> TestOutcome {
+pub fn classify_compile_error(e: &str, has_negative: bool, no_skip: bool) -> TestOutcome {
     if has_negative {
         return TestOutcome::Pass(format!("compile error: {e}"));
     }
@@ -241,7 +254,7 @@ fn classify_vm_error(e: &str, neg: Option<&Negative>, no_skip: bool) -> TestOutc
 /// - subkey 仅 `not callable`（调用点，提取失败归 `(none)`）与
 ///   `not defined`（标识符）两类非空，其余恒空串；
 ///   `IC_GET_PROP on non-object` 独立成桶且 subkey 恒空（靠目录分组区分）。
-pub(crate) fn categorize_fail(msg: &str) -> (String, String) {
+pub fn categorize_fail(msg: &str) -> (String, String) {
     if msg.contains("compile error:") {
         let reason = msg.trim_start_matches("compile error: ").trim();
         if reason.contains("already been declared") {

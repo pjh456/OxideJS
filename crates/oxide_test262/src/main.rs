@@ -10,33 +10,24 @@ mod chunked;
 mod config;
 mod discovery;
 mod harness;
-mod heartbeat;
-mod judge;
-mod meta;
-mod report;
 mod runner;
-mod safe_supervise;
-mod shard_protocol;
-mod stats;
-mod supervise;
-mod tcp_window_transport;
-mod test262_host;
 mod test262_log;
-mod window_transport;
 mod worker;
 use chunked::run_chunked;
 use config::RunConfig;
 use discovery::discover_tests;
 use harness::{HarnessModuleCache, HarnessPrefixCache, HarnessSources, HARNESS};
-use heartbeat::write_heartbeat;
-use judge::{categorize_fail, TestOutcome, TestResult};
 use oxide_engine::Engine;
 use oxide_log::{Level, LogConfig, Output, SUBSYSTEM_COUNT};
-use report::{append_fail_log, format_fail_categories, format_fail_groupings, format_fail_list, verbose_line};
+use oxide_test_harness::heartbeat::write_heartbeat;
+use oxide_test_harness::judge::{categorize_fail, TestOutcome, TestResult};
+use oxide_test_harness::report::{
+    append_fail_log, format_fail_groupings, format_fail_list, print_fail_categories, verbose_line,
+};
+use oxide_test_harness::safe_supervise::run_safe;
+use oxide_test_harness::stats::RunStats;
+use oxide_test_harness::supervise::run_supervised;
 use runner::{build_runner_engine, process_path, CURRENT_TEST_PATH};
-use safe_supervise::run_safe;
-use stats::RunStats;
-use supervise::run_supervised;
 
 /// kernel 重建批次的上界：realm 编号受属性键符号空间约束须小于 512，
 /// 单个 kernel 生命周期至多创建 512 个 Vm；用户配置超此值时钳到该上界。
@@ -67,14 +58,6 @@ fn main() {
 
     if !result {
         std::process::exit(1);
-    }
-}
-
-/// 打印 `--- FAIL categories ---` 段（无类别时静默）；格式委托 report 模块。
-fn print_fail_categories(stats: &RunStats, paths: &[PathBuf]) {
-    let out = format_fail_categories(stats, paths);
-    if !out.is_empty() {
-        print!("{out}");
     }
 }
 

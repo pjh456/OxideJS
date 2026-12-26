@@ -6,7 +6,7 @@
 //! 重启循环、记账。
 
 use crate::heartbeat::merge_heartbeat;
-use crate::print_fail_categories;
+use crate::report::print_fail_categories;
 use crate::report::{format_fail_groupings, format_fail_list};
 use crate::stats::RunStats;
 use crate::tcp_window_transport::TcpWindowTransport;
@@ -24,7 +24,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 /// # 边界与前提
 /// - 非 Linux 宿主（`/dev/urandom` 缺位）或读取失败时回落时间加进程号混合熵
 ///   （本宿主恒为 Linux，回落臂仅保编译）。
-pub(crate) fn generate_token() -> String {
+pub fn generate_token() -> String {
     let mut bytes = [0u8; 32];
     let ok = std::fs::File::open("/dev/urandom")
         .and_then(|mut file| file.read_exact(&mut bytes))
@@ -92,7 +92,7 @@ fn record_timeout_or_crash(stats: &mut RunStats, no_skip: bool, index: usize, el
 /// - `paths` 是父进程的全量路径清单（每行一路径，与父扫描同序），仅供肇事者
 ///   路径描述。
 #[expect(clippy::too_many_arguments)]
-pub(crate) fn supervise_window(
+pub fn supervise_window(
     no_skip: bool, wstart: usize, wend: usize, timeout: Duration, startup_grace: Duration, paths: &[PathBuf],
     window_id: usize, transport: &mut dyn WindowTransport,
 ) -> RunStats {
@@ -222,7 +222,7 @@ pub(crate) fn supervise_window(
 /// 编排一次监督式全量运行：把 `[skip_until, end_index)` 切分为窗口，至多
 /// `supervisors` 个窗口并发。监督线程只派生/轮询/杀死子进程并读写文件——
 /// 从不持有 `KernelCore`，因此按引用共享 `paths`/`args` 是安全的。
-pub(crate) fn run_supervised(
+pub fn run_supervised(
     args: &[String], skip_until: usize, end_index: usize, no_skip: bool, paths: &[PathBuf],
     remote_supervise: Option<(String, usize)>,
 ) -> bool {

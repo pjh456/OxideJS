@@ -2,7 +2,7 @@
 //! （`is_skipped`/`eval_family_excluded`/`pre_existing_excluded`）。
 //! 4 函数放宽 `pub(crate)` 供 crate 内跨模块访问；`process_path` 五道门调用点与顺序居 main.rs。
 
-use crate::meta::TestMeta;
+use oxide_test_harness::meta::TestMeta;
 use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
 

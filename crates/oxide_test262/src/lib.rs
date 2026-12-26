@@ -1,9 +1,11 @@
-//! oxide_test262 库面：test262 宿主对象 `$262` 的实现与注册。
+//! oxide_test262 库面：test262 专属库导出。
 //!
-//! `$262` 经 oxide_vm 绑定层的宿主对象钩子注册（`register_host_hook`），
-//! 完整初始化与 global 脏替换两条路径都会触发。runner 二进制经 `main.rs`
-//! 引入同一模块；库面供 oxide_vm 的 `$262` 相关测试复用。
+//! 判定、元数据、报告与 `$262` 宿主对象在 oxide_test_harness，经本面再导出，
+//! oxide_vm 与 oxide_async 的测试按原路径复用。runner 二进制经 `main.rs` 引入
+//! test262 专属模块（发现、harness 前缀、执行管线、worker）。
 
-pub mod test262_host;
-
-pub use test262_host::register_host_hook;
+pub use oxide_test_harness::judge;
+pub use oxide_test_harness::meta;
+pub use oxide_test_harness::register_host_hook;
+pub use oxide_test_harness::report;
+pub use oxide_test_harness::test262_host;

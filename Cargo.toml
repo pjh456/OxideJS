@@ -43,6 +43,7 @@ members = [
     "crates/oxide_server",
     "crates/oxide_bench",
     "crates/oxide_cli",
+    "crates/oxide_test_harness",
     "crates/oxide_test262",
 ]
 

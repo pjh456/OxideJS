@@ -10,7 +10,7 @@
 //! 保活，worker 常驻摊薄进程冷启动；worker 死亡（超时/崩溃）后 `assign` 重新派生
 //! 进程并 accept 新连接。
 
-use crate::print_fail_categories;
+use crate::report::print_fail_categories;
 use crate::report::{format_fail_groupings, format_fail_list};
 use crate::stats::RunStats;
 use crate::supervise::{generate_token, supervise_window};
@@ -48,7 +48,7 @@ fn spawn_worker_process(
 
 /// 编排一次 safe 模式全量运行：bind Unix socket、派生 worker、监督线程并行
 /// accept 加跑窗口、归约统计并打印。
-pub(crate) fn run_safe(
+pub fn run_safe(
     skip_until: usize, end_index: usize, no_skip: bool, no_regalloc: bool, paths: &[PathBuf], workers: usize,
 ) -> bool {
     let exe = match std::env::current_exe() {

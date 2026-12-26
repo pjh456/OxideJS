@@ -1,0 +1,22 @@
+[package]
+name = "oxide_test_harness"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+rust-version.workspace = true
+description = "OxideJS - generic test harness: judging, stats, transports, supervision, $262 host"
+
+[dependencies]
+oxide_kernel = { path = "../oxide_kernel" }
+oxide_vm = { path = "../oxide_vm" }
+oxide_types = { path = "../oxide_types" }
+oxide_runtime_api = { path = "../oxide_runtime_api" }
+oxide_builtins_module = { path = "../oxide_builtins/module" }
+oxide_builtins_typed_arrays = { path = "../oxide_builtins/typed_arrays" }
+oxide_net = { path = "../oxide_net" }
+serde = { version = "1", features = ["derive"] }
+serde_json.workspace = true
+serde_yaml = "0.9"
+
+[lints]
+workspace = true

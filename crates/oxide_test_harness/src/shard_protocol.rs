@@ -25,14 +25,14 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 /// 帧长上限（字节，1 MiB）：超过即判 `FrameTooLarge`，调用方应关闭连接。
-pub(crate) const MAX_FRAME_BYTES: usize = 1024 * 1024;
+pub const MAX_FRAME_BYTES: usize = 1024 * 1024;
 
 /// 认证门读超时（30 秒）：半开连接不发认证帧不永久占线程或进程。
-pub(crate) const AUTH_READ_TIMEOUT: Duration = Duration::from_secs(30);
+pub const AUTH_READ_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// 协议错误：畸形帧或未知类型，统一返回、不 panic。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum ShardProtocolError {
+pub enum ShardProtocolError {
     /// 帧不是合法 JSON，附语法错误描述。
     InvalidJson(String),
     /// 帧是合法 JSON，但 `type` 字段缺失或不是已知协议类型，附原始取值。
@@ -62,7 +62,7 @@ impl std::fmt::Display for ShardProtocolError {
 /// 序列化为 tagged 对象，`type` 字段区分类型（snake_case）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
-pub(crate) enum ShardCommand {
+pub enum ShardCommand {
     /// 窗口指派：携带该窗口的路径清单切片与单测试超时。
     /// `paths` 是窗口路径清单切片（worker 读不到监督者本机临时文件，须随帧携带）；
     /// `timeout_secs` 是单测试超时，供 worker 侧看门狗使用。
@@ -83,7 +83,7 @@ pub(crate) enum ShardCommand {
 /// 序列化为 tagged 对象，`type` 字段区分类型（snake_case）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
-pub(crate) enum ShardEvent {
+pub enum ShardEvent {
     /// 心跳：字段与心跳记录逐一对应；`categories` 是失败分类计数快照，
     /// 序列化为 JSON 对象（键可含冒号与空格）。
     Heartbeat {
@@ -124,7 +124,7 @@ const EVENT_TAGS: &[&str] = &["heartbeat", "fail", "scene", "done", "auth"];
 /// 序列化命令为帧字符串（含结尾换行）。
 ///
 /// 命令结构字段皆为基础类型，序列化不会失败；`expect` 是安全网而非错误路径。
-pub(crate) fn encode_command(cmd: &ShardCommand) -> String {
+pub fn encode_command(cmd: &ShardCommand) -> String {
     let mut frame = serde_json::to_string(cmd).expect("命令结构序列化不会失败");
     frame.push('\n');
     frame
@@ -133,7 +133,7 @@ pub(crate) fn encode_command(cmd: &ShardCommand) -> String {
 /// 序列化事件为帧字符串（含结尾换行）。
 ///
 /// 事件结构字段皆为基础类型，序列化不会失败；`expect` 是安全网而非错误路径。
-pub(crate) fn encode_event(ev: &ShardEvent) -> String {
+pub fn encode_event(ev: &ShardEvent) -> String {
     let mut frame = serde_json::to_string(ev).expect("事件结构序列化不会失败");
     frame.push('\n');
     frame
@@ -150,14 +150,14 @@ pub(crate) fn encode_event(ev: &ShardEvent) -> String {
 /// # 边界与前提
 /// - 输入是单帧（一行）；分行由读侧负责（见 `FrameReader`）。
 /// - 未知类型保留原始 `type` 取值，供调用方引用。
-pub(crate) fn parse_command(line: &str) -> Result<ShardCommand, ShardProtocolError> {
+pub fn parse_command(line: &str) -> Result<ShardCommand, ShardProtocolError> {
     parse_frame(line, COMMAND_TAGS)
 }
 
 /// 解析单行事件帧（结尾换行可有可无）。
 ///
 /// 步骤与判定同 `parse_command`，目标结构为 `ShardEvent`。
-pub(crate) fn parse_event(line: &str) -> Result<ShardEvent, ShardProtocolError> {
+pub fn parse_event(line: &str) -> Result<ShardEvent, ShardProtocolError> {
     parse_frame(line, EVENT_TAGS)
 }
 
@@ -192,7 +192,7 @@ fn parse_frame<T: DeserializeOwned>(line: &str, known_tags: &[&str]) -> Result<T
 ///
 /// 流可能一次交还超过一行的数据（带缓冲的读侧），读取器内部持有余量缓冲，
 /// 调用方不得绕过读取器直接读底层流。
-pub(crate) struct FrameReader<R: BufRead> {
+pub struct FrameReader<R: BufRead> {
     inner: R,
     /// 上次读取后尚未消费成帧的余量数据。
     pending: Vec<u8>,
@@ -200,7 +200,7 @@ pub(crate) struct FrameReader<R: BufRead> {
 
 impl<R: BufRead> FrameReader<R> {
     /// 以底层流构造读取器。
-    pub(crate) fn new(inner: R) -> Self {
+    pub fn new(inner: R) -> Self {
         FrameReader { inner, pending: Vec::new() }
     }
 
@@ -209,7 +209,7 @@ impl<R: BufRead> FrameReader<R> {
     /// # 注意事项
     /// - 调用方不得绕过读取器直接读底层流（余量缓冲会丢数据）；
     ///   只允许经此取句柄做超时设置与写侧克隆。
-    pub(crate) fn get_mut(&mut self) -> &mut R {
+    pub fn get_mut(&mut self) -> &mut R {
         &mut self.inner
     }
 
@@ -227,7 +227,7 @@ impl<R: BufRead> FrameReader<R> {
     ///
     /// # 副作用
     /// - 只从流读取，并维护余量缓冲。
-    pub(crate) fn read_frame(&mut self) -> std::io::Result<Option<String>> {
+    pub fn read_frame(&mut self) -> std::io::Result<Option<String>> {
         loop {
             let line = match self.take_line()? {
                 None => return Ok(None),

@@ -33,7 +33,7 @@ use oxide_net::{Conn, Listener};
 
 /// 远程监督窗口传输：`WindowTransport` 的 Tcp 臂。`listener` 供跨子进程重启
 /// 重新 `accept`；`writer` / `reader` 是当前 worker 连接的写读两侧句柄。
-pub(crate) struct TcpWindowTransport {
+pub struct TcpWindowTransport {
     listener: Arc<Listener>,
     /// 写侧句柄（`try_clone` 出，与读侧共享底层套接字）。
     writer: Option<Conn>,
@@ -64,7 +64,7 @@ impl TcpWindowTransport {
     /// 构造传输：`listener` 是监督者绑定端点后的监听句柄（跨重启 `accept` 用），
     /// `paths` 是全量路径文本，`timeout_secs` 随 assign 帧携带，`token` 是 worker
     /// 认证 token（认证门异或判等基准）。
-    pub(crate) fn new(listener: Arc<Listener>, paths: Vec<String>, timeout_secs: u64, token: String) -> Self {
+    pub fn new(listener: Arc<Listener>, paths: Vec<String>, timeout_secs: u64, token: String) -> Self {
         Self {
             listener,
             writer: None,
@@ -83,7 +83,7 @@ impl TcpWindowTransport {
 
     /// 构造带 worker 进程派生钩子的传输（safe 模式）：连接丢失需重建时经钩子
     /// 派生一个 worker 进程再 accept。远程模式用 `new`（不派生）。
-    pub(crate) fn with_worker_spawn(
+    pub fn with_worker_spawn(
         listener: Arc<Listener>, paths: Vec<String>, timeout_secs: u64, token: String,
         spawn_worker: Box<dyn FnMut() -> std::io::Result<std::process::Child> + Send>,
     ) -> Self {
