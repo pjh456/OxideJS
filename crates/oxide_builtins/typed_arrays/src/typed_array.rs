@@ -1726,18 +1726,43 @@ fn ta_to_number<H: VmHost>(vm: &mut H, value: JsValue) -> Result<f64, JsValue> {
     oxide_runtime_api::to_number_full(value, vm).map_err(|e| oxide_runtime_api::engine_error(vm, &e))
 }
 
+/// 回调方法公共初始化：receiver 判型 → 取载荷 → 校验 → 取 callback →
+/// thisArg → 长度见证（一次捕获，回调期 buffer 伸缩不改本轮范围）。
+fn ta_cb_init<H: VmHost>(
+    vm: &mut H, args: &[u8],
+) -> Result<(JsValue, TypedArrayData, JsValue, JsValue, usize), JsValue> {
+    let this_val = recv_reg(vm, args);
+    let view = get_typed_array_data(vm, this_val)?;
+    ta_validate(vm, view, false)?;
+    if args.len() < 2 {
+        return Err(type_error(vm, "callback is not a function"));
+    }
+    let callback = oxide_builtins_array::array::require_callback(vm, vm.reg(args[1]))?;
+    let this_arg = if args.len() > 2 { vm.reg(args[2]) } else { JsValue::undefined() };
+    let len = ta_spec_length(view);
+    Ok((this_val, view, callback, this_arg, len))
+}
+
+/// reduce/reduceRight 初始化：同 ta_cb_init，但含空数组无初始值检查，且不取 thisArg。
+fn ta_reduce_init<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<(JsValue, TypedArrayData, JsValue, usize), JsValue> {
+    let this_val = recv_reg(vm, args);
+    let view = get_typed_array_data(vm, this_val)?;
+    ta_validate(vm, view, false)?;
+    // 见证长度一次捕获：空检与循环同口径（shrink 到 0 的 auto 视图按空抛错）。
+    let len = ta_spec_length(view);
+    if len == 0 && args.len() < 3 {
+        return Err(type_error(vm, "Reduce of empty array with no initial value"));
+    }
+    if args.len() < 2 {
+        return Err(type_error(vm, "callback is not a function"));
+    }
+    let callback = oxide_builtins_array::array::require_callback(vm, vm.reg(args[1]))?;
+    Ok((this_val, view, callback, len))
+}
+
 /// `%TypedArray%.prototype.forEach(callback, thisArg)`：对每个元素调用 callback，返回 undefined。
 pub fn typed_array_for_each<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = recv_reg(vm, args);
-    let view = native_try!(get_typed_array_data(vm, this_val));
-    native_try!(ta_validate(vm, view, false));
-    if args.len() < 2 {
-        return NativeResult::Err(type_error(vm, "callback is not a function"));
-    }
-    let callback = native_try!(oxide_builtins_array::array::require_callback(vm, vm.reg(args[1])));
-    let this_arg = if args.len() > 2 { vm.reg(args[2]) } else { JsValue::undefined() };
-    // 入口见证：循环长度一次捕获，回调期 buffer 伸缩不改本轮范围。
-    let len = ta_spec_length(view);
+    let (this_val, view, callback, this_arg, len) = native_try!(ta_cb_init(vm, args));
     for i in 0..len {
         let elem = native_try!(ta_read(vm, view, i));
         native_try!(invoke_cb(vm, callback, this_arg, &[elem, JsValue::int(i as i32), this_val]));
@@ -1748,16 +1773,7 @@ pub fn typed_array_for_each<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
 /// `%TypedArray%.prototype.map(callback, thisArg)`：对每个元素调用 callback，
 /// 结果经 species 构造的目标 TypedArray 按元素类型转换写入。
 pub fn typed_array_map<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = recv_reg(vm, args);
-    let view = native_try!(get_typed_array_data(vm, this_val));
-    native_try!(ta_validate(vm, view, false));
-    if args.len() < 2 {
-        return NativeResult::Err(type_error(vm, "callback is not a function"));
-    }
-    let callback = native_try!(oxide_builtins_array::array::require_callback(vm, vm.reg(args[1])));
-    let this_arg = if args.len() > 2 { vm.reg(args[2]) } else { JsValue::undefined() };
-    // 入口见证：目标长度 = 源见证长度，回调期 buffer 伸缩不改本轮范围。
-    let len = ta_spec_length(view);
+    let (this_val, view, callback, this_arg, len) = native_try!(ta_cb_init(vm, args));
     // 目标对象经 species 构造（长度 = 源长度）；逐元素"回调 → 写入"
     // 交错，目标与源别名时后续回调看到前一轮写入值。
     let a = native_try!(typed_array_species_create(
@@ -1779,17 +1795,9 @@ pub fn typed_array_map<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 /// `%TypedArray%.prototype.filter(callback, thisArg)`：保留 callback 为真的元素，
 /// 组成经 species 构造的目标 TypedArray。
 pub fn typed_array_filter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = recv_reg(vm, args);
-    let view = native_try!(get_typed_array_data(vm, this_val));
-    native_try!(ta_validate(vm, view, false));
-    if args.len() < 2 {
-        return NativeResult::Err(type_error(vm, "callback is not a function"));
-    }
-    let callback = native_try!(oxide_builtins_array::array::require_callback(vm, vm.reg(args[1])));
-    let this_arg = if args.len() > 2 { vm.reg(args[2]) } else { JsValue::undefined() };
+    let (this_val, view, callback, this_arg, len) = native_try!(ta_cb_init(vm, args));
     // 先全量回调得通过元素（规范序：count 先于目标构造），再经 species
     // 构造目标（长度 = 通过数）并顺序写入；循环走入口见证长度。
-    let len = ta_spec_length(view);
     let mut kept = Vec::new();
     for i in 0..len {
         let elem = native_try!(ta_read(vm, view, i));
@@ -1815,18 +1823,7 @@ pub fn typed_array_filter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 /// `%TypedArray%.prototype.reduce(callback, initialValue)`：从左到右累计归约；
 /// 空数组且无初始值抛 TypeError。
 pub fn typed_array_reduce<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = recv_reg(vm, args);
-    let view = native_try!(get_typed_array_data(vm, this_val));
-    native_try!(ta_validate(vm, view, false));
-    // 见证长度一次捕获：空检与循环同口径（shrink 到 0 的 auto 视图按空抛错）。
-    let len = ta_spec_length(view);
-    if len == 0 && args.len() < 3 {
-        return NativeResult::Err(type_error(vm, "Reduce of empty array with no initial value"));
-    }
-    if args.len() < 2 {
-        return NativeResult::Err(type_error(vm, "callback is not a function"));
-    }
-    let callback = native_try!(oxide_builtins_array::array::require_callback(vm, vm.reg(args[1])));
+    let (this_val, view, callback, len) = native_try!(ta_reduce_init(vm, args));
     let (mut accumulator, start_idx) = if args.len() > 2 {
         (vm.reg(args[2]), 0usize)
     } else {
@@ -1846,18 +1843,7 @@ pub fn typed_array_reduce<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 
 /// `%TypedArray%.prototype.reduceRight(callback, initialValue)`：从右到左累计归约。
 pub fn typed_array_reduce_right<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = recv_reg(vm, args);
-    let view = native_try!(get_typed_array_data(vm, this_val));
-    native_try!(ta_validate(vm, view, false));
-    // 见证长度一次捕获：空检与循环同口径（shrink 到 0 的 auto 视图按空抛错）。
-    let len = ta_spec_length(view);
-    if len == 0 && args.len() < 3 {
-        return NativeResult::Err(type_error(vm, "Reduce of empty array with no initial value"));
-    }
-    if args.len() < 2 {
-        return NativeResult::Err(type_error(vm, "callback is not a function"));
-    }
-    let callback = native_try!(oxide_builtins_array::array::require_callback(vm, vm.reg(args[1])));
+    let (this_val, view, callback, len) = native_try!(ta_reduce_init(vm, args));
     let (mut accumulator, start_idx): (JsValue, i32) = if args.len() > 2 {
         (vm.reg(args[2]), len as i32 - 1)
     } else {
@@ -1877,15 +1863,7 @@ pub fn typed_array_reduce_right<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeRes
 
 /// `%TypedArray%.prototype.every(callback, thisArg)`：所有元素满足 callback 才返回 true。
 pub fn typed_array_every<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = recv_reg(vm, args);
-    let view = native_try!(get_typed_array_data(vm, this_val));
-    native_try!(ta_validate(vm, view, false));
-    if args.len() < 2 {
-        return NativeResult::Err(type_error(vm, "callback is not a function"));
-    }
-    let callback = native_try!(oxide_builtins_array::array::require_callback(vm, vm.reg(args[1])));
-    let this_arg = if args.len() > 2 { vm.reg(args[2]) } else { JsValue::undefined() };
-    let len = ta_spec_length(view);
+    let (this_val, view, callback, this_arg, len) = native_try!(ta_cb_init(vm, args));
     for i in 0..len {
         let elem = native_try!(ta_read(vm, view, i));
         let result = native_try!(invoke_cb(vm, callback, this_arg, &[elem, JsValue::int(i as i32), this_val]));
@@ -1898,15 +1876,7 @@ pub fn typed_array_every<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 
 /// `%TypedArray%.prototype.some(callback, thisArg)`：任一元素满足 callback 返回 true。
 pub fn typed_array_some<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = recv_reg(vm, args);
-    let view = native_try!(get_typed_array_data(vm, this_val));
-    native_try!(ta_validate(vm, view, false));
-    if args.len() < 2 {
-        return NativeResult::Err(type_error(vm, "callback is not a function"));
-    }
-    let callback = native_try!(oxide_builtins_array::array::require_callback(vm, vm.reg(args[1])));
-    let this_arg = if args.len() > 2 { vm.reg(args[2]) } else { JsValue::undefined() };
-    let len = ta_spec_length(view);
+    let (this_val, view, callback, this_arg, len) = native_try!(ta_cb_init(vm, args));
     for i in 0..len {
         let elem = native_try!(ta_read(vm, view, i));
         let result = native_try!(invoke_cb(vm, callback, this_arg, &[elem, JsValue::int(i as i32), this_val]));
@@ -1919,15 +1889,7 @@ pub fn typed_array_some<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 
 /// `%TypedArray%.prototype.find(callback, thisArg)`：返回首个 callback 为真的元素，否则 undefined。
 pub fn typed_array_find<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = recv_reg(vm, args);
-    let view = native_try!(get_typed_array_data(vm, this_val));
-    native_try!(ta_validate(vm, view, false));
-    if args.len() < 2 {
-        return NativeResult::Err(type_error(vm, "callback is not a function"));
-    }
-    let callback = native_try!(oxide_builtins_array::array::require_callback(vm, vm.reg(args[1])));
-    let this_arg = if args.len() > 2 { vm.reg(args[2]) } else { JsValue::undefined() };
-    let len = ta_spec_length(view);
+    let (this_val, view, callback, this_arg, len) = native_try!(ta_cb_init(vm, args));
     for i in 0..len {
         let elem = native_try!(ta_read(vm, view, i));
         let result = native_try!(invoke_cb(vm, callback, this_arg, &[elem, JsValue::int(i as i32), this_val]));
@@ -1940,15 +1902,7 @@ pub fn typed_array_find<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 
 /// `%TypedArray%.prototype.findIndex(callback, thisArg)`：返回首个 callback 为真的索引，否则 -1。
 pub fn typed_array_find_index<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = recv_reg(vm, args);
-    let view = native_try!(get_typed_array_data(vm, this_val));
-    native_try!(ta_validate(vm, view, false));
-    if args.len() < 2 {
-        return NativeResult::Err(type_error(vm, "callback is not a function"));
-    }
-    let callback = native_try!(oxide_builtins_array::array::require_callback(vm, vm.reg(args[1])));
-    let this_arg = if args.len() > 2 { vm.reg(args[2]) } else { JsValue::undefined() };
-    let len = ta_spec_length(view);
+    let (this_val, view, callback, this_arg, len) = native_try!(ta_cb_init(vm, args));
     for i in 0..len {
         let elem = native_try!(ta_read(vm, view, i));
         let result = native_try!(invoke_cb(vm, callback, this_arg, &[elem, JsValue::int(i as i32), this_val]));
@@ -1961,15 +1915,7 @@ pub fn typed_array_find_index<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResul
 
 /// `%TypedArray%.prototype.findLast(callback, thisArg)`：从后往前返回首个 callback 为真的元素。
 pub fn typed_array_find_last<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = recv_reg(vm, args);
-    let view = native_try!(get_typed_array_data(vm, this_val));
-    native_try!(ta_validate(vm, view, false));
-    if args.len() < 2 {
-        return NativeResult::Err(type_error(vm, "callback is not a function"));
-    }
-    let callback = native_try!(oxide_builtins_array::array::require_callback(vm, vm.reg(args[1])));
-    let this_arg = if args.len() > 2 { vm.reg(args[2]) } else { JsValue::undefined() };
-    let len = ta_spec_length(view);
+    let (this_val, view, callback, this_arg, len) = native_try!(ta_cb_init(vm, args));
     for i in (0..len).rev() {
         let elem = native_try!(ta_read(vm, view, i));
         let result = native_try!(invoke_cb(vm, callback, this_arg, &[elem, JsValue::int(i as i32), this_val]));
@@ -1983,15 +1929,7 @@ pub fn typed_array_find_last<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult
 /// `%TypedArray%.prototype.findLastIndex(callback, thisArg)`：从后往前返回首个 callback
 /// 为真的索引，否则 -1。
 pub fn typed_array_find_last_index<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = recv_reg(vm, args);
-    let view = native_try!(get_typed_array_data(vm, this_val));
-    native_try!(ta_validate(vm, view, false));
-    if args.len() < 2 {
-        return NativeResult::Err(type_error(vm, "callback is not a function"));
-    }
-    let callback = native_try!(oxide_builtins_array::array::require_callback(vm, vm.reg(args[1])));
-    let this_arg = if args.len() > 2 { vm.reg(args[2]) } else { JsValue::undefined() };
-    let len = ta_spec_length(view);
+    let (this_val, view, callback, this_arg, len) = native_try!(ta_cb_init(vm, args));
     for i in (0..len).rev() {
         let elem = native_try!(ta_read(vm, view, i));
         let result = native_try!(invoke_cb(vm, callback, this_arg, &[elem, JsValue::int(i as i32), this_val]));
