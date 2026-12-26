@@ -367,7 +367,7 @@ fn settle_function(
         let length_si = target_vm.perm_intern("length");
         // HasOwnProperty 代理感知：getOwnPropertyDescriptor trap 可抛（撤销代理
         // 或抛错 trap），抛错包 TypeError（规范：CopyNameAndLength abrupt 抛 TypeError）。
-        let has_own_length = match oxide_runtime_api::object::own_descriptor_of(target_vm, target_obj, length_si) {
+        let has_own_length = match oxide_builtins_core::object::own_descriptor_of(target_vm, target_obj, length_si) {
             Ok(Some(_)) => true,
             Ok(None) => false,
             Err(_) => return Err(error::create_type_error(vm, "ShadowRealm: error checking function length")),

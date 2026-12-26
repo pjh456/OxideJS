@@ -71,7 +71,7 @@ fn dynamic_function_core<H: VmHost>(vm: &mut H, arg_regs: &[u8], is_generator: b
 
     match vm.create_dynamic_function(&params, &body, is_generator, is_async) {
         Ok(func) => NativeResult::Ok(func),
-        Err(msg) => NativeResult::Err(crate::error::create_syntax_error(vm, &msg)),
+        Err(msg) => NativeResult::Err(oxide_runtime_api::error::create_syntax_error(vm, &msg)),
     }
 }
 
@@ -79,7 +79,7 @@ fn dynamic_function_core<H: VmHost>(vm: &mut H, arg_regs: &[u8], is_generator: b
 /// （经 `last_uncaught_value` 侧通道），否则按普通 TypeError 处理。
 fn to_string_error_value<H: VmHost>(vm: &mut H, msg: &str) -> JsValue {
     vm.take_uncaught_value()
-        .unwrap_or_else(|| crate::error::create_type_error(vm, msg))
+        .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, msg))
 }
 
 /// `Function.prototype[Symbol.hasInstance]`：OrdinaryHasInstance 语义，供
@@ -138,7 +138,7 @@ pub fn function_symbol_has_instance<H: VmHost>(vm: &mut H, args: &[u8]) -> Nativ
         Err(e) => return NativeResult::Err(to_string_error_value(vm, &e)),
     };
     if !proto_val.is_object() {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "Function has non-object prototype in instanceof check",
         ));
@@ -218,7 +218,7 @@ pub fn function_apply<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         || target_val.as_js_object_ptr().is_null()
         || !unsafe { &*target_val.as_js_object_ptr() }.is_function()
     {
-        return NativeResult::Err(crate::error::create_type_error(vm, "CALL target is not callable"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "CALL target is not callable"));
     }
 
     let mut call_args: Vec<JsValue> = Vec::new();
@@ -227,7 +227,7 @@ pub fn function_apply<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         // CreateListFromArrayLike：非对象 argArray（非 nullish）抛 TypeError；
         // null/undefined 为无实参。
         if !arr_val.is_object() && !arr_val.is_nullish() {
-            return NativeResult::Err(crate::error::create_type_error(
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(
                 vm,
                 "CreateListFromArrayLike called on non-object",
             ));
@@ -268,7 +268,7 @@ pub fn function_apply<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 /// （传播读，非字符串 → 空串）。
 pub fn function_bind<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     if args.is_empty() {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "Function.prototype.bind called on null or undefined",
         ));
@@ -278,7 +278,7 @@ pub fn function_bind<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         || target_val.as_js_object_ptr().is_null()
         || !unsafe { &*target_val.as_js_object_ptr() }.is_function()
     {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "Function.prototype.bind called on non-function",
         ));
@@ -339,7 +339,7 @@ pub fn function_bind<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         // 传播读后重取包装器指针。
         let wrapper_ref = &mut *wrapper;
         if let Err(e) = vm.define_data_property(wrapper_ref, length_si, length_val, attrs) {
-            return NativeResult::Err(crate::error::create_type_error(vm, &e));
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &e));
         }
         // name：传播 Get（getter 抛错原值传播），非字符串 → 空串。
         let target_obj = &*target_val.as_js_object_ptr();
@@ -351,7 +351,7 @@ pub fn function_bind<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         // 传播读后重取包装器指针。
         let wrapper_ref = &mut *wrapper;
         if let Err(e) = vm.define_data_property(wrapper_ref, name_si, name_val, attrs) {
-            return NativeResult::Err(crate::error::create_type_error(vm, &e));
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &e));
         }
     }
     // 绑定状态（[target, thisArg, ...boundArgs]）存独立状态对象：命名属性存储与
@@ -370,7 +370,7 @@ pub fn function_bind<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     }
     let state_si = vm.perm_intern("\u{0}bound-state");
     if let Err(e) = vm.define_data_property(unsafe { &mut *wrapper }, state_si, JsValue::from_js_object(state), attrs) {
-        return NativeResult::Err(crate::error::create_type_error(vm, &e));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &e));
     }
 
     NativeResult::Ok(JsValue::from_js_object(wrapper))
@@ -390,7 +390,7 @@ pub fn bound_state_values(wrapper: &JsObject) -> Vec<JsValue> {
 /// %ThrowTypeError%：受限属性访问器（Function.prototype 的 caller/arguments、
 /// unmapped arguments.callee）共用的内置函数，任何调用恒抛 TypeError。
 pub fn throw_type_error<H: VmHost>(vm: &mut H, _args: &[u8]) -> NativeResult {
-    NativeResult::Err(crate::error::create_type_error(
+    NativeResult::Err(oxide_runtime_api::error::create_type_error(
         vm,
         "'caller', 'callee', and 'arguments' properties may not be accessed on strict mode \
          functions or the arguments objects for calls to them",
@@ -420,7 +420,7 @@ pub fn throw_type_error<H: VmHost>(vm: &mut H, _args: &[u8]) -> NativeResult {
 pub fn function_to_string<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     if !this_val.is_object() {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "Function.prototype.toString called on non-function",
         ));
@@ -431,7 +431,7 @@ pub fn function_to_string<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let this_obj = unsafe { &*this_val.as_js_object_ptr() };
     let func = crate::object::ultimate_target(this_obj);
     if !func.is_function() {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "Function.prototype.toString called on non-function",
         ));

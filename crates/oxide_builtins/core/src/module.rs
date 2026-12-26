@@ -70,7 +70,7 @@ pub fn module_pre_register<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     } else {
         push_uninitialized_entry(table, name_si);
     }
-    oxide_runtime_api::object::sort_namespace_exports(vm, obj);
+    crate::object::sort_namespace_exports(vm, obj);
     NativeResult::Ok(JsValue::undefined())
 }
 
@@ -154,7 +154,7 @@ fn set_export<H: VmHost>(
         }
     }
     // 每次键集变化后重排：自导入在 body 内即可见有序的 [[OwnPropertyKeys]]。
-    oxide_runtime_api::object::sort_namespace_exports(vm, obj);
+    crate::object::sort_namespace_exports(vm, obj);
     Ok(())
 }
 
@@ -165,12 +165,12 @@ fn set_export<H: VmHost>(
 /// - 命名空间导出属性为 non-configurable，本函数不经 `[[Delete]]`，直接重建属性表
 ///   以同时保住 `@@toStringTag` Symbol 键。
 fn remove_export_slot<H: VmHost>(vm: &mut H, obj: &mut JsObject, name_si: u32) {
-    let mut retained: Vec<(u32, JsValue, Option<PropMetaEntry>)> = oxide_runtime_api::object::walk_own_keys(vm, obj)
+    let mut retained: Vec<(u32, JsValue, Option<PropMetaEntry>)> = crate::object::walk_own_keys(vm, obj)
         .into_iter()
         .filter(|(si, _)| *si != name_si)
         .map(|(si, pos)| (si, obj.get_prop_at(pos), obj.prop_meta_at(pos)))
         .collect();
-    let symbols: Vec<(u32, JsValue, Option<PropMetaEntry>)> = oxide_runtime_api::object::walk_own_symbol_keys(vm, obj)
+    let symbols: Vec<(u32, JsValue, Option<PropMetaEntry>)> = crate::object::walk_own_symbol_keys(vm, obj)
         .into_iter()
         .map(|(si, pos)| (si, obj.get_prop_at(pos), obj.prop_meta_at(pos)))
         .collect();
@@ -467,7 +467,7 @@ pub fn module_star<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let src_path_id = vm.perm_intern(&src_path);
     let src = unsafe { &*src_ptr };
     let default_si = vm.perm_intern("default");
-    let keys = oxide_runtime_api::object::walk_own_keys(vm, src);
+    let keys = crate::object::walk_own_keys(vm, src);
     let dst = unsafe { &mut *dst_ptr };
     for (name_si, pos) in keys {
         if name_si == default_si {
@@ -531,7 +531,7 @@ pub fn module_star<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         }
     }
     // star 复制后重排：直接导出与 star 导出的合并键序保持规范顺序。
-    oxide_runtime_api::object::sort_namespace_exports(vm, dst);
+    crate::object::sort_namespace_exports(vm, dst);
     NativeResult::Ok(JsValue::undefined())
 }
 

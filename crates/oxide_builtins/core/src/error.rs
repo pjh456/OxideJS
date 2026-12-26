@@ -1,0 +1,408 @@
+use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
+pub use oxide_runtime_api::error::{
+    create_define_failure, create_error, create_from_text, create_kind_error, create_range_error,
+    create_reference_error, create_syntax_error, create_type_error, create_uri_error, split_kinded,
+};
+use oxide_runtime_api::{engine_error, to_string_full, NativeResult, ProtoKind, VmHost};
+use oxide_types::object::{JsObject, PropAttributes};
+use oxide_types::value::JsValue;
+
+fn set_own_message<H: VmHost>(host: &mut H, this: *mut JsObject, args: &[u8]) -> NativeResult {
+    if args.len() <= 1 {
+        return NativeResult::Ok(JsValue::undefined());
+    }
+    let msg_val = host.reg(args[1]);
+    if msg_val.is_undefined() {
+        return NativeResult::Ok(JsValue::undefined());
+    }
+    // 完整 ToString：对象经 ToPrimitive（string hint），Symbol 抛 TypeError，
+    // 用户转换方法抛出的异常原样传播。
+    let msg_str = match to_string_full(msg_val, host) {
+        Ok(s) => s,
+        Err(_) => {
+            if let Some(exc) = host.take_uncaught_value() {
+                return NativeResult::Err(exc);
+            }
+            return NativeResult::Err(create_type_error(host, "Cannot convert value to a string"));
+        }
+    };
+    let si = host.perm_intern("message");
+    let new_shape = host.make_shape(EMPTY_SHAPE_ID, si);
+    let perm_val = host.new_string(&msg_str);
+    unsafe {
+        (*this).set_shape_id(new_shape);
+        let pos = (*this).push_prop(perm_val);
+        // message 按规范为非枚举数据属性（CreateNonEnumerableDataPropertyOrThrow）。
+        (*this).set_data_meta(pos, PropAttributes::new(true, false, true));
+    }
+    NativeResult::Ok(JsValue::undefined())
+}
+
+macro_rules! error_ctor {
+    ($name:ident, $proto_kind:ident) => {
+        /// 对应 Error 子类（如 `TypeError`）的构造函数：接收第一个实参作为 message，
+        /// 返回携带 Error 家族标签（`[[ErrorData]]` 谓词）的实例。
+        ///
+        /// # 边界与前提
+        /// - 构造路径（new / Reflect.construct，new.target 为对象）：复用调用方
+        ///   按 newTarget.prototype 预分配的 receiver，原型基由 newTarget 决定；
+        /// - 普通调用（如 `TypeError.call(obj)`）：自分配原型基为构造器
+        ///   prototype 的新对象，忽略传入的 this。
+        pub fn $name<H: VmHost>(host: &mut H, args: &[u8]) -> NativeResult {
+            let this_val = host.reg(if args.is_empty() { 0 } else { args[0] });
+            let new_target = host.reg(255);
+            let proto_ptr = host.builtin_proto(ProtoKind::$proto_kind);
+            let this = if this_val.is_object() && new_target.is_object() {
+                this_val.as_js_object_ptr()
+            } else {
+                host.alloc_object(JsObject::new_empty(EMPTY_SHAPE_ID, JsValue::from_js_object(proto_ptr)))
+            };
+            // SAFETY: this 来自构造路径预分配或 alloc_object 新建，均存活且本段无别名。
+            unsafe {
+                (*this).type_tag = JsObject::OBJ_TYPE_ERROR;
+            }
+            if let NativeResult::Err(e) = set_own_message(host, this, args) {
+                return NativeResult::Err(e);
+            }
+            // InstallErrorCause：message 转换之后、构造收尾之前。
+            let options = if args.len() > 2 { host.reg(args[2]) } else { JsValue::undefined() };
+            if let NativeResult::Err(e) = install_error_cause(host, this, options) {
+                return NativeResult::Err(e);
+            }
+            NativeResult::Ok(JsValue::from_js_object(this))
+        }
+    };
+}
+
+error_ctor!(error_constructor, ErrorProto);
+error_ctor!(type_error_constructor, TypeErrorProto);
+error_ctor!(reference_error_constructor, ReferenceErrorProto);
+error_ctor!(range_error_constructor, RangeErrorProto);
+error_ctor!(syntax_error_constructor, SyntaxErrorProto);
+error_ctor!(uri_error_constructor, UriErrorProto);
+error_ctor!(eval_error_constructor, EvalErrorProto);
+
+/// 在对象上追加一个非枚举数据属性（writable/configurable=true，enumerable=false），
+/// 与 `CreateNonEnumerableDataPropertyOrThrow` 语义一致。
+fn set_own_data_prop<H: VmHost>(host: &mut H, obj: *mut JsObject, key: &str, val: JsValue) {
+    let si = host.perm_intern(key);
+    let new_shape = host.make_shape(unsafe { (*obj).shape_id() }, si);
+    unsafe {
+        (*obj).set_shape_id(new_shape);
+        let pos = (*obj).push_prop(val);
+        (*obj).set_data_meta(pos, PropAttributes::new(true, false, true));
+    }
+}
+
+/// InstallErrorCause：options 为 Object 且 HasProperty(options, "cause") 时，
+/// Get(options, "cause") 并写入 O 的非枚举数据属性。
+///
+/// # 边界与前提
+/// - options 非对象或无 "cause" 属性（含链上）→ 不写属性；
+/// - "cause" 访问器 getter 抛出的异常原样传播。
+pub fn install_error_cause<H: VmHost>(host: &mut H, obj: *mut JsObject, options: JsValue) -> NativeResult {
+    if !options.is_object() {
+        return NativeResult::Ok(JsValue::undefined());
+    }
+    // SAFETY: is_object 保证指针非空且对象本 session 存活。
+    let opts = unsafe { &*options.as_js_object_ptr() };
+    let si = host.perm_intern("cause");
+    if host.resolve_property(opts, si).is_none() {
+        return NativeResult::Ok(JsValue::undefined());
+    }
+    let cause = match host.ordinary_get(opts, si, options) {
+        Ok(v) => v,
+        Err(e) => return NativeResult::Err(engine_error(host, &e)),
+    };
+    set_own_data_prop(host, obj, "cause", cause);
+    NativeResult::Ok(JsValue::undefined())
+}
+
+/// `SuppressedError(error, suppressed, message)` 构造器：三参，length=3。
+///
+/// 以规范 CreateSuppressedError 语义建对象，三字段属性按 message → error
+/// → suppressed 的顺序创建（该顺序有严格断言，实现不得交换），message 为
+/// undefined 时省略；三者均非枚举数据属性。
+///
+/// # 边界与前提
+/// - 构造路径（new / Reflect.construct，new.target 为对象）：复用调用方按
+///   newTarget.prototype 预分配的 receiver；普通调用自分配 SuppressedError
+///   prototype 基新对象，忽略传入的 this；
+/// - args[1]=error、args[2]=suppressed 原样存储不转换；
+/// - args[3]=message 走完整 ToString 强制转换：对象经 ToPrimitive（string hint），
+///   Symbol 抛 TypeError；用户 toString 抛出的异常原样传播。
+pub fn suppressed_error_constructor<H: VmHost>(host: &mut H, args: &[u8]) -> NativeResult {
+    let this_val = host.reg(if args.is_empty() { 0 } else { args[0] });
+    let new_target = host.reg(255);
+    let proto_ptr = host.builtin_proto(ProtoKind::SuppressedErrorProto);
+    let obj = if this_val.is_object() && new_target.is_object() {
+        this_val.as_js_object_ptr()
+    } else {
+        host.alloc_object(JsObject::new_empty(EMPTY_SHAPE_ID, JsValue::from_js_object(proto_ptr)))
+    };
+    // SAFETY: obj 来自构造路径预分配或 alloc_object 新建，均存活且本段无别名。
+    unsafe {
+        (*obj).type_tag = JsObject::OBJ_TYPE_ERROR;
+    }
+
+    // message（args[3]）非 undefined 时做完整 ToString 转换并先写属性。
+    if args.len() > 3 && !host.reg(args[3]).is_undefined() {
+        let msg_str = match to_string_full(host.reg(args[3]), host) {
+            Ok(s) => s,
+            Err(_) => {
+                // 对象 toString 抛出的用户异常经 last_uncaught_value 恢复后原样重新抛出；
+                // Symbol 等不可转换场景由调用方构造 TypeError。
+                if let Some(exc) = host.take_uncaught_value() {
+                    return NativeResult::Err(exc);
+                }
+                return NativeResult::Err(create_type_error(host, "Cannot convert value to a string"));
+            }
+        };
+        let msg_val = host.new_string(&msg_str);
+        set_own_data_prop(host, obj, "message", msg_val);
+    }
+
+    // error / suppressed 依次写非枚举数据属性（原值，不转换）。
+    if args.len() > 1 {
+        set_own_data_prop(host, obj, "error", host.reg(args[1]));
+    }
+    if args.len() > 2 {
+        set_own_data_prop(host, obj, "suppressed", host.reg(args[2]));
+    }
+    NativeResult::Ok(JsValue::from_js_object(obj))
+}
+
+/// dispose 合并路径用：仅 error/suppressed 两个非枚举自有属性（无 message，
+/// 对应规范 DisposeResources 分支的 CreateSuppressedError 调用）。
+///
+/// # 边界与前提
+/// - 错误值/suppressed 值原样存储，不做任何转换；
+/// - 返回对象 proto = suppressed_error_proto，标记 OBJ_TYPE_ERROR。
+pub fn create_suppressed_error<H: VmHost>(host: &mut H, error_val: JsValue, suppressed_val: JsValue) -> JsValue {
+    let proto_ptr = host.builtin_proto(ProtoKind::SuppressedErrorProto);
+    let obj = host.alloc_object(JsObject::new_empty(EMPTY_SHAPE_ID, JsValue::from_js_object(proto_ptr)));
+    set_own_data_prop(host, obj, "error", error_val);
+    set_own_data_prop(host, obj, "suppressed", suppressed_val);
+    unsafe {
+        (*obj).type_tag = JsObject::OBJ_TYPE_ERROR;
+    }
+    JsValue::from_js_object(obj)
+}
+
+/// `Error.prototype.toString`：按 `name: message` 拼接字符串；
+/// 缺少 name/message 时按规范回退到 `"Error"` 或空串。
+///
+/// # 步骤
+/// 1. 非对象 this 直接抛 TypeError（规范 20.5.3.4 第 2 步显式要求，不做 ToObject 装箱）
+/// 2. Get(name)：访问器 getter 触发，抛出的用户异常原样传播
+/// 3. name 非 undefined 时 ToString（Symbol 抛 TypeError，用户转换异常传播）
+/// 4. Get(message) 同 name；message 非 undefined 时 ToString
+/// 5. name/message 任一为空串时只返回另一者，否则 `name: message`
+///
+/// # 边界与前提
+/// - name/message 为 Symbol 时 ToString 转换抛 TypeError；
+/// - getter 或 ToPrimitive 抛出的用户异常经 `take_uncaught_value` 原值恢复。
+pub fn error_to_string<H: VmHost>(host: &mut H, args: &[u8]) -> NativeResult {
+    let this_val = host.reg(args[0]);
+    if !this_val.is_object() {
+        let err = create_type_error(host, "Error.prototype.toString called on non-object");
+        return NativeResult::Err(err);
+    }
+    let obj = unsafe { &*this_val.as_js_object_ptr() };
+    let si_name = host.perm_intern("name");
+    let si_msg = host.perm_intern("message");
+
+    let name_str = match host.ordinary_get(obj, si_name, this_val) {
+        Ok(v) if v.is_undefined() => "Error".to_string(),
+        Ok(v) => match to_string_full(v, host) {
+            Ok(s) => s,
+            Err(e) => return NativeResult::Err(engine_error(host, &e)),
+        },
+        Err(e) => return NativeResult::Err(engine_error(host, &e)),
+    };
+
+    let msg_str = match host.ordinary_get(obj, si_msg, this_val) {
+        Ok(v) if v.is_undefined() => String::new(),
+        Ok(v) => match to_string_full(v, host) {
+            Ok(s) => s,
+            Err(e) => return NativeResult::Err(engine_error(host, &e)),
+        },
+        Err(e) => return NativeResult::Err(engine_error(host, &e)),
+    };
+
+    let result = if name_str.is_empty() {
+        msg_str
+    } else if msg_str.is_empty() {
+        name_str
+    } else {
+        format!("{}: {}", name_str, msg_str)
+    };
+    NativeResult::Ok(host.new_string(&result))
+}
+
+/// `Error.prototype.stack` getter：带 `[[ErrorData]]` 槽（Error 家族标签）的对象
+/// 现算 `name: message` 头并附调用栈函数名列表；无槽对象返回 undefined；
+/// 非对象 this 抛 TypeError。
+///
+/// # 边界与前提
+/// - 槽判定纯走类型标签、不走原型链：`Object.create(Error.prototype)` 无槽，
+///   返回 undefined（own "stack" 数据属性也不参与——own 属性经 [[Get]] 直接
+///   遮蔽访问器，到达不了 getter）；
+/// - name/message 经原型链 Get 读取，每次读取现算，不建 own 属性缓存。
+pub fn error_stack_getter<H: VmHost>(host: &mut H, args: &[u8]) -> NativeResult {
+    let this_val = host.reg(if args.is_empty() { 0 } else { args[0] });
+    if !this_val.is_object() {
+        return NativeResult::Err(create_type_error(host, "Error.prototype.stack getter called on non-object"));
+    }
+    // SAFETY: is_object 保证指针非空且对象本 session 存活；只读标签即时消费。
+    let obj = unsafe { &*this_val.as_js_object_ptr() };
+    if !obj.is_error_obj() {
+        return NativeResult::Ok(JsValue::undefined());
+    }
+    let si_name = host.perm_intern("name");
+    let si_msg = host.perm_intern("message");
+    let n = host
+        .resolve_property(obj, si_name)
+        .and_then(|v| host.lookup_str(v))
+        .unwrap_or_else(|| "Error".to_string());
+    let m = host
+        .resolve_property(obj, si_msg)
+        .and_then(|v| host.lookup_str(v))
+        .unwrap_or_default();
+
+    let header = oxide_runtime_api::format_error_message(&n, &m);
+    let mut result = header;
+    let names = host.call_stack_function_names();
+    for name in &names {
+        result.push_str(&format!("\n    at {} (<unknown>:0:0)", name));
+    }
+    NativeResult::Ok(host.new_string(&result))
+}
+
+/// `Error.prototype.stack` setter：按 SetterThatIgnoresPrototypeProperties 语义把
+/// String `v` 落到 this 的 own "stack"。
+///
+/// # 步骤
+/// 1. this 非对象 → TypeError；
+/// 2. this 为 `%Error.prototype%` 本体 → TypeError（模拟严格模式对原型上不可写
+///    数据属性的赋值）；
+/// 3. v 非 String → TypeError；
+/// 4. 无 own "stack" → CreateDataPropertyOrThrow（writable/enumerable/configurable
+///    全 true；不可扩展对象 → TypeError）；
+/// 5. 有 own "stack" → [[Set]]：own 访问器调其 setter（无 setter → TypeError），
+///    own 数据只更值并原样保留描述符（non-writable → TypeError）。
+pub fn error_stack_setter<H: VmHost>(host: &mut H, args: &[u8]) -> NativeResult {
+    let this_val = host.reg(if args.is_empty() { 0 } else { args[0] });
+    if !this_val.is_object() {
+        return NativeResult::Err(create_type_error(host, "Error.prototype.stack setter called on non-object"));
+    }
+    let home = host.builtin_proto(ProtoKind::ErrorProto);
+    if std::ptr::eq(this_val.as_js_object_ptr(), home) {
+        return NativeResult::Err(create_type_error(host, "cannot assign to read only property of Error prototype"));
+    }
+    let val = if args.len() > 1 { host.reg(args[1]) } else { JsValue::undefined() };
+    if !val.is_string() {
+        return NativeResult::Err(create_type_error(host, "stack value must be a string"));
+    }
+    // SAFETY: is_object 保证指针非空且对象本 session 存活；写入路径对象不搬移。
+    let this_obj = unsafe { &mut *this_val.as_js_object_ptr() };
+    let si = host.perm_intern("stack");
+    match host.get_own_property_slot(this_obj, si) {
+        None => match host.define_data_property(this_obj, si, val, PropAttributes::new(true, true, true)) {
+            Ok(()) => NativeResult::Ok(JsValue::undefined()),
+            Err(err) => NativeResult::Err(create_type_error(host, &err)),
+        },
+        Some(_) => match host.ordinary_set(this_obj, si, val, this_val, true) {
+            Ok(()) => NativeResult::Ok(JsValue::undefined()),
+            Err(err) => NativeResult::Err(create_type_error(host, &err)),
+        },
+    }
+}
+
+/// `Error.isError(value)`：value 为对象且携带 `[[ErrorData]]` 槽（Error 家族
+/// 标签）时返回 true，其余一律 false。
+///
+/// # 边界与前提
+/// - 纯标签判定、不走原型链：`{__proto__: Error.prototype}` 伪错误返回 false；
+/// - 静态方法，实参取 args[1]（args[0] 为接收者）。
+pub fn error_is_error<H: VmHost>(host: &mut H, args: &[u8]) -> NativeResult {
+    let v = if args.len() > 1 { host.reg(args[1]) } else { JsValue::undefined() };
+    let is_error = if v.is_object() {
+        // SAFETY: is_object 保证指针非空且对象本 session 存活；只读标签即时消费。
+        unsafe { &*v.as_js_object_ptr() }.is_error_obj()
+    } else {
+        false
+    };
+    NativeResult::Ok(JsValue::bool(is_error))
+}
+
+/// `Error.prototype.toJSON(property)`：property 为 "name"/"message" 时返回对应
+/// 值，否则返回携带 name/message 两个可枚举数据属性的新对象。
+///
+/// # 步骤
+/// 1. this 非对象 → TypeError（ECMA-262 无此方法的规范，语义与 toString
+///    非对象分支一致：非对象一律抛错，不做装箱）；
+/// 2. Get(name)/Get(message) 走原型链（访问器触发，用户异常原样传播），
+///    undefined 分别回退 "Error"/"" 后 ToString；
+/// 3. property 为 String 且命中 "name"/"message" → 返回对应值；
+/// 4. 否则建普通对象（proto = %Object.prototype%）写 name/message。
+pub fn error_to_json<H: VmHost>(host: &mut H, args: &[u8]) -> NativeResult {
+    let this_val = host.reg(if args.is_empty() { 0 } else { args[0] });
+    if !this_val.is_object() {
+        return NativeResult::Err(create_type_error(host, "Error.prototype.toJSON called on non-object"));
+    }
+    // SAFETY: is_object 保证指针非空且对象本 session 存活；读取期间不搬移。
+    let obj = unsafe { &*this_val.as_js_object_ptr() };
+    let si_name = host.perm_intern("name");
+    let si_msg = host.perm_intern("message");
+
+    let name_val = match host.ordinary_get(obj, si_name, this_val) {
+        Ok(v) => v,
+        Err(e) => return NativeResult::Err(engine_error(host, &e)),
+    };
+    let name_str = if name_val.is_undefined() {
+        "Error".to_string()
+    } else {
+        match to_string_full(name_val, host) {
+            Ok(s) => s,
+            Err(e) => return NativeResult::Err(engine_error(host, &e)),
+        }
+    };
+    let msg_val = match host.ordinary_get(obj, si_msg, this_val) {
+        Ok(v) => v,
+        Err(e) => return NativeResult::Err(engine_error(host, &e)),
+    };
+    let msg_str = if msg_val.is_undefined() {
+        String::new()
+    } else {
+        match to_string_full(msg_val, host) {
+            Ok(s) => s,
+            Err(e) => return NativeResult::Err(engine_error(host, &e)),
+        }
+    };
+
+    let prop = if args.len() > 1 { host.reg(args[1]) } else { JsValue::undefined() };
+    if let Some(text) = host.lookup_str(prop) {
+        if text == "name" {
+            return NativeResult::Ok(host.new_string(&name_str));
+        }
+        if text == "message" {
+            return NativeResult::Ok(host.new_string(&msg_str));
+        }
+    }
+
+    // 新对象：proto = %Object.prototype%，name/message 为可枚举数据属性。
+    let object_proto = host.builtin_proto(ProtoKind::ObjectProto);
+    let ptr = host.alloc_object(JsObject::new_empty(EMPTY_SHAPE_ID, JsValue::from_js_object(object_proto)));
+    // SAFETY: ptr 由 alloc_object 新建，非空 arena 指针；后续 shape/属性分配不改对象地址，无别名。
+    let obj_ref = unsafe { &mut *ptr };
+    let name_shape = host.make_shape(EMPTY_SHAPE_ID, si_name);
+    obj_ref.set_shape_id(name_shape);
+    let name_pos = obj_ref.push_prop(host.new_string(&name_str));
+    obj_ref.set_data_meta(name_pos, PropAttributes::new(true, true, true));
+    let msg_shape = host.make_shape(obj_ref.shape_id(), si_msg);
+    obj_ref.set_shape_id(msg_shape);
+    let msg_pos = obj_ref.push_prop(host.new_string(&msg_str));
+    obj_ref.set_data_meta(msg_pos, PropAttributes::new(true, true, true));
+    NativeResult::Ok(JsValue::from_js_object(ptr))
+}

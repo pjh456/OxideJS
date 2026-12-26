@@ -1719,6 +1719,7 @@ name = "oxide_builtins_core"
 version = "0.21.86"
 dependencies = [
  "oxide_kernel",
+ "oxide_log",
  "oxide_runtime_api",
  "oxide_types",
 ]

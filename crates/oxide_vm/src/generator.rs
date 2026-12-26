@@ -856,7 +856,7 @@ pub(crate) fn init_generator_intrinsics(vm: &mut Vm) {
     let gf_reuse_key = oxide_kernel::builtin::FnWrapperKey::new(0, gf_ctor_label, 0, 0);
     // SAFETY: generator_function_constructor 是 NativeFn 函数项。
     let gf_ctor_fn_ptr = unsafe {
-        NativeFnPtr::from_raw(oxide_runtime_api::function::generator_function_constructor::<Vm> as *const ())
+        NativeFnPtr::from_raw(oxide_builtins_core::function::generator_function_constructor::<Vm> as *const ())
     };
     let (gf_ctor_ptr, gf_ctor_is_new) = match world.find_fn_wrapper(gf_reuse_key, gf_ctor_fn_ptr, 1) {
         Some(ptr) => (ptr, false),

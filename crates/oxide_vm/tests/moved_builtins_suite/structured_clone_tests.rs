@@ -559,7 +559,7 @@ fn clone_enumerable_symbol_key() {
     let (mut vm, v) = eval("var s = Symbol('k'); var o = {}; o[s] = 7; o").unwrap();
     let c = clone(&mut vm, v).unwrap();
     let cl = unsafe { &*c.as_js_object_ptr() };
-    let sym_keys = oxide_runtime_api::object::walk_own_symbol_keys(&vm, cl);
+    let sym_keys = oxide_builtins_core::object::walk_own_symbol_keys(&vm, cl);
     assert_eq!(sym_keys.len(), 1);
     let (_, store) = sym_keys[0];
     assert_eq!(cl.get_prop_at(store), JsValue::int(7));

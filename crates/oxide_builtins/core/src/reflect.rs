@@ -3,8 +3,8 @@ use oxide_types::object::{JsObject, PropMetaEntry};
 use oxide_types::private_key::is_int_key;
 use oxide_types::value::JsValue;
 
-use crate::native_result::{arraylike_get, from_engine_error, is_constructor_value};
 use crate::object::delete_own_property;
+use oxide_runtime_api::{arraylike_get, from_engine_error, is_constructor_value};
 
 use oxide_runtime_api::{to_length, NativeResult, ProtoKind, VmHost};
 
@@ -140,8 +140,8 @@ pub fn reflect_define_property<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResu
             if let Some(exc) = vm.take_uncaught_value() {
                 return NativeResult::Err(exc);
             }
-            match crate::error::split_kinded(&msg) {
-                Some((kind, rest)) => NativeResult::Err(crate::error::create_kind_error(vm, kind, rest)),
+            match oxide_runtime_api::error::split_kinded(&msg) {
+                Some((kind, rest)) => NativeResult::Err(oxide_runtime_api::error::create_kind_error(vm, kind, rest)),
                 None => NativeResult::Ok(JsValue::bool(false)),
             }
         }
@@ -268,7 +268,7 @@ pub fn reflect_own_keys<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     if let Err(msg) = vm.ensure_deferred_ns_evaluation(target, None) {
         let exc = vm
             .take_uncaught_value()
-            .unwrap_or_else(|| crate::error::create_from_text(vm, &msg));
+            .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &msg));
         return NativeResult::Err(exc);
     }
 
@@ -534,5 +534,5 @@ fn is_callable(value: JsValue) -> bool {
 }
 
 fn type_error<H: VmHost>(vm: &mut H, message: &str) -> NativeResult {
-    NativeResult::Err(crate::error::create_type_error(vm, message))
+    NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, message))
 }

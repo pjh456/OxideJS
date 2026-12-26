@@ -294,8 +294,8 @@ impl Vm {
         // 报 true 即存在；报 false 时 target 自身属性不可配置或 target 不可
         // 扩展抛 TypeError。
         if obj.is_proxy_obj() {
-            let target = oxide_runtime_api::proxy::proxy_state_ref(obj).expect("状态盒").target;
-            let key = oxide_runtime_api::object::key_si_to_js_key(self, prop_name_si);
+            let target = oxide_builtins_core::proxy::proxy_state_ref(obj).expect("状态盒").target;
+            let key = oxide_builtins_core::object::key_si_to_js_key(self, prop_name_si);
             let trap_result = match crate::proxy::call_trap(self, obj, self.perm_intern("has"), &[target, key]) {
                 Ok(r) => r,
                 Err(e) => return self.proxy_trap_call_failure(e).map(|_| false),

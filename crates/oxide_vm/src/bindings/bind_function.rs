@@ -84,7 +84,7 @@ fn bind_function_proto_restricted(env: BindEnv<'_>, proto: &mut JsObject) {
     // 访问器共用（选择性重建复用：同键旧对象迁移，不新建，跨形态恒等）。
     // SAFETY: thrower 函数项指针转为 *const ()。
     let thrower_fn_ptr =
-        unsafe { NativeFnPtr::from_raw(oxide_runtime_api::function::throw_type_error::<crate::vm::Vm> as *const ()) };
+        unsafe { NativeFnPtr::from_raw(oxide_builtins_core::function::throw_type_error::<crate::vm::Vm> as *const ()) };
     let reuse_key = FnWrapperKey::new(family, si_label, si_caller, si_name);
     let thrower_ptr = match world.find_fn_wrapper(reuse_key, thrower_fn_ptr, 0) {
         Some(ptr) => ptr,

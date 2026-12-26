@@ -40,8 +40,8 @@ pub fn bind_error(env: BindEnv<'_>, global: &mut JsObject) {
             si_stack,
             "get stack",
             "set stack",
-            oxide_runtime_api::error::error_stack_getter::<crate::vm::Vm> as *const (),
-            oxide_runtime_api::error::error_stack_setter::<crate::vm::Vm> as *const (),
+            oxide_builtins_core::error::error_stack_getter::<crate::vm::Vm> as *const (),
+            oxide_builtins_core::error::error_stack_setter::<crate::vm::Vm> as *const (),
         );
     }
 

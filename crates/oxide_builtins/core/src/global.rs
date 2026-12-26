@@ -23,7 +23,10 @@ pub fn global_is_nan<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
                 if let Some(exc) = vm.take_uncaught_value() {
                     return NativeResult::Err(exc);
                 }
-                return NativeResult::Err(crate::error::create_type_error(vm, "Cannot convert value to a number"));
+                return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+                    vm,
+                    "Cannot convert value to a number",
+                ));
             }
         }
     };
@@ -44,7 +47,10 @@ pub fn global_is_finite<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
                 if let Some(exc) = vm.take_uncaught_value() {
                     return NativeResult::Err(exc);
                 }
-                return NativeResult::Err(crate::error::create_type_error(vm, "Cannot convert value to a number"));
+                return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+                    vm,
+                    "Cannot convert value to a number",
+                ));
             }
         }
     };
@@ -64,7 +70,7 @@ fn units_arg_full<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<Vec<u16>, JsValu
                 if let Some(exc) = vm.take_uncaught_value() {
                     return Err(exc);
                 }
-                Err(crate::error::create_type_error(vm, "Cannot convert value to a string"))
+                Err(oxide_runtime_api::error::create_type_error(vm, "Cannot convert value to a string"))
             }
         }
     } else {

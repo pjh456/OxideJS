@@ -78,8 +78,11 @@ fn check_target_and_handler(target: JsValue, handler: JsValue) -> Result<(), &'s
 /// - 仅当 target 可调用时检查可扩展性。
 fn proxy_create_invariants<H: VmHost>(vm: &mut H, target: JsValue, target_obj: &JsObject) -> Result<(), JsValue> {
     // target 可调用且不可扩展：函数代理的不变量无法满足，抛 TypeError。
-    if crate::native_result::is_callable(target) && !target_obj.is_extensible() {
-        return Err(crate::error::create_type_error(vm, "Proxy target must be extensible if it is callable"));
+    if oxide_runtime_api::is_callable(target) && !target_obj.is_extensible() {
+        return Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "Proxy target must be extensible if it is callable",
+        ));
     }
     Ok(())
 }
@@ -96,7 +99,7 @@ fn create_proxy_object<H: VmHost>(vm: &mut H, target: JsValue, handler: JsValue)
         revoked: false,
     });
     obj.set_native_data(Box::into_raw(state) as *mut u8);
-    if crate::native_result::is_callable(target) {
+    if oxide_runtime_api::is_callable(target) {
         obj.set_function(true);
     }
     let proxy_obj = vm.alloc_object(obj);
@@ -118,12 +121,12 @@ fn create_proxy_object<H: VmHost>(vm: &mut H, target: JsValue, handler: JsValue)
 /// - target 可调用时代理置 is_function 位（typeof 返 function）。
 pub fn proxy_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     if !vm.constructing_native() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "Proxy constructor requires 'new'"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "Proxy constructor requires 'new'"));
     }
     let target = vm.reg(if args.len() > 1 { args[1] } else { 0 });
     let handler = vm.reg(if args.len() > 2 { args[2] } else { 0 });
     if let Err(msg) = check_target_and_handler(target, handler) {
-        return NativeResult::Err(crate::error::create_type_error(vm, msg));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, msg));
     }
     // SAFETY: check_target_and_handler 已校验非空对象指针。
     let target_obj = unsafe { &*target.as_js_object_ptr() };
@@ -149,7 +152,7 @@ pub fn proxy_revocable<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let target = vm.reg(if args.len() > 1 { args[1] } else { 0 });
     let handler = vm.reg(if args.len() > 2 { args[2] } else { 0 });
     if let Err(msg) = check_target_and_handler(target, handler) {
-        return NativeResult::Err(crate::error::create_type_error(vm, msg));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, msg));
     }
     // SAFETY: check_target_and_handler 已校验非空对象指针。
     let target_obj = unsafe { &*target.as_js_object_ptr() };
@@ -172,12 +175,12 @@ pub fn proxy_revocable<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     if let Err(e) =
         vm.define_data_property(revoker_ref, length_si, JsValue::int(0), PropAttributes::new(false, false, true))
     {
-        return NativeResult::Err(crate::native_result::engine_error(vm, &e));
+        return NativeResult::Err(oxide_runtime_api::engine_error(vm, &e));
     }
     let name_si = vm.perm_intern("name");
     let empty_name = vm.new_string("");
     if let Err(e) = vm.define_data_property(revoker_ref, name_si, empty_name, PropAttributes::new(false, false, true)) {
-        return NativeResult::Err(crate::native_result::engine_error(vm, &e));
+        return NativeResult::Err(oxide_runtime_api::engine_error(vm, &e));
     }
     // 代理指针存进撤销函数 native_data（GC 边，mark 期经家族表传播）。
     unsafe {

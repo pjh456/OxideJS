@@ -139,7 +139,7 @@ fn decode_uri_units(input: &[u16], preserve_reserved: bool) -> Result<Vec<u16>, 
 }
 
 fn uri_error<H: VmHost>(vm: &mut H) -> NativeResult {
-    NativeResult::Err(crate::error::create_uri_error(vm, URI_ERROR_MESSAGE))
+    NativeResult::Err(oxide_runtime_api::error::create_uri_error(vm, URI_ERROR_MESSAGE))
 }
 
 /// 取 URI 函数实参的单元序列（单元口径，不 lossy）：无实参等价于处理
@@ -153,7 +153,7 @@ fn string_arg_units<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<Vec<u16>, Nati
             if let Some(exc) = vm.take_uncaught_value() {
                 return Err(NativeResult::Err(exc));
             }
-            Err(NativeResult::Err(crate::error::create_from_text(vm, &e)))
+            Err(NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e)))
         }
     }
 }

@@ -708,7 +708,7 @@ fn perform_promise_combine_keyed(
 
     // OwnKeys 序：整数键升序、字符串键插入序；符号键按插入序追加。代理感知：
     // 代理经 ownKeys trap（缺失落穿 target 自身键），trap 抛错异步拒绝。
-    let (all_keys, _storage) = match oxide_runtime_api::object::own_keys_proxy_aware(vm, promises_obj) {
+    let (all_keys, _storage) = match oxide_builtins_core::object::own_keys_proxy_aware(vm, promises_obj) {
         Ok(ks) => ks,
         Err(exc) => {
             let _ = vm.call_function_sync(reject, JsValue::undefined(), &[exc]);
@@ -720,7 +720,7 @@ fn perform_promise_combine_keyed(
     for (si, _store) in all_keys {
         // [[GetOwnProperty]](key)：代理经 getOwnPropertyDescriptor trap 路由，
         // 缺失跳过，抛错异步拒绝；可枚举性取描述符 enumerable 属性（缺省为真）。
-        let desc = match oxide_runtime_api::object::own_descriptor_value(vm, promises_obj, si) {
+        let desc = match oxide_builtins_core::object::own_descriptor_value(vm, promises_obj, si) {
             Ok(d) => d,
             Err(exc) => {
                 let _ = vm.call_function_sync(reject, JsValue::undefined(), &[exc]);
@@ -811,7 +811,7 @@ fn key_si_to_key_value(vm: &mut Vm, si: u32) -> JsValue {
         let (realm_id, idx) = decode_symbol_key(si);
         return JsValue::symbol_realm(realm_id, idx);
     }
-    oxide_runtime_api::object::key_si_to_js_value(vm, si)
+    oxide_builtins_core::object::key_si_to_js_value(vm, si)
 }
 
 /// 结算 keyed 聚合：按 keys/values 平行数组建 null 原型结果对象（键序 =
@@ -1121,7 +1121,7 @@ fn aggregate_error_constructor(vm: &mut Vm, args: &[u8]) -> NativeResult {
     }
     // InstallErrorCause：options 为第三实参（args[3]），message 之后、errors 收集之前。
     let options = if args.len() > 3 { vm.reg(args[3]) } else { JsValue::undefined() };
-    if let NativeResult::Err(e) = oxide_runtime_api::error::install_error_cause(vm, this, options) {
+    if let NativeResult::Err(e) = oxide_builtins_core::error::install_error_cause(vm, this, options) {
         return NativeResult::Err(e);
     }
     let errors_list = match vm.aggregate_errors_to_list(errors) {

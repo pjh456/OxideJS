@@ -1762,7 +1762,7 @@ pub(crate) fn init_async_generator_intrinsics(vm: &mut Vm) {
     let agf_reuse_key = oxide_kernel::builtin::FnWrapperKey::new(0, agf_ctor_label, 0, 0);
     // SAFETY: async_generator_function_constructor 是 NativeFn 函数项。
     let agf_ctor_fn_ptr = unsafe {
-        NativeFnPtr::from_raw(oxide_runtime_api::function::async_generator_function_constructor::<Vm> as *const ())
+        NativeFnPtr::from_raw(oxide_builtins_core::function::async_generator_function_constructor::<Vm> as *const ())
     };
     let (agf_ctor_ptr, agf_ctor_is_new) = match world.find_fn_wrapper(agf_reuse_key, agf_ctor_fn_ptr, 1) {
         Some(ptr) => (ptr, false),

@@ -526,7 +526,7 @@ pub fn call_entry_method<H: VmHost>(vm: &mut H, entry: &DisposeEntry) -> Result<
 pub fn merge_dispose_error<H: VmHost>(vm: &mut H, completion: Option<JsValue>, err: JsValue) -> Option<JsValue> {
     Some(match completion {
         None => err,
-        Some(prev) => oxide_runtime_api::error::create_suppressed_error(vm, err, prev),
+        Some(prev) => oxide_builtins_core::error::create_suppressed_error(vm, err, prev),
     })
 }
 

@@ -5,7 +5,7 @@ use oxide_types::object::{JsObject, PropAttributes};
 use oxide_types::private_key::{int_key_value, is_int_key, make_int_key};
 use oxide_types::value::JsValue;
 
-use oxide_runtime_api::object::walk_own_keys;
+use crate::object::walk_own_keys;
 
 use oxide_runtime_api::{NativeResult, ProtoKind, VmHost};
 
@@ -564,7 +564,7 @@ fn walk_reviver<H: VmHost>(
     let context = build_context(vm, val, node);
 
     // 对当前值调用 reviver，返回值上抛由父级施加。
-    let key_val = oxide_runtime_api::object::key_si_to_js_value(vm, key_si);
+    let key_val = crate::object::key_si_to_js_value(vm, key_si);
     match vm.call_function_sync(reviver, holder_val, &[key_val, val, context]) {
         Ok(new_val) => Ok(new_val),
         Err(msg) => {
@@ -635,7 +635,7 @@ fn apply_child_result<H: VmHost>(vm: &mut H, child_ptr: *mut JsObject, child_si:
     if new_val.is_undefined() {
         // 子节点为 JSON.parse 新建的 plain 对象（非 deferred namespace），触发
         // 恒 no-op；删除失败静默不抛（规范明注）。
-        let _ = oxide_runtime_api::object::delete_own_property(vm, unsafe { &mut *child_ptr }, child_si);
+        let _ = crate::object::delete_own_property(vm, unsafe { &mut *child_ptr }, child_si);
     } else {
         let _ = vm.define_data_property(
             unsafe { &mut *child_ptr },

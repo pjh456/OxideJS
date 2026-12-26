@@ -865,10 +865,10 @@ fn bind_stub_globals(env: BindEnv<'_>, global: &mut JsObject) {
     // 索引 3 = WeakMap 真构造器、索引 4 = Proxy 真构造器（bind_stubs / bind_weak /
     // bind_proxy 按此序留存 stub_objects），global 重建时原位重绑。
     for (index, (name, native_fn, arg_count)) in [
-        ("WeakRef", oxide_runtime_api::stubs::weakref_stub::<crate::vm::Vm> as *const (), 1),
+        ("WeakRef", oxide_builtins_core::stubs::weakref_stub::<crate::vm::Vm> as *const (), 1),
         (
             "FinalizationRegistry",
-            oxide_runtime_api::stubs::finalization_registry_stub::<crate::vm::Vm> as *const (),
+            oxide_builtins_core::stubs::finalization_registry_stub::<crate::vm::Vm> as *const (),
             1,
         ),
         (
@@ -881,7 +881,7 @@ fn bind_stub_globals(env: BindEnv<'_>, global: &mut JsObject) {
             oxide_builtins_collections::weak_map::weak_map_constructor::<crate::vm::Vm> as *const (),
             0,
         ),
-        ("Proxy", oxide_runtime_api::proxy::proxy_constructor::<crate::vm::Vm> as *const (), 2),
+        ("Proxy", oxide_builtins_core::proxy::proxy_constructor::<crate::vm::Vm> as *const (), 2),
     ]
     .into_iter()
     .enumerate()
@@ -916,7 +916,7 @@ fn bind_proxy(core: &Arc<KernelCore>, session: &mut KernelSession, global: &mut 
     ctor.set_function(true);
     configure_native_constructor(
         &mut ctor,
-        oxide_runtime_api::proxy::proxy_constructor::<crate::vm::Vm> as *const (),
+        oxide_builtins_core::proxy::proxy_constructor::<crate::vm::Vm> as *const (),
         2,
     );
     let length_shape = core.shape_forge().make_shape(ctor.shape_id(), si_length);
@@ -938,7 +938,7 @@ fn bind_proxy(core: &Arc<KernelCore>, session: &mut KernelSession, global: &mut 
     revocable.set_function(true);
     // SAFETY: proxy_revocable 是合法 NativeFn 函数项。
     revocable.set_native_fn(Some(unsafe {
-        NativeFnPtr::from_raw(oxide_runtime_api::proxy::proxy_revocable::<crate::vm::Vm> as *const ())
+        NativeFnPtr::from_raw(oxide_builtins_core::proxy::proxy_revocable::<crate::vm::Vm> as *const ())
     }));
     revocable.set_native_arg_count(2);
     let rev_length_shape = core.shape_forge().make_shape(revocable.shape_id(), si_length);
@@ -985,7 +985,7 @@ pub fn bind_global_builtin_slots(
 
     configure_existing_ctor(
         &world.object_constructor,
-        oxide_runtime_api::object::object_constructor::<crate::vm::Vm> as *const (),
+        oxide_builtins_core::object::object_constructor::<crate::vm::Vm> as *const (),
         1,
     );
     configure_existing_ctor(
@@ -1010,7 +1010,7 @@ pub fn bind_global_builtin_slots(
     );
     configure_existing_ctor(
         &world.error_constructor,
-        oxide_runtime_api::error::error_constructor::<crate::vm::Vm> as *const (),
+        oxide_builtins_core::error::error_constructor::<crate::vm::Vm> as *const (),
         1,
     );
     configure_existing_ctor(

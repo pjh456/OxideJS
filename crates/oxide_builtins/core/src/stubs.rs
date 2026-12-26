@@ -1,7 +1,7 @@
 use oxide_runtime_api::{NativeResult, VmHost};
 
 fn stub_error<H: VmHost>(vm: &mut H, name: &str) -> NativeResult {
-    NativeResult::Err(crate::error::create_type_error(vm, &format!("{name} is not implemented")))
+    NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &format!("{name} is not implemented")))
 }
 
 // 架构性延后：这些特性按设计排除在受支持语言子集之外。

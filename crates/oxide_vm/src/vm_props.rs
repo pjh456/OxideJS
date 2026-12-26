@@ -118,8 +118,8 @@ impl Vm {
             if obj.is_proxy_obj() {
                 let mut chain = obj;
                 loop {
-                    let target = oxide_runtime_api::proxy::proxy_state_ref(chain).expect("状态盒").target;
-                    let key = oxide_runtime_api::object::key_si_to_js_key(self, prop_name_si);
+                    let target = oxide_builtins_core::proxy::proxy_state_ref(chain).expect("状态盒").target;
+                    let key = oxide_builtins_core::object::key_si_to_js_key(self, prop_name_si);
                     match crate::proxy::call_trap(self, chain, self.perm_intern("get"), &[target, key, receiver]) {
                         Ok(Some(v)) => {
                             // 不变量检查：target 自身属性不可配置时，不可写数据属性
@@ -323,7 +323,7 @@ impl Vm {
             // 落穿 target 的自身属性，故按 target 的自身槽位判定；链上续层经
             // [[GetPrototypeOf]] 路由取下一层（代理经 trap，非代理零行为变化）。
             let effective = if proto_obj.is_proxy_obj() {
-                let target = oxide_runtime_api::proxy::proxy_state_ref(proto_obj).expect("状态盒").target;
+                let target = oxide_builtins_core::proxy::proxy_state_ref(proto_obj).expect("状态盒").target;
                 // SAFETY: target 由构造器校验为非空对象指针。
                 unsafe { &*target.as_js_object_ptr() }
             } else {
@@ -476,8 +476,8 @@ impl Vm {
         // trap 返回经 ToBoolean 投影：false 时 [[Set]] 返 false（严格抛错 /
         // sloppy 静默由调用方分派）；true 时检查 target 自身属性不变量。
         if obj.is_proxy_obj() {
-            let target = oxide_runtime_api::proxy::proxy_state_ref(obj).expect("状态盒").target;
-            let key = oxide_runtime_api::object::key_si_to_js_key(self, prop_name_si);
+            let target = oxide_builtins_core::proxy::proxy_state_ref(obj).expect("状态盒").target;
+            let key = oxide_builtins_core::object::key_si_to_js_key(self, prop_name_si);
             let trap_result =
                 match crate::proxy::call_trap(self, obj, self.perm_intern("set"), &[target, key, val, receiver]) {
                     Ok(r) => r,
@@ -1065,10 +1065,10 @@ impl Vm {
     fn proxy_receiver_own_descriptor(
         &mut self, receiver_proxy: &JsObject, prop_name_si: u32,
     ) -> Result<Option<JsValue>, String> {
-        let target = oxide_runtime_api::proxy::proxy_state_ref(receiver_proxy)
+        let target = oxide_builtins_core::proxy::proxy_state_ref(receiver_proxy)
             .expect("状态盒")
             .target;
-        let key = oxide_runtime_api::object::key_si_to_js_key(self, prop_name_si);
+        let key = oxide_builtins_core::object::key_si_to_js_key(self, prop_name_si);
         let trap_result = match crate::proxy::call_trap(
             self,
             receiver_proxy,
@@ -1090,7 +1090,7 @@ impl Vm {
         }
         // 普通 target：读自身描述符（缺失返 None）；deferred namespace 求值
         // 触发失败以异常值上抛，原值入 uncaught 侧通道由调用边界原值重抛。
-        match oxide_runtime_api::object::own_descriptor_value(self, target_obj, prop_name_si) {
+        match oxide_builtins_core::object::own_descriptor_value(self, target_obj, prop_name_si) {
             Ok(desc) => Ok(desc),
             Err(exc) => {
                 self.last_uncaught_value = Some(exc);
@@ -1123,7 +1123,7 @@ impl Vm {
         if !obj.is_proxy_obj() {
             return Ok(obj.is_extensible());
         }
-        let target = oxide_runtime_api::proxy::proxy_state_ref(obj).expect("状态盒").target;
+        let target = oxide_builtins_core::proxy::proxy_state_ref(obj).expect("状态盒").target;
         match crate::proxy::call_trap(self, obj, self.perm_intern("isExtensible"), &[target]) {
             Ok(Some(r)) => Ok(oxide_runtime_api::to_boolean(r)),
             Ok(None) => {
@@ -1140,7 +1140,7 @@ impl Vm {
         let mut cur = obj;
         while cur.is_proxy_obj() {
             // SAFETY: target 由构造器校验为非空对象指针。
-            let target = oxide_runtime_api::proxy::proxy_state_ref(cur).expect("状态盒").target;
+            let target = oxide_builtins_core::proxy::proxy_state_ref(cur).expect("状态盒").target;
             cur = unsafe { &*target.as_js_object_ptr() };
         }
         cur
@@ -1178,10 +1178,10 @@ impl Vm {
     fn proxy_define_on_receiver(
         &mut self, receiver_proxy: &JsObject, prop_name_si: u32, val: JsValue, receiver_configurable: bool,
     ) -> Result<bool, String> {
-        let target = oxide_runtime_api::proxy::proxy_state_ref(receiver_proxy)
+        let target = oxide_builtins_core::proxy::proxy_state_ref(receiver_proxy)
             .expect("状态盒")
             .target;
-        let key = oxide_runtime_api::object::key_si_to_js_key(self, prop_name_si);
+        let key = oxide_builtins_core::object::key_si_to_js_key(self, prop_name_si);
         let desc = crate::proxy::set_partial_trap_desc(self, val);
         let trap_result = match crate::proxy::call_trap(
             self,
@@ -1218,10 +1218,10 @@ impl Vm {
     fn proxy_create_data_property(
         &mut self, receiver_proxy: &JsObject, prop_name_si: u32, val: JsValue,
     ) -> Result<bool, String> {
-        let target = oxide_runtime_api::proxy::proxy_state_ref(receiver_proxy)
+        let target = oxide_builtins_core::proxy::proxy_state_ref(receiver_proxy)
             .expect("状态盒")
             .target;
-        let key = oxide_runtime_api::object::key_si_to_js_key(self, prop_name_si);
+        let key = oxide_builtins_core::object::key_si_to_js_key(self, prop_name_si);
         let full = oxide_types::object::PropAttributes::DEFAULT_DATA;
         let desc =
             crate::proxy::define_trap_desc(self, Some((val, true)), JsValue::undefined(), JsValue::undefined(), full);
@@ -1729,8 +1729,8 @@ impl Vm {
         // 递归再路由）；trap 报 false 定义失败；trap 报 true 时检查 target
         // 自身属性不变量。
         if obj.is_proxy_obj() {
-            let target = oxide_runtime_api::proxy::proxy_state_ref(obj).expect("状态盒").target;
-            let key = oxide_runtime_api::object::key_si_to_js_key(self, prop_name_si);
+            let target = oxide_builtins_core::proxy::proxy_state_ref(obj).expect("状态盒").target;
+            let key = oxide_builtins_core::object::key_si_to_js_key(self, prop_name_si);
             let desc = crate::proxy::define_trap_desc(
                 self,
                 Some((val, attributes.writable())),
@@ -1887,8 +1887,8 @@ impl Vm {
         // trap 路由（trap 缺失落穿 target，报 false 定义失败，报 true 做不变量
         // 检查）。
         if obj.is_proxy_obj() {
-            let target = oxide_runtime_api::proxy::proxy_state_ref(obj).expect("状态盒").target;
-            let key = oxide_runtime_api::object::key_si_to_js_key(self, prop_name_si);
+            let target = oxide_builtins_core::proxy::proxy_state_ref(obj).expect("状态盒").target;
+            let key = oxide_builtins_core::object::key_si_to_js_key(self, prop_name_si);
             let desc = crate::proxy::define_trap_desc(self, None, get, set, attributes);
             let trap_result =
                 match crate::proxy::call_trap(self, obj, self.perm_intern("defineProperty"), &[target, key, desc]) {
@@ -2498,7 +2498,7 @@ mod tests {
         assert_eq!(obj.array_prop_count, 1, "物理区不物化");
         assert_eq!(vm.ordinary_get(obj, si, a).expect("get"), JsValue::int(9));
         assert!(vm.has_property(obj, si).expect("has_property"), "in 为 true");
-        let keys = oxide_runtime_api::object::walk_own_keys(&vm, obj);
+        let keys = oxide_builtins_core::object::walk_own_keys(&vm, obj);
         assert!(keys.iter().any(|(k, _)| *k == si), "枚举含大索引键");
     }
 
@@ -2622,10 +2622,13 @@ mod tests {
         vm.ordinary_set(unsafe { &mut *a.as_js_object_ptr() }, si, JsValue::int(9), a, true)
             .expect("set");
 
-        let outcome =
-            oxide_runtime_api::object::delete_own_property_outcome(&mut vm, unsafe { &mut *a.as_js_object_ptr() }, si)
-                .expect("delete");
-        assert_eq!(outcome, oxide_runtime_api::object::DeleteOutcome::Deleted);
+        let outcome = oxide_builtins_core::object::delete_own_property_outcome(
+            &mut vm,
+            unsafe { &mut *a.as_js_object_ptr() },
+            si,
+        )
+        .expect("delete");
+        assert_eq!(outcome, oxide_builtins_core::object::DeleteOutcome::Deleted);
         let obj = unsafe { &*a.as_js_object_ptr() };
         assert_eq!(obj.logical_len(), 2_000_001, "length 不变");
         assert!(!vm.has_property(obj, si).expect("has_property"));

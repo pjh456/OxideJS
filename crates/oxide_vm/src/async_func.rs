@@ -853,7 +853,7 @@ pub(crate) fn init_async_intrinsics(vm: &mut Vm) {
     let af_reuse_key = oxide_kernel::builtin::FnWrapperKey::new(0, af_ctor_label, 0, 0);
     // SAFETY: async_function_constructor 是 NativeFn 函数项。
     let af_ctor_fn_ptr =
-        unsafe { NativeFnPtr::from_raw(oxide_runtime_api::function::async_function_constructor::<Vm> as *const ()) };
+        unsafe { NativeFnPtr::from_raw(oxide_builtins_core::function::async_function_constructor::<Vm> as *const ()) };
     let (af_ctor_ptr, af_ctor_is_new) =
         match vm
             .realm

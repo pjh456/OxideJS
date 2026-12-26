@@ -81,7 +81,7 @@ impl Vm {
             match crate::proxy::proxy_construct_trap(self, ctor_obj, args, new_target) {
                 Ok(Some(v)) => return Ok(v),
                 Ok(None) => {
-                    let target = oxide_runtime_api::proxy::proxy_state_ref(ctor_obj).expect("状态盒").target;
+                    let target = oxide_builtins_core::proxy::proxy_state_ref(ctor_obj).expect("状态盒").target;
                     return self.construct_with(target, new_target, args);
                 }
                 Err(e) => {
@@ -101,7 +101,7 @@ impl Vm {
             let mut combined = args.to_vec();
             while cur_obj.type_tag == JsObject::OBJ_TYPE_BOUND {
                 // 纯读无 GC 点：状态对象布局 [target, thisArg, ...boundArgs]。
-                let state = oxide_runtime_api::function::bound_state_values(cur_obj);
+                let state = oxide_builtins_core::function::bound_state_values(cur_obj);
                 let target = state.first().copied().unwrap_or(JsValue::undefined());
                 if !target.is_object() {
                     // 非对象的最内层 target 不可构造。

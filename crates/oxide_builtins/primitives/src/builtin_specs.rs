@@ -13,14 +13,22 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
     for (name, fn_ptr, nargs) in [
         ("parseInt", crate::number::number_parse_int::<V> as *const (), 2),
         ("parseFloat", crate::number::number_parse_float::<V> as *const (), 1),
-        ("isNaN", oxide_runtime_api::global::global_is_nan::<V> as *const (), 1),
-        ("isFinite", oxide_runtime_api::global::global_is_finite::<V> as *const (), 1),
-        ("escape", oxide_runtime_api::global::js_escape::<V> as *const (), 1),
-        ("unescape", oxide_runtime_api::global::js_unescape::<V> as *const (), 1),
-        ("encodeURI", oxide_runtime_api::global::encode_uri::<V> as *const (), 1),
-        ("decodeURI", oxide_runtime_api::global::decode_uri::<V> as *const (), 1),
-        ("encodeURIComponent", oxide_runtime_api::global::encode_uri_component::<V> as *const (), 1),
-        ("decodeURIComponent", oxide_runtime_api::global::decode_uri_component::<V> as *const (), 1),
+        ("isNaN", oxide_builtins_core::global::global_is_nan::<V> as *const (), 1),
+        ("isFinite", oxide_builtins_core::global::global_is_finite::<V> as *const (), 1),
+        ("escape", oxide_builtins_core::global::js_escape::<V> as *const (), 1),
+        ("unescape", oxide_builtins_core::global::js_unescape::<V> as *const (), 1),
+        ("encodeURI", oxide_builtins_core::global::encode_uri::<V> as *const (), 1),
+        ("decodeURI", oxide_builtins_core::global::decode_uri::<V> as *const (), 1),
+        (
+            "encodeURIComponent",
+            oxide_builtins_core::global::encode_uri_component::<V> as *const (),
+            1,
+        ),
+        (
+            "decodeURIComponent",
+            oxide_builtins_core::global::decode_uri_component::<V> as *const (),
+            1,
+        ),
         // eval 为 VM 本地实现，spec 由 VM 侧注册表追加（名槽幂等，先注册者赢）。
         (
             "structuredClone",
@@ -71,40 +79,40 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
         BuiltinCtorSlot::ObjectConstructor,
         1,
         1,
-        oxide_runtime_api::object::object_constructor::<V> as *const (),
+        oxide_builtins_core::object::object_constructor::<V> as *const (),
     ));
     // Object 原型命名方法（描述符非枚举由 bind_method 统一设置）。
     for (name, fn_ptr, nargs) in [
-        ("toString", oxide_runtime_api::object::object_proto_to_string::<V> as *const (), 0),
-        ("valueOf", oxide_runtime_api::object::object_proto_value_of::<V> as *const (), 0),
+        ("toString", oxide_builtins_core::object::object_proto_to_string::<V> as *const (), 0),
+        ("valueOf", oxide_builtins_core::object::object_proto_value_of::<V> as *const (), 0),
         (
             "isPrototypeOf",
-            oxide_runtime_api::object::object_proto_is_prototype_of::<V> as *const (),
+            oxide_builtins_core::object::object_proto_is_prototype_of::<V> as *const (),
             1,
         ),
         (
             "toLocaleString",
-            oxide_runtime_api::object::object_proto_to_locale_string::<V> as *const (),
+            oxide_builtins_core::object::object_proto_to_locale_string::<V> as *const (),
             0,
         ),
         (
             "__defineGetter__",
-            oxide_runtime_api::object::object_proto_define_getter::<V> as *const (),
+            oxide_builtins_core::object::object_proto_define_getter::<V> as *const (),
             2,
         ),
         (
             "__defineSetter__",
-            oxide_runtime_api::object::object_proto_define_setter::<V> as *const (),
+            oxide_builtins_core::object::object_proto_define_setter::<V> as *const (),
             2,
         ),
         (
             "__lookupGetter__",
-            oxide_runtime_api::object::object_proto_lookup_getter::<V> as *const (),
+            oxide_builtins_core::object::object_proto_lookup_getter::<V> as *const (),
             1,
         ),
         (
             "__lookupSetter__",
-            oxide_runtime_api::object::object_proto_lookup_setter::<V> as *const (),
+            oxide_builtins_core::object::object_proto_lookup_setter::<V> as *const (),
             1,
         ),
         ("toSource", oxide_builtins_core::to_source::to_source_object::<V> as *const (), 0),
@@ -115,62 +123,70 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
     specs.push(BuiltinSpec::object_proto_method(
         "hasOwnProperty",
         1,
-        oxide_runtime_api::object::object_proto_has_own_property::<V> as *const (),
+        oxide_builtins_core::object::object_proto_has_own_property::<V> as *const (),
     ));
     specs.push(BuiltinSpec::object_proto_method(
         "propertyIsEnumerable",
         1,
-        oxide_runtime_api::object::object_proto_property_is_enumerable::<V> as *const (),
+        oxide_builtins_core::object::object_proto_property_is_enumerable::<V> as *const (),
     ));
     // Object 静态方法（kernel ObjectMethods 表按名读指针）。
     for (name, fn_ptr, nargs) in [
-        ("keys", oxide_runtime_api::object::object_keys::<V> as *const (), 1),
-        ("values", oxide_runtime_api::object::object_values::<V> as *const (), 1),
-        ("entries", oxide_runtime_api::object::object_entries::<V> as *const (), 1),
-        ("create", oxide_runtime_api::object::object_create::<V> as *const (), 2),
-        ("assign", oxide_runtime_api::object::object_assign::<V> as *const (), 2),
-        ("is", oxide_runtime_api::object::object_is::<V> as *const (), 2),
-        ("defineProperty", oxide_runtime_api::object::object_define_property::<V> as *const (), 3),
+        ("keys", oxide_builtins_core::object::object_keys::<V> as *const (), 1),
+        ("values", oxide_builtins_core::object::object_values::<V> as *const (), 1),
+        ("entries", oxide_builtins_core::object::object_entries::<V> as *const (), 1),
+        ("create", oxide_builtins_core::object::object_create::<V> as *const (), 2),
+        ("assign", oxide_builtins_core::object::object_assign::<V> as *const (), 2),
+        ("is", oxide_builtins_core::object::object_is::<V> as *const (), 2),
+        ("defineProperty", oxide_builtins_core::object::object_define_property::<V> as *const (), 3),
         (
             "defineProperties",
-            oxide_runtime_api::object::object_define_properties::<V> as *const (),
+            oxide_builtins_core::object::object_define_properties::<V> as *const (),
             2,
         ),
         (
             "getOwnPropertyDescriptor",
-            oxide_runtime_api::object::object_get_own_property_descriptor::<V> as *const (),
+            oxide_builtins_core::object::object_get_own_property_descriptor::<V> as *const (),
             2,
         ),
         (
             "getOwnPropertyDescriptors",
-            oxide_runtime_api::object::object_get_own_property_descriptors::<V> as *const (),
+            oxide_builtins_core::object::object_get_own_property_descriptors::<V> as *const (),
             1,
         ),
         (
             "getOwnPropertyNames",
-            oxide_runtime_api::object::object_get_own_property_names::<V> as *const (),
+            oxide_builtins_core::object::object_get_own_property_names::<V> as *const (),
             1,
         ),
         (
             "getOwnPropertySymbols",
-            oxide_runtime_api::object::object_get_own_property_symbols::<V> as *const (),
+            oxide_builtins_core::object::object_get_own_property_symbols::<V> as *const (),
             1,
         ),
-        ("freeze", oxide_runtime_api::object::object_freeze::<V> as *const (), 1),
-        ("seal", oxide_runtime_api::object::object_seal::<V> as *const (), 1),
+        ("freeze", oxide_builtins_core::object::object_freeze::<V> as *const (), 1),
+        ("seal", oxide_builtins_core::object::object_seal::<V> as *const (), 1),
         (
             "preventExtensions",
-            oxide_runtime_api::object::object_prevent_extensions::<V> as *const (),
+            oxide_builtins_core::object::object_prevent_extensions::<V> as *const (),
             1,
         ),
-        ("isFrozen", oxide_runtime_api::object::object_is_frozen::<V> as *const (), 1),
-        ("isSealed", oxide_runtime_api::object::object_is_sealed::<V> as *const (), 1),
-        ("isExtensible", oxide_runtime_api::object::object_is_extensible::<V> as *const (), 1),
-        ("getPrototypeOf", oxide_runtime_api::object::object_get_prototype_of::<V> as *const (), 1),
-        ("setPrototypeOf", oxide_runtime_api::object::object_set_prototype_of::<V> as *const (), 2),
-        ("hasOwn", oxide_runtime_api::object::object_has_own::<V> as *const (), 2),
-        ("fromEntries", oxide_runtime_api::object::object_from_entries::<V> as *const (), 1),
-        ("groupBy", oxide_runtime_api::object::object_group_by::<V> as *const (), 2),
+        ("isFrozen", oxide_builtins_core::object::object_is_frozen::<V> as *const (), 1),
+        ("isSealed", oxide_builtins_core::object::object_is_sealed::<V> as *const (), 1),
+        ("isExtensible", oxide_builtins_core::object::object_is_extensible::<V> as *const (), 1),
+        (
+            "getPrototypeOf",
+            oxide_builtins_core::object::object_get_prototype_of::<V> as *const (),
+            1,
+        ),
+        (
+            "setPrototypeOf",
+            oxide_builtins_core::object::object_set_prototype_of::<V> as *const (),
+            2,
+        ),
+        ("hasOwn", oxide_builtins_core::object::object_has_own::<V> as *const (), 2),
+        ("fromEntries", oxide_builtins_core::object::object_from_entries::<V> as *const (), 1),
+        ("groupBy", oxide_builtins_core::object::object_group_by::<V> as *const (), 2),
     ] {
         specs.push(BuiltinSpec::ctor_method(name, BuiltinCtorSlot::ObjectConstructor, nargs, fn_ptr));
     }
@@ -180,7 +196,7 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
         BuiltinCtorSlot::FunctionConstructor,
         1,
         1,
-        oxide_runtime_api::function::function_constructor::<V> as *const (),
+        oxide_builtins_core::function::function_constructor::<V> as *const (),
     ));
     // Function.prototype 遗留扩展（描述符非枚举由 bind_method 统一设置）。
     specs.push(BuiltinSpec::function_proto_method(
@@ -190,13 +206,13 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
     ));
     // Function.prototype 方法（kernel FunctionMethods 表按名读指针）。
     for (name, fn_ptr, nargs) in [
-        ("call", oxide_runtime_api::function::function_call::<V> as *const (), 1),
-        ("apply", oxide_runtime_api::function::function_apply::<V> as *const (), 2),
-        ("bind", oxide_runtime_api::function::function_bind::<V> as *const (), 1),
-        ("toString", oxide_runtime_api::function::function_to_string::<V> as *const (), 0),
+        ("call", oxide_builtins_core::function::function_call::<V> as *const (), 1),
+        ("apply", oxide_builtins_core::function::function_apply::<V> as *const (), 2),
+        ("bind", oxide_builtins_core::function::function_bind::<V> as *const (), 1),
+        ("toString", oxide_builtins_core::function::function_to_string::<V> as *const (), 0),
         (
             "[Symbol.hasInstance]",
-            oxide_runtime_api::function::function_symbol_has_instance::<V> as *const (),
+            oxide_builtins_core::function::function_symbol_has_instance::<V> as *const (),
             1,
         ),
     ] {
@@ -208,50 +224,50 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
         BuiltinCtorSlot::ErrorConstructor,
         1,
         1,
-        oxide_runtime_api::error::error_constructor::<V> as *const (),
+        oxide_builtins_core::error::error_constructor::<V> as *const (),
     ));
     // Error 子类型构造器（global 槽 + Box 构造器面；SuppressedError 为三参构造器）。
     for (name, ctor_slot, ctor_fn, nargs) in [
         (
             "TypeError",
             BuiltinCtorSlot::TypeErrorConstructor,
-            oxide_runtime_api::error::type_error_constructor::<V> as *const (),
+            oxide_builtins_core::error::type_error_constructor::<V> as *const (),
             1,
         ),
         (
             "ReferenceError",
             BuiltinCtorSlot::ReferenceErrorConstructor,
-            oxide_runtime_api::error::reference_error_constructor::<V> as *const (),
+            oxide_builtins_core::error::reference_error_constructor::<V> as *const (),
             1,
         ),
         (
             "RangeError",
             BuiltinCtorSlot::RangeErrorConstructor,
-            oxide_runtime_api::error::range_error_constructor::<V> as *const (),
+            oxide_builtins_core::error::range_error_constructor::<V> as *const (),
             1,
         ),
         (
             "SyntaxError",
             BuiltinCtorSlot::SyntaxErrorConstructor,
-            oxide_runtime_api::error::syntax_error_constructor::<V> as *const (),
+            oxide_builtins_core::error::syntax_error_constructor::<V> as *const (),
             1,
         ),
         (
             "URIError",
             BuiltinCtorSlot::URIErrorConstructor,
-            oxide_runtime_api::error::uri_error_constructor::<V> as *const (),
+            oxide_builtins_core::error::uri_error_constructor::<V> as *const (),
             1,
         ),
         (
             "EvalError",
             BuiltinCtorSlot::EvalErrorConstructor,
-            oxide_runtime_api::error::eval_error_constructor::<V> as *const (),
+            oxide_builtins_core::error::eval_error_constructor::<V> as *const (),
             1,
         ),
         (
             "SuppressedError",
             BuiltinCtorSlot::SuppressedErrorConstructor,
-            oxide_runtime_api::error::suppressed_error_constructor::<V> as *const (),
+            oxide_builtins_core::error::suppressed_error_constructor::<V> as *const (),
             3,
         ),
     ] {
@@ -267,48 +283,56 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
     specs.push(BuiltinSpec::error_proto_method(
         "toString",
         0,
-        oxide_runtime_api::error::error_to_string::<V> as *const (),
+        oxide_builtins_core::error::error_to_string::<V> as *const (),
     ));
     specs.push(BuiltinSpec::error_proto_method(
         "toJSON",
         1,
-        oxide_runtime_api::error::error_to_json::<V> as *const (),
+        oxide_builtins_core::error::error_to_json::<V> as *const (),
     ));
     specs.push(BuiltinSpec::ctor_method(
         "isError",
         BuiltinCtorSlot::ErrorConstructor,
         1,
-        oxide_runtime_api::error::error_is_error::<V> as *const (),
+        oxide_builtins_core::error::error_is_error::<V> as *const (),
     ));
     // Reflect 单例方法（Reflect 对象由 VM 侧 Box 自建，方法表来自这里）。
     for (name, fn_ptr, nargs) in [
-        ("apply", oxide_runtime_api::reflect::reflect_apply::<V> as *const (), 3),
-        ("construct", oxide_runtime_api::reflect::reflect_construct::<V> as *const (), 2),
-        ("defineProperty", oxide_runtime_api::reflect::reflect_define_property::<V> as *const (), 3),
-        ("deleteProperty", oxide_runtime_api::reflect::reflect_delete_property::<V> as *const (), 2),
-        ("get", oxide_runtime_api::reflect::reflect_get::<V> as *const (), 2),
+        ("apply", oxide_builtins_core::reflect::reflect_apply::<V> as *const (), 3),
+        ("construct", oxide_builtins_core::reflect::reflect_construct::<V> as *const (), 2),
+        (
+            "defineProperty",
+            oxide_builtins_core::reflect::reflect_define_property::<V> as *const (),
+            3,
+        ),
+        (
+            "deleteProperty",
+            oxide_builtins_core::reflect::reflect_delete_property::<V> as *const (),
+            2,
+        ),
+        ("get", oxide_builtins_core::reflect::reflect_get::<V> as *const (), 2),
         (
             "getOwnPropertyDescriptor",
-            oxide_runtime_api::reflect::reflect_get_own_property_descriptor::<V> as *const (),
+            oxide_builtins_core::reflect::reflect_get_own_property_descriptor::<V> as *const (),
             2,
         ),
         (
             "getPrototypeOf",
-            oxide_runtime_api::reflect::reflect_get_prototype_of::<V> as *const (),
+            oxide_builtins_core::reflect::reflect_get_prototype_of::<V> as *const (),
             1,
         ),
-        ("has", oxide_runtime_api::reflect::reflect_has::<V> as *const (), 2),
-        ("isExtensible", oxide_runtime_api::reflect::reflect_is_extensible::<V> as *const (), 1),
-        ("ownKeys", oxide_runtime_api::reflect::reflect_own_keys::<V> as *const (), 1),
+        ("has", oxide_builtins_core::reflect::reflect_has::<V> as *const (), 2),
+        ("isExtensible", oxide_builtins_core::reflect::reflect_is_extensible::<V> as *const (), 1),
+        ("ownKeys", oxide_builtins_core::reflect::reflect_own_keys::<V> as *const (), 1),
         (
             "preventExtensions",
-            oxide_runtime_api::reflect::reflect_prevent_extensions::<V> as *const (),
+            oxide_builtins_core::reflect::reflect_prevent_extensions::<V> as *const (),
             1,
         ),
-        ("set", oxide_runtime_api::reflect::reflect_set::<V> as *const (), 3),
+        ("set", oxide_builtins_core::reflect::reflect_set::<V> as *const (), 3),
         (
             "setPrototypeOf",
-            oxide_runtime_api::reflect::reflect_set_prototype_of::<V> as *const (),
+            oxide_builtins_core::reflect::reflect_set_prototype_of::<V> as *const (),
             2,
         ),
     ] {
@@ -316,12 +340,12 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
     }
     // console 方法（console 对象占 BuiltinWorld P 槽，方法表来自这里）。
     for (name, fn_ptr, nargs) in [
-        ("log", oxide_runtime_api::console::log::<V> as *const (), 1),
-        ("warn", oxide_runtime_api::console::warn::<V> as *const (), 1),
-        ("error", oxide_runtime_api::console::error::<V> as *const (), 1),
-        ("info", oxide_runtime_api::console::info::<V> as *const (), 1),
-        ("debug", oxide_runtime_api::console::debug::<V> as *const (), 1),
-        ("trace", oxide_runtime_api::console::trace::<V> as *const (), 1),
+        ("log", oxide_builtins_core::console::log::<V> as *const (), 1),
+        ("warn", oxide_builtins_core::console::warn::<V> as *const (), 1),
+        ("error", oxide_builtins_core::console::error::<V> as *const (), 1),
+        ("info", oxide_builtins_core::console::info::<V> as *const (), 1),
+        ("debug", oxide_builtins_core::console::debug::<V> as *const (), 1),
+        ("trace", oxide_builtins_core::console::trace::<V> as *const (), 1),
     ] {
         specs.push(BuiltinSpec::console_method(name, nargs, fn_ptr));
     }
@@ -331,14 +355,14 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
         BuiltinCtorSlot::WeakRefStub,
         1,
         1,
-        oxide_runtime_api::stubs::weakref_stub::<V> as *const (),
+        oxide_builtins_core::stubs::weakref_stub::<V> as *const (),
     ));
     specs.push(BuiltinSpec::global_constructor(
         "FinalizationRegistry",
         BuiltinCtorSlot::FinalizationRegistryStub,
         1,
         1,
-        oxide_runtime_api::stubs::finalization_registry_stub::<V> as *const (),
+        oxide_builtins_core::stubs::finalization_registry_stub::<V> as *const (),
     ));
     // String 构造器与原型（表序即原手工安装顺序）。
     specs.push(BuiltinSpec::global_constructor(

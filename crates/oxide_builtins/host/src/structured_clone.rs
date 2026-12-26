@@ -31,9 +31,9 @@ use oxide_types::value::JsValue;
 
 use oxide_runtime_api::{to_string_full, NativeResult, ProtoKind, VmHost};
 
+use oxide_builtins_core::object::{walk_own_keys, walk_own_symbol_keys};
 use oxide_runtime_api::create_new_array;
 use oxide_runtime_api::map::MapInner;
-use oxide_runtime_api::object::{walk_own_keys, walk_own_symbol_keys};
 use oxide_runtime_api::set::{SetInner, SetKey};
 
 /// 克隆状态：`seen` 映射保共享引用（同源对象二次出现复用同一克隆，循环引用不

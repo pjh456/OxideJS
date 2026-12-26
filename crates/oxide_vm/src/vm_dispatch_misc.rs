@@ -122,7 +122,7 @@ impl Vm {
                     return Ok(false);
                 }
                 Ok(None) => {
-                    let target = oxide_runtime_api::proxy::proxy_state_ref(ctor_obj).expect("状态盒").target;
+                    let target = oxide_builtins_core::proxy::proxy_state_ref(ctor_obj).expect("状态盒").target;
                     let target_obj = unsafe { &*target.as_js_object_ptr() };
                     return self.dispatch_new_target(target_obj, target, new_target, rd, args, call_window);
                 }
@@ -280,9 +280,9 @@ impl Vm {
         let mut target_val = wrapper_val;
         loop {
             let wrapper_obj = unsafe { &*target_val.as_js_object_ptr() };
-            // 绑定状态对象 [target, thisArg, ...boundArgs]（oxide_runtime_api::function
+            // 绑定状态对象 [target, thisArg, ...boundArgs]（oxide_builtins_core::function
             // 固定第 4 号 shape 属性）：target 取存储槽 0，绑定实参取存储槽 2+。
-            let state = oxide_runtime_api::function::bound_state_values(wrapper_obj);
+            let state = oxide_builtins_core::function::bound_state_values(wrapper_obj);
             let target = state.first().copied().unwrap_or(JsValue::undefined());
             let mut combined: Vec<JsValue> = state.iter().skip(2).copied().collect();
             combined.extend_from_slice(&call_args);
@@ -586,7 +586,7 @@ impl Vm {
         if current.is_object() {
             let arr = unsafe { &*current.as_js_object_ptr() };
             if arr.is_proxy_obj() {
-                let (keys, storage) = match oxide_runtime_api::object::own_keys_proxy_aware(self, arr) {
+                let (keys, storage) = match oxide_builtins_core::object::own_keys_proxy_aware(self, arr) {
                     Ok(k) => k,
                     Err(exc) => return self.raise_captured(exc),
                 };
@@ -601,7 +601,7 @@ impl Vm {
                     if !enumerable {
                         continue;
                     }
-                    let key_val = oxide_runtime_api::object::key_si_to_js_value(self, si);
+                    let key_val = oxide_builtins_core::object::key_si_to_js_value(self, si);
                     keys_vec.push((key_val, si));
                 }
                 let iter = Box::into_raw(Box::new(ForInIter { keys: keys_vec, index: 0 }));
@@ -1498,7 +1498,7 @@ impl Vm {
 
         // 自身属性：walk_own_keys 已合并数组元素区（hole 跳过）并返回绝对存储索引，
         // 仅可枚举，跳过 pattern 已绑定的键。
-        let keys = oxide_runtime_api::object::walk_own_keys(self, src_obj);
+        let keys = oxide_builtins_core::object::walk_own_keys(self, src_obj);
         for (si, pos) in keys {
             let enumerable = src_obj
                 .prop_meta_at(pos)
@@ -1584,7 +1584,7 @@ impl Vm {
 
         // 自身属性：walk_own_keys 已合并数组元素区（hole 跳过）并返回绝对存储索引，
         // 仅可枚举；取值经 ordinary_get 触发访问器 getter。
-        let keys = oxide_runtime_api::object::walk_own_keys(self, src_obj);
+        let keys = oxide_builtins_core::object::walk_own_keys(self, src_obj);
         for (si, pos) in keys {
             let enumerable = src_obj
                 .prop_meta_at(pos)

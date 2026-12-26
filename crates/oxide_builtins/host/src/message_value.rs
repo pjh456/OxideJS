@@ -27,9 +27,9 @@ use oxide_types::value::JsValue;
 use oxide_runtime_api::{to_string_full, ProtoKind, VmHost};
 
 use crate::structured_clone::data_clone_error;
+use oxide_builtins_core::object::{walk_own_keys, walk_own_symbol_keys};
 use oxide_runtime_api::create_new_array;
 use oxide_runtime_api::map::MapInner;
-use oxide_runtime_api::object::{walk_own_keys, walk_own_symbol_keys};
 use oxide_runtime_api::set::{SetInner, SetKey};
 
 /// 跨 realm 值传递的中间表示：`Send` 枚举、无 realm 局部指针（无 `*mut JsObject`、

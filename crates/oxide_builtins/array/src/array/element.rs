@@ -37,10 +37,10 @@ fn gated_get<H: VmHost>(
 /// DeletePropertyOrThrow：自有不可配置属性删除失败抛 TypeError，缺失位空操作
 /// 成功。数组元素区与命名属性双路径交由 delete_own_property_outcome 判定。
 fn delete_prop_or_throw<H: VmHost>(vm: &mut H, obj: &mut JsObject, key_si: u32) -> Result<(), JsValue> {
-    match oxide_runtime_api::object::delete_own_property_outcome(vm, obj, key_si) {
+    match oxide_builtins_core::object::delete_own_property_outcome(vm, obj, key_si) {
         // deferred namespace 求值触发失败（cyclic / 失败缓存重抛）原值上抛。
         Err(exc) => Err(exc),
-        Ok(oxide_runtime_api::object::DeleteOutcome::NonConfigurable) => {
+        Ok(oxide_builtins_core::object::DeleteOutcome::NonConfigurable) => {
             Err(array_type_error(vm, "Cannot delete property"))
         }
         _ => Ok(()),
