@@ -15,7 +15,7 @@ profiles, or runner options. See [TESTING.md](../TESTING.md) for how to run the 
 | Measurement date | 2026-12-26 |
 | Tested revision | 1c72b30b |
 | Build profile | release |
-| Supervisors | 128 |
+| Supervisors | 127 |
 | Window size | 425 |
 | Per-test timeout | 10 s (child watchdog 5 s) |
 | Wall time | about 10 min |

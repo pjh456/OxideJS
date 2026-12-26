@@ -1,4 +1,4 @@
-//! test262 harness 内嵌注册表与前缀拼接/缓存：`HarnessSources`（31 处 `include_str!`）、`HARNESS`、
+//! test262 harness 内嵌注册表与前缀拼接/缓存：`HarnessSources`（34 处 `include_str!`）、`HARNESS`、
 //! 前缀拼接与缓存。全部 `include_str!` 路径相对上 3 级到仓库根，依赖本文件平铺 `src/` 一级，禁子目录。
 
 use crate::meta::TestMeta;
