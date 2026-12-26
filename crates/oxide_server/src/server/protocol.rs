@@ -232,22 +232,23 @@ const RESPONSE_TAGS: &[&str] = &[
     "error",
 ];
 
-/// 序列化请求为帧字符串（含结尾换行）。
+/// 序列化请求/响应帧为帧字符串（含结尾换行）。
 ///
-/// 请求结构字段皆为基础类型，序列化不会失败；`expect` 是安全网而非错误路径。
-pub fn encode_request(req: &ServerRequest) -> String {
-    let mut frame = serde_json::to_string(req).expect("请求结构序列化不会失败");
+/// 帧结构字段皆为基础类型，序列化不会失败；`expect` 是安全网而非错误路径。
+pub fn encode_frame<T: Serialize>(value: &T) -> String {
+    let mut frame = serde_json::to_string(value).expect("帧结构序列化不会失败");
     frame.push('\n');
     frame
 }
 
+/// 序列化请求为帧字符串（含结尾换行）。
+pub fn encode_request(req: &ServerRequest) -> String {
+    encode_frame(req)
+}
+
 /// 序列化响应为帧字符串（含结尾换行）。
-///
-/// 响应结构字段皆为基础类型，序列化不会失败；`expect` 是安全网而非错误路径。
 pub fn encode_response(resp: &ServerResponse) -> String {
-    let mut frame = serde_json::to_string(resp).expect("响应结构序列化不会失败");
-    frame.push('\n');
-    frame
+    encode_frame(resp)
 }
 
 /// 解析单行请求帧（结尾换行可有可无）。
