@@ -20,47 +20,15 @@ use super::data;
 use super::native::{engine_error, make_array_from_list};
 use super::number_format::{
     default_number_option, get_option, get_option_enum, increment_for, locale_nu_extension, new_plain_object, receiver,
-    resolve_locales, set_prop,
+    resolve_locales, set_prop, unsigned_mode, Notation, RoundingMode, RoundingPriority, TrailingZero,
+    COMPACT_DISPLAY_VALUES, LOCALE_MATCHER_VALUES, NOTATION_VALUES, ROUNDING_MODE_VALUES, ROUNDING_PRIORITY_VALUES,
+    TRAILING_ZERO_VALUES,
 };
 
 #[derive(Clone, Copy, PartialEq)]
 enum PlType {
     Cardinal,
     Ordinal,
-}
-
-#[derive(Clone, Copy, PartialEq)]
-enum Notation {
-    Standard,
-    Compact,
-    Engineering,
-    Scientific,
-}
-
-#[derive(Clone, Copy, PartialEq)]
-enum RoundingMode {
-    Ceil,
-    Floor,
-    Expand,
-    Trunc,
-    HalfCeil,
-    HalfFloor,
-    HalfExpand,
-    HalfTrunc,
-    HalfEven,
-}
-
-#[derive(Clone, Copy, PartialEq)]
-enum RoundingPriority {
-    Auto,
-    MorePrecision,
-    LessPrecision,
-}
-
-#[derive(Clone, Copy, PartialEq)]
-enum TrailingZero {
-    Auto,
-    StripIfInteger,
 }
 
 /// 解析后的 PluralRules 选项。
@@ -112,38 +80,20 @@ fn parse_pr_options<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<ResolvedPr, Js
 
     // 选项读取序：localeMatcher、numberingSystem、type、notation、compactDisplay、
     // 各 digit 选项、roundingIncrement、roundingMode、roundingPriority、trailingZeroDisplay。
-    let _locale_matcher = get_option_enum(vm, options, "localeMatcher", &["best fit", "lookup"], "best fit")?;
+    let _locale_matcher = get_option_enum(vm, options, "localeMatcher", &LOCALE_MATCHER_VALUES, "best fit")?;
     let numbering_system_opt = get_option(vm, options, "numberingSystem")?;
     let kind_str = get_option_enum(vm, options, "type", &["cardinal", "ordinal"], "cardinal")?;
-    let notation_str =
-        get_option_enum(vm, options, "notation", &["standard", "compact", "engineering", "scientific"], "standard")?;
-    let compact_display_opt = get_option_enum(vm, options, "compactDisplay", &["short", "long"], "short")?;
+    let notation_str = get_option_enum(vm, options, "notation", &NOTATION_VALUES, "standard")?;
+    let compact_display_opt = get_option_enum(vm, options, "compactDisplay", &COMPACT_DISPLAY_VALUES, "short")?;
     let min_integer_digits = get_option(vm, options, "minimumIntegerDigits")?;
     let min_fraction_digits = get_option(vm, options, "minimumFractionDigits")?;
     let max_fraction_digits = get_option(vm, options, "maximumFractionDigits")?;
     let min_sig_digits = get_option(vm, options, "minimumSignificantDigits")?;
     let max_sig_digits = get_option(vm, options, "maximumSignificantDigits")?;
     let rounding_increment = get_option(vm, options, "roundingIncrement")?;
-    let rounding_mode = get_option_enum(
-        vm,
-        options,
-        "roundingMode",
-        &[
-            "ceil",
-            "floor",
-            "expand",
-            "trunc",
-            "halfCeil",
-            "halfFloor",
-            "halfExpand",
-            "halfTrunc",
-            "halfEven",
-        ],
-        "halfExpand",
-    )?;
-    let rounding_priority =
-        get_option_enum(vm, options, "roundingPriority", &["auto", "morePrecision", "lessPrecision"], "auto")?;
-    let trailing_zero = get_option_enum(vm, options, "trailingZeroDisplay", &["auto", "stripIfInteger"], "auto")?;
+    let rounding_mode = get_option_enum(vm, options, "roundingMode", &ROUNDING_MODE_VALUES, "halfExpand")?;
+    let rounding_priority = get_option_enum(vm, options, "roundingPriority", &ROUNDING_PRIORITY_VALUES, "auto")?;
+    let trailing_zero = get_option_enum(vm, options, "trailingZeroDisplay", &TRAILING_ZERO_VALUES, "auto")?;
 
     let locales_list = resolve_locales(vm, locales, options)?;
     let locale = locales_list[0].clone();
@@ -328,21 +278,7 @@ fn read_resolved_pr<H: VmHost>(vm: &mut H, pr: JsValue) -> ResolvedPr {
     let stored = obj.get_prop_at(0);
     let sptr = stored.as_js_object_ptr();
     let so = unsafe { &*sptr };
-    let get = |key: &str| -> JsValue {
-        let si = vm.perm_intern(key);
-        vm.resolve_property(so, si).unwrap_or(JsValue::undefined())
-    };
-    let str_of = |key: &str| vm.lookup_str(get(key)).unwrap_or_default();
-    let num_of = |key: &str| -> f64 {
-        let v = get(key);
-        if v.is_int() {
-            v.as_int() as f64
-        } else if v.is_double() {
-            v.as_double()
-        } else {
-            0.0
-        }
-    };
+    super::number_format::resolved_read_closures!(vm, so, get, str_of, num_of);
     let has_min_sd = !get("minimumSignificantDigits").is_undefined();
     let has_max_sd = !get("maximumSignificantDigits").is_undefined();
     ResolvedPr {
@@ -510,13 +446,7 @@ fn operands_for(r: &ResolvedPr, dec: &Decimal) -> PluralOperands {
 
 /// PluralRules 的位数舍入（无 useGrouping/signDisplay 介入）。
 fn apply_digits_pr(r: &ResolvedPr, dec: &mut Decimal) {
-    let mode = match r.rounding_mode {
-        RoundingMode::Ceil | RoundingMode::Expand => fixed_decimal::UnsignedRoundingMode::Expand,
-        RoundingMode::Floor | RoundingMode::Trunc => fixed_decimal::UnsignedRoundingMode::Trunc,
-        RoundingMode::HalfCeil | RoundingMode::HalfExpand => fixed_decimal::UnsignedRoundingMode::HalfExpand,
-        RoundingMode::HalfFloor | RoundingMode::HalfTrunc => fixed_decimal::UnsignedRoundingMode::HalfTrunc,
-        RoundingMode::HalfEven => fixed_decimal::UnsignedRoundingMode::HalfEven,
-    };
+    let mode = unsigned_mode(r.rounding_mode);
     let inc = increment_for(r.rounding_increment);
     if r.max_sig_digits.is_some() {
         if dec.absolute.is_zero() {

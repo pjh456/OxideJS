@@ -13,9 +13,11 @@ use oxide_types::object::{JsObject, PropAttributes};
 use oxide_types::value::JsValue;
 
 use super::data;
+use super::date_time_format::locale_ext_value;
 use super::native::engine_error;
 use super::number_format::{
-    get_option, get_option_enum, new_plain_object, parse_locale, receiver, resolve_locales, set_prop, unwrap_intl,
+    bound_getter, get_option, get_option_enum, new_plain_object, parse_locale, receiver, resolve_locales, set_prop,
+    unwrap_intl,
 };
 
 /// 解析后的 Collator 选项（构造期决议，存于实例命名键的 JS 对象）。
@@ -128,33 +130,17 @@ fn parse_coll_options<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<ResolvedColl
 
 /// locale 的 `-u-co-` 扩展值（小写），无则空串。
 fn locale_co_extension(locale: &str) -> String {
-    ext_value(locale, "co")
+    locale_ext_value(locale, "co")
 }
 
 /// locale 的 `-u-kn-` 扩展值（小写），无则空串。
 fn locale_kn_extension(locale: &str) -> String {
-    ext_value(locale, "kn")
+    locale_ext_value(locale, "kn")
 }
 
 /// locale 的 `-u-kf-` 扩展值（小写），无则空串。
 fn locale_kf_extension(locale: &str) -> String {
-    ext_value(locale, "kf")
-}
-
-/// locale 的 `-u-<key>-` 扩展值（小写），无则空串。
-fn ext_value(locale: &str, key: &str) -> String {
-    let Some((_, ext)) = locale.split_once("-u-") else {
-        return String::new();
-    };
-    let mut parts = ext.split('-');
-    while let Some(p) = parts.next() {
-        if p.eq_ignore_ascii_case(key) {
-            if let Some(v) = parts.next() {
-                return v.to_ascii_lowercase();
-            }
-        }
-    }
-    String::new()
+    locale_ext_value(locale, "kf")
 }
 
 /// 把解析后选项写入普通 JS 对象（实例命名键载荷 / resolvedOptions 同源）。
@@ -213,34 +199,15 @@ fn read_resolved<H: VmHost>(vm: &mut H, coll: JsValue) -> ResolvedColl {
     }
 }
 
-/// `get Intl.Collator.prototype.compare`：返回绑定到当前实例的比较函数。
-pub fn collator_compare_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = recv_reg(vm, args);
-    let coll = match unwrap_intl(vm, this_val, JsObject::OBJ_TYPE_COLLATOR, ProtoKind::CollatorProto, "compare") {
-        Ok(v) => v,
-        Err(e) => return NativeResult::Err(e),
-    };
-    let function_proto = JsValue::from_js_object(vm.builtin_proto(ProtoKind::FunctionProto));
-    let mut func = JsObject::new_empty(EMPTY_SHAPE_ID, function_proto);
-    func.set_function(true);
-    // SAFETY: collator_bound_compare 是合法 NativeFn 函数项。
-    func.set_native_fn(Some(unsafe {
-        oxide_types::object::NativeFnPtr::from_raw(collator_bound_compare::<H> as *const ())
-    }));
-    func.set_native_arg_count(2);
-    let boxed: Box<JsValue> = Box::new(coll);
-    func.set_native_data(Box::into_raw(boxed) as *mut u8);
-    let func = vm.alloc_object(func);
-    let fo = unsafe { &mut *func };
-    let len_si = vm.perm_intern("length");
-    let _ = vm.define_data_property(fo, len_si, JsValue::int(2), PropAttributes::new(false, false, true));
-    let name_si = vm.perm_intern("name");
-    {
-        let v = vm.new_string("");
-        let _ = vm.define_data_property(fo, name_si, v, PropAttributes::new(false, false, true));
-    }
-    NativeResult::Ok(JsValue::from_js_object(func))
-}
+bound_getter!(
+    collator_compare_getter,
+    "`get Intl.Collator.prototype.compare`：返回绑定到当前实例的比较函数。",
+    collator_bound_compare,
+    JsObject::OBJ_TYPE_COLLATOR,
+    ProtoKind::CollatorProto,
+    "compare",
+    2
+);
 
 /// 绑定比较函数：从 callee（reg 254）的 native_data 盒取回实例，比较两个实参。
 pub fn collator_bound_compare<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {

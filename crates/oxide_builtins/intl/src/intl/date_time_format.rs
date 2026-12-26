@@ -25,9 +25,19 @@ use oxide_types::value::JsValue;
 use super::data;
 use super::native::{engine_error, make_array_from_list};
 use super::number_format::{
-    get_option, get_option_enum, new_plain_object, parse_locale, receiver, resolve_locales, set_prop, unwrap_intl,
+    bound_getter, get_option, get_option_enum, new_plain_object, parse_locale, receiver, resolve_locales, set_prop,
+    unwrap_intl, LOCALE_MATCHER_VALUES,
 };
 use oxide_builtins_temporal::temporal::time_zone::zone_offset_seconds;
+
+/// DateTimeFormat 选项候选表。
+const HOUR_CYCLE_VALUES: [&str; 4] = ["h11", "h12", "h23", "h24"];
+const FORMAT_MATCHER_VALUES: [&str; 2] = ["basic", "best fit"];
+const DATE_TIME_STYLE_VALUES: [&str; 4] = ["full", "long", "medium", "short"];
+const DAY_PERIOD_FIELD_VALUES: [&str; 3] = ["narrow", "short", "long"];
+const NUMERIC_FIELD_VALUES: [&str; 2] = ["2-digit", "numeric"];
+const MONTH_FIELD_VALUES: [&str; 5] = ["2-digit", "numeric", "narrow", "short", "long"];
+const TIME_ZONE_NAME_VALUES: [&str; 6] = ["short", "long", "shortOffset", "longOffset", "shortGeneric", "longGeneric"];
 
 /// 解析后的 DateTimeFormat 选项（构造期决议，存于实例命名键的 JS 对象）。
 #[derive(Clone)]
@@ -88,7 +98,7 @@ fn parse_dtf_options<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<ResolvedDtf, 
 
     // 选项读取序：localeMatcher、ca/nu/hc/hour12（ResolveOptions 面）、timeZone、
     // Table 16 各分量、formatMatcher、dateStyle、timeStyle。
-    let _locale_matcher = get_option_enum(vm, options, "localeMatcher", &["best fit", "lookup"], "best fit")?;
+    let _locale_matcher = get_option_enum(vm, options, "localeMatcher", &LOCALE_MATCHER_VALUES, "best fit")?;
     let ca_opt = get_option(vm, options, "calendar")?;
     let nu_opt = get_option(vm, options, "numberingSystem")?;
     let hour12_opt = get_option(vm, options, "hour12")?;
@@ -97,7 +107,7 @@ fn parse_dtf_options<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<ResolvedDtf, 
     let hour_cycle_opt = if hc_opt.is_undefined() {
         None
     } else {
-        Some(get_option_enum(vm, options, "hourCycle", &["h11", "h12", "h23", "h24"], "h23")?)
+        Some(get_option_enum(vm, options, "hourCycle", &HOUR_CYCLE_VALUES, "h23")?)
     };
 
     let locales_list = resolve_locales(vm, locales, options)?;
@@ -153,22 +163,16 @@ fn parse_dtf_options<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<ResolvedDtf, 
     };
 
     // Table 16 各分量（读取序即表序）。
-    let weekday = get_option_enum(vm, options, "weekday", &["narrow", "short", "long"], "")?;
-    let era = get_option_enum(vm, options, "era", &["narrow", "short", "long"], "")?;
-    let year = get_option_enum(vm, options, "year", &["2-digit", "numeric"], "")?;
-    let month = get_option_enum(vm, options, "month", &["2-digit", "numeric", "narrow", "short", "long"], "")?;
-    let day = get_option_enum(vm, options, "day", &["2-digit", "numeric"], "")?;
-    let day_period = get_option_enum(vm, options, "dayPeriod", &["narrow", "short", "long"], "")?;
-    let hour = get_option_enum(vm, options, "hour", &["2-digit", "numeric"], "")?;
-    let minute = get_option_enum(vm, options, "minute", &["2-digit", "numeric"], "")?;
-    let second = get_option_enum(vm, options, "second", &["2-digit", "numeric"], "")?;
-    let tz_name = get_option_enum(
-        vm,
-        options,
-        "timeZoneName",
-        &["short", "long", "shortOffset", "longOffset", "shortGeneric", "longGeneric"],
-        "",
-    )?;
+    let weekday = get_option_enum(vm, options, "weekday", &DAY_PERIOD_FIELD_VALUES, "")?;
+    let era = get_option_enum(vm, options, "era", &DAY_PERIOD_FIELD_VALUES, "")?;
+    let year = get_option_enum(vm, options, "year", &NUMERIC_FIELD_VALUES, "")?;
+    let month = get_option_enum(vm, options, "month", &MONTH_FIELD_VALUES, "")?;
+    let day = get_option_enum(vm, options, "day", &NUMERIC_FIELD_VALUES, "")?;
+    let day_period = get_option_enum(vm, options, "dayPeriod", &DAY_PERIOD_FIELD_VALUES, "")?;
+    let hour = get_option_enum(vm, options, "hour", &NUMERIC_FIELD_VALUES, "")?;
+    let minute = get_option_enum(vm, options, "minute", &NUMERIC_FIELD_VALUES, "")?;
+    let second = get_option_enum(vm, options, "second", &NUMERIC_FIELD_VALUES, "")?;
+    let tz_name = get_option_enum(vm, options, "timeZoneName", &TIME_ZONE_NAME_VALUES, "")?;
     let frac_opt = get_option(vm, options, "fractionalSecondDigits")?;
     let fractional_second_digits = if frac_opt.is_undefined() {
         None
@@ -179,9 +183,9 @@ fn parse_dtf_options<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<ResolvedDtf, 
         }
         Some(n as u8)
     };
-    let _format_matcher = get_option_enum(vm, options, "formatMatcher", &["basic", "best fit"], "best fit")?;
-    let date_style = get_option_enum(vm, options, "dateStyle", &["full", "long", "medium", "short"], "")?;
-    let time_style = get_option_enum(vm, options, "timeStyle", &["full", "long", "medium", "short"], "")?;
+    let _format_matcher = get_option_enum(vm, options, "formatMatcher", &FORMAT_MATCHER_VALUES, "best fit")?;
+    let date_style = get_option_enum(vm, options, "dateStyle", &DATE_TIME_STYLE_VALUES, "")?;
+    let time_style = get_option_enum(vm, options, "timeStyle", &DATE_TIME_STYLE_VALUES, "")?;
 
     let has_explicit = |o: &str| !o.is_empty();
     let date_style = if date_style.is_empty() { None } else { Some(date_style) };
@@ -469,7 +473,7 @@ fn locale_language(locale: &str) -> String {
 }
 
 /// locale 的 `-u-<key>-` 扩展值（小写），无则空串。
-fn locale_ext_value(locale: &str, key: &str) -> String {
+pub(crate) fn locale_ext_value(locale: &str, key: &str) -> String {
     let Some((_, ext)) = locale.split_once("-u-") else {
         return String::new();
     };
@@ -675,40 +679,15 @@ fn read_resolved<H: VmHost>(vm: &mut H, dtf: JsValue) -> ResolvedDtf {
     }
 }
 
-/// `get Intl.DateTimeFormat.prototype.format`：返回绑定到当前实例的格式化函数。
-pub fn date_time_format_format_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = recv_reg(vm, args);
-    let dtf = match unwrap_intl(
-        vm,
-        this_val,
-        JsObject::OBJ_TYPE_DATE_TIME_FORMAT,
-        ProtoKind::DateTimeFormatProto,
-        "format",
-    ) {
-        Ok(v) => v,
-        Err(e) => return NativeResult::Err(e),
-    };
-    let function_proto = JsValue::from_js_object(vm.builtin_proto(ProtoKind::FunctionProto));
-    let mut func = JsObject::new_empty(EMPTY_SHAPE_ID, function_proto);
-    func.set_function(true);
-    // SAFETY: date_time_format_bound_format 是合法 NativeFn 函数项。
-    func.set_native_fn(Some(unsafe {
-        oxide_types::object::NativeFnPtr::from_raw(date_time_format_bound_format::<H> as *const ())
-    }));
-    func.set_native_arg_count(1);
-    let boxed: Box<JsValue> = Box::new(dtf);
-    func.set_native_data(Box::into_raw(boxed) as *mut u8);
-    let func = vm.alloc_object(func);
-    let fo = unsafe { &mut *func };
-    let len_si = vm.perm_intern("length");
-    let _ = vm.define_data_property(fo, len_si, JsValue::int(1), PropAttributes::new(false, false, true));
-    let name_si = vm.perm_intern("name");
-    {
-        let v = vm.new_string("");
-        let _ = vm.define_data_property(fo, name_si, v, PropAttributes::new(false, false, true));
-    }
-    NativeResult::Ok(JsValue::from_js_object(func))
-}
+bound_getter!(
+    date_time_format_format_getter,
+    "`get Intl.DateTimeFormat.prototype.format`：返回绑定到当前实例的格式化函数。",
+    date_time_format_bound_format,
+    JsObject::OBJ_TYPE_DATE_TIME_FORMAT,
+    ProtoKind::DateTimeFormatProto,
+    "format",
+    1
+);
 
 /// 绑定格式化函数：从 callee（reg 254）的 native_data 盒取回实例，格式化第一个实参。
 pub fn date_time_format_bound_format<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {

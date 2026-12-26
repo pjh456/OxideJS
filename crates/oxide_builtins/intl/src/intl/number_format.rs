@@ -37,6 +37,29 @@ use super::native::{canonicalize_locale_list, engine_error, make_array_from_list
 /// 引擎默认 locale（无宿主 locale 设施，钉死 en）。
 pub(crate) const DEFAULT_LOCALE: &str = "en";
 
+/// 构造选项候选表：get_option_enum 的候选集，NumberFormat 与 PluralRules 共用。
+pub(crate) const LOCALE_MATCHER_VALUES: [&str; 2] = ["best fit", "lookup"];
+pub(crate) const NOTATION_VALUES: [&str; 4] = ["standard", "compact", "engineering", "scientific"];
+pub(crate) const ROUNDING_MODE_VALUES: [&str; 9] = [
+    "ceil",
+    "floor",
+    "expand",
+    "trunc",
+    "halfCeil",
+    "halfFloor",
+    "halfExpand",
+    "halfTrunc",
+    "halfEven",
+];
+pub(crate) const ROUNDING_PRIORITY_VALUES: [&str; 3] = ["auto", "morePrecision", "lessPrecision"];
+pub(crate) const TRAILING_ZERO_VALUES: [&str; 2] = ["auto", "stripIfInteger"];
+pub(crate) const COMPACT_DISPLAY_VALUES: [&str; 2] = ["short", "long"];
+pub(crate) const STYLE_VALUES: [&str; 4] = ["decimal", "percent", "currency", "unit"];
+pub(crate) const CURRENCY_DISPLAY_VALUES: [&str; 4] = ["symbol", "narrowSymbol", "code", "name"];
+pub(crate) const CURRENCY_SIGN_VALUES: [&str; 2] = ["standard", "accounting"];
+pub(crate) const UNIT_DISPLAY_VALUES: [&str; 3] = ["short", "long", "narrow"];
+pub(crate) const SIGN_DISPLAY_VALUES: [&str; 5] = ["auto", "never", "always", "exceptZero", "negative"];
+
 #[derive(Clone, Copy, PartialEq)]
 enum Style {
     Decimal,
@@ -46,7 +69,7 @@ enum Style {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Notation {
+pub(crate) enum Notation {
     Standard,
     Compact,
     Engineering,
@@ -81,7 +104,7 @@ enum UnitDisplay {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum TrailingZero {
+pub(crate) enum TrailingZero {
     Auto,
     StripIfInteger,
 }
@@ -100,7 +123,7 @@ pub(crate) enum RoundingMode {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum RoundingPriority {
+pub(crate) enum RoundingPriority {
     Auto,
     MorePrecision,
     LessPrecision,
@@ -303,47 +326,27 @@ fn parse_nf_options<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<ResolvedNf, Js
     // currencySign、unit、unitDisplay、notation、各 digit 选项、roundingIncrement、
     // roundingMode、roundingPriority、trailingZeroDisplay、compactDisplay、
     // useGrouping、signDisplay。locale 在 ResolveLocales 内部读取。
-    let _locale_matcher = get_option_enum(vm, options, "localeMatcher", &["best fit", "lookup"], "best fit")?;
+    let _locale_matcher = get_option_enum(vm, options, "localeMatcher", &LOCALE_MATCHER_VALUES, "best fit")?;
     let numbering_system_opt = get_option(vm, options, "numberingSystem")?;
-    let style = get_option_enum(vm, options, "style", &["decimal", "percent", "currency", "unit"], "decimal")?;
+    let style = get_option_enum(vm, options, "style", &STYLE_VALUES, "decimal")?;
     let currency_opt = get_option(vm, options, "currency")?;
-    let currency_display =
-        get_option_enum(vm, options, "currencyDisplay", &["symbol", "narrowSymbol", "code", "name"], "symbol")?;
-    let currency_sign = get_option_enum(vm, options, "currencySign", &["standard", "accounting"], "standard")?;
+    let currency_display = get_option_enum(vm, options, "currencyDisplay", &CURRENCY_DISPLAY_VALUES, "symbol")?;
+    let currency_sign = get_option_enum(vm, options, "currencySign", &CURRENCY_SIGN_VALUES, "standard")?;
     let unit_opt = get_option(vm, options, "unit")?;
-    let unit_display = get_option_enum(vm, options, "unitDisplay", &["short", "long", "narrow"], "short")?;
-    let notation =
-        get_option_enum(vm, options, "notation", &["standard", "compact", "engineering", "scientific"], "standard")?;
+    let unit_display = get_option_enum(vm, options, "unitDisplay", &UNIT_DISPLAY_VALUES, "short")?;
+    let notation = get_option_enum(vm, options, "notation", &NOTATION_VALUES, "standard")?;
     let min_integer_digits = get_option(vm, options, "minimumIntegerDigits")?;
     let min_fraction_digits = get_option(vm, options, "minimumFractionDigits")?;
     let max_fraction_digits = get_option(vm, options, "maximumFractionDigits")?;
     let min_sig_digits = get_option(vm, options, "minimumSignificantDigits")?;
     let max_sig_digits = get_option(vm, options, "maximumSignificantDigits")?;
     let rounding_increment = get_option(vm, options, "roundingIncrement")?;
-    let rounding_mode = get_option_enum(
-        vm,
-        options,
-        "roundingMode",
-        &[
-            "ceil",
-            "floor",
-            "expand",
-            "trunc",
-            "halfCeil",
-            "halfFloor",
-            "halfExpand",
-            "halfTrunc",
-            "halfEven",
-        ],
-        "halfExpand",
-    )?;
-    let rounding_priority =
-        get_option_enum(vm, options, "roundingPriority", &["auto", "morePrecision", "lessPrecision"], "auto")?;
-    let trailing_zero = get_option_enum(vm, options, "trailingZeroDisplay", &["auto", "stripIfInteger"], "auto")?;
-    let compact_display = get_option_enum(vm, options, "compactDisplay", &["short", "long"], "short")?;
+    let rounding_mode = get_option_enum(vm, options, "roundingMode", &ROUNDING_MODE_VALUES, "halfExpand")?;
+    let rounding_priority = get_option_enum(vm, options, "roundingPriority", &ROUNDING_PRIORITY_VALUES, "auto")?;
+    let trailing_zero = get_option_enum(vm, options, "trailingZeroDisplay", &TRAILING_ZERO_VALUES, "auto")?;
+    let compact_display = get_option_enum(vm, options, "compactDisplay", &COMPACT_DISPLAY_VALUES, "short")?;
     let use_grouping_opt = get_option(vm, options, "useGrouping")?;
-    let sign_display =
-        get_option_enum(vm, options, "signDisplay", &["auto", "never", "always", "exceptZero", "negative"], "auto")?;
+    let sign_display = get_option_enum(vm, options, "signDisplay", &SIGN_DISPLAY_VALUES, "auto")?;
 
     let locales_list = resolve_locales(vm, locales, options)?;
     let locale = locales_list[0].clone();
@@ -625,18 +628,7 @@ fn resolve_numbering_system(opt: Option<String>, locale_nu: &str, locale: &str) 
 
 /// locale 字符串的 `-u-nu-` 扩展值（小写），无则空串。
 pub(crate) fn locale_nu_extension(locale: &str) -> String {
-    let Some((_, ext)) = locale.split_once("-u-") else {
-        return String::new();
-    };
-    let mut parts = ext.split('-');
-    while let Some(p) = parts.next() {
-        if p.eq_ignore_ascii_case("nu") {
-            if let Some(v) = parts.next() {
-                return v.to_ascii_lowercase();
-            }
-        }
-    }
-    String::new()
+    super::date_time_format::locale_ext_value(locale, "nu")
 }
 
 /// useGrouping 决议（ECMA-402 9.2.11）：紧凑默认 min2，其余默认 auto；
@@ -825,21 +817,7 @@ fn read_resolved<H: VmHost>(vm: &mut H, nf: JsValue) -> ResolvedNf {
     let stored = vm.resolve_property(obj, si).unwrap_or(JsValue::undefined());
     let sptr = stored.as_js_object_ptr();
     let so = unsafe { &*sptr };
-    let get = |key: &str| -> JsValue {
-        let si = vm.perm_intern(key);
-        vm.resolve_property(so, si).unwrap_or(JsValue::undefined())
-    };
-    let str_of = |key: &str| vm.lookup_str(get(key)).unwrap_or_default();
-    let num_of = |key: &str| -> f64 {
-        let v = get(key);
-        if v.is_int() {
-            v.as_int() as f64
-        } else if v.is_double() {
-            v.as_double()
-        } else {
-            0.0
-        }
-    };
+    resolved_read_closures!(vm, so, get, str_of, num_of);
     let style = match str_of("style").as_str() {
         "percent" => Style::Percent,
         "currency" => Style::Currency,
@@ -983,36 +961,73 @@ pub(crate) fn receiver<H: VmHost>(
     unwrap_intl(vm, this_val, tag, proto_kind, name)
 }
 
-/// `get Intl.NumberFormat.prototype.format`：返回绑定到当前实例的格式化函数。
-/// 绑定函数 own 属性序为 length、name（均不可写不可枚举可配置），nf 经
-/// native_data 盒捕获，不占 own 属性槽。
-pub fn number_format_format_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    let this_val = recv_reg(vm, args);
-    let nf = match unwrap_intl(vm, this_val, JsObject::OBJ_TYPE_NUMBER_FORMAT, ProtoKind::NumberFormatProto, "format") {
-        Ok(v) => v,
-        Err(e) => return NativeResult::Err(e),
+/// 生成 `get X.prototype.<方法>` 的绑定函数工厂：实例经 native_data 盒捕获，
+/// 绑定函数 own 属性序为 length、name（均不可写不可枚举可配置），length 等于
+/// 绑定函数实参数。
+macro_rules! bound_getter {
+    ($getter:ident, $doc:expr, $bound:ident, $tag:expr, $proto:expr, $name:expr, $argc:expr) => {
+        #[doc = $doc]
+        pub fn $getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+            let this_val = recv_reg(vm, args);
+            let inst = match unwrap_intl(vm, this_val, $tag, $proto, $name) {
+                Ok(v) => v,
+                Err(e) => return NativeResult::Err(e),
+            };
+            let function_proto = JsValue::from_js_object(vm.builtin_proto(ProtoKind::FunctionProto));
+            let mut func = JsObject::new_empty(EMPTY_SHAPE_ID, function_proto);
+            func.set_function(true);
+            // SAFETY: 绑定函数是合法 NativeFn 函数项。
+            func.set_native_fn(Some(unsafe { oxide_types::object::NativeFnPtr::from_raw($bound::<H> as *const ()) }));
+            func.set_native_arg_count($argc);
+            let boxed: Box<JsValue> = Box::new(inst);
+            func.set_native_data(Box::into_raw(boxed) as *mut u8);
+            let func = vm.alloc_object(func);
+            let fo = unsafe { &mut *func };
+            let len_si = vm.perm_intern("length");
+            let _ = vm.define_data_property(fo, len_si, JsValue::int($argc), PropAttributes::new(false, false, true));
+            let name_si = vm.perm_intern("name");
+            let v = vm.new_string("");
+            let _ = vm.define_data_property(fo, name_si, v, PropAttributes::new(false, false, true));
+            NativeResult::Ok(JsValue::from_js_object(func))
+        }
     };
-    let function_proto = JsValue::from_js_object(vm.builtin_proto(ProtoKind::FunctionProto));
-    let mut func = JsObject::new_empty(EMPTY_SHAPE_ID, function_proto);
-    func.set_function(true);
-    // SAFETY: number_format_bound_format 是合法 NativeFn 函数项。
-    func.set_native_fn(Some(unsafe {
-        oxide_types::object::NativeFnPtr::from_raw(number_format_bound_format::<H> as *const ())
-    }));
-    func.set_native_arg_count(1);
-    let boxed: Box<JsValue> = Box::new(nf);
-    func.set_native_data(Box::into_raw(boxed) as *mut u8);
-    let func = vm.alloc_object(func);
-    let fo = unsafe { &mut *func };
-    let len_si = vm.perm_intern("length");
-    let _ = vm.define_data_property(fo, len_si, JsValue::int(1), PropAttributes::new(false, false, true));
-    let name_si = vm.perm_intern("name");
-    {
-        let v = vm.new_string("");
-        let _ = vm.define_data_property(fo, name_si, v, PropAttributes::new(false, false, true));
-    }
-    NativeResult::Ok(JsValue::from_js_object(func))
 }
+
+pub(crate) use bound_getter;
+
+/// 决议选项读回的三个共用读闭包：get 查命名键，str_of 折字符串，num_of 折数值。
+/// 绑定名与宿主页的 vm、so 都从调用点传入，绕过宏局部命名空间。
+macro_rules! resolved_read_closures {
+    ($vm:ident, $so:ident, $get:ident, $str_of:ident, $num_of:ident) => {
+        let $get = |key: &str| -> JsValue {
+            let si = $vm.perm_intern(key);
+            $vm.resolve_property($so, si).unwrap_or(JsValue::undefined())
+        };
+        let $str_of = |key: &str| $vm.lookup_str($get(key)).unwrap_or_default();
+        let $num_of = |key: &str| -> f64 {
+            let v = $get(key);
+            if v.is_int() {
+                v.as_int() as f64
+            } else if v.is_double() {
+                v.as_double()
+            } else {
+                0.0
+            }
+        };
+    };
+}
+
+pub(crate) use resolved_read_closures;
+
+bound_getter!(
+    number_format_format_getter,
+    "`get Intl.NumberFormat.prototype.format`：返回绑定到当前实例的格式化函数。",
+    number_format_bound_format,
+    JsObject::OBJ_TYPE_NUMBER_FORMAT,
+    ProtoKind::NumberFormatProto,
+    "format",
+    1
+);
 
 /// 绑定格式化函数：从 callee（reg 254）的 native_data 盒取回实例，格式化第一个实参。
 pub fn number_format_bound_format<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
