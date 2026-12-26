@@ -12,10 +12,11 @@ use crate::heap::Heap;
 use crate::vm::{CallFrame, FrameContinuation, RootGroup};
 use oxide_builtins_collections::{map, set};
 use oxide_builtins_host::disposable_stack;
-use oxide_builtins_primitives::{data_view, typed_array};
+use oxide_builtins_typed_arrays::array_buffer;
+use oxide_builtins_typed_arrays::{data_view, typed_array};
 use oxide_emit::module::{ModuleKind, ModuleSourceLoader, ResolvedModule};
+use oxide_runtime_api::module_ns;
 use oxide_runtime_api::NativeResult;
-use oxide_runtime_api::{array_buffer, module_ns};
 
 fn plain_object(vm: &mut Vm) -> *mut JsObject {
     let proto_ptr = vm.realm.session.borrow().builtin_world().object_proto.as_ptr() as *mut JsObject;

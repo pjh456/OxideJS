@@ -1,6 +1,6 @@
 //! array_buffer 迁入测试（原 oxide_runtime_api 单元测，随实现迁 oxide_vm 编译）。
 
-use oxide_runtime_api::array_buffer::*;
+use oxide_builtins_typed_arrays::array_buffer::*;
 
 use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
 use oxide_test262::test262_host::register_host_hook;

@@ -6,7 +6,7 @@ use oxide_types::object::{JsObject, NativeFnPtr, TypedArrayKind};
 use oxide_types::private_key::{encode_symbol_key, int_key_value, is_int_key, WELL_KNOWN_SYMBOL_SPECIES};
 use oxide_types::value::JsValue;
 
-use oxide_runtime_api::array_buffer::{
+use oxide_builtins_typed_arrays::array_buffer::{
     array_buffer_payload_ptr, buffer_store, buffer_store_mut_ptr, buffer_store_ptr, default_array_buffer_proto,
     new_array_buffer, BufferStore, BufferStoreMut, MAX_ARRAY_BUFFER_LENGTH,
 };
@@ -32,6 +32,77 @@ fn range_error<H: VmHost>(vm: &mut H, msg: &str) -> JsValue {
     oxide_runtime_api::error::create_range_error(vm, msg)
 }
 
+/// 判定 parseInt/parseFloat 修剪时要剥掉的空白字符（规范 WhiteSpace 与
+/// LineTerminator 集合的并集）。
+///
+/// 与 Rust `char::is_whitespace` 的差异：规范集合不含 U+0085（NEL），手工
+/// 按白名单匹配避免误剥。`oxide_builtins_primitives` 的 number 解析共用。
+pub fn is_js_ws(c: char) -> bool {
+    matches!(
+        c,
+        '\u{0009}' | '\u{000B}' | '\u{000C}' | '\u{0020}' | '\u{00A0}' | '\u{1680}' | '\u{2000}'
+            ..='\u{200A}'
+                | '\u{202F}'
+                | '\u{205F}'
+                | '\u{3000}'
+                | '\u{FEFF}'
+                | '\u{000A}'
+                | '\u{000D}'
+                | '\u{2028}'
+                | '\u{2029}'
+    )
+}
+
+/// 按 StrDecimalLiteral 文法扫描最长合法十进制数字前缀：数字 + 至多一个
+/// '.'（'.' 后必须有数字，整数部分可为空）+ 可选指数（e/E 可带符号，
+/// mantissa 须先有数字，指数须有数字）。
+///
+/// # 边界与前提
+/// - 前缀值经 fast_float 正确舍入解析（溢出饱和为 ±Infinity）；
+/// - 无数字前缀（空串、'.'、'abc'、'1e'）返回 None；
+/// - 消费长度是前缀的字节长，调用方自取前缀语义（parseFloat）或全串语义
+///   （消费长度须等于全长，如 ToNumber 门）。
+pub fn parse_decimal_prefix(text: &str) -> Option<(f64, usize)> {
+    let b = text.as_bytes();
+    let mut i = 0usize;
+    let mut dot = false;
+    let mut mantissa_digits = 0usize;
+    let mut end = 0usize;
+    while i < b.len() {
+        let c = b[i];
+        if c.is_ascii_digit() {
+            mantissa_digits += 1;
+            end = i + 1;
+            i += 1;
+        } else if c == b'.' && !dot {
+            dot = true;
+            i += 1;
+        } else {
+            break;
+        }
+    }
+    // 指数部分：e/E [+/-] 数字，且 mantissa 必须先有数字；指数无数字则不含 'e'。
+    if i < b.len() && (b[i] == b'e' || b[i] == b'E') && mantissa_digits > 0 {
+        let mut j = i + 1;
+        if j < b.len() && (b[j] == b'+' || b[j] == b'-') {
+            j += 1;
+        }
+        if j < b.len() && b[j].is_ascii_digit() {
+            while j < b.len() && b[j].is_ascii_digit() {
+                j += 1;
+            }
+            end = j;
+        }
+    }
+    if mantissa_digits == 0 {
+        return None;
+    }
+    match fast_float::parse::<f64, _>(&text[..end]) {
+        Ok(v) => Some((v, end)),
+        Err(_) => None,
+    }
+}
+
 /// ToIndex（spec 7.1.24）：ToNumber 传播式（Symbol 抛 TypeError、BigInt
 /// 走 lossy 数值、对象经 ToPrimitive）；NaN → +0、向零截断；负值与
 /// ≥ 2^53（含 +Infinity）→ RangeError。
@@ -49,7 +120,7 @@ fn to_index<H: VmHost>(vm: &mut H, value: JsValue, msg: &str) -> Result<usize, J
     Ok(integer as usize)
 }
 
-pub(crate) fn typed_array_proto_ptr<H: VmHost>(vm: &mut H, kind: TypedArrayKind) -> *mut JsObject {
+pub fn typed_array_proto_ptr<H: VmHost>(vm: &mut H, kind: TypedArrayKind) -> *mut JsObject {
     let kind = match kind {
         TypedArrayKind::Int8 => ProtoKind::Int8ArrayProto,
         TypedArrayKind::Uint8 => ProtoKind::Uint8ArrayProto,
@@ -129,7 +200,7 @@ fn materialize_typed_array(
     obj.set_native_fn(Some(unsafe { NativeFnPtr::from_raw(data as *const ()) }));
 }
 
-pub(crate) fn create_typed_array<H: VmHost>(
+pub fn create_typed_array<H: VmHost>(
     vm: &mut H, kind: TypedArrayKind, buffer: JsValue, byte_offset: usize, length: usize, auto_length: bool,
     proto: JsValue,
 ) -> *mut JsObject {
@@ -207,7 +278,7 @@ pub fn drop_typed_array_native(obj: &mut JsObject) -> u64 {
 /// # 注意事项
 /// - 返回的是解引用后的拷贝（`Ok(*data_ptr)`），底层 buffer 仍由对象持有，
 ///   调用方不得据此延长其生命周期。
-pub(crate) fn get_typed_array_data<H: HostKernel + HostValues>(
+pub fn get_typed_array_data<H: HostKernel + HostValues>(
     vm: &mut H, this_val: JsValue,
 ) -> Result<TypedArrayData, JsValue> {
     if !this_val.is_object() {
@@ -283,7 +354,7 @@ fn ta_is_oob(view: TypedArrayData) -> bool {
 
 /// live 长度（元素面消费口径）：越界（含 detach）一律 0，界内取规范
 /// TypedArrayLength。
-pub(crate) fn ta_live_length(view: TypedArrayData) -> usize {
+pub fn ta_live_length(view: TypedArrayData) -> usize {
     if ta_is_oob(view) {
         return 0;
     }
@@ -293,7 +364,7 @@ pub(crate) fn ta_live_length(view: TypedArrayData) -> usize {
 /// ValidateTypedArray 入口校验：越界视图（含 detach）抛 TypeError；原地
 /// 写方法（`writable`）加查 buffer 写守卫（immutable 抛 TypeError），只读
 /// 方法不查。
-pub(crate) fn ta_validate<H: HostKernel + HostValues>(
+pub fn ta_validate<H: HostKernel + HostValues>(
     vm: &mut H, view: TypedArrayData, writable: bool,
 ) -> Result<TypedArrayData, JsValue> {
     if ta_is_oob(view) {
@@ -315,7 +386,7 @@ pub(crate) fn ta_validate<H: HostKernel + HostValues>(
 
 /// ToIntegerOrInfinity 裸转换（不夹取）：NaN → +0，±Infinity 保留，有限值
 /// 截断；转换异常（valueOf 抛错）原值上抛。
-pub(crate) fn ta_to_integer_or_infinity<H: VmHost>(vm: &mut H, value: JsValue) -> Result<f64, JsValue> {
+pub fn ta_to_integer_or_infinity<H: VmHost>(vm: &mut H, value: JsValue) -> Result<f64, JsValue> {
     let n = match vm.coerce_number_bounded(value) {
         Ok(n) => n,
         Err(e) => return Err(oxide_runtime_api::engine_error(vm, &e)),
@@ -412,7 +483,7 @@ pub fn ta_view_length<H: VmHost>(_vm: &H, obj: &JsObject) -> usize {
 }
 
 /// 纯核（无 VM）整数键臂：界内有效，越界数字无效（length 0 时全无效）。
-pub(crate) fn ta_index_gate_int(index: u32, length: usize) -> TaIndexGate {
+pub fn ta_index_gate_int(index: u32, length: usize) -> TaIndexGate {
     if (index as usize) < length {
         TaIndexGate::NumericValid(index)
     } else {
@@ -422,10 +493,8 @@ pub(crate) fn ta_index_gate_int(index: u32, length: usize) -> TaIndexGate {
 
 /// 纯核（无 VM）文本键臂：先 "-0" 特例，再 round-trip 判定；命中数字臂且
 /// 界内整数时携带索引。
-pub(crate) fn ta_index_gate_from_text(text: &str, length: usize) -> TaIndexGate {
-    let t = text
-        .trim_start_matches(crate::number::is_js_ws)
-        .trim_end_matches(crate::number::is_js_ws);
+pub fn ta_index_gate_from_text(text: &str, length: usize) -> TaIndexGate {
+    let t = text.trim_start_matches(is_js_ws).trim_end_matches(is_js_ws);
     if t == "-0" {
         return TaIndexGate::NumericInvalid;
     }
@@ -454,7 +523,7 @@ fn ta_to_number_text(t: &str) -> f64 {
     if rest.starts_with("Infinity") {
         return if neg { f64::NEG_INFINITY } else { f64::INFINITY };
     }
-    match crate::number::parse_decimal_prefix(rest) {
+    match parse_decimal_prefix(rest) {
         Some((value, consumed)) if consumed == rest.len() => {
             if neg {
                 -value
@@ -612,7 +681,7 @@ fn write_typed_array_element<H: VmHost>(
 
 /// 读 TypedArray 元素并转为对应 JS 值：BigInt 类型读为 BigInt 值（i64/u64 位模式
 /// 原样搬运，无精度损失），数值类型按位模式读为 Number。
-pub(crate) fn read_element<H: HostKernel + HostValues>(
+pub fn read_element<H: HostKernel + HostValues>(
     vm: &mut H, kind: TypedArrayKind, bytes: &[u8], offset: usize,
 ) -> JsValue {
     // 底层缓冲可能已被 resize 收缩：元素字节区越界时按 undefined 读
@@ -656,9 +725,7 @@ pub(crate) fn read_element<H: HostKernel + HostValues>(
 ///
 /// 数值类型显式拒绝 BigInt 值（规范 ToNumber(BigInt) 抛 TypeError），避免
 /// 经 f64 近似的静默精度丢失。
-pub(crate) fn ta_element_value<H: VmHost>(
-    vm: &mut H, kind: TypedArrayKind, value: JsValue,
-) -> Result<JsValue, JsValue> {
+pub fn ta_element_value<H: VmHost>(vm: &mut H, kind: TypedArrayKind, value: JsValue) -> Result<JsValue, JsValue> {
     if is_bigint_kind(kind) {
         return oxide_runtime_api::to_bigint_full(value, vm).map_err(|e| oxide_runtime_api::engine_error(vm, &e));
     }
@@ -708,9 +775,7 @@ pub fn element_error_text<H: VmHost>(vm: &mut H, err: JsValue) -> String {
 
 /// 把已按元素类型转换的值（数值 kind 为 Number、BigInt kind 为 BigInt）按位模式
 /// 截断写入底层 buffer。转换由调用方 [`ta_element_value`] 完成，本函数无副作用。
-pub(crate) fn write_element<H: VmHost>(
-    vm: &mut H, kind: TypedArrayKind, bytes: &mut [u8], offset: usize, value: JsValue,
-) {
+pub fn write_element<H: VmHost>(vm: &mut H, kind: TypedArrayKind, bytes: &mut [u8], offset: usize, value: JsValue) {
     // 底层缓冲可能已被 resize 收缩：元素字节区越界时静默不写
     // （live 视图越界语义），不切片 panic。
     if offset + kind.bytes_per_element() > bytes.len() {
@@ -748,7 +813,7 @@ pub(crate) fn write_element<H: VmHost>(
 
 /// 把已转换值按元素类型编码后写入共享缓冲（SAB 臂）：越界（含活长收缩后
 /// 越界）静默不写，与 [`write_element`] 的 live 视图越界语义同口径。
-pub(crate) fn write_element_shared<H: VmHost>(
+pub fn write_element_shared<H: VmHost>(
     vm: &mut H, kind: TypedArrayKind, buffer: &SharedBuffer, offset: usize, value: JsValue,
 ) {
     // 活长可被并发推进/收缩：元素字节区越界时静默不写（live 视图越界语义）。
@@ -2673,11 +2738,11 @@ fn ta_to_boolean(v: JsValue) -> bool {
 /// 取选项中的 alphabet 值并归一到字母表枚举；非 "base64"/"base64url" 抛 TypeError。
 fn ta_alphabet_option<H: VmHost>(
     vm: &mut H, opts: &JsObject, opts_val: JsValue,
-) -> Result<oxide_runtime_api::ta_codec::Base64Alphabet, JsValue> {
+) -> Result<crate::ta_codec::Base64Alphabet, JsValue> {
     let s = ta_string_option(vm, opts, opts_val, "alphabet", "base64")?;
     match s.as_str() {
-        "base64url" => Ok(oxide_runtime_api::ta_codec::Base64Alphabet::Url),
-        "base64" => Ok(oxide_runtime_api::ta_codec::Base64Alphabet::Standard),
+        "base64url" => Ok(crate::ta_codec::Base64Alphabet::Url),
+        "base64" => Ok(crate::ta_codec::Base64Alphabet::Standard),
         _ => Err(type_error(vm, "alphabet must be 'base64' or 'base64url'")),
     }
 }
@@ -2685,12 +2750,12 @@ fn ta_alphabet_option<H: VmHost>(
 /// 取选项中的 lastChunkHandling 值并归一到模式枚举；非三取值抛 TypeError。
 fn ta_handling_option<H: VmHost>(
     vm: &mut H, opts: &JsObject, opts_val: JsValue,
-) -> Result<oxide_runtime_api::ta_codec::LastChunkHandling, JsValue> {
+) -> Result<crate::ta_codec::LastChunkHandling, JsValue> {
     let s = ta_string_option(vm, opts, opts_val, "lastChunkHandling", "loose")?;
     match s.as_str() {
-        "strict" => Ok(oxide_runtime_api::ta_codec::LastChunkHandling::Strict),
-        "stop-before-partial" => Ok(oxide_runtime_api::ta_codec::LastChunkHandling::StopBeforePartial),
-        "loose" => Ok(oxide_runtime_api::ta_codec::LastChunkHandling::Loose),
+        "strict" => Ok(crate::ta_codec::LastChunkHandling::Strict),
+        "stop-before-partial" => Ok(crate::ta_codec::LastChunkHandling::StopBeforePartial),
+        "loose" => Ok(crate::ta_codec::LastChunkHandling::Loose),
         _ => Err(type_error(vm, "lastChunkHandling must be 'loose', 'strict', or 'stop-before-partial'")),
     }
 }
@@ -2705,8 +2770,8 @@ fn ta_decode_base64<H: VmHost>(
         return Err(type_error(vm, "string argument required"));
     }
     let opts = ta_options_object(vm, options)?;
-    let mut alphabet = oxide_runtime_api::ta_codec::Base64Alphabet::Standard;
-    let mut handling = oxide_runtime_api::ta_codec::LastChunkHandling::Loose;
+    let mut alphabet = crate::ta_codec::Base64Alphabet::Standard;
+    let mut handling = crate::ta_codec::LastChunkHandling::Loose;
     if let Some(opts_val) = opts {
         let obj = unsafe { &*opts_val.as_js_object_ptr() };
         // SAFETY: opts_val 来自 ToObject 成功路径，必为活动对象指针。
@@ -2714,11 +2779,7 @@ fn ta_decode_base64<H: VmHost>(
         handling = ta_handling_option(vm, obj, opts_val)?;
     }
     let units = vm.string_units(string).into_owned();
-    match oxide_runtime_api::ta_codec::decode_base64(
-        &units,
-        oxide_runtime_api::ta_codec::DecodeConfig { alphabet, handling, max_len },
-        write,
-    ) {
+    match crate::ta_codec::decode_base64(&units, crate::ta_codec::DecodeConfig { alphabet, handling, max_len }, write) {
         Ok(r) => Ok(r),
         Err(_) => Err(oxide_runtime_api::error::create_syntax_error(vm, "invalid base64 input")),
     }
@@ -2742,7 +2803,7 @@ pub fn uint8array_to_base64<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     let view = native_try!(validate_uint8_array(vm, this_val));
     let opts = native_try!(ta_options_object(vm, if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() }));
-    let mut alphabet = oxide_runtime_api::ta_codec::Base64Alphabet::Standard;
+    let mut alphabet = crate::ta_codec::Base64Alphabet::Standard;
     let mut omit_padding = false;
     if let Some(opts_val) = opts {
         let obj = unsafe { &*opts_val.as_js_object_ptr() };
@@ -2772,11 +2833,7 @@ pub fn uint8array_to_base64<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
     // 视图可越界）。
     let start = view.byte_offset.min(bytes.len());
     let end = (view.byte_offset.saturating_add(ta_live_length(view))).min(bytes.len());
-    NativeResult::Ok(vm.new_string_owned(oxide_runtime_api::ta_codec::encode_base64(
-        &bytes[start..end],
-        alphabet,
-        omit_padding,
-    )))
+    NativeResult::Ok(vm.new_string_owned(crate::ta_codec::encode_base64(&bytes[start..end], alphabet, omit_padding)))
 }
 
 /// `%Uint8Array%.prototype.toHex()`：ValidateUint8Array 后编码小写两位 hex。
@@ -2801,7 +2858,7 @@ pub fn uint8array_to_hex<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     // 视图可越界）。
     let start = view.byte_offset.min(bytes.len());
     let end = (view.byte_offset.saturating_add(ta_live_length(view))).min(bytes.len());
-    NativeResult::Ok(vm.new_string_owned(oxide_runtime_api::ta_codec::encode_hex(&bytes[start..end])))
+    NativeResult::Ok(vm.new_string_owned(crate::ta_codec::encode_hex(&bytes[start..end])))
 }
 
 /// `%Uint8Array%.prototype.setFromBase64(string, options)`：解码写入视图，
@@ -2888,7 +2945,7 @@ pub fn uint8array_set_from_hex<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResu
     };
     let (read, written) = match store {
         BufferStoreMut::Ab(bytes) => {
-            match oxide_runtime_api::ta_codec::decode_hex(&units, Some(ta_live_length(view)), &mut |idx, b| {
+            match crate::ta_codec::decode_hex(&units, Some(ta_live_length(view)), &mut |idx, b| {
                 // 缓冲可被 resize 收缩：目标字节越界时静默不写（live 视图越界语义）。
                 if start + idx < bytes.len() {
                     bytes[start + idx] = b;
@@ -2901,7 +2958,7 @@ pub fn uint8array_set_from_hex<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResu
             }
         }
         BufferStoreMut::Sab(buffer) => {
-            match oxide_runtime_api::ta_codec::decode_hex(&units, Some(ta_live_length(view)), &mut |idx, b| {
+            match crate::ta_codec::decode_hex(&units, Some(ta_live_length(view)), &mut |idx, b| {
                 // 活长可被并发推进：目标字节越界时静默不写（live 视图越界语义）。
                 if start + idx < buffer.len() {
                     let _ = buffer.write_range(start + idx, &[b]);
@@ -2946,7 +3003,7 @@ pub fn uint8array_from_hex<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     }
     let units = vm.string_units(string).into_owned();
     let mut bytes = Vec::new();
-    match oxide_runtime_api::ta_codec::decode_hex(&units, None, &mut |_, b| bytes.push(b)) {
+    match crate::ta_codec::decode_hex(&units, None, &mut |_, b| bytes.push(b)) {
         Ok(_) => {}
         Err(_) => return NativeResult::Err(oxide_runtime_api::error::create_syntax_error(vm, "invalid hex input")),
     }
@@ -2967,7 +3024,7 @@ pub fn uint8array_from_hex<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oxide_runtime_api::array_buffer::{ArrayBufferPayload, SharedArrayBufferPayload};
+    use oxide_builtins_typed_arrays::array_buffer::{ArrayBufferPayload, SharedArrayBufferPayload};
     use std::sync::Arc;
 
     fn gate(text: &str, length: usize) -> TaIndexGate {

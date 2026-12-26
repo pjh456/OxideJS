@@ -1,6 +1,6 @@
-//! TypedArray/DataView 载荷类型与 vtable：实现在 `oxide_builtins_primitives`，
+//! TypedArray/DataView 载荷类型与 vtable：实现在 `oxide_builtins_typed_arrays`，
 //! 入口侧经 `register_ta_vtable` 注入一次；runtime_api 的 object、atomics、
-//! structured_clone 路径经 vtable 分派，对 primitives 保持零依赖。
+//! structured_clone 路径经 vtable 分派，对 builtins 保持零依赖。
 
 use oxide_kernel::SharedBuffer;
 use oxide_types::object::{JsObject, TypedArrayKind};

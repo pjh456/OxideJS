@@ -168,7 +168,7 @@ fn detach_rehydrate_arraybuffer_clone() {
     let r = rehydrate(&mut target, &mv);
     let cl = unsafe { &*r.as_js_object_ptr() };
     assert!(cl.is_array_buffer_obj());
-    let ptr = oxide_runtime_api::array_buffer::array_buffer_payload_ptr(cl).unwrap();
+    let ptr = oxide_builtins_typed_arrays::array_buffer::array_buffer_payload_ptr(cl).unwrap();
     // SAFETY: ptr 经 array_buffer_payload_ptr 校验为存活载荷盒。
     assert_eq!(unsafe { &*ptr }.bytes.as_slice(), &[1, 2, 3, 4]);
 }
@@ -182,13 +182,13 @@ fn detach_rehydrate_arraybuffer_transfer() {
     let mv = detach_message(&mut vm, v, &transfer).unwrap();
     // 源缓冲已 detach。
     let src = unsafe { &*v.as_js_object_ptr() };
-    let src_ptr2 = oxide_runtime_api::array_buffer::array_buffer_payload_ptr(src).unwrap();
+    let src_ptr2 = oxide_builtins_typed_arrays::array_buffer::array_buffer_payload_ptr(src).unwrap();
     // SAFETY: src_ptr2 经校验为存活载荷盒。
     assert!(unsafe { &*src_ptr2 }.detached, "transfer 后源应 detach");
     let mut target = Vm::new();
     let r = rehydrate(&mut target, &mv);
     let cl = unsafe { &*r.as_js_object_ptr() };
-    let ptr = oxide_runtime_api::array_buffer::array_buffer_payload_ptr(cl).unwrap();
+    let ptr = oxide_builtins_typed_arrays::array_buffer::array_buffer_payload_ptr(cl).unwrap();
     // SAFETY: ptr 经校验为存活载荷盒。
     assert_eq!(unsafe { &*ptr }.bytes.as_slice(), &[9, 8, 7]);
 }

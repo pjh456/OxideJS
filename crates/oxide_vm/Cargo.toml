@@ -20,6 +20,7 @@ regress.workspace = true
 oxide_builtins = { path = "../oxide_builtins" }
 oxide_builtins_module = { path = "../oxide_builtins/module" }
 oxide_builtins_primitives = { path = "../oxide_builtins/primitives" }
+oxide_builtins_typed_arrays = { path = "../oxide_builtins/typed_arrays" }
 oxide_builtins_host = { path = "../oxide_builtins/host" }
 oxide_builtins_core = { path = "../oxide_builtins/core" }
 oxide_host = { path = "../oxide_host" }

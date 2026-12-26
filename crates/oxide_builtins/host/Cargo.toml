@@ -10,6 +10,7 @@ description = "OxideJS - Event/EventTarget/MessageChannel/MessageValue/Broadcast
 oxide_runtime_api = { path = "../../oxide_runtime_api" }
 oxide_builtins_core = { path = "../core" }
 oxide_builtins_iterators = { path = "../iterators" }
+oxide_builtins_typed_arrays = { path = "../typed_arrays" }
 oxide_types = { path = "../../oxide_types" }
 oxide_kernel = { path = "../../oxide_kernel" }
 oxide_log = { path = "../../oxide_log" }

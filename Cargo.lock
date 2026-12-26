@@ -1680,6 +1680,7 @@ dependencies = [
  "oxide_builtins_module",
  "oxide_builtins_primitives",
  "oxide_builtins_string",
+ "oxide_builtins_typed_arrays",
  "oxide_bytecode",
  "oxide_compiler",
  "oxide_emit",
@@ -1724,6 +1725,7 @@ dependencies = [
  "oxide_builtins_primitives",
  "oxide_builtins_string",
  "oxide_builtins_temporal",
+ "oxide_builtins_typed_arrays",
  "oxide_compiler",
  "oxide_kernel",
  "oxide_log",
@@ -1779,6 +1781,7 @@ dependencies = [
  "num-bigint",
  "oxide_builtins_core",
  "oxide_builtins_iterators",
+ "oxide_builtins_typed_arrays",
  "oxide_kernel",
  "oxide_log",
  "oxide_runtime_api",
@@ -1853,6 +1856,7 @@ dependencies = [
  "oxide_builtins_module",
  "oxide_builtins_string",
  "oxide_builtins_temporal",
+ "oxide_builtins_typed_arrays",
  "oxide_kernel",
  "oxide_runtime_api",
  "oxide_types",
@@ -1883,6 +1887,20 @@ dependencies = [
  "oxide_types",
  "temporal",
  "timezone_provider",
+]
+
+[[package]]
+name = "oxide_builtins_typed_arrays"
+version = "0.21.86"
+dependencies = [
+ "fast-float",
+ "num-bigint",
+ "num-traits",
+ "oxide_builtins_array",
+ "oxide_builtins_iterators",
+ "oxide_kernel",
+ "oxide_runtime_api",
+ "oxide_types",
 ]
 
 [[package]]
@@ -2150,6 +2168,7 @@ version = "0.21.86"
 dependencies = [
  "arc-swap",
  "oxide_builtins_module",
+ "oxide_builtins_typed_arrays",
  "oxide_bytecode",
  "oxide_compiler",
  "oxide_emit",
@@ -2193,6 +2212,7 @@ dependencies = [
  "oxide_builtins_host",
  "oxide_builtins_module",
  "oxide_builtins_primitives",
+ "oxide_builtins_typed_arrays",
  "oxide_bytecode",
  "oxide_compiler",
  "oxide_emit",

@@ -33,6 +33,7 @@ members = [
     "crates/oxide_builtins/primitives",
     "crates/oxide_builtins/string",
     "crates/oxide_builtins/temporal",
+    "crates/oxide_builtins/typed_arrays",
     "crates/oxide_engine",
     "crates/oxide_cli",
     "crates/oxide_test262",

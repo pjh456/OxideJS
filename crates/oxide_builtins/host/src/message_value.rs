@@ -291,7 +291,7 @@ fn detach_boxed<H: VmHost>(vm: &mut H, src: &JsObject) -> MessageValue {
 fn detach_array_buffer<H: VmHost>(
     vm: &mut H, src: &JsObject, transfer: &HashSet<*const JsObject>,
 ) -> Result<MessageValue, JsValue> {
-    let Some(payload_ptr) = oxide_runtime_api::array_buffer::array_buffer_payload_ptr(src) else {
+    let Some(payload_ptr) = oxide_builtins_typed_arrays::array_buffer::array_buffer_payload_ptr(src) else {
         return Err(data_clone_error(vm, "ArrayBuffer internal state invalid"));
     };
     let src_ptr = src as *const JsObject;
@@ -602,9 +602,9 @@ fn number_to_js(n: f64) -> JsValue {
 
 /// ArrayBuffer 臂 rehydrate：分配新定长 AB 填字节。
 fn rehydrate_array_buffer<H: VmHost>(vm: &mut H, bytes: &Arc<Vec<u8>>) -> JsValue {
-    let proto = oxide_runtime_api::array_buffer::default_array_buffer_proto(vm);
+    let proto = oxide_builtins_typed_arrays::array_buffer::default_array_buffer_proto(vm);
     let data = (**bytes).clone();
-    let ptr = oxide_runtime_api::array_buffer::new_array_buffer(vm, data, 0, proto);
+    let ptr = oxide_builtins_typed_arrays::array_buffer::new_array_buffer(vm, data, 0, proto);
     JsValue::from_js_object(ptr)
 }
 

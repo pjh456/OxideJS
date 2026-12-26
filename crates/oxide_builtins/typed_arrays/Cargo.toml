@@ -1,0 +1,20 @@
+[package]
+name = "oxide_builtins_typed_arrays"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+rust-version.workspace = true
+description = "OxideJS - ArrayBuffer/SharedArrayBuffer, TypedArray, DataView, Atomics and base64/hex codec builtins"
+
+[dependencies]
+oxide_runtime_api = { path = "../../oxide_runtime_api" }
+oxide_builtins_array = { path = "../array" }
+oxide_builtins_iterators = { path = "../iterators" }
+oxide_types = { path = "../../oxide_types" }
+oxide_kernel = { path = "../../oxide_kernel" }
+num-bigint = "0.4"
+num-traits = "0.2"
+fast-float.workspace = true
+
+[lints]
+workspace = true

@@ -15,7 +15,7 @@ use crate::PropOps;
 use oxide_builtins_collections::{map, set, weak_map, weak_set};
 use oxide_builtins_core::proxy;
 use oxide_builtins_host::{disposable_stack, event, message_channel};
-use oxide_builtins_primitives::{data_view, typed_array};
+use oxide_builtins_typed_arrays::{data_view, typed_array};
 use oxide_runtime_api::module_ns;
 use oxide_types::object::{Cell, JsObject, JsString};
 use oxide_types::value::JsValue;

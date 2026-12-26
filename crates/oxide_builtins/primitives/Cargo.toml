@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license-file.workspace = true
 rust-version.workspace = true
-description = "OxideJS - Primitive value domain builtins (Number, Math, Boolean, Symbol, Date) with TypedArray/DataView and the builtin spec table"
+description = "OxideJS - Primitive value domain builtins (Number, Math, Boolean, Symbol, Date) with the builtin spec table and TypedArray vtable assembly"
 
 [dependencies]
 oxide_runtime_api = { path = "../../oxide_runtime_api" }
@@ -18,6 +18,7 @@ oxide_builtins_json = { path = "../json" }
 oxide_builtins_module = { path = "../module" }
 oxide_builtins_string = { path = "../string" }
 oxide_builtins_temporal = { path = "../temporal" }
+oxide_builtins_typed_arrays = { path = "../typed_arrays" }
 oxide_types = { path = "../../oxide_types" }
 oxide_kernel = { path = "../../oxide_kernel" }
 chrono.workspace = true

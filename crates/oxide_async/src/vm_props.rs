@@ -116,14 +116,14 @@ impl Vm {
             // 查自身命名属性也不走原型链；非规范数字串落下方普通属性路径。
             // 链上每层同口径：原型链上的 TA 亦按 exotic 语义判定。
             if obj.is_typed_array_obj() {
-                match oxide_builtins_primitives::typed_array::ta_index_gate(self, obj, prop_name_si) {
-                    oxide_builtins_primitives::typed_array::TaIndexGate::NumericValid(index) => {
-                        return oxide_builtins_primitives::typed_array::typed_array_element_get(self, obj, index);
+                match oxide_builtins_typed_arrays::typed_array::ta_index_gate(self, obj, prop_name_si) {
+                    oxide_builtins_typed_arrays::typed_array::TaIndexGate::NumericValid(index) => {
+                        return oxide_builtins_typed_arrays::typed_array::typed_array_element_get(self, obj, index);
                     }
-                    oxide_builtins_primitives::typed_array::TaIndexGate::NumericInvalid => {
+                    oxide_builtins_typed_arrays::typed_array::TaIndexGate::NumericInvalid => {
                         return Ok(JsValue::undefined());
                     }
-                    oxide_builtins_primitives::typed_array::TaIndexGate::Ordinary => {}
+                    oxide_builtins_typed_arrays::typed_array::TaIndexGate::Ordinary => {}
                 }
             }
             if let Some(pos) = PropOps::get_own_property_slot(self, obj, prop_name_si) {
@@ -281,37 +281,39 @@ impl Vm {
         // 0 时全数值键落此臂）；非规范数值串落下方普通属性路径。
         if obj.is_typed_array_obj() {
             let receiver_is_obj = std::ptr::eq(receiver.as_js_object_ptr(), obj as *mut JsObject);
-            match oxide_builtins_primitives::typed_array::ta_index_gate(self, obj, prop_name_si) {
-                oxide_builtins_primitives::typed_array::TaIndexGate::NumericValid(index) => {
+            match oxide_builtins_typed_arrays::typed_array::ta_index_gate(self, obj, prop_name_si) {
+                oxide_builtins_typed_arrays::typed_array::TaIndexGate::NumericValid(index) => {
                     if receiver_is_obj {
-                        return oxide_builtins_primitives::typed_array::typed_array_element_set(self, obj, index, val);
+                        return oxide_builtins_typed_arrays::typed_array::typed_array_element_set(
+                            self, obj, index, val,
+                        );
                     }
                     // 界判先于 receiver consult：越界直接返回零副作用（门
                     // 保证界内，此处为防御背板）。
-                    let live = oxide_builtins_primitives::typed_array::ta_view_length(self, obj);
+                    let live = oxide_builtins_typed_arrays::typed_array::ta_view_length(self, obj);
                     if (index as usize) >= live {
                         return Ok(());
                     }
                     return self.set_to_receiver(prop_name_si, val, receiver, index as usize, builtin);
                 }
-                oxide_builtins_primitives::typed_array::TaIndexGate::NumericInvalid => {
+                oxide_builtins_typed_arrays::typed_array::TaIndexGate::NumericInvalid => {
                     // 强转（副作用/抛错先触发）后按 live 复判落位；receiver
                     // 不 consult。整数键与规范越界串键携带索引：走元素写入口
                     // （强转后 live 复判——强转期 resize 可翻越界为界内）；
                     // 非规范数值串无索引可落，纯强转丢弃。
                     if receiver_is_obj {
                         if let Some(index) = self.array_index_from_property_key(prop_name_si) {
-                            return oxide_builtins_primitives::typed_array::typed_array_element_set(
+                            return oxide_builtins_typed_arrays::typed_array::typed_array_element_set(
                                 self, obj, index, val,
                             );
                         }
-                        return oxide_builtins_primitives::typed_array::typed_array_numeric_key_convert_only(
+                        return oxide_builtins_typed_arrays::typed_array::typed_array_numeric_key_convert_only(
                             self, obj, val,
                         );
                     }
                     return Ok(());
                 }
-                oxide_builtins_primitives::typed_array::TaIndexGate::Ordinary => {}
+                oxide_builtins_typed_arrays::typed_array::TaIndexGate::Ordinary => {}
             }
         }
         // 数组 length 赋值：走 ArraySetLength 语义（两次数值强转、可写性判定与
@@ -375,7 +377,7 @@ impl Vm {
                 // TypedArray receiver：写入路由到 receiver 的 [[Set]]（界内
                 // 元素写 / 数字无效强转后丢弃），不写基对象。
                 if receiver_obj.is_typed_array_obj() {
-                    return oxide_builtins_primitives::typed_array::typed_array_receiver_set(
+                    return oxide_builtins_typed_arrays::typed_array::typed_array_receiver_set(
                         self,
                         unsafe { &mut *receiver_ptr },
                         prop_name_si,
@@ -489,7 +491,7 @@ impl Vm {
         // （数值键：界内元素写 / 数字无效强转后丢弃；非数字键：落 receiver
         // 属性），不在基对象上建影子属性。
         if !std::ptr::eq(receiver_ptr, obj as *mut JsObject) && receiver_obj.is_typed_array_obj() {
-            return oxide_builtins_primitives::typed_array::typed_array_receiver_set(
+            return oxide_builtins_typed_arrays::typed_array::typed_array_receiver_set(
                 self,
                 unsafe { &mut *receiver_ptr },
                 prop_name_si,
@@ -902,11 +904,11 @@ impl Vm {
         // 存活；此处顺序读写，写路径不移动对象。
         let receiver_obj = unsafe { &*receiver_ptr };
         if receiver_obj.is_typed_array_obj() {
-            let live = oxide_builtins_primitives::typed_array::ta_view_length(self, receiver_obj);
+            let live = oxide_builtins_typed_arrays::typed_array::ta_view_length(self, receiver_obj);
             if index >= live {
                 return self.write_protection_failure(builtin, "TypedArray receiver index out of bounds");
             }
-            return oxide_builtins_primitives::typed_array::typed_array_element_set(
+            return oxide_builtins_typed_arrays::typed_array::typed_array_element_set(
                 self,
                 receiver_obj,
                 index as u32,

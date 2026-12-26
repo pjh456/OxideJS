@@ -23,7 +23,7 @@ pub fn bind_array_buffer(env: BindEnv<'_>, global: &mut JsObject) {
 
     configure_native_constructor(
         ctor,
-        oxide_runtime_api::array_buffer::array_buffer_constructor::<crate::vm::Vm> as *const (),
+        oxide_builtins_typed_arrays::array_buffer::array_buffer_constructor::<crate::vm::Vm> as *const (),
         1,
     );
     install_ctor_methods(env, ctor, slot);

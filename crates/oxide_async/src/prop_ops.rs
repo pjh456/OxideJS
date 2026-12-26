@@ -370,9 +370,9 @@ impl PropOps for Vm {
                 && self.array_index_from_property_key(prop_name_si).is_some()
             || obj.is_typed_array_obj()
                 && matches!(
-                    oxide_builtins_primitives::typed_array::ta_index_gate(self, obj, prop_name_si),
-                    oxide_builtins_primitives::typed_array::TaIndexGate::NumericValid(_)
-                        | oxide_builtins_primitives::typed_array::TaIndexGate::NumericInvalid,
+                    oxide_builtins_typed_arrays::typed_array::ta_index_gate(self, obj, prop_name_si),
+                    oxide_builtins_typed_arrays::typed_array::TaIndexGate::NumericValid(_)
+                        | oxide_builtins_typed_arrays::typed_array::TaIndexGate::NumericInvalid,
                 )
     }
     fn set_or_create_prop_value(&mut self, obj: &mut JsObject, prop_name_si: u32, val: JsValue) {
@@ -380,24 +380,25 @@ impl PropOps for Vm {
         // 统一数值键门：界内规范键写 buffer（越界静默），数字无效键强转后
         // 丢弃（detach 同臂），不进入 shape/prop 槽；非规范数值串落形状路径。
         if obj.is_typed_array_obj() {
-            match oxide_builtins_primitives::typed_array::ta_index_gate(self, obj, prop_name_si) {
-                oxide_builtins_primitives::typed_array::TaIndexGate::NumericValid(index) => {
-                    let _ = oxide_builtins_primitives::typed_array::typed_array_element_set(self, obj, index, val);
+            match oxide_builtins_typed_arrays::typed_array::ta_index_gate(self, obj, prop_name_si) {
+                oxide_builtins_typed_arrays::typed_array::TaIndexGate::NumericValid(index) => {
+                    let _ = oxide_builtins_typed_arrays::typed_array::typed_array_element_set(self, obj, index, val);
                     return;
                 }
-                oxide_builtins_primitives::typed_array::TaIndexGate::NumericInvalid => {
+                oxide_builtins_typed_arrays::typed_array::TaIndexGate::NumericInvalid => {
                     // 与 ordinary_set_inner 同臂：携带索引的键走元素写入口
                     // （强转后 live 复判），非规范数值串纯强转丢弃。
                     if let Some(index) = self.array_index_from_property_key(prop_name_si) {
-                        let _ = oxide_builtins_primitives::typed_array::typed_array_element_set(self, obj, index, val);
+                        let _ =
+                            oxide_builtins_typed_arrays::typed_array::typed_array_element_set(self, obj, index, val);
                     } else {
-                        let _ = oxide_builtins_primitives::typed_array::typed_array_numeric_key_convert_only(
+                        let _ = oxide_builtins_typed_arrays::typed_array::typed_array_numeric_key_convert_only(
                             self, obj, val,
                         );
                     }
                     return;
                 }
-                oxide_builtins_primitives::typed_array::TaIndexGate::Ordinary => {}
+                oxide_builtins_typed_arrays::typed_array::TaIndexGate::Ordinary => {}
             }
         }
         // 数组下标键写入元素区（维护 array_prop_count），不进入 shape 链。
@@ -489,14 +490,14 @@ impl PropOps for Vm {
         // 规范越界键（含 detach：live 长 0）拒绝定义；非规范数值串
         // （"+1"/"1.0" 等，round-trip 不成）与 symbol 键落命名属性路径。
         if obj.is_typed_array_obj() {
-            match oxide_builtins_primitives::typed_array::ta_index_gate(self, obj, prop_name_si) {
-                oxide_builtins_primitives::typed_array::TaIndexGate::NumericValid(index) => {
-                    return oxide_builtins_primitives::typed_array::typed_array_element_define(self, obj, index, val);
+            match oxide_builtins_typed_arrays::typed_array::ta_index_gate(self, obj, prop_name_si) {
+                oxide_builtins_typed_arrays::typed_array::TaIndexGate::NumericValid(index) => {
+                    return oxide_builtins_typed_arrays::typed_array::typed_array_element_define(self, obj, index, val);
                 }
-                oxide_builtins_primitives::typed_array::TaIndexGate::NumericInvalid => {
+                oxide_builtins_typed_arrays::typed_array::TaIndexGate::NumericInvalid => {
                     return Err("cannot define property: TypedArray index out of range".to_string());
                 }
-                oxide_builtins_primitives::typed_array::TaIndexGate::Ordinary => {}
+                oxide_builtins_typed_arrays::typed_array::TaIndexGate::Ordinary => {}
             }
         }
         if obj.is_array() {
@@ -615,12 +616,12 @@ impl PropOps for Vm {
         // TA 数值索引臂：界内 / 数字无效索引不接受 accessor（false）；非规范数字
         // 串 / symbol 键落真实 accessor 属性。
         if obj.is_typed_array_obj() {
-            match oxide_builtins_primitives::typed_array::ta_index_gate(self, obj, prop_name_si) {
-                oxide_builtins_primitives::typed_array::TaIndexGate::NumericValid(_)
-                | oxide_builtins_primitives::typed_array::TaIndexGate::NumericInvalid => {
+            match oxide_builtins_typed_arrays::typed_array::ta_index_gate(self, obj, prop_name_si) {
+                oxide_builtins_typed_arrays::typed_array::TaIndexGate::NumericValid(_)
+                | oxide_builtins_typed_arrays::typed_array::TaIndexGate::NumericInvalid => {
                     return Err("cannot define property: TypedArray index only accepts a data descriptor".to_string());
                 }
-                oxide_builtins_primitives::typed_array::TaIndexGate::Ordinary => {}
+                oxide_builtins_typed_arrays::typed_array::TaIndexGate::Ordinary => {}
             }
         }
         if obj.is_array() {
@@ -956,10 +957,10 @@ impl PropOps for Vm {
             // 统一数值键门（exotic [[HasProperty]]）：同 `ordinary_get_inner`
             // 的口径，链上每层同口径判定。
             if obj.is_typed_array_obj() {
-                match oxide_builtins_primitives::typed_array::ta_index_gate(self, obj, prop_name_si) {
-                    oxide_builtins_primitives::typed_array::TaIndexGate::NumericValid(_) => return Ok(true),
-                    oxide_builtins_primitives::typed_array::TaIndexGate::NumericInvalid => return Ok(false),
-                    oxide_builtins_primitives::typed_array::TaIndexGate::Ordinary => {}
+                match oxide_builtins_typed_arrays::typed_array::ta_index_gate(self, obj, prop_name_si) {
+                    oxide_builtins_typed_arrays::typed_array::TaIndexGate::NumericValid(_) => return Ok(true),
+                    oxide_builtins_typed_arrays::typed_array::TaIndexGate::NumericInvalid => return Ok(false),
+                    oxide_builtins_typed_arrays::typed_array::TaIndexGate::Ordinary => {}
                 }
             }
             if PropOps::get_own_property_slot(self, obj, prop_name_si).is_some() {

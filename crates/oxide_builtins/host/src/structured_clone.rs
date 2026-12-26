@@ -137,13 +137,13 @@ fn parse_transfer_list<H: VmHost>(vm: &mut H, options: JsValue, state: &mut Clon
         }
         // SAFETY: is_object 保证非空指针；对象在 native 执行期间被根保持、不被回收。
         let src = unsafe { &*e.as_js_object_ptr() };
-        let Some(payload_ptr) = oxide_runtime_api::array_buffer::array_buffer_payload_ptr(src) else {
+        let Some(payload_ptr) = oxide_builtins_typed_arrays::array_buffer::array_buffer_payload_ptr(src) else {
             return Err(data_clone_error(vm, "ArrayBuffer internal state invalid"));
         };
         // SAFETY: payload_ptr 经 array_buffer_payload_ptr 校验为存活载荷盒；标量
         // 拷出后借用即结束，不跨 JS 调用。
         let max_byte_length = unsafe { (*payload_ptr).max_byte_length };
-        let proto = oxide_runtime_api::array_buffer::default_array_buffer_proto(vm);
+        let proto = oxide_builtins_typed_arrays::array_buffer::default_array_buffer_proto(vm);
         let clone_ptr = alloc_buffer_object(vm, Vec::new(), max_byte_length, false, proto);
         state.seen.insert(src_ptr, clone_ptr);
         state.transfer_placeholders.push((src_ptr, clone_ptr));
@@ -161,14 +161,14 @@ fn finish_transfer<H: VmHost>(vm: &mut H, state: &mut CloneState) -> Result<(), 
     for (src_ptr, clone_ptr) in &state.transfer_placeholders {
         // SAFETY: 源对象由调用方寄存器保活（值图根），载荷指针本段有效。
         let src = unsafe { &**src_ptr };
-        let Some(src_payload) = oxide_runtime_api::array_buffer::array_buffer_payload_ptr(src) else {
+        let Some(src_payload) = oxide_builtins_typed_arrays::array_buffer::array_buffer_payload_ptr(src) else {
             return Err(data_clone_error(vm, "ArrayBuffer internal state invalid"));
         };
         // SAFETY: clone_ptr 是本克隆核新分配的占位对象，载荷指针本段有效。
         let clone_payload = unsafe {
             (**clone_ptr)
                 .native_fn()
-                .map(|p| p.as_ptr() as *mut oxide_runtime_api::array_buffer::ArrayBufferPayload)
+                .map(|p| p.as_ptr() as *mut oxide_builtins_typed_arrays::array_buffer::ArrayBufferPayload)
                 .unwrap()
         };
         // SAFETY: 两载荷指针均经校验为存活载荷盒；移动为标量操作，不跨 JS 调用。
@@ -582,7 +582,7 @@ fn alloc_error_clone<H: VmHost>(vm: &mut H, src: &JsObject) -> Result<*mut JsObj
 /// 不会到达此处）；存储态上限照抄，克隆是新缓冲（immutable 恒 false，不继承
 /// 源标志），detached 源报 DataCloneError。
 fn alloc_array_buffer_clone<H: VmHost>(vm: &mut H, src: &JsObject) -> Result<*mut JsObject, JsValue> {
-    let Some(payload_ptr) = oxide_runtime_api::array_buffer::array_buffer_payload_ptr(src) else {
+    let Some(payload_ptr) = oxide_builtins_typed_arrays::array_buffer::array_buffer_payload_ptr(src) else {
         return Err(data_clone_error(vm, "ArrayBuffer internal state invalid"));
     };
     // SAFETY: payload_ptr 经 array_buffer_payload_ptr 校验为存活载荷盒；标量
@@ -595,7 +595,7 @@ fn alloc_array_buffer_clone<H: VmHost>(vm: &mut H, src: &JsObject) -> Result<*mu
     if detached {
         return Err(data_clone_error(vm, "detached ArrayBuffer is not cloneable"));
     }
-    let proto = oxide_runtime_api::array_buffer::default_array_buffer_proto(vm);
+    let proto = oxide_builtins_typed_arrays::array_buffer::default_array_buffer_proto(vm);
     // 克隆是新缓冲：immutable 恒 false（不继承源标志），存储态上限照抄。
     let clone_ptr = alloc_buffer_object(vm, bytes, max_byte_length, false, proto);
     Ok(clone_ptr)
@@ -607,7 +607,7 @@ fn alloc_buffer_object<H: VmHost>(
 ) -> *mut JsObject {
     let mut obj = JsObject::new_empty(EMPTY_SHAPE_ID, proto);
     obj.type_tag = JsObject::OBJ_TYPE_ARRAY_BUFFER;
-    let payload = oxide_runtime_api::array_buffer::ArrayBufferPayload {
+    let payload = oxide_builtins_typed_arrays::array_buffer::ArrayBufferPayload {
         bytes,
         detached: false,
         max_byte_length,
@@ -623,13 +623,13 @@ fn alloc_buffer_object<H: VmHost>(
 /// 分配 SharedArrayBuffer 克隆：共享同一载荷盒（引用计数加一），两对象共享
 /// 字节缓冲；SAB 无 detach 路径。
 fn alloc_shared_array_buffer_clone<H: VmHost>(vm: &mut H, src: &JsObject) -> Result<*mut JsObject, JsValue> {
-    let Some(payload_ptr) = oxide_runtime_api::array_buffer::shared_array_buffer_payload_ptr(src) else {
+    let Some(payload_ptr) = oxide_builtins_typed_arrays::array_buffer::shared_array_buffer_payload_ptr(src) else {
         return Err(data_clone_error(vm, "SharedArrayBuffer internal state invalid"));
     };
     // SAFETY: payload_ptr 经 shared_array_buffer_payload_ptr 校验为存活载荷盒；
     // 克隆共享同一载荷（引用计数加一），释放经计数归零统一收口。
     unsafe { Arc::increment_strong_count(payload_ptr) };
-    let proto = oxide_runtime_api::array_buffer::default_shared_array_buffer_proto(vm);
+    let proto = oxide_builtins_typed_arrays::array_buffer::default_shared_array_buffer_proto(vm);
     let mut obj = JsObject::new_empty(EMPTY_SHAPE_ID, proto);
     obj.type_tag = JsObject::OBJ_TYPE_SHARED_ARRAY_BUFFER;
     obj.set_native_fn(Some(unsafe { NativeFnPtr::from_raw(payload_ptr as *const ()) }));

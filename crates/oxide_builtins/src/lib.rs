@@ -1,7 +1,9 @@
 //! OxideJS 内置对象层（builtins）：内置实现模块的转出门面。
 //!
-//! 原始值域（Number、Math、Boolean、Symbol、Date）与 TypedArray、DataView、
-//! spec 表落嵌套 crate `oxide_builtins_primitives`；String 与 RegExp 落嵌套
+//! 原始值域（Number、Math、Boolean、Symbol、Date）与 spec 表落嵌套 crate
+//! `oxide_builtins_primitives`；ArrayBuffer、SharedArrayBuffer、TypedArray、
+//! DataView、Atomics 与 base64/hex 编解码落嵌套 crate
+//! `oxide_builtins_typed_arrays`；String 与 RegExp 落嵌套
 //! crate `oxide_builtins_string`；Array 落嵌套 crate `oxide_builtins_array`；
 //! Map、Set、WeakMap、WeakSet 落嵌套 crate `oxide_builtins_collections`；
 //! JSON 落嵌套 crate `oxide_builtins_json`；Object、Reflect、Function、Error 构造器与原型方法、
@@ -25,7 +27,8 @@ pub use oxide_builtins_intl::intl;
 pub use oxide_builtins_iterators::iterator;
 pub use oxide_builtins_json::json;
 pub use oxide_builtins_module::{eval, module, to_source};
-pub use oxide_builtins_primitives::{boolean, builtin_specs, data_view, date, math, number, symbol, typed_array};
+pub use oxide_builtins_primitives::{boolean, builtin_specs, date, math, number, symbol};
 pub use oxide_builtins_string::{regexp, string};
 pub use oxide_builtins_temporal::temporal;
-pub use oxide_runtime_api::{array_buffer, atomics, bigint, builtins_log, ta_codec};
+pub use oxide_builtins_typed_arrays::{array_buffer, atomics, data_view, ta_codec, typed_array};
+pub use oxide_runtime_api::{bigint, builtins_log};

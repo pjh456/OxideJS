@@ -8,7 +8,7 @@ use oxide_types::value::JsValue;
 
 use oxide_runtime_api::{NativeResult, ProtoKind, VmHost};
 
-use crate::coercion::to_integer_or_infinity_bounded;
+use oxide_runtime_api::to_integer_or_infinity_bounded;
 
 pub const MAX_ARRAY_BUFFER_LENGTH: usize = 1 << 30;
 
@@ -98,7 +98,7 @@ macro_rules! native_try {
 }
 
 fn type_error<H: VmHost>(vm: &mut H, msg: &str) -> NativeResult {
-    NativeResult::Err(crate::error::create_type_error(vm, msg))
+    NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, msg))
 }
 
 /// ToIndex：undefined → 0；ToInteger 传播式（NaN → +0、trunc、±Infinity
@@ -110,16 +110,16 @@ fn to_index<H: VmHost>(vm: &mut H, value: JsValue) -> Result<usize, JsValue> {
     }
     let n = match vm.coerce_number_bounded(value) {
         Ok(n) => n,
-        Err(err) => return Err(crate::native_result::engine_error(vm, &err)),
+        Err(err) => return Err(oxide_runtime_api::engine_error(vm, &err)),
     };
     // ToInteger：NaN → +0，±Infinity 原样，有限值截断。
     let integer = if n.is_nan() { 0.0 } else { n.trunc() };
     if integer < 0.0 {
-        return Err(crate::error::create_range_error(vm, "invalid ArrayBuffer length"));
+        return Err(oxide_runtime_api::error::create_range_error(vm, "invalid ArrayBuffer length"));
     }
     // ToLength 夹取到 2^53-1：≥ 2^53 的整数与夹取值不可同值，拒绝。
     if integer >= 9_007_199_254_740_992.0_f64 {
-        return Err(crate::error::create_range_error(vm, "invalid ArrayBuffer length"));
+        return Err(oxide_runtime_api::error::create_range_error(vm, "invalid ArrayBuffer length"));
     }
     Ok(integer as usize)
 }
@@ -129,7 +129,7 @@ fn to_index<H: VmHost>(vm: &mut H, value: JsValue) -> Result<usize, JsValue> {
 fn to_integer_or_infinity<H: VmHost>(vm: &mut H, value: JsValue) -> Result<f64, JsValue> {
     let n = match vm.coerce_number_bounded(value) {
         Ok(n) => n,
-        Err(err) => return Err(crate::native_result::engine_error(vm, &err)),
+        Err(err) => return Err(oxide_runtime_api::engine_error(vm, &err)),
     };
     Ok(if n.is_nan() { 0.0 } else { n.trunc() })
 }
@@ -281,16 +281,22 @@ pub fn buffer_store_ptr(obj: &JsObject) -> Option<BufferStore> {
 /// - 调用方不得跨 JS 调用窗口持有返回载荷（晋升可改写对象，须重取）。
 pub fn buffer_store<H: VmHost>(vm: &mut H, this_val: JsValue) -> Result<BufferStore, JsValue> {
     if !this_val.is_object() {
-        return Err(crate::error::create_type_error(vm, "ArrayBuffer method called on incompatible receiver"));
+        return Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "ArrayBuffer method called on incompatible receiver",
+        ));
     }
     let obj_ptr = this_val.as_js_object_ptr();
     if obj_ptr.is_null() {
-        return Err(crate::error::create_type_error(vm, "ArrayBuffer internal state invalid"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "ArrayBuffer internal state invalid"));
     }
     // SAFETY: is_object 保证指针非空且对象本 session 存活。
     let obj = unsafe { &*obj_ptr };
     let Some(store) = buffer_store_ptr(obj) else {
-        return Err(crate::error::create_type_error(vm, "ArrayBuffer method called on incompatible receiver"));
+        return Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "ArrayBuffer method called on incompatible receiver",
+        ));
     };
     Ok(store)
 }
@@ -344,7 +350,10 @@ pub fn drop_shared_array_buffer_native(obj: &mut JsObject) -> u64 {
 ///    读）。
 pub fn shared_array_buffer_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     if !vm.constructing_native() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "SharedArrayBuffer must be called with new"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "SharedArrayBuffer must be called with new",
+        ));
     }
     let length = if args.len() > 1 { native_try!(to_index(vm, vm.reg(args[1]))) } else { 0 };
     // GetArrayBufferMaxByteLengthOption：None = 空（定长），Some(v) = 请求的
@@ -360,7 +369,7 @@ pub fn shared_array_buffer_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> Na
             let si = vm.perm_intern("maxByteLength");
             let max_val = match vm.ordinary_get(options_obj, si, options) {
                 Ok(v) => v,
-                Err(err) => return NativeResult::Err(crate::native_result::engine_error(vm, &err)),
+                Err(err) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &err)),
             };
             if max_val.is_undefined() {
                 None
@@ -373,7 +382,10 @@ pub fn shared_array_buffer_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> Na
     };
     if let Some(max) = max_opt {
         if length > max {
-            return NativeResult::Err(crate::error::create_range_error(vm, "invalid SharedArrayBuffer length"));
+            return NativeResult::Err(oxide_runtime_api::error::create_range_error(
+                vm,
+                "invalid SharedArrayBuffer length",
+            ));
         }
     }
     // GetPrototypeFromConstructor：prototype getter 可抛错，异常原值传播；
@@ -387,7 +399,7 @@ pub fn shared_array_buffer_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> Na
         let proto_si = vm.perm_intern("prototype");
         let proto_val = match vm.ordinary_get(nt_obj, proto_si, new_target) {
             Ok(v) => v,
-            Err(err) => return NativeResult::Err(crate::native_result::engine_error(vm, &err)),
+            Err(err) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &err)),
         };
         if proto_val.is_object() {
             proto_val
@@ -399,7 +411,7 @@ pub fn shared_array_buffer_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> Na
     };
     // 分配期上界：length 与 max 超引擎上限一律拒绝（ToIndex 阶段不校验）。
     if length > MAX_ARRAY_BUFFER_LENGTH || max_opt.is_some_and(|m| m > MAX_ARRAY_BUFFER_LENGTH) {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid SharedArrayBuffer length"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid SharedArrayBuffer length"));
     }
     // 存储态上限 = 请求上限 + 1（上限 0 与定长可分；定长存 0）。
     let obj_ptr = new_shared_array_buffer(vm, vec![0; length], max_opt.map_or(0, |m| m + 1), proto);
@@ -412,28 +424,37 @@ pub(crate) fn shared_array_buffer_payload<H: VmHost>(
     vm: &mut H, this_val: JsValue,
 ) -> Result<*mut SharedArrayBufferPayload, JsValue> {
     if !this_val.is_object() {
-        return Err(crate::error::create_type_error(
+        return Err(oxide_runtime_api::error::create_type_error(
             vm,
             "SharedArrayBuffer method called on incompatible receiver",
         ));
     }
     let obj_ptr = this_val.as_js_object_ptr();
     if obj_ptr.is_null() {
-        return Err(crate::error::create_type_error(vm, "SharedArrayBuffer internal state invalid"));
+        return Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "SharedArrayBuffer internal state invalid",
+        ));
     }
     let obj = unsafe { &*obj_ptr };
     if !obj.is_shared_array_buffer_obj() {
-        return Err(crate::error::create_type_error(
+        return Err(oxide_runtime_api::error::create_type_error(
             vm,
             "SharedArrayBuffer method called on incompatible receiver",
         ));
     }
     let Some(payload_ptr) = obj.native_fn() else {
-        return Err(crate::error::create_type_error(vm, "SharedArrayBuffer internal state invalid"));
+        return Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "SharedArrayBuffer internal state invalid",
+        ));
     };
     let payload_ptr = payload_ptr.as_ptr() as *mut SharedArrayBufferPayload;
     if payload_ptr.is_null() {
-        return Err(crate::error::create_type_error(vm, "SharedArrayBuffer internal state invalid"));
+        return Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "SharedArrayBuffer internal state invalid",
+        ));
     }
     Ok(payload_ptr)
 }
@@ -491,7 +512,7 @@ pub fn shared_array_buffer_grow<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeRes
     // SAFETY: payload_ptr 经 shared_array_buffer_payload 校验为合法 SAB 载荷；
     // 状态位拷出后本次借用即结束，不跨 JS 调用点。
     if !unsafe { &*payload_ptr }.growable {
-        return NativeResult::Err(crate::error::create_type_error(vm, "SharedArrayBuffer is not growable"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "SharedArrayBuffer is not growable"));
     }
     let new_val = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
     let new_length = native_try!(to_integer_or_infinity(vm, new_val));
@@ -502,13 +523,13 @@ pub fn shared_array_buffer_grow<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeRes
     // SAFETY: 重取的 payload_ptr 指向存活载荷盒。
     let payload = unsafe { &*payload_ptr };
     if !payload.growable {
-        return NativeResult::Err(crate::error::create_type_error(vm, "SharedArrayBuffer is not growable"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "SharedArrayBuffer is not growable"));
     }
     // 真实上限即预分配上限；当前活长之下拒缩。
     let real_max = payload.buffer.max_len();
     let cur_len = payload.buffer.len();
     if new_length < 0.0 || new_length > real_max as f64 || new_length < cur_len as f64 {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid SharedArrayBuffer length"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid SharedArrayBuffer length"));
     }
     payload.buffer.grow(new_length as usize);
     NativeResult::Ok(JsValue::undefined())
@@ -564,40 +585,46 @@ pub fn shared_array_buffer_slice<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeRe
     let data = unsafe { &*payload_ptr }.buffer.as_slice();
     // 结果三检：SAB 品牌槽 → SameValue → 活长。
     if !new_val.is_object() {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "SharedArrayBuffer slice result is not a SharedArrayBuffer",
         ));
     }
     // SAFETY: new_val 为对象且指针非空，对象本 session 存活。
     let Some(new_payload) = shared_array_buffer_payload_ptr(unsafe { &*new_val.as_js_object_ptr() }) else {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "SharedArrayBuffer slice result is not a SharedArrayBuffer",
         ));
     };
     if new_payload.is_null() {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "SharedArrayBuffer slice result is not a SharedArrayBuffer",
         ));
     }
     if new_val == this_val {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "SharedArrayBuffer slice result must not be the source buffer",
         ));
     }
     // SAFETY: new_payload 经 shared_array_buffer_payload_ptr 校验为 SAB 载荷盒。
     if unsafe { &*new_payload }.buffer.len() < new_len {
-        return NativeResult::Err(crate::error::create_type_error(vm, "SharedArrayBuffer slice result is too small"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "SharedArrayBuffer slice result is too small",
+        ));
     }
     // 直拷 newLen 字节（grow-only 恒在界，见 边界与前提）。
     // SAFETY: new_payload 经 shared_array_buffer_payload_ptr 校验；SAB 无
     // detach 臂，字节区恒在场，经 &self 裸写止于本语句。
     if unsafe { (*new_payload).buffer.write_range(0, &data[first..first + new_len]) }.is_err() {
         // 防御背板：活长检已证在界，此臂不可达。
-        return NativeResult::Err(crate::error::create_type_error(vm, "SharedArrayBuffer internal state invalid"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "SharedArrayBuffer internal state invalid",
+        ));
     }
     NativeResult::Ok(new_val)
 }
@@ -608,22 +635,28 @@ pub(crate) fn array_buffer_payload<H: VmHost>(
     vm: &mut H, this_val: JsValue,
 ) -> Result<*mut ArrayBufferPayload, JsValue> {
     if !this_val.is_object() {
-        return Err(crate::error::create_type_error(vm, "ArrayBuffer method called on incompatible receiver"));
+        return Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "ArrayBuffer method called on incompatible receiver",
+        ));
     }
     let obj_ptr = this_val.as_js_object_ptr();
     if obj_ptr.is_null() {
-        return Err(crate::error::create_type_error(vm, "ArrayBuffer internal state invalid"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "ArrayBuffer internal state invalid"));
     }
     let obj = unsafe { &*obj_ptr };
     if !obj.is_array_buffer_obj() {
-        return Err(crate::error::create_type_error(vm, "ArrayBuffer method called on incompatible receiver"));
+        return Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "ArrayBuffer method called on incompatible receiver",
+        ));
     }
     let Some(payload_ptr) = obj.native_fn() else {
-        return Err(crate::error::create_type_error(vm, "ArrayBuffer internal state invalid"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "ArrayBuffer internal state invalid"));
     };
     let payload_ptr = payload_ptr.as_ptr() as *mut ArrayBufferPayload;
     if payload_ptr.is_null() {
-        return Err(crate::error::create_type_error(vm, "ArrayBuffer internal state invalid"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "ArrayBuffer internal state invalid"));
     }
     Ok(payload_ptr)
 }
@@ -645,7 +678,10 @@ pub(crate) fn array_buffer_payload<H: VmHost>(
 ///    后整数）。
 pub fn array_buffer_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     if !vm.constructing_native() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "ArrayBuffer must be called with new"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "ArrayBuffer must be called with new",
+        ));
     }
     let length = if args.len() > 1 { native_try!(to_index(vm, vm.reg(args[1]))) } else { 0 };
     // GetArrayBufferMaxByteLengthOption：None = 空（定长），Some(v) = 请求的
@@ -661,7 +697,7 @@ pub fn array_buffer_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeRes
             let si = vm.perm_intern("maxByteLength");
             let max_val = match vm.ordinary_get(options_obj, si, options) {
                 Ok(v) => v,
-                Err(err) => return NativeResult::Err(crate::native_result::engine_error(vm, &err)),
+                Err(err) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &err)),
             };
             if max_val.is_undefined() {
                 None
@@ -674,7 +710,7 @@ pub fn array_buffer_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeRes
     };
     if let Some(max) = max_opt {
         if length > max {
-            return NativeResult::Err(crate::error::create_range_error(vm, "invalid ArrayBuffer length"));
+            return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid ArrayBuffer length"));
         }
     }
     // GetPrototypeFromConstructor：prototype getter 可抛错，异常原值传播；
@@ -688,7 +724,7 @@ pub fn array_buffer_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeRes
         let proto_si = vm.perm_intern("prototype");
         let proto_val = match vm.ordinary_get(nt_obj, proto_si, new_target) {
             Ok(v) => v,
-            Err(err) => return NativeResult::Err(crate::native_result::engine_error(vm, &err)),
+            Err(err) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &err)),
         };
         if proto_val.is_object() {
             proto_val
@@ -700,7 +736,7 @@ pub fn array_buffer_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeRes
     };
     // 分配期上界：length 与 max 超引擎上限一律拒绝（ToIndex 阶段不校验）。
     if length > MAX_ARRAY_BUFFER_LENGTH || max_opt.is_some_and(|m| m > MAX_ARRAY_BUFFER_LENGTH) {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid ArrayBuffer length"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid ArrayBuffer length"));
     }
     // 存储态上限 = 请求上限 + 1（上限 0 与定长可分；定长存 0）。
     let obj_ptr = new_array_buffer(vm, vec![0; length], max_opt.map_or(0, |m| m + 1), proto);
@@ -714,7 +750,7 @@ pub fn array_buffer_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeRes
             JsValue::int(max as i32),
             oxide_types::object::PropAttributes::new(false, false, false),
         ) {
-            return NativeResult::Err(crate::native_result::engine_error(vm, &err));
+            return NativeResult::Err(oxide_runtime_api::engine_error(vm, &err));
         }
     }
     NativeResult::Ok(JsValue::from_js_object(obj_ptr))
@@ -790,10 +826,13 @@ pub fn array_buffer_mark_immutable<H: VmHost>(vm: &mut H, args: &[u8]) -> Native
     // SAFETY: payload_ptr 经 array_buffer_payload 校验为合法 ArrayBuffer 载荷。
     let payload = unsafe { &mut *payload_ptr };
     if payload.detached {
-        return NativeResult::Err(crate::error::create_type_error(vm, "ArrayBuffer internal state invalid"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "ArrayBuffer internal state invalid",
+        ));
     }
     if payload.max_byte_length != 0 {
-        return NativeResult::Err(crate::error::create_type_error(vm, "ArrayBuffer is not resizable"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "ArrayBuffer is not resizable"));
     }
     payload.immutable = true;
     NativeResult::Ok(this_val)
@@ -834,7 +873,7 @@ pub fn array_buffer_resize<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     // 状态位拷出后本次借用即结束，不跨 JS 调用点。
     let immutable = unsafe { &*payload_ptr }.immutable;
     if immutable {
-        return NativeResult::Err(crate::error::create_type_error(vm, "ArrayBuffer is immutable"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "ArrayBuffer is immutable"));
     }
     let new_val = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
     let new_length = native_try!(to_integer_or_infinity(vm, new_val));
@@ -846,15 +885,18 @@ pub fn array_buffer_resize<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let payload = unsafe { &mut *payload_ptr };
     let max = payload.max_byte_length;
     if payload.detached {
-        return NativeResult::Err(crate::error::create_type_error(vm, "ArrayBuffer internal state invalid"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "ArrayBuffer internal state invalid",
+        ));
     }
     if max == 0 {
-        return NativeResult::Err(crate::error::create_type_error(vm, "ArrayBuffer is not resizable"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "ArrayBuffer is not resizable"));
     }
     // 存储态上限 +1 编码：真实上限 = max - 1（上限 0 的缓冲区只许 resize(0)）。
     let real_max = max - 1;
     if new_length < 0.0 || new_length > real_max as f64 {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid ArrayBuffer length"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid ArrayBuffer length"));
     }
     payload.bytes.resize(new_length as usize, 0);
     NativeResult::Ok(JsValue::undefined())
@@ -883,24 +925,24 @@ fn ab_species_constructor<H: VmHost>(vm: &mut H, o_val: JsValue, default_ctor: J
     let ctor_key = vm.perm_intern("constructor");
     let c = match vm.ordinary_get(o_obj, ctor_key, o_val) {
         Ok(v) => v,
-        Err(msg) => return Err(crate::native_result::engine_error(vm, &msg)),
+        Err(msg) => return Err(oxide_runtime_api::engine_error(vm, &msg)),
     };
     if c.is_undefined() {
         return Ok(default_ctor);
     }
     if !c.is_object() {
-        return Err(crate::error::create_type_error(vm, "buffer constructor is not an object"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "buffer constructor is not an object"));
     }
     let species_key = encode_symbol_key(vm.realm_id(), WELL_KNOWN_SYMBOL_SPECIES);
     let s = match vm.ordinary_get(unsafe { &*c.as_js_object_ptr() }, species_key, c) {
         Ok(v) => v,
-        Err(msg) => return Err(crate::native_result::engine_error(vm, &msg)),
+        Err(msg) => return Err(oxide_runtime_api::engine_error(vm, &msg)),
     };
     let s = if s.is_null() { JsValue::undefined() } else { s };
     if s.is_undefined() {
         Ok(default_ctor)
-    } else if !crate::native_result::is_constructor_value(s) {
-        Err(crate::error::create_type_error(vm, "buffer species is not a constructor"))
+    } else if !oxide_runtime_api::is_constructor_value(s) {
+        Err(oxide_runtime_api::error::create_type_error(vm, "buffer species is not a constructor"))
     } else {
         Ok(s)
     }
@@ -934,7 +976,10 @@ pub fn array_buffer_slice<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     // 标量拷出后借用即结束，不跨 JS 调用窗口。
     let payload = unsafe { &*payload_ptr };
     if payload.detached {
-        return NativeResult::Err(crate::error::create_type_error(vm, "ArrayBuffer internal state invalid"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "ArrayBuffer internal state invalid",
+        ));
     }
     let len = payload.bytes.len();
     let start = if args.len() > 1 { Some(vm.reg(args[1])) } else { None };
@@ -956,26 +1001,29 @@ pub fn array_buffer_slice<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     // SAFETY: 重取的 payload_ptr 指向存活载荷盒；标量拷出后借用即结束。
     let payload = unsafe { &*payload_ptr };
     if payload.detached {
-        return NativeResult::Err(crate::error::create_type_error(vm, "ArrayBuffer internal state invalid"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "ArrayBuffer internal state invalid",
+        ));
     }
     let data = &payload.bytes;
     // 结果五检：AB 载荷槽 → detached → immutable → SameValue → 长度。
     let new_ptr = new_val.as_js_object_ptr();
     if new_ptr.is_null() {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "ArrayBuffer slice result is not an ArrayBuffer",
         ));
     }
     // SAFETY: new_val 为对象且指针非空，对象本 session 存活。
     let Some(new_payload) = array_buffer_payload_ptr(unsafe { &*new_ptr }) else {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "ArrayBuffer slice result is not an ArrayBuffer",
         ));
     };
     if new_payload.is_null() {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "ArrayBuffer slice result is not an ArrayBuffer",
         ));
@@ -983,19 +1031,28 @@ pub fn array_buffer_slice<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     // SAFETY: new_payload 经 array_buffer_payload_ptr 校验为 ArrayBuffer 载荷盒。
     let new_state = unsafe { &*new_payload };
     if new_state.detached {
-        return NativeResult::Err(crate::error::create_type_error(vm, "ArrayBuffer slice result is detached"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "ArrayBuffer slice result is detached",
+        ));
     }
     if new_state.immutable {
-        return NativeResult::Err(crate::error::create_type_error(vm, "ArrayBuffer slice result is immutable"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "ArrayBuffer slice result is immutable",
+        ));
     }
     if new_val == this_val {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "ArrayBuffer slice result must not be the source buffer",
         ));
     }
     if new_state.bytes.len() < new_len {
-        return NativeResult::Err(crate::error::create_type_error(vm, "ArrayBuffer slice result is too small"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "ArrayBuffer slice result is too small",
+        ));
     }
     // 活长度夹拷贝写入结果缓冲前区（构造器已零填充）：源中途收缩只拷现存
     // 字节，first 越界零拷。
@@ -1032,7 +1089,10 @@ pub fn array_buffer_slice_to_immutable<H: VmHost>(vm: &mut H, args: &[u8]) -> Na
     // 标量拷出后借用即结束，不跨 JS 调用窗口。
     let payload = unsafe { &*payload_ptr };
     if payload.detached {
-        return NativeResult::Err(crate::error::create_type_error(vm, "ArrayBuffer internal state invalid"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "ArrayBuffer internal state invalid",
+        ));
     }
     let len = payload.bytes.len();
     let start = if args.len() > 1 { Some(vm.reg(args[1])) } else { None };
@@ -1046,11 +1106,14 @@ pub fn array_buffer_slice_to_immutable<H: VmHost>(vm: &mut H, args: &[u8]) -> Na
     // SAFETY: 重取的 payload_ptr 指向存活载荷盒；标量拷出后借用即结束。
     let payload = unsafe { &*payload_ptr };
     if payload.detached {
-        return NativeResult::Err(crate::error::create_type_error(vm, "ArrayBuffer internal state invalid"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "ArrayBuffer internal state invalid",
+        ));
     }
     let data = &payload.bytes;
     if data.len() < final_ {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid ArrayBuffer length"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid ArrayBuffer length"));
     }
     // GetPrototypeFromConstructor(%ArrayBuffer%)：prototype 读为 JS 窗口
     // （访问器可被用户重定义），抛错传播；非对象回落默认原型。
@@ -1059,7 +1122,7 @@ pub fn array_buffer_slice_to_immutable<H: VmHost>(vm: &mut H, args: &[u8]) -> Na
     let proto_si = vm.perm_intern("prototype");
     let proto_val = match vm.ordinary_get(ctor_obj, proto_si, ctor_val) {
         Ok(v) => v,
-        Err(msg) => return NativeResult::Err(crate::native_result::engine_error(vm, &msg)),
+        Err(msg) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &msg)),
     };
     let proto = if proto_val.is_object() { proto_val } else { default_array_buffer_proto(vm) };
     // proto 读窗口可 detach/收缩/晋升源：再重取载荷重检 detached 与在界，
@@ -1069,11 +1132,14 @@ pub fn array_buffer_slice_to_immutable<H: VmHost>(vm: &mut H, args: &[u8]) -> Na
     // SAFETY: 重取的 payload_ptr 指向存活载荷盒；字节借出止于本语句。
     let payload = unsafe { &*payload_ptr };
     if payload.detached {
-        return NativeResult::Err(crate::error::create_type_error(vm, "ArrayBuffer internal state invalid"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "ArrayBuffer internal state invalid",
+        ));
     }
     let data = &payload.bytes;
     if data.len() < final_ {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid ArrayBuffer length"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid ArrayBuffer length"));
     }
     let out: Vec<u8> = data[first..first + new_len].to_vec();
     let dest_ptr = new_array_buffer(vm, out, 0, proto);
@@ -1141,18 +1207,21 @@ fn array_buffer_copy_and_detach<H: VmHost>(
         (if p.detached { 0 } else { p.bytes.len() }, p.max_byte_length, p.immutable, p.detached)
     };
     if detached {
-        return NativeResult::Err(crate::error::create_type_error(vm, "ArrayBuffer internal state invalid"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "ArrayBuffer internal state invalid",
+        ));
     }
     if immutable {
-        return NativeResult::Err(crate::error::create_type_error(vm, "ArrayBuffer is immutable"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "ArrayBuffer is immutable"));
     }
     // 保持性原样臂：resizable 源的真实上限（存储态 − 1）须容纳新长度
     // （ttf/tti 定长分配无上限约束）。
     if matches!(keep, TransferKeep::Preserve) && stored_max != 0 && new_len > stored_max - 1 {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid ArrayBuffer length"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid ArrayBuffer length"));
     }
     if new_len > MAX_ARRAY_BUFFER_LENGTH {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid ArrayBuffer length"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid ArrayBuffer length"));
     }
     // SAFETY: 重取的 payload_ptr 指向存活载荷盒；detached 已排除，字节区恒
     // 在场。字节借出止于本语句。

@@ -5,6 +5,8 @@ use oxide_runtime_api::{
     ToPrimitiveHint,
 };
 
+use oxide_builtins_typed_arrays::typed_array::{is_js_ws, parse_decimal_prefix};
+
 /// 整值且 i32 域内的有限数转 int 表示；-0 排除
 /// （int 表示丢符号，规范要求 `Number(-0)` 得 -0）。
 fn i32_of_integral(n: f64) -> Option<i32> {
@@ -119,27 +121,6 @@ pub fn number_is_finite<H: HostCalls + HostCoercion + HostErrors + HostKernel + 
         return NativeResult::Ok(JsValue::bool(false));
     }
     NativeResult::Ok(JsValue::bool(oxide_runtime_api::to_number(val).is_finite()))
-}
-
-/// 判定 parseInt/parseFloat 修剪时要剥掉的空白字符（规范 WhiteSpace 与
-/// LineTerminator 集合的并集）。
-///
-/// 与 Rust `char::is_whitespace` 的差异：规范集合不含 U+0085（NEL），手工
-/// 按白名单匹配避免误剥。
-pub(crate) fn is_js_ws(c: char) -> bool {
-    matches!(
-        c,
-        '\u{0009}' | '\u{000B}' | '\u{000C}' | '\u{0020}' | '\u{00A0}' | '\u{1680}' | '\u{2000}'
-            ..='\u{200A}'
-                | '\u{202F}'
-                | '\u{205F}'
-                | '\u{3000}'
-                | '\u{FEFF}'
-                | '\u{000A}'
-                | '\u{000D}'
-                | '\u{2028}'
-                | '\u{2029}'
-    )
 }
 
 /// ToInt32：把 f64 转成 mod 2^32 回绕的有符号 i32。
@@ -265,56 +246,6 @@ pub fn number_parse_int<H: HostCalls + HostCoercion + HostErrors + HostKernel + 
         NativeResult::Ok(JsValue::int(acc as i32))
     } else {
         NativeResult::Ok(JsValue::float(acc))
-    }
-}
-
-/// 按 StrDecimalLiteral 文法扫描最长合法十进制数字前缀：数字 + 至多一个
-/// '.'（'.' 后必须有数字，整数部分可为空）+ 可选指数（e/E 可带符号，
-/// mantissa 须先有数字，指数须有数字）。
-///
-/// # 边界与前提
-/// - 前缀值经 fast_float 正确舍入解析（溢出饱和为 ±Infinity）；
-/// - 无数字前缀（空串、'.'、'abc'、'1e'）返回 None；
-/// - 消费长度是前缀的字节长，调用方自取前缀语义（parseFloat）或全串语义
-///   （消费长度须等于全长，如 ToNumber 门）。
-pub(crate) fn parse_decimal_prefix(text: &str) -> Option<(f64, usize)> {
-    let b = text.as_bytes();
-    let mut i = 0usize;
-    let mut dot = false;
-    let mut mantissa_digits = 0usize;
-    let mut end = 0usize;
-    while i < b.len() {
-        let c = b[i];
-        if c.is_ascii_digit() {
-            mantissa_digits += 1;
-            end = i + 1;
-            i += 1;
-        } else if c == b'.' && !dot {
-            dot = true;
-            i += 1;
-        } else {
-            break;
-        }
-    }
-    // 指数部分：e/E [+/-] 数字，且 mantissa 必须先有数字；指数无数字则不含 'e'。
-    if i < b.len() && (b[i] == b'e' || b[i] == b'E') && mantissa_digits > 0 {
-        let mut j = i + 1;
-        if j < b.len() && (b[j] == b'+' || b[j] == b'-') {
-            j += 1;
-        }
-        if j < b.len() && b[j].is_ascii_digit() {
-            while j < b.len() && b[j].is_ascii_digit() {
-                j += 1;
-            }
-            end = j;
-        }
-    }
-    if mantissa_digits == 0 {
-        return None;
-    }
-    match fast_float::parse::<f64, _>(&text[..end]) {
-        Ok(v) => Some((v, end)),
-        Err(_) => None,
     }
 }
 

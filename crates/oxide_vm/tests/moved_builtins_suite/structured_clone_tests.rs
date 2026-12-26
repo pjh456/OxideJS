@@ -197,7 +197,7 @@ fn clone_with_options(vm: &mut Vm, value: JsValue, options: JsValue) -> Result<J
 
 /// 读 ArrayBuffer 载荷字节序列（detached 返回 None）。
 fn ab_bytes(ab: &JsObject) -> Option<Vec<u8>> {
-    let ptr = oxide_runtime_api::array_buffer::array_buffer_payload_ptr(ab)?;
+    let ptr = oxide_builtins_typed_arrays::array_buffer::array_buffer_payload_ptr(ab)?;
     // SAFETY: ptr 经 array_buffer_payload_ptr 校验为存活载荷盒。
     let p = unsafe { &*ptr };
     if p.detached {
@@ -208,10 +208,10 @@ fn ab_bytes(ab: &JsObject) -> Option<Vec<u8>> {
 }
 
 /// 读 TypedArray 视图状态盒（Copy）。
-fn ta_data(ta: &JsObject) -> oxide_builtins_primitives::typed_array::TypedArrayData {
+fn ta_data(ta: &JsObject) -> oxide_builtins_typed_arrays::typed_array::TypedArrayData {
     let ptr = ta
         .native_fn()
-        .map(|p| p.as_ptr() as *const oxide_builtins_primitives::typed_array::TypedArrayData)
+        .map(|p| p.as_ptr() as *const oxide_builtins_typed_arrays::typed_array::TypedArrayData)
         .unwrap();
     // SAFETY: ptr 经对象类型标签校验为存活状态盒。
     unsafe { *ptr }
@@ -293,7 +293,7 @@ fn clone_data_view() {
     assert!(cl.is_data_view_obj());
     let data_ptr = cl
         .native_fn()
-        .map(|p| p.as_ptr() as *const oxide_builtins_primitives::data_view::DataViewData)
+        .map(|p| p.as_ptr() as *const oxide_builtins_typed_arrays::data_view::DataViewData)
         .unwrap();
     // SAFETY: data_ptr 经对象类型标签校验为存活状态盒。
     let data = unsafe { *data_ptr };
@@ -311,8 +311,9 @@ fn clone_shared_array_buffer_shares_payload() {
     assert!(cl.is_shared_array_buffer_obj());
     // 两对象共享同一载荷盒（克隆侧写入对源侧可见）。
     let src_payload =
-        oxide_runtime_api::array_buffer::shared_array_buffer_payload_ptr(unsafe { &*v.as_js_object_ptr() }).unwrap();
-    let cl_payload = oxide_runtime_api::array_buffer::shared_array_buffer_payload_ptr(cl).unwrap();
+        oxide_builtins_typed_arrays::array_buffer::shared_array_buffer_payload_ptr(unsafe { &*v.as_js_object_ptr() })
+            .unwrap();
+    let cl_payload = oxide_builtins_typed_arrays::array_buffer::shared_array_buffer_payload_ptr(cl).unwrap();
     assert!(std::ptr::eq(src_payload, cl_payload), "克隆应共享同一载荷");
     // 内层字节缓冲为同一 Arc（克隆侧写入对源侧可见）。
     assert!(
@@ -602,14 +603,14 @@ fn clone_error_standard_type_keeps_proto() {
 
 /// 读 ArrayBuffer 载荷存储态上限（0 定长，非 0 为请求上限加 1）。
 fn ab_max_byte_length(ab: &JsObject) -> Option<usize> {
-    let ptr = oxide_runtime_api::array_buffer::array_buffer_payload_ptr(ab)?;
+    let ptr = oxide_builtins_typed_arrays::array_buffer::array_buffer_payload_ptr(ab)?;
     // SAFETY: ptr 经 array_buffer_payload_ptr 校验为存活载荷盒。
     Some(unsafe { &*ptr }.max_byte_length)
 }
 
 /// 读 ArrayBuffer 载荷 immutable 标志。
 fn ab_immutable(ab: &JsObject) -> Option<bool> {
-    let ptr = oxide_runtime_api::array_buffer::array_buffer_payload_ptr(ab)?;
+    let ptr = oxide_builtins_typed_arrays::array_buffer::array_buffer_payload_ptr(ab)?;
     // SAFETY: ptr 经 array_buffer_payload_ptr 校验为存活载荷盒。
     Some(unsafe { &*ptr }.immutable)
 }

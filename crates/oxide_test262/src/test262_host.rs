@@ -59,7 +59,7 @@ pub fn eval_script(vm: &mut Vm, args: &[u8]) -> NativeResult {
 /// 返回 undefined。
 pub fn detach_array_buffer(vm: &mut Vm, args: &[u8]) -> NativeResult {
     let this_val = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
-    oxide_runtime_api::array_buffer::detach_array_buffer_native::<Vm>(vm, this_val)
+    oxide_builtins_typed_arrays::array_buffer::detach_array_buffer_native::<Vm>(vm, this_val)
 }
 
 /// `$262.createRealm()`：跨 realm 未支持，抛能力缺失错误。

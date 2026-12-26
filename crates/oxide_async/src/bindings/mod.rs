@@ -995,17 +995,17 @@ pub fn bind_global_builtin_slots(
     );
     configure_existing_ctor(
         &world.array_buffer_constructor,
-        oxide_runtime_api::array_buffer::array_buffer_constructor::<crate::vm::Vm> as *const (),
+        oxide_builtins_typed_arrays::array_buffer::array_buffer_constructor::<crate::vm::Vm> as *const (),
         1,
     );
     configure_existing_ctor(
         &world.shared_array_buffer_constructor,
-        oxide_runtime_api::array_buffer::shared_array_buffer_constructor::<crate::vm::Vm> as *const (),
+        oxide_builtins_typed_arrays::array_buffer::shared_array_buffer_constructor::<crate::vm::Vm> as *const (),
         1,
     );
     configure_existing_ctor(
         &world.data_view_constructor,
-        oxide_builtins_primitives::data_view::data_view_constructor::<crate::vm::Vm> as *const (),
+        oxide_builtins_typed_arrays::data_view::data_view_constructor::<crate::vm::Vm> as *const (),
         1,
     );
     configure_existing_ctor(
@@ -1102,57 +1102,57 @@ pub fn bind_global_builtin_slots(
         (
             "Int8Array",
             &world.int8array_constructor,
-            oxide_builtins_primitives::typed_array::int8array_constructor::<crate::vm::Vm> as *const (),
+            oxide_builtins_typed_arrays::typed_array::int8array_constructor::<crate::vm::Vm> as *const (),
         ),
         (
             "Uint8Array",
             &world.uint8array_constructor,
-            oxide_builtins_primitives::typed_array::uint8array_constructor::<crate::vm::Vm> as *const (),
+            oxide_builtins_typed_arrays::typed_array::uint8array_constructor::<crate::vm::Vm> as *const (),
         ),
         (
             "Uint8ClampedArray",
             &world.uint8clampedarray_constructor,
-            oxide_builtins_primitives::typed_array::uint8clampedarray_constructor::<crate::vm::Vm> as *const (),
+            oxide_builtins_typed_arrays::typed_array::uint8clampedarray_constructor::<crate::vm::Vm> as *const (),
         ),
         (
             "Int16Array",
             &world.int16array_constructor,
-            oxide_builtins_primitives::typed_array::int16array_constructor::<crate::vm::Vm> as *const (),
+            oxide_builtins_typed_arrays::typed_array::int16array_constructor::<crate::vm::Vm> as *const (),
         ),
         (
             "Uint16Array",
             &world.uint16array_constructor,
-            oxide_builtins_primitives::typed_array::uint16array_constructor::<crate::vm::Vm> as *const (),
+            oxide_builtins_typed_arrays::typed_array::uint16array_constructor::<crate::vm::Vm> as *const (),
         ),
         (
             "Int32Array",
             &world.int32array_constructor,
-            oxide_builtins_primitives::typed_array::int32array_constructor::<crate::vm::Vm> as *const (),
+            oxide_builtins_typed_arrays::typed_array::int32array_constructor::<crate::vm::Vm> as *const (),
         ),
         (
             "Uint32Array",
             &world.uint32array_constructor,
-            oxide_builtins_primitives::typed_array::uint32array_constructor::<crate::vm::Vm> as *const (),
+            oxide_builtins_typed_arrays::typed_array::uint32array_constructor::<crate::vm::Vm> as *const (),
         ),
         (
             "Float32Array",
             &world.float32array_constructor,
-            oxide_builtins_primitives::typed_array::float32array_constructor::<crate::vm::Vm> as *const (),
+            oxide_builtins_typed_arrays::typed_array::float32array_constructor::<crate::vm::Vm> as *const (),
         ),
         (
             "Float64Array",
             &world.float64array_constructor,
-            oxide_builtins_primitives::typed_array::float64array_constructor::<crate::vm::Vm> as *const (),
+            oxide_builtins_typed_arrays::typed_array::float64array_constructor::<crate::vm::Vm> as *const (),
         ),
         (
             "BigInt64Array",
             &world.bigint64array_constructor,
-            oxide_builtins_primitives::typed_array::bigint64array_constructor::<crate::vm::Vm> as *const (),
+            oxide_builtins_typed_arrays::typed_array::bigint64array_constructor::<crate::vm::Vm> as *const (),
         ),
         (
             "BigUint64Array",
             &world.biguint64array_constructor,
-            oxide_builtins_primitives::typed_array::biguint64array_constructor::<crate::vm::Vm> as *const (),
+            oxide_builtins_typed_arrays::typed_array::biguint64array_constructor::<crate::vm::Vm> as *const (),
         ),
     ] {
         configure_existing_ctor(ctor, native_fn, 3);

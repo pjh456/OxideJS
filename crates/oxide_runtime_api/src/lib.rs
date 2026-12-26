@@ -15,9 +15,10 @@
 //! Proxy、Console、全局函数（URI 编解码与 Annex B escape/unescape）、占位 stub、
 //! Iterator、JSON、模块命名空间 `__module*` native 组与 toSource 落
 //! `oxide_builtins_core`（均为 `oxide_builtins` 的嵌套 crate）；原始值域
-//! （number、math、boolean、symbol、date）与 TypedArray/DataView、
-//! `builtin_specs` 表落 `oxide_builtins_primitives`，String 与 RegExp 落
-//! `oxide_builtins_string`，Array 落 `oxide_builtins_array`，Event 族、
+//! （number、math、boolean、symbol、date）与 `builtin_specs` 表落
+//! `oxide_builtins_primitives`，String 与 RegExp 落
+//! `oxide_builtins_string`，ArrayBuffer、Atomics、TypedArray、DataView 与
+//! base64/hex 编解码落 `oxide_builtins_typed_arrays`，Array 落 `oxide_builtins_array`，Event 族、
 //! MessageChannel/MessageValue/BroadcastChannel、structuredClone 与
 //! DisposableStack 落 `oxide_builtins_host`。Array 域共享助手（`from_engine_error`、
 //! `create_new_array`、`to_integer_or_infinity_bounded`、`is_constructor_value`、
@@ -28,10 +29,6 @@
 // 自引用别名：迁入的内置实现模块保留 `oxide_runtime_api::` 路径写法。
 extern crate self as oxide_runtime_api;
 
-/// ArrayBuffer 内置对象实现（字节缓冲区与 byteLength/slice/isView）。
-pub mod array_buffer;
-/// Atomics 全局纯对象实现（10 个原子方法，单线程退化读-改-写）。
-pub mod atomics;
 /// BigInt 内置对象实现（constructor 与 prototype 的 toString）。
 pub mod bigint;
 /// builtins 层日志宏（`builtins_error`/`builtins_info` 等），target 为 `oxide::builtins`。
@@ -48,10 +45,8 @@ pub mod module_ns;
 /// Set 存储结构常驻模块（`SetKey` 键包装与 `SetInner` 类型别名）；Set 内置
 /// 方法在 `oxide_builtins_collections::set`。
 pub mod set;
-/// TypedArray base64/hex 编解码纯函数（FromBase64/FromHex 状态机与编码输出）。
-pub mod ta_codec;
-/// TypedArray/DataView 载荷类型与 vtable（实现在 `oxide_builtins_primitives`，
-/// runtime_api 属性路径经 vtable 分派，对本 crate 外的 primitives 零依赖）。
+/// TypedArray/DataView 载荷类型与 vtable（实现在 `oxide_builtins_typed_arrays`，
+/// runtime_api 属性路径经 vtable 分派，对本 crate 外的 builtins 零依赖）。
 pub mod ta_view;
 
 /// 内置绑定声明式注册表（`BuiltinSpec` / `BuiltinRegistry` 与静态注入钩子）。

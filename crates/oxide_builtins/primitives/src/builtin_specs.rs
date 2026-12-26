@@ -1053,13 +1053,13 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
         BuiltinCtorSlot::ArrayBufferConstructor,
         1,
         1,
-        oxide_runtime_api::array_buffer::array_buffer_constructor::<V> as *const (),
+        oxide_builtins_typed_arrays::array_buffer::array_buffer_constructor::<V> as *const (),
     ));
     specs.push(BuiltinSpec::ctor_method(
         "isView",
         BuiltinCtorSlot::ArrayBufferConstructor,
         1,
-        oxide_runtime_api::array_buffer::array_buffer_is_view::<V> as *const (),
+        oxide_builtins_typed_arrays::array_buffer::array_buffer_is_view::<V> as *const (),
     ));
     specs.push(BuiltinSpec::ctor_symbol_getter(
         "get [Symbol.species]",
@@ -1068,42 +1068,70 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
         oxide_builtins_array::array::array_species_get::<V> as *const (),
     ));
     for (name, fn_ptr, nargs) in [
-        ("resize", oxide_runtime_api::array_buffer::array_buffer_resize::<V> as *const (), 1),
-        ("slice", oxide_runtime_api::array_buffer::array_buffer_slice::<V> as *const (), 2),
         (
-            "sliceToImmutable",
-            oxide_runtime_api::array_buffer::array_buffer_slice_to_immutable::<V> as *const (),
+            "resize",
+            oxide_builtins_typed_arrays::array_buffer::array_buffer_resize::<V> as *const (),
+            1,
+        ),
+        (
+            "slice",
+            oxide_builtins_typed_arrays::array_buffer::array_buffer_slice::<V> as *const (),
             2,
         ),
-        ("toString", oxide_runtime_api::array_buffer::array_buffer_to_string::<V> as *const (), 0),
         (
-            "markImmutable",
-            oxide_runtime_api::array_buffer::array_buffer_mark_immutable::<V> as *const (),
+            "sliceToImmutable",
+            oxide_builtins_typed_arrays::array_buffer::array_buffer_slice_to_immutable::<V> as *const (),
+            2,
+        ),
+        (
+            "toString",
+            oxide_builtins_typed_arrays::array_buffer::array_buffer_to_string::<V> as *const (),
             0,
         ),
-        ("transfer", oxide_runtime_api::array_buffer::array_buffer_transfer::<V> as *const (), 0),
+        (
+            "markImmutable",
+            oxide_builtins_typed_arrays::array_buffer::array_buffer_mark_immutable::<V> as *const (),
+            0,
+        ),
+        (
+            "transfer",
+            oxide_builtins_typed_arrays::array_buffer::array_buffer_transfer::<V> as *const (),
+            0,
+        ),
         (
             "transferToFixedLength",
-            oxide_runtime_api::array_buffer::array_buffer_transfer_to_fixed_length::<V> as *const (),
+            oxide_builtins_typed_arrays::array_buffer::array_buffer_transfer_to_fixed_length::<V> as *const (),
             0,
         ),
         (
             "transferToImmutable",
-            oxide_runtime_api::array_buffer::array_buffer_transfer_to_immutable::<V> as *const (),
+            oxide_builtins_typed_arrays::array_buffer::array_buffer_transfer_to_immutable::<V> as *const (),
             0,
         ),
     ] {
         specs.push(BuiltinSpec::proto_method(name, BuiltinCtorSlot::ArrayBufferConstructor, nargs, fn_ptr));
     }
     for (name, fn_ptr) in [
-        ("byteLength", oxide_runtime_api::array_buffer::array_buffer_byte_length::<V> as *const ()),
-        ("resizable", oxide_runtime_api::array_buffer::array_buffer_resizable::<V> as *const ()),
+        (
+            "byteLength",
+            oxide_builtins_typed_arrays::array_buffer::array_buffer_byte_length::<V> as *const (),
+        ),
+        (
+            "resizable",
+            oxide_builtins_typed_arrays::array_buffer::array_buffer_resizable::<V> as *const (),
+        ),
         (
             "maxByteLength",
-            oxide_runtime_api::array_buffer::array_buffer_max_byte_length::<V> as *const (),
+            oxide_builtins_typed_arrays::array_buffer::array_buffer_max_byte_length::<V> as *const (),
         ),
-        ("immutable", oxide_runtime_api::array_buffer::array_buffer_immutable::<V> as *const ()),
-        ("detached", oxide_runtime_api::array_buffer::array_buffer_detached::<V> as *const ()),
+        (
+            "immutable",
+            oxide_builtins_typed_arrays::array_buffer::array_buffer_immutable::<V> as *const (),
+        ),
+        (
+            "detached",
+            oxide_builtins_typed_arrays::array_buffer::array_buffer_detached::<V> as *const (),
+        ),
     ] {
         specs.push(BuiltinSpec::proto_accessor_getter(name, BuiltinCtorSlot::ArrayBufferConstructor, fn_ptr));
     }
@@ -1113,11 +1141,19 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
         BuiltinCtorSlot::SharedArrayBufferConstructor,
         1,
         1,
-        oxide_runtime_api::array_buffer::shared_array_buffer_constructor::<V> as *const (),
+        oxide_builtins_typed_arrays::array_buffer::shared_array_buffer_constructor::<V> as *const (),
     ));
     for (name, fn_ptr, nargs) in [
-        ("grow", oxide_runtime_api::array_buffer::shared_array_buffer_grow::<V> as *const (), 1),
-        ("slice", oxide_runtime_api::array_buffer::shared_array_buffer_slice::<V> as *const (), 2),
+        (
+            "grow",
+            oxide_builtins_typed_arrays::array_buffer::shared_array_buffer_grow::<V> as *const (),
+            1,
+        ),
+        (
+            "slice",
+            oxide_builtins_typed_arrays::array_buffer::shared_array_buffer_slice::<V> as *const (),
+            2,
+        ),
     ] {
         specs.push(BuiltinSpec::proto_method(
             name,
@@ -1129,15 +1165,15 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
     for (name, fn_ptr) in [
         (
             "byteLength",
-            oxide_runtime_api::array_buffer::shared_array_buffer_byte_length::<V> as *const (),
+            oxide_builtins_typed_arrays::array_buffer::shared_array_buffer_byte_length::<V> as *const (),
         ),
         (
             "maxByteLength",
-            oxide_runtime_api::array_buffer::shared_array_buffer_max_byte_length::<V> as *const (),
+            oxide_builtins_typed_arrays::array_buffer::shared_array_buffer_max_byte_length::<V> as *const (),
         ),
         (
             "growable",
-            oxide_runtime_api::array_buffer::shared_array_buffer_growable::<V> as *const (),
+            oxide_builtins_typed_arrays::array_buffer::shared_array_buffer_growable::<V> as *const (),
         ),
     ] {
         specs.push(BuiltinSpec::proto_accessor_getter(
@@ -1152,39 +1188,132 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
         BuiltinCtorSlot::DataViewConstructor,
         1,
         1,
-        crate::data_view::data_view_constructor::<V> as *const (),
+        oxide_builtins_typed_arrays::data_view::data_view_constructor::<V> as *const (),
     ));
     for (name, fn_ptr, nargs) in [
-        ("getInt8", crate::data_view::data_view_get_int8::<V> as *const (), 1),
-        ("getUint8", crate::data_view::data_view_get_uint8::<V> as *const (), 1),
-        ("getInt16", crate::data_view::data_view_get_int16::<V> as *const (), 1),
-        ("getUint16", crate::data_view::data_view_get_uint16::<V> as *const (), 1),
-        ("getInt32", crate::data_view::data_view_get_int32::<V> as *const (), 1),
-        ("getUint32", crate::data_view::data_view_get_uint32::<V> as *const (), 1),
-        ("getFloat32", crate::data_view::data_view_get_float32::<V> as *const (), 1),
-        ("getFloat16", crate::data_view::data_view_get_float16::<V> as *const (), 1),
-        ("getFloat64", crate::data_view::data_view_get_float64::<V> as *const (), 1),
-        ("getBigInt64", crate::data_view::data_view_get_big_int64::<V> as *const (), 1),
-        ("getBigUint64", crate::data_view::data_view_get_big_uint64::<V> as *const (), 1),
-        ("setInt8", crate::data_view::data_view_set_int8::<V> as *const (), 2),
-        ("setUint8", crate::data_view::data_view_set_uint8::<V> as *const (), 2),
-        ("setInt16", crate::data_view::data_view_set_int16::<V> as *const (), 2),
-        ("setUint16", crate::data_view::data_view_set_uint16::<V> as *const (), 2),
-        ("setInt32", crate::data_view::data_view_set_int32::<V> as *const (), 2),
-        ("setUint32", crate::data_view::data_view_set_uint32::<V> as *const (), 2),
-        ("setFloat32", crate::data_view::data_view_set_float32::<V> as *const (), 2),
-        ("setFloat16", crate::data_view::data_view_set_float16::<V> as *const (), 2),
-        ("setFloat64", crate::data_view::data_view_set_float64::<V> as *const (), 2),
-        ("setBigInt64", crate::data_view::data_view_set_big_int64::<V> as *const (), 2),
-        ("setBigUint64", crate::data_view::data_view_set_big_uint64::<V> as *const (), 2),
-        ("toString", crate::data_view::data_view_to_string::<V> as *const (), 0),
+        ("getInt8", oxide_builtins_typed_arrays::data_view::data_view_get_int8::<V> as *const (), 1),
+        (
+            "getUint8",
+            oxide_builtins_typed_arrays::data_view::data_view_get_uint8::<V> as *const (),
+            1,
+        ),
+        (
+            "getInt16",
+            oxide_builtins_typed_arrays::data_view::data_view_get_int16::<V> as *const (),
+            1,
+        ),
+        (
+            "getUint16",
+            oxide_builtins_typed_arrays::data_view::data_view_get_uint16::<V> as *const (),
+            1,
+        ),
+        (
+            "getInt32",
+            oxide_builtins_typed_arrays::data_view::data_view_get_int32::<V> as *const (),
+            1,
+        ),
+        (
+            "getUint32",
+            oxide_builtins_typed_arrays::data_view::data_view_get_uint32::<V> as *const (),
+            1,
+        ),
+        (
+            "getFloat32",
+            oxide_builtins_typed_arrays::data_view::data_view_get_float32::<V> as *const (),
+            1,
+        ),
+        (
+            "getFloat16",
+            oxide_builtins_typed_arrays::data_view::data_view_get_float16::<V> as *const (),
+            1,
+        ),
+        (
+            "getFloat64",
+            oxide_builtins_typed_arrays::data_view::data_view_get_float64::<V> as *const (),
+            1,
+        ),
+        (
+            "getBigInt64",
+            oxide_builtins_typed_arrays::data_view::data_view_get_big_int64::<V> as *const (),
+            1,
+        ),
+        (
+            "getBigUint64",
+            oxide_builtins_typed_arrays::data_view::data_view_get_big_uint64::<V> as *const (),
+            1,
+        ),
+        ("setInt8", oxide_builtins_typed_arrays::data_view::data_view_set_int8::<V> as *const (), 2),
+        (
+            "setUint8",
+            oxide_builtins_typed_arrays::data_view::data_view_set_uint8::<V> as *const (),
+            2,
+        ),
+        (
+            "setInt16",
+            oxide_builtins_typed_arrays::data_view::data_view_set_int16::<V> as *const (),
+            2,
+        ),
+        (
+            "setUint16",
+            oxide_builtins_typed_arrays::data_view::data_view_set_uint16::<V> as *const (),
+            2,
+        ),
+        (
+            "setInt32",
+            oxide_builtins_typed_arrays::data_view::data_view_set_int32::<V> as *const (),
+            2,
+        ),
+        (
+            "setUint32",
+            oxide_builtins_typed_arrays::data_view::data_view_set_uint32::<V> as *const (),
+            2,
+        ),
+        (
+            "setFloat32",
+            oxide_builtins_typed_arrays::data_view::data_view_set_float32::<V> as *const (),
+            2,
+        ),
+        (
+            "setFloat16",
+            oxide_builtins_typed_arrays::data_view::data_view_set_float16::<V> as *const (),
+            2,
+        ),
+        (
+            "setFloat64",
+            oxide_builtins_typed_arrays::data_view::data_view_set_float64::<V> as *const (),
+            2,
+        ),
+        (
+            "setBigInt64",
+            oxide_builtins_typed_arrays::data_view::data_view_set_big_int64::<V> as *const (),
+            2,
+        ),
+        (
+            "setBigUint64",
+            oxide_builtins_typed_arrays::data_view::data_view_set_big_uint64::<V> as *const (),
+            2,
+        ),
+        (
+            "toString",
+            oxide_builtins_typed_arrays::data_view::data_view_to_string::<V> as *const (),
+            0,
+        ),
     ] {
         specs.push(BuiltinSpec::proto_method(name, BuiltinCtorSlot::DataViewConstructor, nargs, fn_ptr));
     }
     for (name, fn_ptr) in [
-        ("buffer", crate::data_view::data_view_buffer_getter::<V> as *const ()),
-        ("byteOffset", crate::data_view::data_view_byte_offset_getter::<V> as *const ()),
-        ("byteLength", crate::data_view::data_view_byte_length_getter::<V> as *const ()),
+        (
+            "buffer",
+            oxide_builtins_typed_arrays::data_view::data_view_buffer_getter::<V> as *const (),
+        ),
+        (
+            "byteOffset",
+            oxide_builtins_typed_arrays::data_view::data_view_byte_offset_getter::<V> as *const (),
+        ),
+        (
+            "byteLength",
+            oxide_builtins_typed_arrays::data_view::data_view_byte_length_getter::<V> as *const (),
+        ),
     ] {
         specs.push(BuiltinSpec::proto_accessor_getter(name, BuiltinCtorSlot::DataViewConstructor, fn_ptr));
     }
@@ -1192,8 +1321,8 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
     // @@toStringTag 符号访问器与 Uint8Array base64/hex 特置；11 个具体构造器
     // （configure 与 global 名、BYTES_PER_ELEMENT 由 VM 侧安装）。
     for (name, fn_ptr, nargs) in [
-        ("of", crate::typed_array::typed_array_of::<V> as *const (), 0),
-        ("from", crate::typed_array::typed_array_from::<V> as *const (), 1),
+        ("of", oxide_builtins_typed_arrays::typed_array::typed_array_of::<V> as *const (), 0),
+        ("from", oxide_builtins_typed_arrays::typed_array::typed_array_from::<V> as *const (), 1),
     ] {
         specs.push(BuiltinSpec::ctor_method(
             name,
@@ -1203,36 +1332,108 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
         ));
     }
     for (name, fn_ptr, nargs) in [
-        ("at", crate::typed_array::typed_array_at::<V> as *const (), 1),
-        ("fill", crate::typed_array::typed_array_fill::<V> as *const (), 1),
-        ("set", crate::typed_array::typed_array_set::<V> as *const (), 1),
-        ("slice", crate::typed_array::typed_array_slice::<V> as *const (), 2),
-        ("subarray", crate::typed_array::typed_array_subarray::<V> as *const (), 2),
-        ("map", crate::typed_array::typed_array_map::<V> as *const (), 1),
-        ("filter", crate::typed_array::typed_array_filter::<V> as *const (), 1),
-        ("reduce", crate::typed_array::typed_array_reduce::<V> as *const (), 1),
-        ("reduceRight", crate::typed_array::typed_array_reduce_right::<V> as *const (), 1),
-        ("forEach", crate::typed_array::typed_array_for_each::<V> as *const (), 1),
-        ("every", crate::typed_array::typed_array_every::<V> as *const (), 1),
-        ("some", crate::typed_array::typed_array_some::<V> as *const (), 1),
-        ("find", crate::typed_array::typed_array_find::<V> as *const (), 1),
-        ("findIndex", crate::typed_array::typed_array_find_index::<V> as *const (), 1),
-        ("findLast", crate::typed_array::typed_array_find_last::<V> as *const (), 1),
-        ("findLastIndex", crate::typed_array::typed_array_find_last_index::<V> as *const (), 1),
-        ("indexOf", crate::typed_array::typed_array_index_of::<V> as *const (), 1),
-        ("lastIndexOf", crate::typed_array::typed_array_last_index_of::<V> as *const (), 1),
-        ("includes", crate::typed_array::typed_array_includes::<V> as *const (), 1),
-        ("join", crate::typed_array::typed_array_join::<V> as *const (), 1),
-        ("values", crate::typed_array::typed_array_values::<V> as *const (), 0),
-        ("keys", crate::typed_array::typed_array_keys::<V> as *const (), 0),
-        ("entries", crate::typed_array::typed_array_entries::<V> as *const (), 0),
-        ("sort", crate::typed_array::typed_array_sort::<V> as *const (), 1),
-        ("reverse", crate::typed_array::typed_array_reverse::<V> as *const (), 0),
-        ("copyWithin", crate::typed_array::typed_array_copy_within::<V> as *const (), 2),
-        ("toLocaleString", crate::typed_array::typed_array_to_locale_string::<V> as *const (), 0),
-        ("toReversed", crate::typed_array::typed_array_to_reversed::<V> as *const (), 0),
-        ("toSorted", crate::typed_array::typed_array_to_sorted::<V> as *const (), 1),
-        ("with", crate::typed_array::typed_array_with::<V> as *const (), 2),
+        ("at", oxide_builtins_typed_arrays::typed_array::typed_array_at::<V> as *const (), 1),
+        ("fill", oxide_builtins_typed_arrays::typed_array::typed_array_fill::<V> as *const (), 1),
+        ("set", oxide_builtins_typed_arrays::typed_array::typed_array_set::<V> as *const (), 1),
+        ("slice", oxide_builtins_typed_arrays::typed_array::typed_array_slice::<V> as *const (), 2),
+        (
+            "subarray",
+            oxide_builtins_typed_arrays::typed_array::typed_array_subarray::<V> as *const (),
+            2,
+        ),
+        ("map", oxide_builtins_typed_arrays::typed_array::typed_array_map::<V> as *const (), 1),
+        (
+            "filter",
+            oxide_builtins_typed_arrays::typed_array::typed_array_filter::<V> as *const (),
+            1,
+        ),
+        (
+            "reduce",
+            oxide_builtins_typed_arrays::typed_array::typed_array_reduce::<V> as *const (),
+            1,
+        ),
+        (
+            "reduceRight",
+            oxide_builtins_typed_arrays::typed_array::typed_array_reduce_right::<V> as *const (),
+            1,
+        ),
+        (
+            "forEach",
+            oxide_builtins_typed_arrays::typed_array::typed_array_for_each::<V> as *const (),
+            1,
+        ),
+        ("every", oxide_builtins_typed_arrays::typed_array::typed_array_every::<V> as *const (), 1),
+        ("some", oxide_builtins_typed_arrays::typed_array::typed_array_some::<V> as *const (), 1),
+        ("find", oxide_builtins_typed_arrays::typed_array::typed_array_find::<V> as *const (), 1),
+        (
+            "findIndex",
+            oxide_builtins_typed_arrays::typed_array::typed_array_find_index::<V> as *const (),
+            1,
+        ),
+        (
+            "findLast",
+            oxide_builtins_typed_arrays::typed_array::typed_array_find_last::<V> as *const (),
+            1,
+        ),
+        (
+            "findLastIndex",
+            oxide_builtins_typed_arrays::typed_array::typed_array_find_last_index::<V> as *const (),
+            1,
+        ),
+        (
+            "indexOf",
+            oxide_builtins_typed_arrays::typed_array::typed_array_index_of::<V> as *const (),
+            1,
+        ),
+        (
+            "lastIndexOf",
+            oxide_builtins_typed_arrays::typed_array::typed_array_last_index_of::<V> as *const (),
+            1,
+        ),
+        (
+            "includes",
+            oxide_builtins_typed_arrays::typed_array::typed_array_includes::<V> as *const (),
+            1,
+        ),
+        ("join", oxide_builtins_typed_arrays::typed_array::typed_array_join::<V> as *const (), 1),
+        (
+            "values",
+            oxide_builtins_typed_arrays::typed_array::typed_array_values::<V> as *const (),
+            0,
+        ),
+        ("keys", oxide_builtins_typed_arrays::typed_array::typed_array_keys::<V> as *const (), 0),
+        (
+            "entries",
+            oxide_builtins_typed_arrays::typed_array::typed_array_entries::<V> as *const (),
+            0,
+        ),
+        ("sort", oxide_builtins_typed_arrays::typed_array::typed_array_sort::<V> as *const (), 1),
+        (
+            "reverse",
+            oxide_builtins_typed_arrays::typed_array::typed_array_reverse::<V> as *const (),
+            0,
+        ),
+        (
+            "copyWithin",
+            oxide_builtins_typed_arrays::typed_array::typed_array_copy_within::<V> as *const (),
+            2,
+        ),
+        (
+            "toLocaleString",
+            oxide_builtins_typed_arrays::typed_array::typed_array_to_locale_string::<V> as *const (),
+            0,
+        ),
+        (
+            "toReversed",
+            oxide_builtins_typed_arrays::typed_array::typed_array_to_reversed::<V> as *const (),
+            0,
+        ),
+        (
+            "toSorted",
+            oxide_builtins_typed_arrays::typed_array::typed_array_to_sorted::<V> as *const (),
+            1,
+        ),
+        ("with", oxide_builtins_typed_arrays::typed_array::typed_array_with::<V> as *const (), 2),
     ] {
         specs.push(BuiltinSpec::proto_method(
             name,
@@ -1242,10 +1443,22 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
         ));
     }
     for (name, fn_ptr) in [
-        ("buffer", crate::typed_array::typed_array_buffer_getter::<V> as *const ()),
-        ("byteOffset", crate::typed_array::typed_array_byte_offset_getter::<V> as *const ()),
-        ("byteLength", crate::typed_array::typed_array_byte_length_getter::<V> as *const ()),
-        ("length", crate::typed_array::typed_array_length_getter::<V> as *const ()),
+        (
+            "buffer",
+            oxide_builtins_typed_arrays::typed_array::typed_array_buffer_getter::<V> as *const (),
+        ),
+        (
+            "byteOffset",
+            oxide_builtins_typed_arrays::typed_array::typed_array_byte_offset_getter::<V> as *const (),
+        ),
+        (
+            "byteLength",
+            oxide_builtins_typed_arrays::typed_array::typed_array_byte_length_getter::<V> as *const (),
+        ),
+        (
+            "length",
+            oxide_builtins_typed_arrays::typed_array::typed_array_length_getter::<V> as *const (),
+        ),
     ] {
         specs.push(BuiltinSpec::proto_accessor_getter(
             name,
@@ -1257,19 +1470,39 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
         "get [Symbol.toStringTag]",
         BuiltinCtorSlot::TypedArrayAbstractConstructor,
         oxide_types::private_key::WELL_KNOWN_SYMBOL_TO_STRING_TAG,
-        crate::typed_array::typed_array_to_string_tag_getter::<V> as *const (),
+        oxide_builtins_typed_arrays::typed_array::typed_array_to_string_tag_getter::<V> as *const (),
     ));
     for (name, fn_ptr, nargs) in [
-        ("toBase64", crate::typed_array::uint8array_to_base64::<V> as *const (), 0),
-        ("toHex", crate::typed_array::uint8array_to_hex::<V> as *const (), 0),
-        ("setFromBase64", crate::typed_array::uint8array_set_from_base64::<V> as *const (), 1),
-        ("setFromHex", crate::typed_array::uint8array_set_from_hex::<V> as *const (), 1),
+        (
+            "toBase64",
+            oxide_builtins_typed_arrays::typed_array::uint8array_to_base64::<V> as *const (),
+            0,
+        ),
+        ("toHex", oxide_builtins_typed_arrays::typed_array::uint8array_to_hex::<V> as *const (), 0),
+        (
+            "setFromBase64",
+            oxide_builtins_typed_arrays::typed_array::uint8array_set_from_base64::<V> as *const (),
+            1,
+        ),
+        (
+            "setFromHex",
+            oxide_builtins_typed_arrays::typed_array::uint8array_set_from_hex::<V> as *const (),
+            1,
+        ),
     ] {
         specs.push(BuiltinSpec::proto_method(name, BuiltinCtorSlot::Uint8ArrayConstructor, nargs, fn_ptr));
     }
     for (name, fn_ptr, nargs) in [
-        ("fromBase64", crate::typed_array::uint8array_from_base64::<V> as *const (), 1),
-        ("fromHex", crate::typed_array::uint8array_from_hex::<V> as *const (), 1),
+        (
+            "fromBase64",
+            oxide_builtins_typed_arrays::typed_array::uint8array_from_base64::<V> as *const (),
+            1,
+        ),
+        (
+            "fromHex",
+            oxide_builtins_typed_arrays::typed_array::uint8array_from_hex::<V> as *const (),
+            1,
+        ),
     ] {
         specs.push(BuiltinSpec::ctor_method(name, BuiltinCtorSlot::Uint8ArrayConstructor, nargs, fn_ptr));
     }
@@ -1277,57 +1510,57 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
         (
             "Int8Array",
             BuiltinCtorSlot::Int8ArrayConstructor,
-            crate::typed_array::int8array_constructor::<V> as *const (),
+            oxide_builtins_typed_arrays::typed_array::int8array_constructor::<V> as *const (),
         ),
         (
             "Uint8Array",
             BuiltinCtorSlot::Uint8ArrayConstructor,
-            crate::typed_array::uint8array_constructor::<V> as *const (),
+            oxide_builtins_typed_arrays::typed_array::uint8array_constructor::<V> as *const (),
         ),
         (
             "Uint8ClampedArray",
             BuiltinCtorSlot::Uint8ClampedArrayConstructor,
-            crate::typed_array::uint8clampedarray_constructor::<V> as *const (),
+            oxide_builtins_typed_arrays::typed_array::uint8clampedarray_constructor::<V> as *const (),
         ),
         (
             "Int16Array",
             BuiltinCtorSlot::Int16ArrayConstructor,
-            crate::typed_array::int16array_constructor::<V> as *const (),
+            oxide_builtins_typed_arrays::typed_array::int16array_constructor::<V> as *const (),
         ),
         (
             "Uint16Array",
             BuiltinCtorSlot::Uint16ArrayConstructor,
-            crate::typed_array::uint16array_constructor::<V> as *const (),
+            oxide_builtins_typed_arrays::typed_array::uint16array_constructor::<V> as *const (),
         ),
         (
             "Int32Array",
             BuiltinCtorSlot::Int32ArrayConstructor,
-            crate::typed_array::int32array_constructor::<V> as *const (),
+            oxide_builtins_typed_arrays::typed_array::int32array_constructor::<V> as *const (),
         ),
         (
             "Uint32Array",
             BuiltinCtorSlot::Uint32ArrayConstructor,
-            crate::typed_array::uint32array_constructor::<V> as *const (),
+            oxide_builtins_typed_arrays::typed_array::uint32array_constructor::<V> as *const (),
         ),
         (
             "Float32Array",
             BuiltinCtorSlot::Float32ArrayConstructor,
-            crate::typed_array::float32array_constructor::<V> as *const (),
+            oxide_builtins_typed_arrays::typed_array::float32array_constructor::<V> as *const (),
         ),
         (
             "Float64Array",
             BuiltinCtorSlot::Float64ArrayConstructor,
-            crate::typed_array::float64array_constructor::<V> as *const (),
+            oxide_builtins_typed_arrays::typed_array::float64array_constructor::<V> as *const (),
         ),
         (
             "BigInt64Array",
             BuiltinCtorSlot::BigInt64ArrayConstructor,
-            crate::typed_array::bigint64array_constructor::<V> as *const (),
+            oxide_builtins_typed_arrays::typed_array::bigint64array_constructor::<V> as *const (),
         ),
         (
             "BigUint64Array",
             BuiltinCtorSlot::BigUint64ArrayConstructor,
-            crate::typed_array::biguint64array_constructor::<V> as *const (),
+            oxide_builtins_typed_arrays::typed_array::biguint64array_constructor::<V> as *const (),
         ),
     ] {
         specs.push(BuiltinSpec::global_constructor(name, ctor_slot, 3, 3, fn_ptr));
@@ -1335,24 +1568,28 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
     // Atomics 单例纯对象：全局槽与 14 个原子方法。
     specs.push(BuiltinSpec::global_value("Atomics", BuiltinCtorSlot::AtomicsObject));
     for (name, fn_ptr, nargs) in [
-        ("load", oxide_runtime_api::atomics::atomics_load::<V> as *const (), 2),
-        ("store", oxide_runtime_api::atomics::atomics_store::<V> as *const (), 3),
-        ("exchange", oxide_runtime_api::atomics::atomics_exchange::<V> as *const (), 3),
-        ("add", oxide_runtime_api::atomics::atomics_add::<V> as *const (), 3),
-        ("sub", oxide_runtime_api::atomics::atomics_sub::<V> as *const (), 3),
-        ("and", oxide_runtime_api::atomics::atomics_and::<V> as *const (), 3),
-        ("or", oxide_runtime_api::atomics::atomics_or::<V> as *const (), 3),
-        ("xor", oxide_runtime_api::atomics::atomics_xor::<V> as *const (), 3),
+        ("load", oxide_builtins_typed_arrays::atomics::atomics_load::<V> as *const (), 2),
+        ("store", oxide_builtins_typed_arrays::atomics::atomics_store::<V> as *const (), 3),
+        ("exchange", oxide_builtins_typed_arrays::atomics::atomics_exchange::<V> as *const (), 3),
+        ("add", oxide_builtins_typed_arrays::atomics::atomics_add::<V> as *const (), 3),
+        ("sub", oxide_builtins_typed_arrays::atomics::atomics_sub::<V> as *const (), 3),
+        ("and", oxide_builtins_typed_arrays::atomics::atomics_and::<V> as *const (), 3),
+        ("or", oxide_builtins_typed_arrays::atomics::atomics_or::<V> as *const (), 3),
+        ("xor", oxide_builtins_typed_arrays::atomics::atomics_xor::<V> as *const (), 3),
         (
             "compareExchange",
-            oxide_runtime_api::atomics::atomics_compare_exchange::<V> as *const (),
+            oxide_builtins_typed_arrays::atomics::atomics_compare_exchange::<V> as *const (),
             4,
         ),
-        ("isLockFree", oxide_runtime_api::atomics::atomics_is_lock_free::<V> as *const (), 1),
-        ("wait", oxide_runtime_api::atomics::atomics_wait::<V> as *const (), 4),
-        ("notify", oxide_runtime_api::atomics::atomics_notify::<V> as *const (), 3),
-        ("waitAsync", oxide_runtime_api::atomics::atomics_wait_async::<V> as *const (), 4),
-        ("pause", oxide_runtime_api::atomics::atomics_pause::<V> as *const (), 0),
+        (
+            "isLockFree",
+            oxide_builtins_typed_arrays::atomics::atomics_is_lock_free::<V> as *const (),
+            1,
+        ),
+        ("wait", oxide_builtins_typed_arrays::atomics::atomics_wait::<V> as *const (), 4),
+        ("notify", oxide_builtins_typed_arrays::atomics::atomics_notify::<V> as *const (), 3),
+        ("waitAsync", oxide_builtins_typed_arrays::atomics::atomics_wait_async::<V> as *const (), 4),
+        ("pause", oxide_builtins_typed_arrays::atomics::atomics_pause::<V> as *const (), 0),
     ] {
         specs.push(BuiltinSpec::ctor_method(name, BuiltinCtorSlot::AtomicsObject, nargs, fn_ptr));
     }

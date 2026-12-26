@@ -20,6 +20,7 @@ oxide_kernel = { path = "../oxide_kernel" }
 oxide_engine = { path = "../oxide_engine" }
 oxide_runtime_api = { path = "../oxide_runtime_api" }
 oxide_builtins_module = { path = "../oxide_builtins/module" }
+oxide_builtins_typed_arrays = { path = "../oxide_builtins/typed_arrays" }
 oxide_types = { path = "../oxide_types" }
 oxide_log = { path = "../oxide_log" }
 oxide_net = { path = "../oxide_net" }
