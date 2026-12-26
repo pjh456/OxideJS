@@ -20,6 +20,7 @@ oxide_builtins_collections = { path = "../oxide_builtins/collections" }
 oxide_builtins_core = { path = "../oxide_builtins/core" }
 oxide_builtins_host = { path = "../oxide_builtins/host" }
 oxide_builtins_iterators = { path = "../oxide_builtins/iterators" }
+oxide_builtins_module = { path = "../oxide_builtins/module" }
 oxide_builtins_primitives = { path = "../oxide_builtins/primitives" }
 oxide_builtins_string = { path = "../oxide_builtins/string" }
 oxide_kernel = { path = "../oxide_kernel" }
@@ -44,6 +45,7 @@ num-traits = "0.2"
 proptest.workspace = true
 regress.workspace = true
 oxide_builtins = { path = "../oxide_builtins" }
+oxide_builtins_module = { path = "../oxide_builtins/module" }
 oxide_host = { path = "../oxide_host" }
 oxide_test262 = { path = "../oxide_test262" }
 oxide_ir = { path = "../oxide_ir" }

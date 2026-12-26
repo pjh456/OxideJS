@@ -49,9 +49,14 @@ pub fn vm_builtin_registry() -> &'static BuiltinRegistry {
 pub fn vm_local_builtin_specs() -> Vec<BuiltinSpec> {
     let mut specs: Vec<BuiltinSpec> =
         vec![BuiltinSpec::global_function("__moduleWaitAll", 0, module_wait_all as *const ())];
-    // eval 为 VM 本地实现（动态编译经 VmHost::create_dynamic_script），
-    // builtin_specs 表不含 eval，直接调用形态的 marker 比对读本表指针。
-    specs.push(BuiltinSpec::global_function("eval", 1, crate::eval::eval::<Vm> as *const ()));
+    // eval 实现在 `oxide_builtins_module::eval`，由本表注册（动态编译经
+    // VmHost::create_dynamic_script），builtin_specs 表不含 eval，直接调用
+    // 形态的 marker 比对读本表指针。
+    specs.push(BuiltinSpec::global_function(
+        "eval",
+        1,
+        oxide_builtins_module::eval::eval::<Vm> as *const (),
+    ));
     // ShadowRealm 为 VM 原生实现（构造器 Box 自建，不占 BuiltinWorld 槽）。
     specs.push(BuiltinSpec::global_constructor(
         "ShadowRealm",

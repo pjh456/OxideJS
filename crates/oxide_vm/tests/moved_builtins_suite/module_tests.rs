@@ -1,6 +1,6 @@
 //! module 迁入测试（原 oxide_runtime_api 单元测，随实现迁 oxide_vm 编译）。
 
-use oxide_builtins_core::module::*;
+use oxide_builtins_module::module::*;
 use oxide_runtime_api::module_ns::{deferred_ns_read_target, deferred_state, deferred_state_mut};
 use oxide_runtime_api::*;
 

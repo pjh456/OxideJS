@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license-file.workspace = true
 rust-version.workspace = true
-description = "OxideJS - Object/Function/Error/Reflect/Proxy/Console/module-namespace/toSource builtin domain"
+description = "OxideJS - Object/Function/Error/Reflect/Proxy/Console builtin domain"
 
 [dependencies]
 oxide_runtime_api = { path = "../../oxide_runtime_api" }

@@ -14,7 +14,7 @@ use oxide_types::value::JsValue;
 #[inline(always)]
 fn eval_marker_ptr() -> oxide_types::object::NativeFnPtr {
     // SAFETY: 函数项指针无捕获、非空，转成 NativeFnPtr 满足 Safety 不变量。
-    unsafe { oxide_types::object::NativeFnPtr::from_raw(crate::eval::eval::<Vm> as *const ()) }
+    unsafe { oxide_types::object::NativeFnPtr::from_raw(oxide_builtins_module::eval::eval::<Vm> as *const ()) }
 }
 
 impl Vm {
@@ -70,8 +70,14 @@ impl Vm {
         self.regs[254] = callee;
         self.constructing_native = false;
         self.native_call_depth += 1;
-        let result =
-            crate::eval::eval_with_form(self, EvalCallForm::Direct, args_slice, caller_env, with_chain, caller_this);
+        let result = oxide_builtins_module::eval::eval_with_form(
+            self,
+            EvalCallForm::Direct,
+            args_slice,
+            caller_env,
+            with_chain,
+            caller_this,
+        );
         self.native_call_depth -= 1;
         self.regs[254] = saved_this;
         self.write_native_result(result)

@@ -19,8 +19,6 @@ mod atomics;
 /// 内置对象绑定模块：向 session 的 global 对象安装 Object/Array/... 及各原型。
 pub mod bindings;
 mod dispatch;
-/// eval 全局函数 VM 本地实现（动态编译执行脚本/表达式；直接调用形态由 dispatch 收口）。
-mod eval;
 mod generator;
 /// session 堆能力接口：分配入口、堆统计与收集入口（[`heap::Heap`]）。
 pub mod heap;

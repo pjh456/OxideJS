@@ -1,7 +1,7 @@
 //! 模块命名空间条目表机制：ns 对象 `native_data` 上的 `ModuleNsTable`、
 //! 导出名活值状态、deferred namespace 状态盒与 GC/账目助手。
 //!
-//! `__module*` native 组在 `oxide_builtins_core::module`；本模块是常驻存储
+//! `__module*` native 组在 `oxide_builtins_module::module`；本模块是常驻存储
 //! 机制，Object 属性读路径（exotic [[Get]]）与 VM 的模块求值触发点共用。
 //! 命名约定 `__module*`：由编译器模块 prelude 发出，依赖模块先整体求值并返回
 //! 命名空间对象，导入方从中读取导出值。

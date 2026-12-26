@@ -40,34 +40,34 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
     }
     // `__module*` 模块求值辅助（import 实现；非 JS 标准全局）。
     for (name, fn_ptr, nargs) in [
-        ("__moduleObject", oxide_builtins_core::module::module_object::<V> as *const (), 0),
+        ("__moduleObject", oxide_builtins_module::module::module_object::<V> as *const (), 0),
         (
             "__modulePreRegister",
-            oxide_builtins_core::module::module_pre_register::<V> as *const (),
+            oxide_builtins_module::module::module_pre_register::<V> as *const (),
             3,
         ),
-        ("__moduleSet", oxide_builtins_core::module::module_set::<V> as *const (), 3),
-        ("__moduleSetCell", oxide_builtins_core::module::module_set_cell::<V> as *const (), 3),
+        ("__moduleSet", oxide_builtins_module::module::module_set::<V> as *const (), 3),
+        ("__moduleSetCell", oxide_builtins_module::module::module_set_cell::<V> as *const (), 3),
         (
             "__moduleSetReexport",
-            oxide_builtins_core::module::module_set_reexport::<V> as *const (),
+            oxide_builtins_module::module::module_set_reexport::<V> as *const (),
             5,
         ),
-        ("__moduleAlias", oxide_builtins_core::module::module_alias::<V> as *const (), 3),
-        ("__moduleGet", oxide_builtins_core::module::module_get::<V> as *const (), 2),
-        ("__moduleLinkGet", oxide_builtins_core::module::module_link_get::<V> as *const (), 2),
-        ("__moduleStar", oxide_builtins_core::module::module_star::<V> as *const (), 3),
-        ("__moduleSeal", oxide_builtins_core::module::module_seal::<V> as *const (), 1),
-        ("__moduleEval", oxide_builtins_core::module::module_eval::<V> as *const (), 1),
+        ("__moduleAlias", oxide_builtins_module::module::module_alias::<V> as *const (), 3),
+        ("__moduleGet", oxide_builtins_module::module::module_get::<V> as *const (), 2),
+        ("__moduleLinkGet", oxide_builtins_module::module::module_link_get::<V> as *const (), 2),
+        ("__moduleStar", oxide_builtins_module::module::module_star::<V> as *const (), 3),
+        ("__moduleSeal", oxide_builtins_module::module::module_seal::<V> as *const (), 1),
+        ("__moduleEval", oxide_builtins_module::module::module_eval::<V> as *const (), 1),
         (
             "__moduleDeferObject",
-            oxide_builtins_core::module::module_defer_object::<V> as *const (),
+            oxide_builtins_module::module::module_defer_object::<V> as *const (),
             3,
         ),
         ("__moduleData", oxide_builtins_json::json::module_data::<V> as *const (), 2),
         (
             "__moduleSourceObject",
-            oxide_builtins_core::module::module_source_object::<V> as *const (),
+            oxide_builtins_module::module::module_source_object::<V> as *const (),
             0,
         ),
     ] {
@@ -115,7 +115,7 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
             oxide_builtins_core::object::object_proto_lookup_setter::<V> as *const (),
             1,
         ),
-        ("toSource", oxide_builtins_core::to_source::to_source_object::<V> as *const (), 0),
+        ("toSource", oxide_builtins_module::to_source::to_source_object::<V> as *const (), 0),
     ] {
         specs.push(BuiltinSpec::object_proto_method(name, nargs, fn_ptr));
     }
@@ -202,7 +202,7 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
     specs.push(BuiltinSpec::function_proto_method(
         "toSource",
         0,
-        oxide_builtins_core::to_source::to_source_function::<V> as *const (),
+        oxide_builtins_module::to_source::to_source_function::<V> as *const (),
     ));
     // Function.prototype 方法（kernel FunctionMethods 表按名读指针）。
     for (name, fn_ptr, nargs) in [
@@ -277,7 +277,7 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
     specs.push(BuiltinSpec::error_proto_method(
         "toSource",
         0,
-        oxide_builtins_core::to_source::to_source_error::<V> as *const (),
+        oxide_builtins_module::to_source::to_source_error::<V> as *const (),
     ));
     // Error.prototype 与 Error.isError（kernel ErrorMethods 表按名读指针）。
     specs.push(BuiltinSpec::error_proto_method(
@@ -374,7 +374,7 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
     ));
     for (name, fn_ptr, nargs) in [
         ("toString", oxide_builtins_string::string::string_to_string::<V> as *const (), 0),
-        ("toSource", oxide_builtins_core::to_source::to_source_string::<V> as *const (), 0),
+        ("toSource", oxide_builtins_module::to_source::to_source_string::<V> as *const (), 0),
         // kernel StringMethods 表按名读指针（nargs 与 kernel bind 表一致）。
         ("indexOf", oxide_builtins_string::string::string_index_of::<V> as *const (), 1),
         ("includes", oxide_builtins_string::string::string_includes::<V> as *const (), 1),
@@ -493,7 +493,7 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
         // 保留参数不计 length（length 0），locale 参数忽略、恒十进制。
         ("toLocaleString", crate::number::number_to_locale_string::<V> as *const (), 0),
         ("valueOf", crate::number::number_value_of::<V> as *const (), 0),
-        ("toSource", oxide_builtins_core::to_source::to_source_number::<V> as *const (), 0),
+        ("toSource", oxide_builtins_module::to_source::to_source_number::<V> as *const (), 0),
     ] {
         specs.push(BuiltinSpec::proto_method(name, BuiltinCtorSlot::NumberConstructor, nargs, fn_ptr));
     }
@@ -573,7 +573,7 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
     for (name, fn_ptr, nargs) in [
         ("valueOf", crate::boolean::boolean_prototype_value_of::<V> as *const (), 0),
         ("toString", crate::boolean::boolean_prototype_to_string::<V> as *const (), 0),
-        ("toSource", oxide_builtins_core::to_source::to_source_boolean::<V> as *const (), 0),
+        ("toSource", oxide_builtins_module::to_source::to_source_boolean::<V> as *const (), 0),
     ] {
         specs.push(BuiltinSpec::proto_method(name, BuiltinCtorSlot::BooleanConstructor, nargs, fn_ptr));
     }
@@ -596,7 +596,7 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
         ("test", oxide_builtins_string::regexp::regexp_test::<V> as *const (), 1),
         ("toString", oxide_builtins_string::regexp::regexp_to_string::<V> as *const (), 0),
         ("compile", oxide_builtins_string::regexp::regexp_compile::<V> as *const (), 2),
-        ("toSource", oxide_builtins_core::to_source::to_source_regexp::<V> as *const (), 0),
+        ("toSource", oxide_builtins_module::to_source::to_source_regexp::<V> as *const (), 0),
     ] {
         specs.push(BuiltinSpec::proto_method(name, BuiltinCtorSlot::RegExpConstructor, nargs, fn_ptr));
     }
@@ -812,7 +812,7 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
         ("toSpliced", oxide_builtins_array::array::array_to_spliced::<V> as *const (), 2),
         ("with", oxide_builtins_array::array::array_with::<V> as *const (), 2),
         ("toString", oxide_builtins_array::array::array_to_string::<V> as *const (), 0),
-        ("toSource", oxide_builtins_core::to_source::to_source_array::<V> as *const (), 0),
+        ("toSource", oxide_builtins_module::to_source::to_source_array::<V> as *const (), 0),
     ] {
         specs.push(BuiltinSpec::array_proto_method(name, nargs, fn_ptr));
     }
@@ -1419,7 +1419,7 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
         ("toLocaleTimeString", crate::date::date_to_locale_time_string::<V> as *const (), 0),
         ("valueOf", crate::date::date_value_of::<V> as *const (), 0),
         ("toTemporalInstant", crate::date::date_to_temporal_instant::<V> as *const (), 0),
-        ("toSource", oxide_builtins_core::to_source::to_source_date::<V> as *const (), 0),
+        ("toSource", oxide_builtins_module::to_source::to_source_date::<V> as *const (), 0),
     ] {
         specs.push(BuiltinSpec::proto_method(name, BuiltinCtorSlot::DateConstructor, nargs, fn_ptr));
     }

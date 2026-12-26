@@ -45,7 +45,7 @@ pub mod intl;
 /// 接线函数族在 `oxide_builtins_collections::map`。
 pub mod map;
 /// 模块命名空间条目表机制（`ModuleNsTable` 家族、deferred 状态盒与 GC/账目
-/// 助手）；`__module*` native 组在 `oxide_builtins_core::module`。
+/// 助手）；`__module*` native 组在 `oxide_builtins_module::module`。
 pub mod module_ns;
 /// Set 存储结构常驻模块（`SetKey` 键包装与 `SetInner` 类型别名）；Set 内置
 /// 方法在 `oxide_builtins_collections::set`。
