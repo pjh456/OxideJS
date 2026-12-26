@@ -23,7 +23,7 @@ use icu_provider::prelude::*;
 
 use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
 use oxide_runtime_api::{
-    to_integer_or_infinity, to_number_full, to_object, to_string_full, NativeResult, ProtoKind, VmHost,
+    to_boolean, to_integer_or_infinity, to_number_full, to_object, to_string_full, NativeResult, ProtoKind, VmHost,
 };
 use oxide_types::object::{JsObject, PropAttributes};
 use oxide_types::value::JsValue;
@@ -616,8 +616,10 @@ pub(crate) fn locale_nu_extension(locale: &str) -> String {
     String::new()
 }
 
-/// useGrouping 决议：紧凑默认 min2，其余默认 auto；字符串枚举与 true/false 保留，
-/// 布尔与 0 折算，空串、null 与其余值 RangeError。
+/// useGrouping 决议（ECMA-402 9.2.11）：紧凑默认 min2，其余默认 auto；
+/// undefined 取默认，true 折 Always，ToBoolean 为假的值（null、±0、NaN、
+/// 空串、0n）折 False；其余经 ToString 须命中枚举，"true"/"false" 折默认，
+/// 不命中 RangeError。
 pub(crate) fn resolve_use_grouping<H: VmHost>(
     vm: &mut H, value: JsValue, compact: bool,
 ) -> Result<UseGrouping, JsValue> {
@@ -625,29 +627,20 @@ pub(crate) fn resolve_use_grouping<H: VmHost>(
     if value.is_undefined() {
         return Ok(default);
     }
-    if value.is_string() {
-        let s = vm.lookup_str(value).unwrap_or_default();
-        return match s.as_str() {
-            "auto" => Ok(UseGrouping::Auto),
-            "min2" => Ok(UseGrouping::Min2),
-            "always" => Ok(UseGrouping::Always),
-            "true" | "false" => Ok(default),
-            _ => Err(crate::error::create_range_error(vm, "invalid useGrouping")),
-        };
-    }
     if value.is_bool() {
         return Ok(if value.as_bool() { UseGrouping::Always } else { UseGrouping::False });
     }
-    if value.is_double() || value.is_int() {
-        let n = if value.is_int() { value.as_int() as f64 } else { value.as_double() };
-        if n == 0.0 {
-            return Ok(UseGrouping::False);
-        }
-        if n == 1.0 {
-            return Ok(UseGrouping::Always);
-        }
+    if !to_boolean(value) {
+        return Ok(UseGrouping::False);
     }
-    Err(crate::error::create_range_error(vm, "invalid useGrouping"))
+    let s = to_string_full(value, vm).map_err(|e| engine_error(vm, &e))?;
+    match s.as_str() {
+        "auto" => Ok(UseGrouping::Auto),
+        "min2" => Ok(UseGrouping::Min2),
+        "always" => Ok(UseGrouping::Always),
+        "true" | "false" => Ok(default),
+        _ => Err(crate::error::create_range_error(vm, "invalid useGrouping")),
+    }
 }
 
 /// 货币默认小数位（CLDR currency fractions），无数据时 2。
