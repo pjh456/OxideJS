@@ -1,6 +1,6 @@
 # test262 Report
 
-## Snapshot: 2026-12-21 (release, revision 57a842b9)
+## Snapshot: 2026-12-26 (release, revision 1c72b30b)
 
 This page records one full supervised test262 run. The numbers describe the tested
 revision and configuration above; they are not a guarantee for other revisions, build
@@ -12,18 +12,18 @@ profiles, or runner options. See [TESTING.md](../TESTING.md) for how to run the 
 
 | Setting | Value |
 |---|---|
-| Measurement date | 2026-12-21 |
-| Tested revision | 57a842b9 |
+| Measurement date | 2026-12-26 |
+| Tested revision | 1c72b30b |
 | Build profile | release |
-| Supervisors | 16 |
-| Window size | 3300 |
-| Per-test timeout | 10 s |
-| Wall time | about 14 min 22 s (13:40:14 to 13:54:36 UTC) |
+| Supervisors | 128 |
+| Window size | 425 |
+| Per-test timeout | 10 s (child watchdog 5 s) |
+| Wall time | about 10 min |
 
 Command:
 
 ```bash
-OXIDE_TEST262_SUPERVISORS=16 OXIDE_TEST262_WINDOW=3300 \
+OXIDE_TEST262_SUPERVISORS=128 OXIDE_TEST262_WINDOW=425 \
   target/release/test262-runner --supervise tests/test262/test
 ```
 
@@ -33,10 +33,10 @@ OXIDE_TEST262_SUPERVISORS=16 OXIDE_TEST262_WINDOW=3300 \
 |---|---:|
 | Discovered test files | 53,598 |
 | Aggregate total | 53,599 |
-| Pass | 45,150 |
-| Fail | 2,062 |
-| Skip | 6,387 |
-| Pass rate | 84.24% |
+| Pass | 45,850 |
+| Fail | 2,439 |
+| Skip | 5,310 |
+| Pass rate | 85.54% |
 
 The aggregate total is one higher than the discovered file count because the known crash
 case `built-ins/TypedArray/prototype/set/target-grow-mid-iteration.js` produces one
@@ -47,14 +47,12 @@ Pass rate is pass divided by the aggregate total.
 
 | Category | Count |
 |---|---:|
-| vm: other | 1,463 |
+| vm: other | 1,839 |
 | other | 371 |
-| vm: not callable | 183 |
-| vm: IC_GET_PROP on non-object | 31 |
-| vm: not defined | 7 |
-| compile: other | 6 |
-| expected runtime error | 1 |
-| **Total** | **2,062** |
+| vm: IC_GET_PROP on non-object | 125 |
+| vm: not callable | 90 |
+| remaining minor | 14 |
+| **Total** | **2,439** |
 
 ### Top failing directories
 
@@ -63,7 +61,8 @@ Pass rate is pass divided by the aggregate total.
 | statements/class/elements | 96 |
 | built-ins/Array/fromAsync | 95 |
 | expressions/class/elements | 83 |
-| ZonedDateTime/prototype/equals | 55 |
+| NumberFormat/prototype/format | 60 |
+| ZonedDateTime/prototype/equals | 57 |
 
 ### Timeouts and crashes
 
