@@ -10,7 +10,7 @@ use oxide_types::value::JsValue;
 use crate::builtin::{BindEnv, BuiltinWorld};
 use oxide_forge::shape_forge::EMPTY_SHAPE_ID;
 
-use super::{BuiltinDirtySet, BuiltinId, BuiltinSnapshot};
+use super::{BuiltinDirtySet, BuiltinId, BuiltinSnapshot, NUM_BUILTIN_FAMILIES};
 use oxide_forge::KernelCore;
 /// 每会话可变状态：内置原型对象与全局对象。
 /// full_reset() 为宿主全隔离重置入口：清空全部执行状态与内存，内置对象
@@ -120,151 +120,27 @@ impl KernelSession {
     }
 
     /// 对比当前世代与最近快照，返回各 builtin 家族是否被污染。
+    ///
+    /// 家族分组由 `builtin_table` 的家族列派生：逐 id 比较世代，脏位按
+    /// `BuiltinId::family()` 归并；stub 数量/世代与 global 不在表内，单独判。
     pub fn dirty_since_snapshot(&self) -> BuiltinDirtySet {
         let world = self.builtin_world.as_ref();
         let snapshot = &self.builtin_snapshot;
-        let stub_generations_dirty = world
-            .stub_objects
-            .iter()
-            .zip(snapshot.stub_object_generations.iter())
-            .any(|(obj, generation)| BuiltinSnapshot::gen(obj) != *generation);
         let gen = |id: BuiltinId| BuiltinSnapshot::gen(world.get_by_id(id));
         let snap = |id: BuiltinId| snapshot.generations[id as usize];
-
-        let mut dirty = BuiltinDirtySet {
-            object: gen(BuiltinId::ObjectProto) != snap(BuiltinId::ObjectProto)
-                || gen(BuiltinId::ObjectConstructor) != snap(BuiltinId::ObjectConstructor)
-                || gen(BuiltinId::IteratorProto) != snap(BuiltinId::IteratorProto)
-                || gen(BuiltinId::ArrayIteratorProto) != snap(BuiltinId::ArrayIteratorProto)
-                || gen(BuiltinId::MapIteratorProto) != snap(BuiltinId::MapIteratorProto)
-                || gen(BuiltinId::SetIteratorProto) != snap(BuiltinId::SetIteratorProto)
-                || gen(BuiltinId::StringIteratorProto) != snap(BuiltinId::StringIteratorProto)
-                || gen(BuiltinId::RegExpStringIteratorProto) != snap(BuiltinId::RegExpStringIteratorProto)
-                || gen(BuiltinId::AsyncIteratorProto) != snap(BuiltinId::AsyncIteratorProto)
-                || gen(BuiltinId::IteratorHelperProto) != snap(BuiltinId::IteratorHelperProto)
-                || gen(BuiltinId::DisposableStackProto) != snap(BuiltinId::DisposableStackProto)
-                || gen(BuiltinId::AsyncDisposableStackProto) != snap(BuiltinId::AsyncDisposableStackProto),
-            array: gen(BuiltinId::ArrayProto) != snap(BuiltinId::ArrayProto)
-                || gen(BuiltinId::ArrayConstructor) != snap(BuiltinId::ArrayConstructor),
-            function: gen(BuiltinId::FunctionProto) != snap(BuiltinId::FunctionProto)
-                || gen(BuiltinId::FunctionConstructor) != snap(BuiltinId::FunctionConstructor),
-            string: gen(BuiltinId::StringProto) != snap(BuiltinId::StringProto)
-                || gen(BuiltinId::StringConstructor) != snap(BuiltinId::StringConstructor),
-            number: gen(BuiltinId::NumberProto) != snap(BuiltinId::NumberProto)
-                || gen(BuiltinId::NumberConstructor) != snap(BuiltinId::NumberConstructor),
-            boolean: gen(BuiltinId::BooleanProto) != snap(BuiltinId::BooleanProto)
-                || gen(BuiltinId::BooleanConstructor) != snap(BuiltinId::BooleanConstructor),
-            error_family: gen(BuiltinId::ErrorProto) != snap(BuiltinId::ErrorProto)
-                || gen(BuiltinId::ErrorConstructor) != snap(BuiltinId::ErrorConstructor)
-                || gen(BuiltinId::TypeErrorProto) != snap(BuiltinId::TypeErrorProto)
-                || gen(BuiltinId::ReferenceErrorProto) != snap(BuiltinId::ReferenceErrorProto)
-                || gen(BuiltinId::RangeErrorProto) != snap(BuiltinId::RangeErrorProto)
-                || gen(BuiltinId::SyntaxErrorProto) != snap(BuiltinId::SyntaxErrorProto)
-                || gen(BuiltinId::UriErrorProto) != snap(BuiltinId::UriErrorProto)
-                || gen(BuiltinId::EvalErrorProto) != snap(BuiltinId::EvalErrorProto)
-                || gen(BuiltinId::SuppressedErrorProto) != snap(BuiltinId::SuppressedErrorProto),
-            symbol_family: gen(BuiltinId::SymbolProto) != snap(BuiltinId::SymbolProto)
-                || gen(BuiltinId::SymbolConstructor) != snap(BuiltinId::SymbolConstructor),
-            math: gen(BuiltinId::MathObject) != snap(BuiltinId::MathObject),
-            json: gen(BuiltinId::JsonObject) != snap(BuiltinId::JsonObject),
-            date: gen(BuiltinId::DateConstructor) != snap(BuiltinId::DateConstructor)
-                || gen(BuiltinId::DateProto) != snap(BuiltinId::DateProto),
-            set: gen(BuiltinId::SetConstructor) != snap(BuiltinId::SetConstructor)
-                || gen(BuiltinId::SetProto) != snap(BuiltinId::SetProto),
-            map: gen(BuiltinId::MapConstructor) != snap(BuiltinId::MapConstructor)
-                || gen(BuiltinId::MapProto) != snap(BuiltinId::MapProto),
-            regexp: gen(BuiltinId::RegExpConstructor) != snap(BuiltinId::RegExpConstructor)
-                || gen(BuiltinId::RegExpProto) != snap(BuiltinId::RegExpProto),
-            array_buffer: gen(BuiltinId::ArrayBufferConstructor) != snap(BuiltinId::ArrayBufferConstructor)
-                || gen(BuiltinId::ArrayBufferProto) != snap(BuiltinId::ArrayBufferProto),
-            shared_array_buffer: gen(BuiltinId::SharedArrayBufferProto) != snap(BuiltinId::SharedArrayBufferProto)
-                || gen(BuiltinId::SharedArrayBufferConstructor) != snap(BuiltinId::SharedArrayBufferConstructor),
-            atomics: gen(BuiltinId::AtomicsObject) != snap(BuiltinId::AtomicsObject),
-            data_view: gen(BuiltinId::DataViewConstructor) != snap(BuiltinId::DataViewConstructor)
-                || gen(BuiltinId::DataViewProto) != snap(BuiltinId::DataViewProto),
-            typed_array_family: gen(BuiltinId::TypedArrayProto) != snap(BuiltinId::TypedArrayProto)
-                || gen(BuiltinId::TypedArrayConstructor) != snap(BuiltinId::TypedArrayConstructor)
-                || gen(BuiltinId::Int8ArrayConstructor) != snap(BuiltinId::Int8ArrayConstructor)
-                || gen(BuiltinId::Int8ArrayProto) != snap(BuiltinId::Int8ArrayProto)
-                || gen(BuiltinId::Uint8ArrayConstructor) != snap(BuiltinId::Uint8ArrayConstructor)
-                || gen(BuiltinId::Uint8ArrayProto) != snap(BuiltinId::Uint8ArrayProto)
-                || gen(BuiltinId::Uint8ClampedArrayConstructor) != snap(BuiltinId::Uint8ClampedArrayConstructor)
-                || gen(BuiltinId::Uint8ClampedArrayProto) != snap(BuiltinId::Uint8ClampedArrayProto)
-                || gen(BuiltinId::Int16ArrayConstructor) != snap(BuiltinId::Int16ArrayConstructor)
-                || gen(BuiltinId::Int16ArrayProto) != snap(BuiltinId::Int16ArrayProto)
-                || gen(BuiltinId::Uint16ArrayConstructor) != snap(BuiltinId::Uint16ArrayConstructor)
-                || gen(BuiltinId::Uint16ArrayProto) != snap(BuiltinId::Uint16ArrayProto)
-                || gen(BuiltinId::Int32ArrayConstructor) != snap(BuiltinId::Int32ArrayConstructor)
-                || gen(BuiltinId::Int32ArrayProto) != snap(BuiltinId::Int32ArrayProto)
-                || gen(BuiltinId::Uint32ArrayConstructor) != snap(BuiltinId::Uint32ArrayConstructor)
-                || gen(BuiltinId::Uint32ArrayProto) != snap(BuiltinId::Uint32ArrayProto)
-                || gen(BuiltinId::Float32ArrayConstructor) != snap(BuiltinId::Float32ArrayConstructor)
-                || gen(BuiltinId::Float32ArrayProto) != snap(BuiltinId::Float32ArrayProto)
-                || gen(BuiltinId::Float64ArrayConstructor) != snap(BuiltinId::Float64ArrayConstructor)
-                || gen(BuiltinId::Float64ArrayProto) != snap(BuiltinId::Float64ArrayProto)
-                || gen(BuiltinId::BigInt64ArrayConstructor) != snap(BuiltinId::BigInt64ArrayConstructor)
-                || gen(BuiltinId::BigInt64ArrayProto) != snap(BuiltinId::BigInt64ArrayProto)
-                || gen(BuiltinId::BigUint64ArrayConstructor) != snap(BuiltinId::BigUint64ArrayConstructor)
-                || gen(BuiltinId::BigUint64ArrayProto) != snap(BuiltinId::BigUint64ArrayProto),
-            temporal: gen(BuiltinId::TemporalObject) != snap(BuiltinId::TemporalObject)
-                || gen(BuiltinId::TemporalNowObject) != snap(BuiltinId::TemporalNowObject)
-                || gen(BuiltinId::InstantConstructor) != snap(BuiltinId::InstantConstructor)
-                || gen(BuiltinId::InstantProto) != snap(BuiltinId::InstantProto)
-                || gen(BuiltinId::PlainDateConstructor) != snap(BuiltinId::PlainDateConstructor)
-                || gen(BuiltinId::PlainDateProto) != snap(BuiltinId::PlainDateProto)
-                || gen(BuiltinId::PlainTimeConstructor) != snap(BuiltinId::PlainTimeConstructor)
-                || gen(BuiltinId::PlainTimeProto) != snap(BuiltinId::PlainTimeProto)
-                || gen(BuiltinId::DurationConstructor) != snap(BuiltinId::DurationConstructor)
-                || gen(BuiltinId::DurationProto) != snap(BuiltinId::DurationProto)
-                || gen(BuiltinId::ZonedDateTimeConstructor) != snap(BuiltinId::ZonedDateTimeConstructor)
-                || gen(BuiltinId::ZonedDateTimeProto) != snap(BuiltinId::ZonedDateTimeProto)
-                || gen(BuiltinId::PlainDateTimeConstructor) != snap(BuiltinId::PlainDateTimeConstructor)
-                || gen(BuiltinId::PlainDateTimeProto) != snap(BuiltinId::PlainDateTimeProto)
-                || gen(BuiltinId::PlainMonthDayConstructor) != snap(BuiltinId::PlainMonthDayConstructor)
-                || gen(BuiltinId::PlainMonthDayProto) != snap(BuiltinId::PlainMonthDayProto)
-                || gen(BuiltinId::PlainYearMonthConstructor) != snap(BuiltinId::PlainYearMonthConstructor)
-                || gen(BuiltinId::PlainYearMonthProto) != snap(BuiltinId::PlainYearMonthProto),
-            stubs: world.stub_objects.len() != snapshot.stub_objects_len
-                || stub_generations_dirty
-                || gen(BuiltinId::BigIntConstructor) != snap(BuiltinId::BigIntConstructor)
-                || gen(BuiltinId::BigIntProto) != snap(BuiltinId::BigIntProto),
-            global: BuiltinSnapshot::gen(&self.global_object) != snapshot.global_object_generation,
-            console: gen(BuiltinId::Console) != snap(BuiltinId::Console),
-            message_channel: gen(BuiltinId::MessagePortProto) != snap(BuiltinId::MessagePortProto)
-                || gen(BuiltinId::MessageChannelCtor) != snap(BuiltinId::MessageChannelCtor),
-            broadcast_channel: gen(BuiltinId::BroadcastChannelProto) != snap(BuiltinId::BroadcastChannelProto)
-                || gen(BuiltinId::BroadcastChannelCtor) != snap(BuiltinId::BroadcastChannelCtor),
-            event: gen(BuiltinId::EventProto) != snap(BuiltinId::EventProto)
-                || gen(BuiltinId::EventCtor) != snap(BuiltinId::EventCtor)
-                || gen(BuiltinId::MessageEventProto) != snap(BuiltinId::MessageEventProto)
-                || gen(BuiltinId::MessageEventCtor) != snap(BuiltinId::MessageEventCtor)
-                || gen(BuiltinId::ErrorEventProto) != snap(BuiltinId::ErrorEventProto)
-                || gen(BuiltinId::ErrorEventCtor) != snap(BuiltinId::ErrorEventCtor)
-                || gen(BuiltinId::CustomEventProto) != snap(BuiltinId::CustomEventProto)
-                || gen(BuiltinId::CustomEventCtor) != snap(BuiltinId::CustomEventCtor)
-                || gen(BuiltinId::EventTargetProto) != snap(BuiltinId::EventTargetProto),
-            intl: gen(BuiltinId::IntlObject) != snap(BuiltinId::IntlObject)
-                || gen(BuiltinId::NumberFormatConstructor) != snap(BuiltinId::NumberFormatConstructor)
-                || gen(BuiltinId::NumberFormatProto) != snap(BuiltinId::NumberFormatProto)
-                || gen(BuiltinId::DateTimeFormatConstructor) != snap(BuiltinId::DateTimeFormatConstructor)
-                || gen(BuiltinId::DateTimeFormatProto) != snap(BuiltinId::DateTimeFormatProto)
-                || gen(BuiltinId::CollatorConstructor) != snap(BuiltinId::CollatorConstructor)
-                || gen(BuiltinId::CollatorProto) != snap(BuiltinId::CollatorProto)
-                || gen(BuiltinId::PluralRulesConstructor) != snap(BuiltinId::PluralRulesConstructor)
-                || gen(BuiltinId::PluralRulesProto) != snap(BuiltinId::PluralRulesProto)
-                || gen(BuiltinId::ListFormatConstructor) != snap(BuiltinId::ListFormatConstructor)
-                || gen(BuiltinId::ListFormatProto) != snap(BuiltinId::ListFormatProto)
-                || gen(BuiltinId::RelativeTimeFormatConstructor) != snap(BuiltinId::RelativeTimeFormatConstructor)
-                || gen(BuiltinId::RelativeTimeFormatProto) != snap(BuiltinId::RelativeTimeFormatProto)
-                || gen(BuiltinId::DisplayNamesConstructor) != snap(BuiltinId::DisplayNamesConstructor)
-                || gen(BuiltinId::DisplayNamesProto) != snap(BuiltinId::DisplayNamesProto)
-                || gen(BuiltinId::SegmenterConstructor) != snap(BuiltinId::SegmenterConstructor)
-                || gen(BuiltinId::SegmenterProto) != snap(BuiltinId::SegmenterProto)
-                || gen(BuiltinId::LocaleConstructor) != snap(BuiltinId::LocaleConstructor)
-                || gen(BuiltinId::LocaleProto) != snap(BuiltinId::LocaleProto)
-                || gen(BuiltinId::DurationFormatConstructor) != snap(BuiltinId::DurationFormatConstructor)
-                || gen(BuiltinId::DurationFormatProto) != snap(BuiltinId::DurationFormatProto),
-        };
+        let mut family_flags = [false; NUM_BUILTIN_FAMILIES];
+        for id in BuiltinId::ALL {
+            family_flags[id.family() as usize] |= gen(id) != snap(id);
+        }
+        let stubs_extra_dirty = world.stub_objects.len() != snapshot.stub_objects_len
+            || world
+                .stub_objects
+                .iter()
+                .zip(snapshot.stub_object_generations.iter())
+                .any(|(obj, generation)| BuiltinSnapshot::gen(obj) != *generation);
+        let mut dirty = BuiltinDirtySet::from_family_flags(family_flags);
+        dirty.stubs |= stubs_extra_dirty;
+        dirty.global = BuiltinSnapshot::gen(&self.global_object) != snapshot.global_object_generation;
         // wrapper 本体被写不落在任何家族位上（写的是 wrapper 自身而非所属 P
         // 对象）：收缩为全脏，强制重建全部家族与 global，使被写的可复用
         // wrapper 经失效流程清键、不被复用回新原型。
