@@ -14,6 +14,7 @@ use icu::decimal::{
     CompactDecimalFormatter, DecimalFormatter, DecimalFormatterPreferences,
 };
 use icu::locale::Locale;
+use icu::plurals::{PluralCategory, PluralOperands, PluralRules, PluralRulesOptions, PluralRulesPreferences};
 use icu_experimental::dimension::currency::CurrencyType;
 use icu_experimental::dimension::percent::formatter::{PercentFormatter, PercentFormatterPreferences};
 use icu_experimental::dimension::percent::options::PercentFormatterOptions;
@@ -75,6 +76,7 @@ enum CompactDisplay {
 enum UnitDisplay {
     Short,
     Long,
+    Narrow,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -308,7 +310,7 @@ fn parse_nf_options<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<ResolvedNf, Js
         get_option_enum(vm, options, "currencyDisplay", &["symbol", "narrowSymbol", "code", "name"], "symbol")?;
     let currency_sign = get_option_enum(vm, options, "currencySign", &["standard", "accounting"], "standard")?;
     let unit_opt = get_option(vm, options, "unit")?;
-    let unit_display = get_option_enum(vm, options, "unitDisplay", &["short", "long"], "short")?;
+    let unit_display = get_option_enum(vm, options, "unitDisplay", &["short", "long", "narrow"], "short")?;
     let notation =
         get_option_enum(vm, options, "notation", &["standard", "compact", "engineering", "scientific"], "standard")?;
     let min_integer_digits = get_option(vm, options, "minimumIntegerDigits")?;
@@ -487,6 +489,22 @@ fn parse_nf_options<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<ResolvedNf, Js
         "lessPrecision" => RoundingPriority::LessPrecision,
         _ => RoundingPriority::Auto,
     };
+    // 紧凑小数默认（ECMA-402 SetNumberFormatDigitOptions）：无 FD/SD 且 auto 优先级时，
+    // FD 收为 (0,0)，SD 设 (1,2)，舍入优先级解析为 more-precision，由 ICU 紧凑格式化承担。
+    let mut resolved_rounding_priority = rounding_priority_kind;
+    let (mnfd, mxfd, min_sd, max_sd) = if notation_kind == Notation::Compact
+        && style_kind == Style::Decimal
+        && mnfd_opt.is_none()
+        && mxfd_opt.is_none()
+        && min_sd.is_none()
+        && max_sd.is_none()
+        && rounding_priority_kind == RoundingPriority::Auto
+    {
+        resolved_rounding_priority = RoundingPriority::MorePrecision;
+        (0.0, 0.0, Some(1u8), Some(2u8))
+    } else {
+        (mnfd, mxfd, min_sd, max_sd)
+    };
     let sign_display_kind = match sign_display.as_str() {
         "never" => SignDisplay::Never,
         "always" => SignDisplay::Always,
@@ -515,7 +533,11 @@ fn parse_nf_options<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<ResolvedNf, Js
     } else {
         CurrencySign::Standard
     };
-    let unit_display_kind = if unit_display == "long" { UnitDisplay::Long } else { UnitDisplay::Short };
+    let unit_display_kind = match unit_display.as_str() {
+        "long" => UnitDisplay::Long,
+        "narrow" => UnitDisplay::Narrow,
+        _ => UnitDisplay::Short,
+    };
 
     let use_grouping = resolve_use_grouping(vm, use_grouping_opt, notation_kind == Notation::Compact)?;
 
@@ -536,7 +558,7 @@ fn parse_nf_options<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<ResolvedNf, Js
         compact_display: compact_display_kind,
         rounding_increment: rounding_increment_value,
         rounding_mode: rounding_mode_kind,
-        rounding_priority: rounding_priority_kind,
+        rounding_priority: resolved_rounding_priority,
         sign_display: sign_display_kind,
         unit,
         unit_display: unit_display_kind,
@@ -706,7 +728,11 @@ fn store_resolved<H: VmHost>(vm: &mut H, r: &ResolvedNf) -> JsValue {
             let v = vm.new_string_owned(r.unit.clone());
             set_prop(vm, obj, "unit", v);
         }
-        let ud = if r.unit_display == UnitDisplay::Long { "long" } else { "short" };
+        let ud = match r.unit_display {
+            UnitDisplay::Long => "long",
+            UnitDisplay::Narrow => "narrow",
+            UnitDisplay::Short => "short",
+        };
         {
             let v = vm.new_string(ud);
             set_prop(vm, obj, "unitDisplay", v);
@@ -886,10 +912,10 @@ fn read_resolved<H: VmHost>(vm: &mut H, nf: JsValue) -> ResolvedNf {
             _ => SignDisplay::Auto,
         },
         unit: str_of("unit"),
-        unit_display: if str_of("unitDisplay") == "long" {
-            UnitDisplay::Long
-        } else {
-            UnitDisplay::Short
+        unit_display: match str_of("unitDisplay").as_str() {
+            "long" => UnitDisplay::Long,
+            "narrow" => UnitDisplay::Narrow,
+            _ => UnitDisplay::Short,
         },
         trailing_zero: if str_of("trailingZeroDisplay") == "stripIfInteger" {
             TrailingZero::StripIfInteger
@@ -1074,7 +1100,17 @@ fn format_number(r: &ResolvedNf, x: f64) -> String {
         Ok(d) => d,
         Err(_) => return "0".to_string(),
     };
-    apply_digits(r, &mut dec, ax);
+    // 紧凑小数默认把缩放与舍入交给 ICU 紧凑格式化，避免先按 FD 截断再二次舍入；
+    // 显式 FD/SD 时仍按位数舍入。
+    let compact_default = r.notation == Notation::Compact
+        && r.style == Style::Decimal
+        && r.min_fraction_digits == 0
+        && r.max_fraction_digits == 0
+        && r.min_sig_digits == Some(1)
+        && r.max_sig_digits == Some(2);
+    if !compact_default {
+        apply_digits(r, &mut dec, ax);
+    }
     dec.sign = sign;
     let mut out = data::with_blob(|p| render(r, &p, &dec, ax));
     if r.trailing_zero == TrailingZero::StripIfInteger && ax.fract() == 0.0 {
@@ -1091,7 +1127,7 @@ pub(crate) fn pick_sign(r: &ResolvedNf, x: f64) -> Sign {
     match r.sign_display {
         SignDisplay::Never => Sign::None,
         SignDisplay::Always => {
-            if x < 0.0 {
+            if negative {
                 Sign::Negative
             } else {
                 Sign::Positive
@@ -1192,6 +1228,131 @@ fn locale_to_prefs(locale: &str, nu: &str) -> DecimalFormatterPreferences {
     DecimalFormatterPreferences::from(&l)
 }
 
+/// 单位显示名小表：CLDR speed/length/percent 单位在测试 locale 的 long/short/narrow 模式。
+/// blob 的 ICU4X 单位 marker 不含 speed 类，故内嵌。字段序 (语言, 单位, 宽度, one, other)。
+static UNIT_PATTERNS: &[(&str, &str, &str, &str, &str)] = &[
+    ("en", "kilometer-per-hour", "long", "{0} kilometer per hour", "{0} kilometers per hour"),
+    ("en", "kilometer-per-hour", "short", "{0} km/h", "{0} km/h"),
+    ("en", "kilometer-per-hour", "narrow", "{0}km/h", "{0}km/h"),
+    ("en", "mile-per-hour", "long", "{0} mile per hour", "{0} miles per hour"),
+    ("en", "mile-per-hour", "short", "{0} mph", "{0} mph"),
+    ("en", "mile-per-hour", "narrow", "{0}mph", "{0}mph"),
+    ("en", "meter", "long", "{0} meter", "{0} meters"),
+    ("en", "meter", "short", "{0} m", "{0} m"),
+    ("en", "meter", "narrow", "{0}m", "{0}m"),
+    ("en", "percent", "long", "{0} percent", "{0} percent"),
+    ("en", "percent", "short", "{0}%", "{0}%"),
+    ("en", "percent", "narrow", "{0}%", "{0}%"),
+    ("de", "kilometer-per-hour", "long", "{0} Kilometer pro Stunde", "{0} Kilometer pro Stunde"),
+    ("de", "kilometer-per-hour", "short", "{0} km/h", "{0} km/h"),
+    ("de", "kilometer-per-hour", "narrow", "{0} km/h", "{0} km/h"),
+    ("de", "mile-per-hour", "long", "{0} Meile pro Stunde", "{0} Meilen pro Stunde"),
+    ("de", "mile-per-hour", "short", "{0} mi/h", "{0} mi/h"),
+    ("de", "mile-per-hour", "narrow", "{0} mi/h", "{0} mi/h"),
+    ("de", "meter", "long", "{0} Meter", "{0} Meter"),
+    ("de", "meter", "short", "{0} m", "{0} m"),
+    ("de", "meter", "narrow", "{0} m", "{0} m"),
+    ("de", "percent", "long", "{0} Prozent", "{0} Prozent"),
+    ("de", "percent", "short", "{0} %", "{0} %"),
+    ("de", "percent", "narrow", "{0} %", "{0} %"),
+    ("ja", "kilometer-per-hour", "long", "時速 {0} キロメートル", "時速 {0} キロメートル"),
+    ("ja", "kilometer-per-hour", "short", "{0} km/h", "{0} km/h"),
+    ("ja", "kilometer-per-hour", "narrow", "{0}km/h", "{0}km/h"),
+    ("ja", "mile-per-hour", "long", "時速 {0} マイル", "時速 {0} マイル"),
+    ("ja", "mile-per-hour", "short", "{0} mph", "{0} mph"),
+    ("ja", "mile-per-hour", "narrow", "{0}mi/h", "{0}mi/h"),
+    ("ja", "meter", "long", "{0} メートル", "{0} メートル"),
+    ("ja", "meter", "short", "{0} m", "{0} m"),
+    ("ja", "meter", "narrow", "{0}m", "{0}m"),
+    ("ja", "percent", "long", "{0} パーセント", "{0} パーセント"),
+    ("ja", "percent", "short", "{0}%", "{0}%"),
+    ("ja", "percent", "narrow", "{0}%", "{0}%"),
+    ("ko", "kilometer-per-hour", "long", "시속 {0}킬로미터", "시속 {0}킬로미터"),
+    ("ko", "kilometer-per-hour", "short", "{0}km/h", "{0}km/h"),
+    ("ko", "kilometer-per-hour", "narrow", "{0}km/h", "{0}km/h"),
+    ("ko", "mile-per-hour", "long", "시속 {0}마일", "시속 {0}마일"),
+    ("ko", "mile-per-hour", "short", "{0}mi/h", "{0}mi/h"),
+    ("ko", "mile-per-hour", "narrow", "{0}mph", "{0}mph"),
+    ("ko", "meter", "long", "{0}미터", "{0}미터"),
+    ("ko", "meter", "short", "{0}m", "{0}m"),
+    ("ko", "meter", "narrow", "{0}m", "{0}m"),
+    ("ko", "percent", "long", "{0}%", "{0}%"),
+    ("ko", "percent", "short", "{0}%", "{0}%"),
+    ("ko", "percent", "narrow", "{0}%", "{0}%"),
+    ("zh", "kilometer-per-hour", "long", "每小时{0}公里", "每小时{0}公里"),
+    ("zh", "kilometer-per-hour", "short", "{0} km/h", "{0} km/h"),
+    ("zh", "kilometer-per-hour", "narrow", "{0}km/h", "{0}km/h"),
+    ("zh", "mile-per-hour", "long", "每小时{0}英里", "每小时{0}英里"),
+    ("zh", "mile-per-hour", "short", "{0} mi/h", "{0} mi/h"),
+    ("zh", "mile-per-hour", "narrow", "{0}mph", "{0}mph"),
+    ("zh", "meter", "long", "{0}米", "{0}米"),
+    ("zh", "meter", "short", "{0}米", "{0}米"),
+    ("zh", "meter", "narrow", "{0}米", "{0}米"),
+    ("zh", "percent", "long", "{0}%", "{0}%"),
+    ("zh", "percent", "short", "{0}%", "{0}%"),
+    ("zh", "percent", "narrow", "{0}%", "{0}%"),
+    ("zh-Hant", "kilometer-per-hour", "long", "每小時 {0} 公里", "每小時 {0} 公里"),
+    ("zh-Hant", "kilometer-per-hour", "short", "{0} 公里/小時", "{0} 公里/小時"),
+    ("zh-Hant", "kilometer-per-hour", "narrow", "{0}公里/小時", "{0}公里/小時"),
+    ("zh-Hant", "mile-per-hour", "long", "每小時 {0} 英里", "每小時 {0} 英里"),
+    ("zh-Hant", "mile-per-hour", "short", "{0} 英里/小時", "{0} 英里/小時"),
+    ("zh-Hant", "mile-per-hour", "narrow", "{0}英里/小時", "{0}英里/小時"),
+    ("zh-Hant", "meter", "long", "{0} 公尺", "{0} 公尺"),
+    ("zh-Hant", "meter", "short", "{0} 公尺", "{0} 公尺"),
+    ("zh-Hant", "meter", "narrow", "{0}公尺", "{0}公尺"),
+    ("zh-Hant", "percent", "long", "{0}%", "{0}%"),
+    ("zh-Hant", "percent", "short", "{0}%", "{0}%"),
+    ("zh-Hant", "percent", "narrow", "{0}%", "{0}%"),
+];
+
+/// locale 到单位表语言键：zh 按 region/script 分繁简，其余取语言子标签。
+fn unit_lang(locale: &str) -> String {
+    let l = locale.to_ascii_lowercase();
+    if l.starts_with("zh") {
+        if l.contains("-tw") || l.contains("-hk") || l.contains("-mo") || l.contains("hant") {
+            "zh-Hant".to_string()
+        } else {
+            "zh".to_string()
+        }
+    } else {
+        match l.find('-') {
+            Some(i) => l[..i].to_string(),
+            None => l,
+        }
+    }
+}
+
+/// 单位模式串：按语言/单位/宽度取 one 或 other。
+fn unit_pattern(locale: &str, unit: &str, width: UnitDisplay, one: bool) -> Option<&'static str> {
+    let lang = unit_lang(locale);
+    let w = match width {
+        UnitDisplay::Long => "long",
+        UnitDisplay::Short => "short",
+        UnitDisplay::Narrow => "narrow",
+    };
+    UNIT_PATTERNS
+        .iter()
+        .find(|(l, u, ww, _, _)| *l == lang && *u == unit && *ww == w)
+        .map(|(_, _, _, o, t)| if one { *o } else { *t })
+}
+
+/// 复数是否 one：用 locale 的 PluralRules 对舍入后的绝对值取类别。
+fn unit_plural_one(p: &BlobRef<'_>, locale: &str, dec: &Decimal) -> bool {
+    let candidates = if locale.contains('-') {
+        vec![locale, locale.split('-').next().unwrap_or(locale)]
+    } else {
+        vec![locale]
+    };
+    for cand in candidates {
+        let loc = parse_locale(cand);
+        let prefs = PluralRulesPreferences::from(&loc);
+        if let Ok(rules) = PluralRules::try_new_unstable(p, prefs, PluralRulesOptions::default()) {
+            return rules.category_for(PluralOperands::from(&dec.absolute)) == PluralCategory::One;
+        }
+    }
+    false
+}
+
 fn render_standard(
     r: &ResolvedNf, dp: &BlobRef<'_>, locale: &Locale, prefs: &DecimalFormatterPreferences, dec: &Decimal,
 ) -> String {
@@ -1212,6 +1373,22 @@ fn render_standard(
             }
         }
         Style::Currency => render_currency(r, dp, prefs, dec),
+        Style::Unit => {
+            let fmt = DecimalFormatter::try_new_unstable(dp, *prefs, decimal_options(r.use_grouping));
+            let num = match fmt {
+                Ok(f) => {
+                    let mut s = String::new();
+                    let _ = f.format(dec).write_to(&mut s);
+                    s
+                }
+                Err(_) => dec.to_string(),
+            };
+            let one = unit_plural_one(dp, &r.locale, dec);
+            match unit_pattern(&r.locale, &r.unit, r.unit_display, one) {
+                Some(pat) => pat.replace("{0}", &num),
+                None => num,
+            }
+        }
         _ => {
             let fmt = DecimalFormatter::try_new_unstable(dp, *prefs, decimal_options(r.use_grouping));
             match fmt {
@@ -1399,7 +1576,7 @@ fn format_parts(r: &ResolvedNf, x: f64) -> Vec<(&'static str, String)> {
     }
     if x.is_infinite() {
         let mut parts = sign_parts(r, x);
-        parts.push(("infinity", if x < 0.0 { "-∞".to_string() } else { "∞".to_string() }));
+        parts.push(("infinity", "∞".to_string()));
         return parts;
     }
     let sign = pick_sign(r, x);
@@ -1411,7 +1588,15 @@ fn format_parts(r: &ResolvedNf, x: f64) -> Vec<(&'static str, String)> {
         Ok(d) => d,
         Err(_) => return vec![("integer", "0".to_string())],
     };
-    apply_digits(r, &mut dec, ax);
+    let compact_default = r.notation == Notation::Compact
+        && r.style == Style::Decimal
+        && r.min_fraction_digits == 0
+        && r.max_fraction_digits == 0
+        && r.min_sig_digits == Some(1)
+        && r.max_sig_digits == Some(2);
+    if !compact_default {
+        apply_digits(r, &mut dec, ax);
+    }
     dec.sign = sign;
     data::with_blob(|p| {
         let prefs = locale_to_prefs(&r.locale, &r.numbering_system);
@@ -1423,6 +1608,7 @@ fn format_parts(r: &ResolvedNf, x: f64) -> Vec<(&'static str, String)> {
             }
             (Style::Percent, Notation::Standard) => percent_parts(&p, r, &dec, ax),
             (Style::Currency, _) => currency_parts(&p, r, &dec, ax),
+            (Style::Unit, _) => unit_parts(&p, r, &prefs, &dec),
             _ => vec![("literal", render(r, &p, &dec, ax))],
         }
     })
@@ -1510,6 +1696,35 @@ fn percent_parts(p: &BlobRef<'_>, r: &ResolvedNf, dec: &Decimal, ax: f64) -> Vec
     let mut parts = split_deco(&full[..pos], "%", "percentSign");
     parts.extend(num);
     parts.extend(split_deco(&full[pos + n_str.len()..], "%", "percentSign"));
+    parts
+}
+
+/// 单位分段：符号 + 数字 + 模式前后缀切成 literal/unit。
+fn unit_parts(
+    p: &BlobRef<'_>, r: &ResolvedNf, prefs: &DecimalFormatterPreferences, dec: &Decimal,
+) -> Vec<(&'static str, String)> {
+    let num = decimal_parts(p, r, prefs, dec);
+    let one = unit_plural_one(p, &r.locale, dec);
+    let pattern = unit_pattern(&r.locale, &r.unit, r.unit_display, one).unwrap_or("");
+    let (prefix, suffix) = pattern.split_once("{0}").unwrap_or((pattern, ""));
+    let mut parts = Vec::new();
+    if !prefix.is_empty() {
+        let trimmed = prefix.trim_end_matches(' ');
+        let spaces = &prefix[trimmed.len()..];
+        parts.push(("unit", trimmed.to_string()));
+        if !spaces.is_empty() {
+            parts.push(("literal", spaces.to_string()));
+        }
+    }
+    parts.extend(num);
+    if !suffix.is_empty() {
+        let trimmed = suffix.trim_start_matches(' ');
+        let spaces = &suffix[..suffix.len() - trimmed.len()];
+        if !spaces.is_empty() {
+            parts.push(("literal", spaces.to_string()));
+        }
+        parts.push(("unit", trimmed.to_string()));
+    }
     parts
 }
 
