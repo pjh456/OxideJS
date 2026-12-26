@@ -18,23 +18,6 @@ macro_rules! array_ptr {
 }
 pub(crate) use array_ptr;
 
-#[allow(unused_macros)]
-macro_rules! array_ptr_len {
-    ($vm:expr, $args:expr) => {{
-        let this_val = $vm.reg($args[0]);
-        let (arr_ptr, len, _is_arr) = match get_this_arraylike($vm, this_val) {
-            Ok(v) => v,
-            Err(err) => {
-                builtins_error!("Array method: invalid receiver");
-                return NativeResult::Err(err);
-            }
-        };
-        (arr_ptr, len)
-    }};
-}
-#[expect(unused_imports)] // 无调用点的预留宏，保留与其余助手宏一致的导出
-pub(crate) use array_ptr_len;
-
 macro_rules! array_ptr_len3 {
     ($vm:expr, $args:expr) => {{
         // ToObject 装箱加 reg0 钉位：装箱体跨回调窗保 GC 根。call 转发形态的实参
