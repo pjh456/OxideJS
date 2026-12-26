@@ -20,6 +20,7 @@ use oxide_bytecode::module::CompiledModule;
 use oxide_compiler::compiler::{compiled_module_cache_key, Compiler};
 use oxide_compiler::DefaultCompilerService;
 use oxide_kernel::kernel::{KernelConfig, KernelCore};
+use oxide_types::object::JsString;
 use oxide_vm::vm::Vm;
 use oxide_vm::vm_pool::{VmGuard, VmPool};
 use oxide_vm::JsValue;
@@ -124,7 +125,10 @@ impl Engine {
         let module = self.compile(source)?;
         let mut guard = self.pool.spawn();
         set_host_worker_slot(guard.vm_mut());
-        guard.vm_mut().run(&module)
+        let value = guard.vm_mut().run(&module)?;
+        // guard drop 即 full_reset，回收 session 串；返回的 JsValue 指向 session
+        // JsString，不物化即悬垂。字符串结果拷入 leaked JsString 跨过 reset。
+        Ok(materialize_eval_result(value))
     }
 
     /// 池借出 Vm（RAII `VmGuard`，drop 归还池）。
@@ -166,6 +170,18 @@ fn set_host_worker_slot(vm: &mut Vm) {
 
 #[cfg(not(feature = "host"))]
 fn set_host_worker_slot(_vm: &mut Vm) {}
+
+/// eval 完成值物化：guard drop 的 full_reset 回收 session 串，字符串结果指向的
+/// session JsString 随之失效。把串载荷拷入 leaked JsString（进程级存活），让返回
+/// 的 JsValue 跨过 reset 仍可安全读取。非串结果原样返回。
+fn materialize_eval_result(value: JsValue) -> JsValue {
+    if !value.is_string() {
+        return value;
+    }
+    let owned = unsafe { (*value.as_string_ptr()).as_lossy_str() }.into_owned();
+    let leaked: &'static JsString = Box::leak(Box::new(JsString::new(owned)));
+    JsValue::string(leaked)
+}
 
 /// 磁盘依赖加载器：绝对说明符（`/` 开头）去掉前导斜杠后直取路径，相对说明符
 /// 按 `base_dir`（调用方模块父目录，由 emit 层传入）拼接；导入属性 `type` 映射

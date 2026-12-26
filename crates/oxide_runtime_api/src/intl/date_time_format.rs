@@ -749,7 +749,11 @@ fn dtf_prefs(r: &ResolvedDtf) -> DateTimeFormatterPreferences {
     let mut ext: Vec<String> = Vec::new();
     ext.push(format!("ca-{}", r.calendar));
     if let Some(hc) = &r.hour_cycle {
-        ext.push(format!("hc-{hc}"));
+        // ICU4X 的 HourCycle 只认 h11/h12/h23/c12/c24，没有 h24；h24 映射到 c24
+        // （ICU4X 内按 24 小时 H23 渲染）。直接传 hc-h24 会让整个 -u- 扩展解析
+        // 失败，回退 locale 默认小时周期。
+        let icu_hc = if hc == "h24" { "c24" } else { hc.as_str() };
+        ext.push(format!("hc-{icu_hc}"));
     }
     ext.push(format!("nu-{}", r.numbering_system));
     let s = format!("{l}-u-{}", ext.join("-"));
@@ -865,7 +869,7 @@ fn format_dtf_parts(r: &ResolvedDtf, ms: i64) -> Vec<(&'static str, String)> {
             Ok(f) => {
                 let mut collector = PartCollector::default();
                 let _ = f.format(&zdt).write_to_parts(&mut collector);
-                collector.parts.into_iter().map(|(t, v)| (map_part_type(t), v)).collect()
+                collector.finish().into_iter().map(|(t, v)| (map_part_type(t), v)).collect()
             }
             Err(_) => vec![("literal", format!("{:?}", zdt))],
         }
@@ -1010,17 +1014,22 @@ pub fn date_time_format_resolved_options<H: VmHost>(vm: &mut H, args: &[u8]) -> 
     NativeResult::Ok(obj)
 }
 
-/// writeable parts 收集器：栈式帧，嵌套 part 开始前先冲刷父帧，保证分段顺序。
+/// writeable parts 收集器：栈式帧。数字字段经 decimal 的嵌套 with_part 写出，
+/// 嵌套 part 合并进外层字段 part，保留字段类型；顶层分隔符用 write_str 在空栈
+/// 时写入，累积到 lit，下一 part 开始前或收尾时落为 literal part，保证顺序。
 #[derive(Default)]
 struct PartCollector {
     parts: Vec<(&'static str, String)>,
     stack: Vec<(&'static str, String)>,
+    lit: String,
 }
 
 impl std::fmt::Write for PartCollector {
     fn write_str(&mut self, s: &str) -> std::fmt::Result {
         if let Some((_, buf)) = self.stack.last_mut() {
             buf.push_str(s);
+        } else {
+            self.lit.push_str(s);
         }
         Ok(())
     }
@@ -1031,19 +1040,36 @@ impl PartsWrite for PartCollector {
     fn with_part(
         &mut self, part: writeable::Part, mut f: impl FnMut(&mut Self::SubPartsWrite) -> std::fmt::Result,
     ) -> std::fmt::Result {
-        if let Some((p, buf)) = self.stack.last_mut() {
-            if !buf.is_empty() {
-                let buf = std::mem::take(buf);
-                self.parts.push((p, buf));
-            }
+        if !self.lit.is_empty() {
+            let lit = std::mem::take(&mut self.lit);
+            self.parts.push(("literal", lit));
         }
         self.stack.push((part.value, String::new()));
         let r = f(self);
         if let Some((p, buf)) = self.stack.pop() {
-            if !buf.is_empty() {
-                self.parts.push((p, buf));
+            match self.stack.last_mut() {
+                Some((_, parent)) => {
+                    if !buf.is_empty() {
+                        parent.push_str(&buf);
+                    }
+                }
+                None => {
+                    if !buf.is_empty() {
+                        self.parts.push((p, buf));
+                    }
+                }
             }
         }
         r
+    }
+}
+
+impl PartCollector {
+    /// 收尾：把残留的顶层字面量落为 literal part，返回全部分段。
+    fn finish(mut self) -> Vec<(&'static str, String)> {
+        if !self.lit.is_empty() {
+            self.parts.push(("literal", std::mem::take(&mut self.lit)));
+        }
+        self.parts
     }
 }
