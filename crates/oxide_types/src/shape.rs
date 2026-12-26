@@ -8,7 +8,9 @@
 //! `SHAPE_STORE` 全局单例与 `get_shape` 等自由函数目前仅本模块测试使用，运行时
 //! 跨 VM 共享的形状存储是 `oxide_kernel::shape_forge::ShapeForge`。
 
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
+
+use parking_lot::Mutex;
 
 use hashbrown::HashMap;
 
@@ -160,31 +162,31 @@ fn store() -> &'static Mutex<ShapeStore> {
 
 /// 按 ID 获取形状，不存在则返回 `None`。
 pub fn get_shape(id: ShapeId) -> Option<Arc<Shape>> {
-    store().lock().unwrap().get_shape(id)
+    store().lock().get_shape(id)
 }
 
 /// 获取或创建 `(parent_id, prop_name)` 对应的形状 ID（hash-cons）。
 ///
 /// 同一 `(parent, prop_name)` 键返回同一 ID；首次出现时分配新 ID 并沿链挂接。
 pub fn make_shape(parent_id: ShapeId, prop_name: StringIndex) -> ShapeId {
-    store().lock().unwrap().make_shape(parent_id, prop_name)
+    store().lock().make_shape(parent_id, prop_name)
 }
 
 /// 在形状的属性链中查找 `prop_name` 的位置（从父向子的深度编号）。
 ///
 /// 位置即该属性在 dense 属性向量中的下标：深度 0 表示链中最老的属性。
 pub fn lookup_position(shape_id: ShapeId, prop_name: StringIndex) -> Option<u32> {
-    store().lock().unwrap().lookup_position(shape_id, prop_name)
+    store().lock().lookup_position(shape_id, prop_name)
 }
 
 /// 判断形状链中是否包含 `prop_name`。
 pub fn has_property(shape_id: ShapeId, prop_name: StringIndex) -> bool {
-    store().lock().unwrap().has_property(shape_id, prop_name)
+    store().lock().has_property(shape_id, prop_name)
 }
 
 /// 返回形状链的属性数量（空形状计 0）。
 pub fn shape_prop_count(shape_id: ShapeId) -> u32 {
-    store().lock().unwrap().shape_prop_count(shape_id)
+    store().lock().shape_prop_count(shape_id)
 }
 
 #[cfg(test)]

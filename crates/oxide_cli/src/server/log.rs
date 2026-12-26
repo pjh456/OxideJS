@@ -208,7 +208,7 @@ mod tests {
     }
 
     /// 测试 writer：把每行写入转发到通道。
-    struct LineSender(std::sync::mpsc::Sender<String>);
+    struct LineSender(crossbeam_channel::Sender<String>);
 
     impl Write for LineSender {
         fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
@@ -231,7 +231,7 @@ mod tests {
     fn follow_receives_appended_line() {
         let path = temp_file("follow");
         fs::write(&path, "1700000000.001 INFO a: first\n").expect("写临时文件应成功");
-        let (tx, rx) = std::sync::mpsc::channel::<String>();
+        let (tx, rx) = crossbeam_channel::unbounded::<String>();
         let path_clone = path.clone();
         thread::spawn(move || {
             let mut sink = LineSender(tx);

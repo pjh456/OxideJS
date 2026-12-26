@@ -14,6 +14,8 @@ oxide_log = { path = "../oxide_log" }
 bumpalo.workspace = true
 hashbrown.workspace = true
 dashmap.workspace = true
+crossbeam-channel.workspace = true
+parking_lot.workspace = true
 rustc-hash.workspace = true
 
 [lints]

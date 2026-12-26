@@ -18,7 +18,9 @@ use oxide_kernel::kernel::KernelConfig;
 use oxide_types::value::JsValue;
 use oxide_vm::vm::Vm;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock, RwLock};
+use std::sync::{Arc, OnceLock};
+
+use arc_swap::ArcSwap;
 
 // 记录当前正在执行的测试路径（thread-local）；每个测试执行前写入，
 // panic hook 据此定位崩溃所在的测试文件。
@@ -41,8 +43,8 @@ fn pc_watch_path() -> Option<&'static PathBuf> {
 #[expect(clippy::too_many_arguments)]
 fn run_test(
     path: &Path, source: &str, meta: &TestMeta, engine: &Engine, harness: &HarnessSources,
-    harness_cache: &Arc<RwLock<HarnessPrefixCache>>, harness_module_cache: &Arc<RwLock<HarnessModuleCache>>,
-    no_skip: bool, no_regalloc: bool,
+    harness_cache: &ArcSwap<HarnessPrefixCache>, harness_module_cache: &ArcSwap<HarnessModuleCache>, no_skip: bool,
+    no_regalloc: bool,
 ) -> TestResult {
     let start = std::time::Instant::now();
 
@@ -127,8 +129,8 @@ impl oxide_emit::module::ModuleSourceLoader for Test262ModuleLoader {
 #[expect(clippy::too_many_arguments)]
 fn run_test_inner(
     path: &Path, source: &str, meta: &TestMeta, engine: &Engine, harness: &HarnessSources,
-    harness_cache: &Arc<RwLock<HarnessPrefixCache>>, harness_module_cache: &Arc<RwLock<HarnessModuleCache>>,
-    no_skip: bool, no_regalloc: bool,
+    harness_cache: &ArcSwap<HarnessPrefixCache>, harness_module_cache: &ArcSwap<HarnessModuleCache>, no_skip: bool,
+    no_regalloc: bool,
 ) -> TestResult {
     let start = std::time::Instant::now();
 
@@ -291,8 +293,8 @@ pub(crate) fn read_async_output(vm: &Vm) -> String {
 #[expect(clippy::too_many_arguments)]
 pub(crate) fn process_path(
     path: &Path, filter: &Option<String>, no_skip: bool, no_regalloc: bool, engine: &Engine,
-    harness_sources: &HarnessSources, harness_cache: &Arc<RwLock<HarnessPrefixCache>>,
-    harness_module_cache: &Arc<RwLock<HarnessModuleCache>>,
+    harness_sources: &HarnessSources, harness_cache: &ArcSwap<HarnessPrefixCache>,
+    harness_module_cache: &ArcSwap<HarnessModuleCache>,
 ) -> TestResult {
     let path_str = path.to_string_lossy().replace('\\', "/");
 

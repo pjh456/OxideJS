@@ -10,6 +10,7 @@ description = "OxideJS - Compiler-independent compiled module cache"
 oxide_bytecode = { path = "../oxide_bytecode" }
 oxide_log = { path = "../oxide_log" }
 lru.workspace = true
+parking_lot.workspace = true
 
 [dev-dependencies]
 oxide_compiler = { path = "../oxide_compiler" }

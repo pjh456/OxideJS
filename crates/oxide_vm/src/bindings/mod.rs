@@ -142,12 +142,12 @@ pub(crate) fn kernel_env<'a>(env: BindEnv<'a>) -> oxide_kernel::builtin::BindEnv
 /// 两条路径都不绑定宿主对象。
 pub type HostObjectHook = fn(BindEnv<'_>, &mut JsObject);
 
-static HOST_OBJECT_HOOKS: std::sync::OnceLock<std::sync::Mutex<Vec<HostObjectHook>>> = std::sync::OnceLock::new();
+static HOST_OBJECT_HOOKS: std::sync::OnceLock<parking_lot::Mutex<Vec<HostObjectHook>>> = std::sync::OnceLock::new();
 
 /// 注册进程级宿主对象钩子：按注册序追加，重复注册忽略。
 pub fn register_host_object_hook(hook: HostObjectHook) {
-    let hooks = HOST_OBJECT_HOOKS.get_or_init(|| std::sync::Mutex::new(Vec::new()));
-    let mut hooks = hooks.lock().unwrap_or_else(|e| e.into_inner());
+    let hooks = HOST_OBJECT_HOOKS.get_or_init(|| parking_lot::Mutex::new(Vec::new()));
+    let mut hooks = hooks.lock();
     if !hooks.contains(&hook) {
         hooks.push(hook);
     }
@@ -158,7 +158,7 @@ pub(crate) fn run_host_object_hook(env: BindEnv<'_>, global: &mut JsObject) {
     let Some(hooks) = HOST_OBJECT_HOOKS.get() else {
         return;
     };
-    let hooks = hooks.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let hooks = hooks.lock().clone();
     for hook in hooks {
         hook(env, global);
     }

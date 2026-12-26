@@ -1,34 +1,36 @@
-//! 通用消息队列：`std::sync::mpsc` 的薄封装，提供命名发送端/接收端类型与统一入口。
+//! 通用消息队列：`crossbeam_channel` 的薄封装，提供命名发送端/接收端类型与统一入口。
 //!
 //! 关键约定：
-//! - `Sender<T>` 可克隆、可跨线程共享（要求 `T: Send`）；`Receiver<T>` 单消费者、非 Send。
+//! - `Sender<T>` 可克隆、可跨线程共享（要求 `T: Send`）；`Receiver<T>` 支持多消费者、
+//!   也是 Send（要求 `T: Send`）。
 //! - FIFO 序：`send` 的顺序与 `recv` 的顺序一致。
 //! - 断开检测：全部发送端（含克隆）drop 后，`recv` / `try_recv` 返回断开，
-//!   `is_disconnected` 返回 true（与 std 语义一致，不取决于队列是否还有待取值）。
-//! - 语义与 `std::sync::mpsc` 完全一致；本模块只提供命名类型与统一入口，零新依赖。
+//!   `is_disconnected` 返回 true（不取决于队列是否还有待取值）。
+//! - 断开语义与 `std::sync::mpsc` 一致；本模块只提供命名类型与统一入口。
 
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{mpsc, Arc};
+use crossbeam_channel::{self as cc, Receiver as CbReceiver, Sender as CbSender};
 
 /// 创建一对消息队列发送端与接收端。
 ///
-/// 发送端可克隆、可跨线程共享；接收端单消费者。全部发送端 drop 后队列断开，
+/// 发送端可克隆、可跨线程共享；接收端可多消费者。全部发送端 drop 后队列断开，
 /// 接收端此后的所有接收都返回断开。
 pub fn channel<T>() -> (Sender<T>, Receiver<T>) {
-    let (tx, rx) = mpsc::channel();
-    // 存活发送端计数：std 的 `mpsc::Receiver::is_disconnected` 尚不稳定，
-    // 用自维护计数复现 std 断开语义（全部发送端 drop 即断开）。
-    let live = Arc::new(AtomicUsize::new(1));
-    (Sender { inner: tx, live: live.clone() }, Receiver { inner: rx, live })
+    let (tx, rx) = cc::unbounded();
+    (
+        Sender { inner: tx },
+        Receiver {
+            inner: rx,
+            pending: parking_lot::Mutex::new(std::collections::VecDeque::new()),
+        },
+    )
 }
 
 /// 发送端：消息队列的可克隆、可跨线程共享端。
 ///
 /// 多个 `Sender` 克隆（含移入其他线程的）写入同一队列；全部发送端 drop 后
-/// 队列断开。
+/// 队列断开。克隆是内部句柄复制，不引入额外计数。
 pub struct Sender<T> {
-    inner: mpsc::Sender<T>,
-    live: Arc<AtomicUsize>,
+    inner: CbSender<T>,
 }
 
 impl<T> Sender<T> {
@@ -44,29 +46,21 @@ impl<T> Sender<T> {
     }
 }
 
-// std 的 `mpsc::Sender` 对任意 `T` 都可克隆，手动实现避免 derive 引入多余的 `T: Clone` 约束。
+// crossbeam 的 `Sender` 对任意 `T` 都可克隆，手动实现避免 derive 引入多余的 `T: Clone` 约束。
 impl<T> Clone for Sender<T> {
     fn clone(&self) -> Self {
-        self.live.fetch_add(1, Ordering::Relaxed);
-        Self {
-            inner: self.inner.clone(),
-            live: self.live.clone(),
-        }
+        Self { inner: self.inner.clone() }
     }
 }
 
-impl<T> Drop for Sender<T> {
-    fn drop(&mut self) {
-        self.live.fetch_sub(1, Ordering::Release);
-    }
-}
-
-/// 接收端：消息队列的单消费者端，非 Send。
+/// 接收端：消息队列的接收端，单消费者、可跨线程（Send）。
 ///
-/// 接收端只在持有线程内使用；阻塞 `recv` 与非阻塞 `try_recv` 均可用。
+/// 阻塞 `recv` 与非阻塞 `try_recv` 均可用。内部暂存 `is_disconnected` 探测时
+/// 排空出的待收值，保持 FIFO 序，接收方无感。
 pub struct Receiver<T> {
-    inner: mpsc::Receiver<T>,
-    live: Arc<AtomicUsize>,
+    inner: CbReceiver<T>,
+    /// `is_disconnected` 非消费探测时暂存的待收值，按 FIFO 先于 `inner` 取出。
+    pending: parking_lot::Mutex<std::collections::VecDeque<T>>,
 }
 
 impl<T> Receiver<T> {
@@ -78,6 +72,9 @@ impl<T> Receiver<T> {
     /// # 注意事项
     /// - 阻塞调用，调用方须保证所在线程可被阻塞。
     pub fn recv(&self) -> Result<T, RecvError> {
+        if let Some(v) = self.pending.lock().pop_front() {
+            return Ok(v);
+        }
         self.inner.recv().map_err(|_| RecvError)
     }
 
@@ -87,9 +84,12 @@ impl<T> Receiver<T> {
     /// - 队列为空时返回 `TryRecvError::Empty`（发送端仍存活，其后可有值）。
     /// - 队列已断开时返回 `TryRecvError::Disconnected`（其后无值）。
     pub fn try_recv(&self) -> Result<T, TryRecvError> {
+        if let Some(v) = self.pending.lock().pop_front() {
+            return Ok(v);
+        }
         self.inner.try_recv().map_err(|e| match e {
-            mpsc::TryRecvError::Empty => TryRecvError::Empty,
-            mpsc::TryRecvError::Disconnected => TryRecvError::Disconnected,
+            cc::TryRecvError::Empty => TryRecvError::Empty,
+            cc::TryRecvError::Disconnected => TryRecvError::Disconnected,
         })
     }
 
@@ -98,21 +98,30 @@ impl<T> Receiver<T> {
     /// # 边界与前提
     /// - `duration` 内无值到达且队列未断开时返回 `Err(Timeout)`。
     /// - 队列已断开（全部发送端 drop）且无值可取时同样返回 `Err(Timeout)`
-    ///   （与 std `recv_timeout` 语义一致，不区分超时与断开；断开判定经
-    ///   [`Receiver::is_disconnected`] 单独查询）。
+    ///   （不区分超时与断开；断开判定经 [`Receiver::is_disconnected`] 单独查询）。
     ///
     /// # 注意事项
-    /// - 透传 std `mpsc::Receiver::recv_timeout` 语义。
+    /// - 透传 crossbeam `recv_timeout` 语义。
     pub fn recv_timeout(&self, duration: std::time::Duration) -> Result<T, Timeout> {
+        if let Some(v) = self.pending.lock().pop_front() {
+            return Ok(v);
+        }
         self.inner.recv_timeout(duration).map_err(|_| Timeout)
     }
 
     /// 队列是否已断开（全部发送端已 drop）。
     ///
-    /// 与 std 断开语义一致：不取决于队列是否还有待取值。断开是单向状态：
-    /// 一旦为 true 不再回到 false。
+    /// 断开不取决于队列是否还有待取值。断开是单向状态：一旦为 true 不再回到 false。
+    /// crossbeam 的接收端无原生断开查询，此处以零超时排空 `inner` 到暂存队列：
+    /// 取到断开错误即已断开，待收值原样保留在暂存队列，后续接收按 FIFO 取出。
     pub fn is_disconnected(&self) -> bool {
-        self.live.load(Ordering::Acquire) == 0
+        loop {
+            match self.inner.recv_timeout(std::time::Duration::ZERO) {
+                Ok(v) => self.pending.lock().push_back(v),
+                Err(cc::RecvTimeoutError::Disconnected) => return true,
+                Err(cc::RecvTimeoutError::Timeout) => return false,
+            }
+        }
     }
 }
 

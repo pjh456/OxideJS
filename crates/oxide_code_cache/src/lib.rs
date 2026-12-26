@@ -5,10 +5,11 @@
 //! LRU 上限约束内存，供 eval 循环/REPL 等重复编译场景复用产物。
 
 use std::num::NonZeroUsize;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use lru::LruCache;
 use oxide_bytecode::CompiledModule;
+use parking_lot::Mutex;
 
 mod code_cache_log;
 
@@ -33,7 +34,7 @@ impl CodeForge {
 
     /// 按哈希取缓存模块；未命中返回 None（命中会提升 LRU 位置）。
     pub fn get(&self, hash: u64) -> Option<Arc<CompiledModule>> {
-        let result = self.map.lock().unwrap().get(&hash).map(Arc::clone);
+        let result = self.map.lock().get(&hash).map(Arc::clone);
         if result.is_some() {
             code_cache_debug!("CodeForge hit: hash={:#x}", hash);
         }
@@ -43,7 +44,7 @@ impl CodeForge {
     /// 插入模块并返回共享 `Arc`；超出容量时逐出最久未用项。
     pub fn insert(&self, hash: u64, module: CompiledModule) -> Arc<CompiledModule> {
         let module = Arc::new(module);
-        let mut cache = self.map.lock().unwrap();
+        let mut cache = self.map.lock();
         let evicted_hash = if cache.len() == cache.cap().get() && !cache.contains(&hash) {
             cache.peek_lru().map(|(k, _)| *k)
         } else {
@@ -65,7 +66,7 @@ impl CodeForge {
         F: Fn() -> Result<CompiledModule, String>,
     {
         {
-            let mut cache = self.map.lock().unwrap();
+            let mut cache = self.map.lock();
             if let Some(module) = cache.get(&hash) {
                 let module = Arc::clone(module);
                 drop(cache);
@@ -85,23 +86,23 @@ impl CodeForge {
             }
         }
         let module = Arc::new(compile()?);
-        self.map.lock().unwrap().put(hash, Arc::clone(&module));
+        self.map.lock().put(hash, Arc::clone(&module));
         code_cache_debug!("CodeForge miss: hash={:#x}", hash);
         Ok(module)
     }
 
     /// 清空全部缓存模块（LRU 复位，后续 eval 重编译）。
     pub fn clear(&self) {
-        self.map.lock().unwrap().clear();
+        self.map.lock().clear();
     }
 
     /// 当前缓存条目数。
     pub fn len(&self) -> usize {
-        self.map.lock().unwrap().len()
+        self.map.lock().len()
     }
 
     /// 缓存是否为空。
     pub fn is_empty(&self) -> bool {
-        self.map.lock().unwrap().is_empty()
+        self.map.lock().is_empty()
     }
 }

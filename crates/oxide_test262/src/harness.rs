@@ -2,11 +2,12 @@
 //! 前缀拼接与缓存。全部 `include_str!` 路径相对上 3 级到仓库根，依赖本文件平铺 `src/` 一级，禁子目录。
 
 use crate::meta::TestMeta;
+use arc_swap::ArcSwap;
 use oxide_bytecode::CompiledModule;
 use oxide_compiler::compiler::Compiler;
 use oxide_engine::Engine;
 use std::collections::HashMap;
-use std::sync::{Arc, OnceLock, RwLock};
+use std::sync::{Arc, OnceLock};
 
 /// 内嵌的 test262 harness 辅助脚本注册表（编译期 include_str! 打包）。
 pub(crate) struct HarnessSources {
@@ -180,19 +181,21 @@ fn build_harness_source(meta: &TestMeta, harness: &HarnessSources, demote: bool)
 }
 
 /// 取得（并缓存）测试所需的 harness 前缀源码；缓存键为 includes 组合。
+///
+/// 未命中时整表拷贝后插入再整体换出（copy-on-write）：并发未命中各插各的，
+/// 后写者覆盖先写者，最坏多编译一次，不影响正确性。
 pub(crate) fn get_harness_prefix(
-    meta: &TestMeta, harness: &HarnessSources, cache: &Arc<RwLock<HarnessPrefixCache>>,
+    meta: &TestMeta, harness: &HarnessSources, cache: &ArcSwap<HarnessPrefixCache>,
 ) -> Result<String, String> {
     let key = harness_key(meta);
-    {
-        let guard = cache.read().unwrap();
-        if let Some(prefix) = guard.get(&key) {
-            return Ok(prefix.clone());
-        }
+    if let Some(prefix) = cache.load().get(&key) {
+        return Ok(prefix.clone());
     }
 
     let source = build_harness_source(meta, harness, false)?;
-    cache.write().unwrap().insert(key, source.clone());
+    let mut map = cache.load().as_ref().clone();
+    map.insert(key, source.clone());
+    cache.store(Arc::new(map));
     Ok(source)
 }
 
@@ -201,19 +204,21 @@ pub(crate) fn get_harness_prefix(
 ///
 /// 前缀经 `demote` 改写（顶层 let/const → var），使其落全局对象、跨 run 共享，
 /// 供两模块方案（前缀模块 + 测试体模块顺序执行）复用。
+///
+/// 未命中时整表拷贝后插入再整体换出（copy-on-write），并发未命中同
+/// [`get_harness_prefix`]。
 pub(crate) fn get_harness_module(
     meta: &TestMeta, harness: &HarnessSources, engine: &Engine, compiler: &Compiler,
-    cache: &Arc<RwLock<HarnessModuleCache>>,
+    cache: &ArcSwap<HarnessModuleCache>,
 ) -> Result<Arc<CompiledModule>, String> {
     let key = harness_key(meta);
-    {
-        let guard = cache.read().unwrap();
-        if let Some(m) = guard.get(&key) {
-            return Ok(Arc::clone(m));
-        }
+    if let Some(m) = cache.load().get(&key) {
+        return Ok(Arc::clone(m));
     }
     let source = build_harness_source(meta, harness, true)?;
     let module = engine.compile_with(&source, compiler)?;
-    cache.write().unwrap().insert(key, Arc::clone(&module));
+    let mut map = cache.load().as_ref().clone();
+    map.insert(key, Arc::clone(&module));
+    cache.store(Arc::new(map));
     Ok(module)
 }

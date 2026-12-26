@@ -12,9 +12,9 @@ use std::io::BufReader;
 use std::net::TcpStream;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::sync::mpsc::RecvTimeoutError;
 use std::time::Duration;
 
+use crossbeam_channel::{unbounded, RecvTimeoutError};
 use oxide_net::{Conn, Endpoint};
 
 use super::protocol::{self, FrameReader, ProtocolError, ServerRequest, ServerResponse};
@@ -159,7 +159,7 @@ pub fn send_control_request_at(
 /// - 超时后连接线程继续存活到连接完成或失败（本地 socket 立即出结果），
 ///   发送端已被接收端丢弃，线程随即退出，无泄漏。
 fn connect_with_timeout(endpoint: &Endpoint, timeout: Duration) -> Result<Conn, ClientError> {
-    let (tx, rx) = std::sync::mpsc::channel();
+    let (tx, rx) = unbounded();
     let spawn = endpoint.clone();
     let display = endpoint.describe();
     std::thread::spawn(move || {

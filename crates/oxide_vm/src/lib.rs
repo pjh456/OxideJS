@@ -23,7 +23,7 @@ mod dispatch;
 mod eval;
 mod generator;
 mod ic_helper;
-/// 通用消息队列：`std::sync::mpsc` 的薄封装，提供命名发送端/接收端类型与统一入口
+/// 通用消息队列：`crossbeam_channel` 的薄封装，提供命名发送端/接收端类型与统一入口
 /// （本体在 `oxide_kernel`，此处再导出保持既有路径有效）。
 pub use oxide_kernel::message_queue;
 /// native 函数签名类型（[`native::NativeFn`]），builtin 绑定与 VM 调用约定依赖它。

@@ -24,6 +24,7 @@ oxide_runtime_api = { path = "../oxide_runtime_api" }
 oxide_log = { path = "../oxide_log" }
 bumpalo.workspace = true
 clap.workspace = true
+crossbeam-channel.workspace = true
 libc = "0.2"
 ctrlc.workspace = true
 rustyline.workspace = true

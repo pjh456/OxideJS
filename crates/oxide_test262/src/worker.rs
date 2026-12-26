@@ -16,8 +16,10 @@ use std::net::TcpStream;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc, RwLock};
+use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
+
+use arc_swap::ArcSwap;
 
 use crate::config::RunConfig;
 use crate::harness::{HarnessModuleCache, HarnessPrefixCache, HarnessSources, HARNESS};
@@ -160,8 +162,8 @@ pub(crate) fn run_worker(config: &RunConfig) -> bool {
     // 主线程：收窗口指派帧，in-process 执行，发心跳/失败/现场/DONE 帧。
     let mut engine = build_runner_engine();
     let harness_sources = HARNESS.get_or_init(HarnessSources::new);
-    let harness_cache = Arc::new(RwLock::new(HarnessPrefixCache::new()));
-    let harness_module_cache = Arc::new(RwLock::new(HarnessModuleCache::new()));
+    let harness_cache = ArcSwap::from_pointee(HarnessPrefixCache::new());
+    let harness_module_cache = ArcSwap::from_pointee(HarnessModuleCache::new());
     let kernel_batch = std::env::var("OXIDE_TEST262_KERNEL_BATCH")
         .ok()
         .and_then(|s| s.parse::<usize>().ok())

@@ -1,8 +1,10 @@
 #![allow(clippy::arc_with_non_send_sync)]
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 use std::time::Duration;
+
+use arc_swap::ArcSwap;
 
 mod chunked;
 mod config;
@@ -87,8 +89,8 @@ struct WorkerParams {
     verbose: bool,
     log_running_tests: bool,
     kernel_batch: usize,
-    harness_cache: Arc<RwLock<HarnessPrefixCache>>,
-    harness_module_cache: Arc<RwLock<HarnessModuleCache>>,
+    harness_cache: Arc<ArcSwap<HarnessPrefixCache>>,
+    harness_module_cache: Arc<ArcSwap<HarnessModuleCache>>,
     /// 进程启动时的初始工作目录，用于把相对测试路径解析成绝对路径。
     /// 必须在任何 worker 线程切换工作目录之前固定，否则不同 worker 会以
     /// 彼此测试目录为基准拼接相对路径，读文件报「不存在」而整窗被跳过。
@@ -439,8 +441,8 @@ fn run_tests() -> bool {
         verbose: config.verbose,
         log_running_tests,
         kernel_batch,
-        harness_cache: Arc::new(RwLock::new(HarnessPrefixCache::new())),
-        harness_module_cache: Arc::new(RwLock::new(HarnessModuleCache::new())),
+        harness_cache: Arc::new(ArcSwap::from_pointee(HarnessPrefixCache::new())),
+        harness_module_cache: Arc::new(ArcSwap::from_pointee(HarnessModuleCache::new())),
         // 在派生 worker 前固定基准目录：worker 运行中会把 cwd 切到各测试目录。
         base_dir: std::env::current_dir().unwrap_or_default(),
     };

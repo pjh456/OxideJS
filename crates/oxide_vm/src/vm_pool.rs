@@ -1,6 +1,8 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
+
+use parking_lot::{Condvar, Mutex};
 
 use crate::vm::Vm;
 use crate::{vm_debug, vm_trace, vm_warn};
@@ -137,7 +139,7 @@ impl VmPool {
             max_size,
             counters: Arc::clone(&counters),
         });
-        let mut inner = pool.inner.lock().unwrap();
+        let mut inner = pool.inner.lock();
         for _ in 0..warm {
             inner.available.push(pool.new_vm());
             inner.total_count += 1;
@@ -162,7 +164,7 @@ impl VmPool {
     /// 从池中借出一个 VM：优先复用空闲实例，否则在池未满时新建，池满则阻塞等待归还。
     pub fn spawn(self: &Arc<Self>) -> VmGuard {
         loop {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = self.inner.lock();
 
             if let Some(vm) = inner.available.pop() {
                 vm_trace!("pool: reused vm, {} available", inner.available.len());
@@ -194,9 +196,7 @@ impl VmPool {
                 };
             }
 
-            let (guard, wait) = self.condvar.wait_timeout(inner, Duration::from_secs(5)).unwrap();
-            inner = guard;
-            if wait.timed_out() {
+            if self.condvar.wait_for(&mut inner, Duration::from_secs(5)).timed_out() {
                 vm_warn!("pool: wait timeout, force-growing to {} vms", inner.total_count + 1);
                 inner.total_count += 1;
                 drop(inner);
@@ -248,7 +248,7 @@ impl VmPool {
     /// # 副作用
     /// - 各空闲 VM 的 session_bytes_allocated 重置为清扫后存活字节。
     pub fn collect_idle_gc(&self) -> usize {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock();
         let n = inner.available.len();
         for vm in inner.available.iter_mut() {
             vm.collect_session_gc();
@@ -281,7 +281,7 @@ impl Drop for VmGuard {
             return;
         };
 
-        let mut inner = self.pool.inner.lock().unwrap();
+        let mut inner = self.pool.inner.lock();
 
         // panic 展开期（thread::panicking 为真）被 drop 的 VM 一律按 dirty 丢弃：
         // 损坏 VM 上执行 full_reset 可能二次 panic，unwind 中二次 panic 即 abort。
@@ -373,14 +373,14 @@ mod tests {
         let kernel = test_kernel();
         let pool = VmPool::new(kernel, test_compiler(), 2, None);
         {
-            let inner = pool.inner.lock().unwrap();
+            let inner = pool.inner.lock();
             assert_eq!(inner.available.len(), 2);
             assert_eq!(inner.total_count, 2);
         }
         let g1 = pool.spawn();
         let g2 = pool.spawn();
         {
-            let inner = pool.inner.lock().unwrap();
+            let inner = pool.inner.lock();
             assert_eq!(inner.total_count, 2);
         }
         drop(g1);
@@ -391,7 +391,7 @@ mod tests {
     fn test_pool_warmup_clamped_by_max_size() {
         let kernel = test_kernel();
         let pool = VmPool::new(kernel, test_compiler(), 2, Some(1));
-        let inner = pool.inner.lock().unwrap();
+        let inner = pool.inner.lock();
         assert_eq!(inner.available.len(), 1);
         assert_eq!(inner.total_count, 1);
     }

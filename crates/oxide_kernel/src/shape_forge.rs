@@ -1,8 +1,9 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 
 use dashmap::DashMap;
+use parking_lot::RwLock;
 
 use crate::{kernel_debug, kernel_trace};
 
@@ -56,7 +57,7 @@ impl ShapeForge {
             overflow_active: AtomicBool::new(false),
         };
         {
-            let mut shapes = forge.shapes.write().unwrap();
+            let mut shapes = forge.shapes.write();
             let empty = Arc::new(Shape {
                 id: EMPTY_SHAPE_ID,
                 property_name: EMPTY_SENTINEL,
@@ -88,7 +89,7 @@ impl ShapeForge {
         }
 
         if self.overflow_active.load(Ordering::Relaxed) {
-            if let Some(id) = self.overflow_map.read().unwrap().get(&key) {
+            if let Some(id) = self.overflow_map.read().get(&key) {
                 kernel_debug!("ShapeForge overflow cached parent={} prop={} -> id={}", parent_id, prop_name, *id);
                 return *id;
             }
@@ -99,7 +100,7 @@ impl ShapeForge {
 
         if new_id > 0x00FF_FFFF {
             self.overflow_active.store(true, Ordering::Relaxed);
-            let mut map = self.overflow_map.write().unwrap();
+            let mut map = self.overflow_map.write();
             if let Some(id) = map.get(&key) {
                 return *id;
             }
@@ -110,7 +111,7 @@ impl ShapeForge {
 
         // 从父节点计算深度（O(1)——只读缓存值）。
         let parent_depth = {
-            let shapes = self.shapes.read().unwrap();
+            let shapes = self.shapes.read();
             shapes
                 .get((parent_id - 1) as usize)
                 .and_then(|s| s.as_ref())
@@ -126,7 +127,7 @@ impl ShapeForge {
         });
 
         {
-            let mut shapes = self.shapes.write().unwrap();
+            let mut shapes = self.shapes.write();
             while shapes.len() < new_id as usize {
                 shapes.push(None);
             }
@@ -145,13 +146,13 @@ impl ShapeForge {
 
     /// 按 id 取出 shape 节点的 `Arc` 副本；id 不存在时返回 `None`。
     pub fn get_shape(&self, id: ShapeId) -> Option<Arc<Shape>> {
-        let shapes = self.shapes.read().unwrap();
+        let shapes = self.shapes.read();
         shapes.get((id - 1) as usize).and_then(|s| s.clone())
     }
 
     /// 当前登记在册的 shape 节点数（含根节点）。
     pub fn len(&self) -> usize {
-        self.shapes.read().unwrap().len()
+        self.shapes.read().len()
     }
 
     /// 是否尚无任何 shape（正常情况下始终为 false，因根节点恒存在）。
@@ -165,7 +166,7 @@ impl ShapeForge {
     /// overflow 态一并复位（不清则旧 overflow 条目把 key 映射回已被截断的 id，
     /// 造成静默错深度与去重失效），id 空间完整复位。
     pub fn clear_transient(&self) {
-        let mut shapes = self.shapes.write().unwrap();
+        let mut shapes = self.shapes.write();
         if shapes.len() > 1 {
             shapes.truncate(1);
         }
@@ -173,7 +174,7 @@ impl ShapeForge {
         self.transitions.clear();
         self.positions.clear();
         self.overflow_active.store(false, Ordering::Relaxed);
-        self.overflow_map.write().unwrap().clear();
+        self.overflow_map.write().clear();
         self.next_id.store(2, Ordering::Relaxed);
     }
 
@@ -184,7 +185,7 @@ impl ShapeForge {
             return Some(*pos);
         }
 
-        let shapes = self.shapes.read().unwrap();
+        let shapes = self.shapes.read();
         let root = shapes.get((shape_id - 1) as usize)?.as_ref()?;
         let total_depth = root.depth;
         let mut prop_steps: u32 = 0;
@@ -207,7 +208,7 @@ impl ShapeForge {
 
     /// 判断 shape 或其祖先链上是否存在指定属性。
     pub fn has_property(&self, shape_id: ShapeId, prop_name: StringIndex) -> bool {
-        let shapes = self.shapes.read().unwrap();
+        let shapes = self.shapes.read();
         let mut cursor = Some(shape_id);
         while let Some(id) = cursor {
             match shapes.get((id - 1) as usize).and_then(|s| s.clone()) {
@@ -225,7 +226,7 @@ impl ShapeForge {
 
     /// 返回 shape 的属性数量（即根到该节点的深度）；未知 id 返回 0。
     pub fn shape_prop_count(&self, shape_id: ShapeId) -> u32 {
-        let shapes = self.shapes.read().unwrap();
+        let shapes = self.shapes.read();
         shapes
             .get((shape_id - 1) as usize)
             .and_then(|s| s.as_ref())
@@ -252,12 +253,12 @@ mod tests {
         let forge = ShapeForge::new();
         let key = ShapeForge::pack_key(EMPTY_SHAPE_ID, 1_000_500);
         forge.overflow_active.store(true, Ordering::Relaxed);
-        forge.overflow_map.write().unwrap().insert(key, 0xDEAD);
+        forge.overflow_map.write().insert(key, 0xDEAD);
 
         forge.clear_transient();
 
         assert!(!forge.overflow_active.load(Ordering::Relaxed));
-        assert!(forge.overflow_map.read().unwrap().is_empty());
+        assert!(forge.overflow_map.read().is_empty());
         let id = forge.make_shape(EMPTY_SHAPE_ID, 1_000_500);
         assert_eq!(id, 2);
     }
@@ -275,7 +276,7 @@ mod tests {
         let forge = ShapeForge::new();
         let key = ShapeForge::pack_key(EMPTY_SHAPE_ID, 1_000_500);
         forge.overflow_active.store(true, Ordering::Relaxed);
-        forge.overflow_map.write().unwrap().insert(key, 0xDEAD);
+        forge.overflow_map.write().insert(key, 0xDEAD);
         let id = forge.make_shape(EMPTY_SHAPE_ID, 1_000_500);
         assert_eq!(id, 0xDEAD);
     }

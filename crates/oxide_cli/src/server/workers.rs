@@ -1,19 +1,21 @@
 //! worker 池：固定 N 个常驻 worker 线程，各持自己线程上建的 VM 池，
-//! 执行请求经 mpsc 路由到 worker 执行。
+//! 执行请求经通道路由到 worker 执行。
 //!
 //! 关键约定：
 //! - `Vm` 不是 Send，池在 worker 线程闭包内创建、永不跨线程移动；
 //!   `Arc<KernelCore>` 是 Send/Sync，由全体 worker 共享（字节码缓存跨 worker 命中）。
-//! - 标准库 mpsc 的接收端不是 Send，不能跨线程共享给多个 worker，
-//!   因此每 worker 一条独立通道，发送端收进 `WorkerRouter` 按轮询投递。
+//! - 每 worker 一条独立有界通道，发送端收进 `WorkerRouter` 按轮询投递；
+//!   crossbeam 接收端虽是 Send，独立通道仍保留按 worker 轮询与各自背压。
 //! - 每条任务通道有界（每 worker 容量 8）：队列满时投递阻塞形成背压，
 //!   待执行任务内存有界。
 //! - 关闭序列固定：`close` 清空发送端 → worker 的 recv 断开退出 →
 //!   主线程逐一 join → 再 drop 内核。
 
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
+
+use crossbeam_channel::{bounded, Receiver, Sender};
 
 use oxide_compiler::DefaultCompilerService;
 use oxide_kernel::kernel::KernelCore;
@@ -34,7 +36,7 @@ pub enum WorkerTask {
     Eval {
         code: String,
         max_steps: Option<u64>,
-        reply: mpsc::Sender<ServerResponse>,
+        reply: Sender<ServerResponse>,
     },
     /// forge 查询：目标 forge 加三个行动旗标，一次性回复通道。
     ForgeQuery {
@@ -42,7 +44,7 @@ pub enum WorkerTask {
         gc: bool,
         clear_cache: bool,
         lookup: Option<String>,
-        reply: mpsc::Sender<ServerResponse>,
+        reply: Sender<ServerResponse>,
     },
 }
 
@@ -52,12 +54,12 @@ pub enum WorkerTask {
 /// 仍有余留连接），`close` 清空发送端后它们的投递立即失败，不挂起、不悬垂。
 /// 锁只保护发送端的索引与克隆，投递（可能因队列满而阻塞）在锁外进行。
 pub struct WorkerRouter {
-    senders: Mutex<Vec<mpsc::SyncSender<WorkerTask>>>,
+    senders: Mutex<Vec<Sender<WorkerTask>>>,
     next: AtomicUsize,
 }
 
 impl WorkerRouter {
-    fn from_senders(senders: Vec<mpsc::SyncSender<WorkerTask>>) -> Self {
+    fn from_senders(senders: Vec<Sender<WorkerTask>>) -> Self {
         WorkerRouter {
             senders: Mutex::new(senders),
             next: AtomicUsize::new(0),
@@ -124,7 +126,7 @@ pub fn spawn_workers(
     let mut handles = Vec::with_capacity(n);
     for _ in 0..n {
         // 有界通道：队列满时投递阻塞（背压），待执行任务内存有界。
-        let (tx, rx) = mpsc::sync_channel(QUEUE_CAPACITY);
+        let (tx, rx) = bounded(QUEUE_CAPACITY);
         let kernel = Arc::clone(&kernel);
         let counters = Arc::clone(&counters);
         handles.push(std::thread::spawn(move || {
@@ -145,7 +147,7 @@ pub fn spawn_workers(
 }
 
 /// worker 任务循环：recv 任务 → 执行 → 经回复通道送回响应帧；发送端断开即退出。
-fn worker_loop(receiver: mpsc::Receiver<WorkerTask>, kernel: Arc<KernelCore>, pool: Arc<VmPool>) {
+fn worker_loop(receiver: Receiver<WorkerTask>, kernel: Arc<KernelCore>, pool: Arc<VmPool>) {
     for task in receiver {
         match task {
             WorkerTask::Eval { code, max_steps, reply } => {
@@ -169,12 +171,13 @@ fn worker_loop(receiver: mpsc::Receiver<WorkerTask>, kernel: Arc<KernelCore>, po
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crossbeam_channel::unbounded;
     use oxide_kernel::kernel::KernelConfig;
     use std::time::Duration;
 
     /// 建一个哑任务（回复通道只挂不读）。
     fn dummy_task() -> WorkerTask {
-        let (reply, _rx) = mpsc::channel();
+        let (reply, _rx) = unbounded();
         WorkerTask::Eval {
             code: "1".into(),
             max_steps: None,
@@ -183,7 +186,7 @@ mod tests {
     }
 
     /// 抽干接收端，返回收到的任务数。
-    fn drain_count(receiver: &mpsc::Receiver<WorkerTask>) -> usize {
+    fn drain_count(receiver: &Receiver<WorkerTask>) -> usize {
         let mut n = 0;
         while receiver.try_recv().is_ok() {
             n += 1;
@@ -194,8 +197,8 @@ mod tests {
     /// 轮询分发：N 等于 2，投 4 个任务，两个 worker 各收到 2 个。
     #[test]
     fn round_robin_distribution() {
-        let (tx1, rx1) = mpsc::sync_channel(QUEUE_CAPACITY);
-        let (tx2, rx2) = mpsc::sync_channel(QUEUE_CAPACITY);
+        let (tx1, rx1) = bounded(QUEUE_CAPACITY);
+        let (tx2, rx2) = bounded(QUEUE_CAPACITY);
         let router = WorkerRouter::from_senders(vec![tx1, tx2]);
         for _ in 0..4 {
             router.route(dummy_task()).expect("投递应成功");
@@ -207,7 +210,7 @@ mod tests {
     /// 队列满时投递阻塞、队列腾出后投递成功：有界队列的背压语义。
     #[test]
     fn route_blocks_when_queue_full() {
-        let (tx, rx) = mpsc::sync_channel(QUEUE_CAPACITY);
+        let (tx, rx) = bounded(QUEUE_CAPACITY);
         let router = Arc::new(WorkerRouter::from_senders(vec![tx]));
 
         // 填满队列至容量。
@@ -243,7 +246,7 @@ mod tests {
     /// 发送端清空后投递归还任务：调用方不挂起，可立即以错误帧应答。
     #[test]
     fn route_after_close_returns_task() {
-        let (tx, _rx) = mpsc::sync_channel(QUEUE_CAPACITY);
+        let (tx, _rx) = bounded(QUEUE_CAPACITY);
         let router = WorkerRouter::from_senders(vec![tx]);
         router.close();
         assert!(router.route(dummy_task()).is_err(), "清空后投递应归还任务");
@@ -255,7 +258,7 @@ mod tests {
         let kernel = KernelCore::new(KernelConfig::minimal());
         let counters = PoolCounters::shared();
         let (router, handles) = spawn_workers(kernel, counters, 1, Some(2), 1);
-        let (reply_tx, reply_rx) = mpsc::channel();
+        let (reply_tx, reply_rx) = unbounded();
         router
             .route(WorkerTask::Eval {
                 code: "1 + 1".into(),

@@ -1,7 +1,8 @@
 use std::hash::{Hash, Hasher};
-use std::sync::{OnceLock, RwLock};
+use std::sync::OnceLock;
 
 use dashmap::DashMap;
+use parking_lot::RwLock;
 use rustc_hash::FxHasher;
 
 use crate::object::JsString;
@@ -293,7 +294,7 @@ impl PermInterner {
             .map(|shard| shard.iter().copied().collect())
             .unwrap_or_default();
         if !candidates.is_empty() {
-            let entries = self.entries.read().unwrap();
+            let entries = self.entries.read();
             for &id in &candidates {
                 if entries[id as usize].data == s {
                     types_trace!("PermInterner intern hit id={}", id);
@@ -304,7 +305,7 @@ impl PermInterner {
 
         // 慢路径：写锁下追加并重查并发插入，hash_map 更新在同一锁作用域
         // 内完成，并发首插同串只产一个 id。
-        let mut entries = self.entries.write().unwrap();
+        let mut entries = self.entries.write();
         if let Some(candidates) = self.hash_map.get(&hash) {
             for &id in candidates.iter() {
                 if entries[id as usize].data == s {
@@ -328,7 +329,7 @@ impl PermInterner {
     /// 以 `&'static str` 返回键 id 的文本，不分配；返回引用在整个程序
     /// 生命周期内有效（键从不释放）。
     pub fn lookup(&self, id: u32) -> Option<&'static str> {
-        let entries = self.entries.read().unwrap();
+        let entries = self.entries.read();
         entries.get(id as usize).map(|e| e.data)
     }
 
@@ -341,13 +342,13 @@ impl PermInterner {
     pub fn lookup_id(&self, s: &str) -> Option<u32> {
         let hash = hash64(s);
         let candidates: Vec<u32> = self.hash_map.get(&hash).map(|shard| shard.iter().copied().collect())?;
-        let entries = self.entries.read().unwrap();
+        let entries = self.entries.read();
         candidates.iter().find(|&&id| entries[id as usize].data == s).copied()
     }
 
     /// 全部唯一 intern 键的数量。
     pub fn entry_count(&self) -> u32 {
-        self.entries.read().unwrap().len() as u32
+        self.entries.read().len() as u32
     }
 
     /// 是否尚无任何 intern 过的 key。
@@ -359,13 +360,13 @@ impl PermInterner {
     /// 该 `JsString` 在整个程序生命周期内存活。
     pub fn string_ptr(&self, id: u32) -> *const JsString {
         {
-            let perm = self.permanent_strings.read().unwrap();
+            let perm = self.permanent_strings.read();
             if let Some(Some(boxed)) = perm.get(id as usize) {
                 return boxed.as_ref() as *const JsString;
             }
         }
         let text = self.lookup(id).unwrap_or("");
-        let mut perm = self.permanent_strings.write().unwrap();
+        let mut perm = self.permanent_strings.write();
         if perm.len() <= id as usize {
             perm.resize_with(id as usize + 1, || None);
         }

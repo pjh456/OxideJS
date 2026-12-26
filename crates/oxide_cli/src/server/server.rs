@@ -11,7 +11,7 @@
 //!   确定、无锁、无唤醒丢失。
 //! - 并发模型：主线程只跑 accept 循环；每连接一个标准库线程只做 I/O
 //!   （帧读写）；accept 循环带并发连接上限（超限连接立即关闭）；六类控制
-//!   请求由连接线程直接应答、不占 worker；执行请求与 forge 查询经 mpsc
+//!   请求由连接线程直接应答、不占 worker；执行请求与 forge 查询经通道
 //!   路由到固定 N 个常驻 worker 执行（各持自己线程上的 VM 池）。
 //! - 优雅退出顺序：关闭请求、SIGINT/SIGTERM 信号或 yield 请求置位关闭标志
 //!   → 在途归零 → 清空发送端 → join worker → drop 内核 → 先删 socket 文件
@@ -861,7 +861,7 @@ fn handle_connection(stream: Conn, ctx: &ServerContext, router: &WorkerRouter, r
 /// 2. 轮询投递到 worker；发送端已清空（关闭序列进行中）时立即以错误帧答复。
 /// 3. 阻塞 recv 至回复；worker 已退出（通道断开）时以错误帧答复，不挂起。
 fn dispatch_eval(code: &str, max_steps: Option<u64>, router: &WorkerRouter) -> ServerResponse {
-    let (reply_tx, reply_rx) = std::sync::mpsc::channel();
+    let (reply_tx, reply_rx) = crossbeam_channel::unbounded();
     let task = workers::WorkerTask::Eval {
         code: code.to_string(),
         max_steps,
@@ -885,7 +885,7 @@ fn dispatch_eval(code: &str, max_steps: Option<u64>, router: &WorkerRouter) -> S
 fn dispatch_forge(
     target: ForgeTarget, gc: bool, clear_cache: bool, lookup: Option<String>, router: &WorkerRouter,
 ) -> ServerResponse {
-    let (reply_tx, reply_rx) = std::sync::mpsc::channel();
+    let (reply_tx, reply_rx) = crossbeam_channel::unbounded();
     let task = workers::WorkerTask::ForgeQuery {
         target,
         gc,
