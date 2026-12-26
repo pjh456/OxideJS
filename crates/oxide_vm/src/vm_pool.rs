@@ -290,7 +290,7 @@ impl Drop for VmGuard {
             let new_vm = self.pool.replace_vm();
             inner.available.push(new_vm);
         } else {
-            vm.full_reset();
+            crate::heap::Heap::full_reset(&mut vm);
             inner.available.push(vm);
             vm_trace!("pool: recycled clean vm, {} available", inner.available.len());
         }

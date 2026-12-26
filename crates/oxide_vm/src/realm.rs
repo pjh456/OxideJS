@@ -119,11 +119,14 @@ impl Realm {
     ///
     /// 供 `full_reset` 与 `Drop` 共用——统一入口路径上对象本体全部为堆载体
     /// （`Box::from_raw` 恰好释放一次），堆数据与 upvalue 列表各恰好释放一次。
-    /// 独占所有权免去重：死对象已出表不重复枚举。
+    /// 独占所有权免去重：死对象已出表不重复枚举。单次 gc 借用逐表排空：
+    /// 对象、串、BigInt、cell 四表在同一借用内完成，表间无嵌套 gc 借用。
+    /// [`crate::heap::Heap::free_session_heap`] 委托此入口。
     pub(crate) fn teardown_session_heap_data(&self) {
+        let mut gc = self.gc.borrow_mut();
         // 对象逐条独占释放：本体 + 堆数据 + upvalue 列表，顺序由
         // drop_dead_session_object 收口。
-        for ptr in self.gc.borrow_mut().session_object_ptrs.drain(..) {
+        for ptr in gc.session_object_ptrs.drain(..) {
             if ptr.is_null() {
                 continue;
             }
@@ -131,37 +134,33 @@ impl Realm {
             // 表独占持有，无其他释放点。
             SessionGc::drop_dead_session_object(ptr);
         }
-        self.free_session_string_heap_data();
-        self.free_session_bigint_heap_data();
-        for ptr in self.gc.borrow().session_cell_ptrs.borrow_mut().drain(..) {
-            // SAFETY: 每个指针来自 [`crate::heap::Heap::alloc_cell`] 的
-            // Box::into_raw(Box::new(Cell))，且只在这里恰好释放一次。
-            unsafe {
-                drop(Box::from_raw(ptr));
-            }
-        }
-    }
-
-    /// 释放全部 session 堆 `JsString`。仅在完全隔离重置
-    /// （`full_reset` / `clear_full_reset_state`）时调用，此时没有存活的
-    /// session 对象会引用它们。较轻量的 `reset()` 刻意保留它们，与 session
-    /// 串跨 eval 存活一致。
-    fn free_session_string_heap_data(&self) {
-        for ptr in self.gc.borrow_mut().session_string_ptrs.drain(..) {
+        for ptr in gc.session_string_ptrs.drain(..) {
             // SAFETY: 每个指针来自 new_string/new_cons_string 的 Box::into_raw，
             // 且只在这里（或 sweep）恰好释放一次；内部连带释放 rope 扁平化产物。
             unsafe {
                 SessionGc::drop_session_string_box(ptr);
             }
         }
-    }
-
-    /// 释放全部 session 堆 BigInt box。仅在完全隔离重置（`full_reset`）时
-    /// 调用，此时没有存活的 session 对象/寄存器会引用它们。
-    fn free_session_bigint_heap_data(&self) {
-        for ptr in self.gc.borrow_mut().session_bigint_ptrs.borrow_mut().drain(..) {
+        for ptr in gc.session_bigint_ptrs.borrow_mut().drain(..) {
             // SAFETY: 每个指针来自 new_bigint 的 Box::into_raw(Box::new(BigInt))，
             // 且只在这里恰好释放一次。
+            unsafe {
+                drop(Box::from_raw(ptr));
+            }
+        }
+        Self::drain_free_cells(&mut gc.session_cell_ptrs.borrow_mut());
+    }
+
+    /// 释放全部 session upvalue cell box（独立 gc 借用，供收集路径单表释放）。
+    /// [`crate::heap::Heap::free_cells`] 委托此入口。
+    pub(crate) fn free_cell_heap_data(&self) {
+        Self::drain_free_cells(&mut self.gc.borrow().session_cell_ptrs.borrow_mut());
+    }
+
+    fn drain_free_cells(ptrs: &mut Vec<*mut Cell>) {
+        for ptr in ptrs.drain(..) {
+            // SAFETY: 每个指针来自 [`crate::heap::Heap::alloc_cell`] 的
+            // Box::into_raw(Box::new(Cell))，且只在这里恰好释放一次。
             unsafe {
                 drop(Box::from_raw(ptr));
             }

@@ -3,8 +3,9 @@
 //! `Vm` 以字段持有这些子结构（`realm` 内的 `gc`、`symbols`、`iters`、`profiling`），
 //! 使各子系统维护者只需改动一个结构而非庞大的 `Vm` 主结构。约定：
 //! Symbol/Iter/Profiling 为完整子模块（逻辑自包含）；`GcState` 仅做字段分类——
-//! GC 的 mark/sweep/alloc_object 需要扫描跨全部子结构的根（regs、frames、
-//! 迭代器等），仍以 `&mut Vm` 方法驻留。
+//! GC 的 mark/sweep 需扫描跨全部子结构的根（regs、frames、迭代器等），
+//! 驻留 `SessionGc`，由安全点经 `&mut Vm` 驱动；分配与释放入口归
+//! `crate::heap::Heap`。
 //!
 //! 本文件只定义字段；方法随 `Vm` 存放。
 
@@ -20,9 +21,10 @@ use oxide_types::value::JsValue;
 
 /// session 堆与 GC 簿记。
 ///
-/// 仅做字段分类。mark/sweep 驻留在 `Vm` 上：GC 需扫描所有
-/// 子结构的根（regs、frames、for_in_iters、for_of_iters、exception_value 等），
-/// 无法限制在 GcState 内。
+/// 仅做字段分类。分配、账目与释放收编进 [`crate::heap::Heap`]（`Vm` 实现
+/// 委托 `SessionGc` 与 `Realm`）；mark/sweep 驻留 `SessionGc`：GC 需扫描
+/// 所有子结构的根（regs、frames、for_in_iters、for_of_iters、
+/// exception_value 等），无法限制在 GcState 内。
 pub struct GcState {
     pub(crate) session_gc: SessionGc,
     pub(crate) session_object_ptrs: Vec<*mut JsObject>,

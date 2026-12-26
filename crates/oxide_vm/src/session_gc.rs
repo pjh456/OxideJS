@@ -7,6 +7,7 @@ use oxide_types::object::{Cell, JsObject, JsString, PropMetaEntry};
 use oxide_types::value::JsValue;
 use rustc_hash::FxBuildHasher;
 
+use crate::heap::resolve_weak_key_sweep;
 use crate::native_box_dispatch;
 use crate::vm::RootGroup;
 use crate::vm::Vm;
@@ -1183,29 +1184,6 @@ impl Default for SessionGc {
             live_cells: HashSet::default(),
         }
     }
-}
-
-/// 原地 sweep 的弱键判定：session 键按 mark 位定生死（已标 = 强可达保留，
-/// 未标 = 死键丢弃），非 session 键（perm 对象等）不可死、恒保留；symbol
-/// 键按值恒等、恒保留。
-///
-/// # 边界与前提
-/// - 时序前提：定夺须先于死对象本体释放执行——判定要读键对象本体的 mark
-///   位域，调用点（sweep 弱键定夺相）位于死对象释放相之前，全部键对象（含
-///   死键）此刻仍分配，位域读取安全；死键指针此后只作被丢弃的表项内容，
-///   不再被解引用。
-/// - 死键指针只读对象头位域，不解引用其堆数据（属性区等随释放销毁）。
-pub(crate) fn resolve_weak_key_sweep(key: weak_map::WeakKey) -> Option<weak_map::WeakKey> {
-    let weak_map::WeakKey::Obj(ptr) = key else {
-        return Some(key);
-    };
-    let mut_ptr = ptr as *mut JsObject;
-    // SAFETY: 见时序前提——定夺相键对象仍分配，对象头位域可读。
-    let old = unsafe { &*mut_ptr };
-    if old.is_session_epoch() && !old.is_gc_marked() {
-        return None;
-    }
-    Some(key)
 }
 
 #[cfg(test)]

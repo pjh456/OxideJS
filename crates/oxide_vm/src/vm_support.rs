@@ -618,7 +618,7 @@ impl Vm {
         // 否则残留悬垂指针成 GC 根。
         self.shadow_keepalive.clear();
         self.wrapped_function_state.clear();
-        self.realm.teardown_session_heap_data();
+        crate::heap::Heap::free_session_heap(self);
         self.realm.gc.borrow_mut().session_bytes_allocated = 0;
         self.realm.gc.borrow_mut().session_bytes_peak = 0;
         self.realm.gc.borrow_mut().run_alloc_peak = 0;
