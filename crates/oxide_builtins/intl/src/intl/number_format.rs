@@ -186,7 +186,7 @@ pub(crate) fn get_option<H: VmHost>(vm: &mut H, options: JsValue, key: &str) -> 
     }
     let ptr = options.as_js_object_ptr();
     if ptr.is_null() {
-        return Err(crate::error::create_type_error(vm, "options must be an object"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "options must be an object"));
     }
     let obj = unsafe { &*ptr };
     let si = vm.perm_intern(key);
@@ -205,7 +205,7 @@ pub(crate) fn get_option_enum<H: VmHost>(
     if values.contains(&s.as_str()) {
         Ok(s)
     } else {
-        Err(crate::error::create_range_error(vm, "invalid option value"))
+        Err(oxide_runtime_api::error::create_range_error(vm, "invalid option value"))
     }
 }
 
@@ -213,7 +213,7 @@ pub(crate) fn get_option_enum<H: VmHost>(
 pub(crate) fn default_number_option<H: VmHost>(vm: &mut H, value: JsValue, min: f64, max: f64) -> Result<f64, JsValue> {
     let n = to_integer_or_infinity(value);
     if !n.is_finite() || n < min || n > max {
-        return Err(crate::error::create_range_error(vm, "number out of range"));
+        return Err(oxide_runtime_api::error::create_range_error(vm, "number out of range"));
     }
     Ok(n)
 }
@@ -354,19 +354,19 @@ fn parse_nf_options<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<ResolvedNf, Js
         _ => Style::Decimal,
     };
     if style_kind == Style::Currency && currency_opt.is_undefined() {
-        return Err(crate::error::create_type_error(vm, "currency required for currency style"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "currency required for currency style"));
     }
     let currency = if currency_opt.is_undefined() {
         String::new()
     } else {
         let c = to_string_full(currency_opt, vm).map_err(|e| engine_error(vm, &e))?;
         if !valid_currency_code(&c) {
-            return Err(crate::error::create_range_error(vm, "invalid currency code"));
+            return Err(oxide_runtime_api::error::create_range_error(vm, "invalid currency code"));
         }
         c.to_ascii_uppercase()
     };
     if style_kind == Style::Unit && unit_opt.is_undefined() {
-        return Err(crate::error::create_type_error(vm, "unit required for unit style"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "unit required for unit style"));
     }
     let unit = if unit_opt.is_undefined() {
         String::new()
@@ -379,7 +379,7 @@ fn parse_nf_options<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<ResolvedNf, Js
     let opt_ns = if !numbering_system_opt.is_undefined() {
         let ns = to_string_full(numbering_system_opt, vm).map_err(|e| engine_error(vm, &e))?;
         if !valid_numbering_system(&ns) {
-            return Err(crate::error::create_range_error(vm, "invalid numbering system"));
+            return Err(oxide_runtime_api::error::create_range_error(vm, "invalid numbering system"));
         }
         Some(ns.to_ascii_lowercase())
     } else {
@@ -426,7 +426,7 @@ fn parse_nf_options<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<ResolvedNf, Js
     let (mnfd, mxfd) = match (mnfd_opt, mxfd_opt) {
         (Some(mn), Some(mx)) => {
             if mn > mx {
-                return Err(crate::error::create_range_error(
+                return Err(oxide_runtime_api::error::create_range_error(
                     vm,
                     "minimumFractionDigits exceeds maximumFractionDigits",
                 ));
@@ -464,11 +464,11 @@ fn parse_nf_options<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<ResolvedNf, Js
     } else {
         let n = to_number_full(rounding_increment, vm).map_err(|e| engine_error(vm, &e))?;
         if !n.is_finite() || n < 1.0 || n > 5000.0 {
-            return Err(crate::error::create_range_error(vm, "invalid rounding increment"));
+            return Err(oxide_runtime_api::error::create_range_error(vm, "invalid rounding increment"));
         }
         let inc = n.trunc() as u32;
         if !VALID_ROUNDING_INCREMENT_VALUES.contains(&inc) {
-            return Err(crate::error::create_range_error(vm, "invalid rounding increment"));
+            return Err(oxide_runtime_api::error::create_range_error(vm, "invalid rounding increment"));
         }
         inc
     };
@@ -661,7 +661,7 @@ pub(crate) fn resolve_use_grouping<H: VmHost>(
         "min2" => Ok(UseGrouping::Min2),
         "always" => Ok(UseGrouping::Always),
         "true" | "false" => Ok(default),
-        _ => Err(crate::error::create_range_error(vm, "invalid useGrouping")),
+        _ => Err(oxide_runtime_api::error::create_range_error(vm, "invalid useGrouping")),
     }
 }
 
@@ -936,7 +936,10 @@ pub(crate) fn unwrap_intl<H: VmHost>(
         return Ok(this_val);
     }
     if ptr.is_null() {
-        return Err(crate::error::create_type_error(vm, &format!("{name} called on incompatible receiver")));
+        return Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            &format!("{name} called on incompatible receiver"),
+        ));
     }
     // OrdinaryHasInstance：原型链含构造器 prototype 即命中（不查 Symbol.hasInstance）。
     let obj = unsafe { &*ptr };
@@ -955,14 +958,20 @@ pub(crate) fn unwrap_intl<H: VmHost>(
         cur = vm.get_prototype_of(unsafe { &*cp }).map_err(|e| engine_error(vm, &e))?;
     }
     if !found {
-        return Err(crate::error::create_type_error(vm, &format!("{name} called on incompatible receiver")));
+        return Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            &format!("{name} called on incompatible receiver"),
+        ));
     }
     let key = super::native::legacy_symbol_key(vm);
     let v = vm.ordinary_get(obj, key, this_val).map_err(|e| engine_error(vm, &e))?;
     if v.is_object() {
         return Ok(v);
     }
-    Err(crate::error::create_type_error(vm, &format!("{name} called on incompatible receiver")))
+    Err(oxide_runtime_api::error::create_type_error(
+        vm,
+        &format!("{name} called on incompatible receiver"),
+    ))
 }
 
 /// 品牌判定：this 须为对应类型标签的实例（含 FallbackSymbol 解包）。

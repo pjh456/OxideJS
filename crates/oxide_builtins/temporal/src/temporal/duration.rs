@@ -169,18 +169,18 @@ fn duration_field_number<H: VmHost>(
         Err(error) => return Err(native_engine_error(vm, &error)),
     };
     if primitive.is_symbol() || primitive.is_bigint() {
-        return Err(crate::error::create_type_error(vm, "cannot convert duration field to number"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "cannot convert duration field to number"));
     }
     Ok(Some(to_number(primitive)))
 }
 
 fn duration_partial_values<H: VmHost>(vm: &mut H, val: JsValue) -> Result<[Option<f64>; 10], JsValue> {
     if !val.is_object() {
-        return Err(crate::error::create_type_error(vm, "duration-like value must be an object"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "duration-like value must be an object"));
     }
     let ptr = val.as_js_object_ptr();
     if ptr.is_null() {
-        return Err(crate::error::create_type_error(vm, "duration-like value must be an object"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "duration-like value must be an object"));
     }
     let obj = unsafe { &*ptr };
     if obj.is_duration_obj() {
@@ -192,7 +192,10 @@ fn duration_partial_values<H: VmHost>(vm: &mut H, val: JsValue) -> Result<[Optio
         values[index] = duration_field_number(vm, obj, val, name)?;
     }
     if values.iter().all(Option::is_none) {
-        return Err(crate::error::create_type_error(vm, "duration-like object has no duration fields"));
+        return Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "duration-like object has no duration fields",
+        ));
     }
     Ok(values)
 }
@@ -228,24 +231,27 @@ fn validate_duration_values<H: VmHost>(vm: &mut H, values: &[f64; 10]) -> Result
     let mut sign = 0_i8;
     for value in values {
         if duration_component_integer(*value).is_none() {
-            return Err(crate::error::create_range_error(vm, "invalid duration"));
+            return Err(oxide_runtime_api::error::create_range_error(vm, "invalid duration"));
         }
         if *value != 0.0 {
             let current = if value.is_sign_negative() { -1 } else { 1 };
             if sign != 0 && sign != current {
-                return Err(crate::error::create_range_error(vm, "duration fields must have the same sign"));
+                return Err(oxide_runtime_api::error::create_range_error(
+                    vm,
+                    "duration fields must have the same sign",
+                ));
             }
             sign = current;
         }
     }
     if values[..3].iter().any(|value| value.abs() > u32::MAX as f64) {
-        return Err(crate::error::create_range_error(vm, "duration date field is out of range"));
+        return Err(oxide_runtime_api::error::create_range_error(vm, "duration date field is out of range"));
     }
     const MAX_TIME_NANOSECONDS: i128 = (1_i128 << 53) * 1_000_000_000;
     let total = duration_time_nanoseconds(values)
-        .ok_or_else(|| crate::error::create_range_error(vm, "duration time fields are out of range"))?;
+        .ok_or_else(|| oxide_runtime_api::error::create_range_error(vm, "duration time fields are out of range"))?;
     if total.abs() >= MAX_TIME_NANOSECONDS {
-        return Err(crate::error::create_range_error(vm, "duration time fields are out of range"));
+        return Err(oxide_runtime_api::error::create_range_error(vm, "duration time fields are out of range"));
     }
     Ok(())
 }
@@ -253,7 +259,7 @@ fn validate_duration_values<H: VmHost>(vm: &mut H, values: &[f64; 10]) -> Result
 pub(crate) fn duration_like_values<H: VmHost>(vm: &mut H, val: JsValue) -> Result<[f64; 10], JsValue> {
     if val.is_string() {
         let values = parse_duration_string(&to_string(val))
-            .ok_or_else(|| crate::error::create_range_error(vm, "invalid duration string"))?;
+            .ok_or_else(|| oxide_runtime_api::error::create_range_error(vm, "invalid duration string"))?;
         validate_duration_values(vm, &values)?;
         return Ok(values);
     }
@@ -279,7 +285,7 @@ pub(crate) fn duration_like_values<H: VmHost>(vm: &mut H, val: JsValue) -> Resul
 pub fn duration_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let ctor_proto = vm.builtin_proto(ProtoKind::DurationProto);
     if !is_ctor_call(vm, args, ctor_proto) {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "Class constructor Temporal.Duration cannot be invoked without 'new'",
         ));
@@ -294,14 +300,17 @@ pub fn duration_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
             continue;
         }
         if arg.is_bigint() {
-            return NativeResult::Err(crate::error::create_type_error(vm, "cannot convert duration field to number"));
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+                vm,
+                "cannot convert duration field to number",
+            ));
         }
         let number = match to_number_full(arg, vm) {
             Ok(value) => value,
             Err(error) => return NativeResult::Err(native_engine_error(vm, &error)),
         };
         if !number.is_finite() || number.fract() != 0.0 {
-            return NativeResult::Err(crate::error::create_range_error(vm, "invalid duration"));
+            return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid duration"));
         }
         // 零分量归一为 +0：规范整数往返（取整再还原 Number）使 −0 落为 +0。
         *value = if number == 0.0 { 0.0 } else { number };
@@ -349,7 +358,7 @@ fn relative_point_wall_date<H: VmHost>(vm: &mut H, point: &RelativePoint) -> Res
         RelativePoint::Wall { date, .. } => Ok(*date),
         RelativePoint::Zoned { epoch_ns, time_zone, .. } => {
             let offset_seconds = zone_offset_seconds(time_zone, epoch_ns.div_euclid(1_000_000_000) as i64)
-                .ok_or_else(|| crate::error::create_range_error(vm, "invalid time zone"))?;
+                .ok_or_else(|| oxide_runtime_api::error::create_range_error(vm, "invalid time zone"))?;
             let wall_ns = epoch_ns + i128::from(offset_seconds) * 1_000_000_000;
             Ok(civil_from_days(wall_ns.div_euclid(DAY_NS)))
         }
@@ -396,14 +405,14 @@ fn duration_relative_to_date<H: VmHost>(vm: &mut H, relative_raw: JsValue) -> Re
                 calendar: "iso8601".to_string(),
             }));
         }
-        return Err(crate::error::create_range_error(vm, "invalid relativeTo"));
+        return Err(oxide_runtime_api::error::create_range_error(vm, "invalid relativeTo"));
     }
     if !relative_raw.is_object() {
-        return Err(crate::error::create_type_error(vm, "invalid relativeTo"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "invalid relativeTo"));
     }
     let ptr = relative_raw.as_js_object_ptr();
     if ptr.is_null() {
-        return Err(crate::error::create_type_error(vm, "invalid relativeTo"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "invalid relativeTo"));
     }
     let obj = unsafe { &*ptr };
     if obj.is_plain_date_time_obj() || obj.is_plain_date_obj() {
@@ -421,7 +430,7 @@ fn duration_relative_to_date<H: VmHost>(vm: &mut H, relative_raw: JsValue) -> Re
         // 保留 zoned_date_time_plain_parts 范围检查（墙历日期时间越界直接抛错）。
         zoned_date_time_plain_parts(vm, obj)?;
         let Some(epoch_ns) = get_instant_epoch_ns(obj) else {
-            return Err(crate::error::create_range_error(vm, "invalid ZonedDateTime"));
+            return Err(oxide_runtime_api::error::create_range_error(vm, "invalid ZonedDateTime"));
         };
         return Ok(Some(RelativePoint::Zoned {
             epoch_ns,
@@ -468,7 +477,7 @@ fn duration_relative_to_date<H: VmHost>(vm: &mut H, relative_raw: JsValue) -> Re
     } else {
         let code = temporal_string_strict(vm, month_code_raw)?;
         if !month_code_well_formed(&code) {
-            return Err(crate::error::create_range_error(vm, "invalid monthCode"));
+            return Err(oxide_runtime_api::error::create_range_error(vm, "invalid monthCode"));
         }
         Some(code)
     };
@@ -482,7 +491,7 @@ fn duration_relative_to_date<H: VmHost>(vm: &mut H, relative_raw: JsValue) -> Re
         let offset_input = temporal_string_strict(vm, offset_raw)?;
         let (seconds, _has_sub_minute) = parse_any_offset_seconds(&offset_input)
             .filter(|_| valid_offset_fraction(&offset_input))
-            .ok_or_else(|| crate::error::create_range_error(vm, "invalid offset"))?;
+            .ok_or_else(|| oxide_runtime_api::error::create_range_error(vm, "invalid offset"))?;
         Some(seconds)
     };
     let second_raw = temporal_option_value(vm, obj, relative_raw, "second")?;
@@ -493,20 +502,23 @@ fn duration_relative_to_date<H: VmHost>(vm: &mut H, relative_raw: JsValue) -> Re
         None
     } else {
         if !time_zone_raw.is_string() {
-            return Err(crate::error::create_type_error(vm, "invalid time zone"));
+            return Err(oxide_runtime_api::error::create_type_error(vm, "invalid time zone"));
         }
         let tz_input = to_string(time_zone_raw);
-        Some(canonical_time_zone(&tz_input).ok_or_else(|| crate::error::create_range_error(vm, "invalid time zone"))?)
+        Some(
+            canonical_time_zone(&tz_input)
+                .ok_or_else(|| oxide_runtime_api::error::create_range_error(vm, "invalid time zone"))?,
+        )
     };
     let year_raw = temporal_option_value(vm, obj, relative_raw, "year")?;
     let year = bag_number_field(vm, year_raw)?;
 
     // 缺失必填字段先抛 TypeError（先于任何 RangeError 值校验）。
     if day.is_none() {
-        return Err(crate::error::create_type_error(vm, "day is required"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "day is required"));
     }
     if month.is_none() && month_code.is_none() {
-        return Err(crate::error::create_type_error(vm, "month is required"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "month is required"));
     }
 
     // era/eraYear 合并（非 iso8601 日历，gregory 最小语义）：三者不全（仅 era 或仅 eraYear）
@@ -546,12 +558,12 @@ fn duration_relative_to_date<H: VmHost>(vm: &mut H, relative_raw: JsValue) -> Re
     // offset 缺省（~wall~）：compatible 消歧（重叠取 earlier、间隙平移取 later 侧）。
     // 固定偏移区退化：候选恒 1、偏移恒常量，与 local_to_epoch_ns 数值恒等。
     let wall_ns = local_to_epoch_ns(year, month, day, time_ns, 0)
-        .ok_or_else(|| crate::error::create_range_error(vm, "invalid date-time"))?;
+        .ok_or_else(|| oxide_runtime_api::error::create_range_error(vm, "invalid date-time"))?;
     if let Some(offset) = bag_offset_seconds {
         let zone_offset = zone_offset_seconds(&time_zone, wall_ns.div_euclid(1_000_000_000) as i64)
-            .ok_or_else(|| crate::error::create_range_error(vm, "invalid time zone"))?;
+            .ok_or_else(|| oxide_runtime_api::error::create_range_error(vm, "invalid time zone"))?;
         if zone_offset != offset {
-            return Err(crate::error::create_range_error(vm, "offset and time zone disagree"));
+            return Err(oxide_runtime_api::error::create_range_error(vm, "offset and time zone disagree"));
         }
     }
     let candidates = get_possible_epoch_nanoseconds(&time_zone, year, month, day, time_ns as i128)
@@ -561,7 +573,7 @@ fn duration_relative_to_date<H: VmHost>(vm: &mut H, relative_raw: JsValue) -> Re
             .iter()
             .find(|candidate| (wall_ns - *candidate) / 1_000_000_000 == i128::from(offset))
             .copied()
-            .ok_or_else(|| crate::error::create_range_error(vm, "offset and time zone disagree"))?
+            .ok_or_else(|| oxide_runtime_api::error::create_range_error(vm, "offset and time zone disagree"))?
     } else {
         disambiguate_possible_epoch_nanoseconds(
             &time_zone,
@@ -603,21 +615,21 @@ fn merge_bag_era_year<H: VmHost>(
         (Some(year), Some(era), Some(era_year)) => {
             let merged = compute_era_year(vm, &era, era_year)?;
             if merged != year {
-                return Err(crate::error::create_range_error(vm, "era and year disagree"));
+                return Err(oxide_runtime_api::error::create_range_error(vm, "era and year disagree"));
             }
             Ok(merged)
         }
         (Some(year), None, None) => Ok(year),
         (None, Some(era), Some(era_year)) => compute_era_year(vm, &era, era_year),
-        (None, None, None) => Err(crate::error::create_type_error(vm, "year is required")),
-        _ => Err(crate::error::create_type_error(vm, "era and eraYear must both be present")),
+        (None, None, None) => Err(oxide_runtime_api::error::create_type_error(vm, "year is required")),
+        _ => Err(oxide_runtime_api::error::create_type_error(vm, "era and eraYear must both be present")),
     }
 }
 
 fn compute_era_year<H: VmHost>(vm: &mut H, era: &str, era_year: f64) -> Result<f64, JsValue> {
     let era = era.to_ascii_lowercase();
     if era != "ad" && era != "bc" {
-        return Err(crate::error::create_range_error(vm, "invalid era"));
+        return Err(oxide_runtime_api::error::create_range_error(vm, "invalid era"));
     }
     let mut era_is_ad = era == "ad";
     let mut era_year = era_year;
@@ -688,17 +700,17 @@ pub fn duration_total<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     native_try!(ensure_duration(vm, obj));
     let total_of = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
     if total_of.is_undefined() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "options argument is required"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "options argument is required"));
     }
     let (unit_raw, relative_raw) = if total_of.is_string() {
         (to_string(total_of), JsValue::undefined())
     } else {
         if !total_of.is_object() {
-            return NativeResult::Err(crate::error::create_type_error(vm, "options must be an object"));
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "options must be an object"));
         }
         let options_ptr = total_of.as_js_object_ptr();
         if options_ptr.is_null() {
-            return NativeResult::Err(crate::error::create_type_error(vm, "options must be an object"));
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "options must be an object"));
         }
         let options = unsafe { &*options_ptr };
         let relative_raw = match temporal_option_value(vm, options, total_of, "relativeTo") {
@@ -716,7 +728,7 @@ pub fn duration_total<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     };
     let unit_index = match plain_date_time_unit_index(&unit_raw) {
         Some(index) => index,
-        None => return NativeResult::Err(crate::error::create_range_error(vm, "invalid unit")),
+        None => return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid unit")),
     };
     let values = duration_values(obj);
     // 含日历单位（year/month/week）时，days 及以上的 total 必须走 relativeTo 日历路径。
@@ -746,9 +758,8 @@ pub fn duration_total<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         adapter::duration_from_slots(&values),
         "duration is out of range"
     ));
-    let unit = native_try!(
-        adapter::unit_from_index(unit_index).ok_or_else(|| crate::error::create_range_error(vm, "invalid unit"))
-    );
+    let unit = native_try!(adapter::unit_from_index(unit_index)
+        .ok_or_else(|| oxide_runtime_api::error::create_range_error(vm, "invalid unit")));
     let provider = super::time_zone::tz_provider();
     let needs_calendar = unit_index <= 2 || (unit_index == 3 && has_calendar_units);
     let relative = if needs_calendar {
@@ -757,7 +768,7 @@ pub fn duration_total<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
                 adapter::map_temporal(vm, adapter::plain_date(*date, "iso8601"), "duration is out of range")
             ))),
             _ => {
-                return NativeResult::Err(crate::error::create_range_error(
+                return NativeResult::Err(oxide_runtime_api::error::create_range_error(
                     vm,
                     &format!("a starting point is required for {} total", unit_raw),
                 ))
@@ -816,7 +827,7 @@ pub fn duration_to_string<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 
 /// `Temporal.Duration.prototype.valueOf()` 始终拒绝隐式数值转换。
 pub fn duration_value_of<H: VmHost>(vm: &mut H, _args: &[u8]) -> NativeResult {
-    NativeResult::Err(crate::error::create_type_error(vm, "Temporal.Duration has no valueOf"))
+    NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "Temporal.Duration has no valueOf"))
 }
 
 /// `Temporal.Duration.prototype.abs()`，返回所有分量的绝对值副本。
@@ -871,7 +882,10 @@ pub fn duration_add<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 /// - 全零与 nanosecond 分量和为 0 时直接返回零时长。
 fn add_duration_values<H: VmHost>(vm: &mut H, receiver: &[f64; 10], other: &[f64; 10]) -> Result<[f64; 10], JsValue> {
     if receiver[..3].iter().any(|value| *value != 0.0) || other[..3].iter().any(|value| *value != 0.0) {
-        return Err(crate::error::create_range_error(vm, "cannot add durations with calendar units"));
+        return Err(oxide_runtime_api::error::create_range_error(
+            vm,
+            "cannot add durations with calendar units",
+        ));
     }
     // 分量按精确整数求和，temporal 平衡到最大非零时间单位（𝔽 舍入后存 f64 槽）。
     let a = adapter::map_temporal(vm, adapter::duration_from_slots(receiver), "invalid duration")?;
@@ -881,10 +895,10 @@ fn add_duration_values<H: VmHost>(vm: &mut H, receiver: &[f64; 10], other: &[f64
     // 范围校验作用在存储分量的纳秒加权和上，覆盖逐分量检查的盲区。
     const MAX_TIME_NANOSECONDS: i128 = (1_i128 << 53) * 1_000_000_000;
     let Some(stored_ns) = duration_time_nanoseconds(&values) else {
-        return Err(crate::error::create_range_error(vm, "invalid duration"));
+        return Err(oxide_runtime_api::error::create_range_error(vm, "invalid duration"));
     };
     if stored_ns.abs() >= MAX_TIME_NANOSECONDS {
-        return Err(crate::error::create_range_error(vm, "duration time fields are out of range"));
+        return Err(oxide_runtime_api::error::create_range_error(vm, "duration time fields are out of range"));
     }
     Ok(values)
 }
@@ -969,7 +983,7 @@ fn duration_apply_to_relative<H: VmHost>(
     vm: &mut H, rel: (i128, i128, i128), values: &[f64; 10],
 ) -> Result<((i128, i128, i128), i128), JsValue> {
     let Some(time_ns_total) = duration_time_nanoseconds(values) else {
-        return Err(crate::error::create_range_error(vm, "duration is out of range"));
+        return Err(oxide_runtime_api::error::create_range_error(vm, "duration is out of range"));
     };
     let delta_days = time_ns_total / DAY_NS;
     let target_time = time_ns_total % DAY_NS;
@@ -981,7 +995,10 @@ fn duration_apply_to_relative<H: VmHost>(
     let end = add_date_duration(rel, &date_parts);
     // 目标日期须落在 ISO 日期范围内（约 ±10^8 天），否则抛 RangeError。
     if days_from_civil(end.0, end.1, end.2).abs() > MAX_ISO_DAY {
-        return Err(crate::error::create_range_error(vm, "relativeTo plus duration is out of range"));
+        return Err(oxide_runtime_api::error::create_range_error(
+            vm,
+            "relativeTo plus duration is out of range",
+        ));
     }
     Ok((end, target_time))
 }
@@ -1059,11 +1076,11 @@ pub fn duration_compare<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         JsValue::undefined()
     } else {
         if !options_value.is_object() {
-            return NativeResult::Err(crate::error::create_type_error(vm, "options must be an object"));
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "options must be an object"));
         }
         let options_ptr = options_value.as_js_object_ptr();
         if options_ptr.is_null() {
-            return NativeResult::Err(crate::error::create_type_error(vm, "options must be an object"));
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "options must be an object"));
         }
         let options = unsafe { &*options_ptr };
         match temporal_option_value(vm, options, options_value, "relativeTo") {
@@ -1077,15 +1094,15 @@ pub fn duration_compare<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         None => {
             // 无 relativeTo：含日历单位抛 RangeError，否则按归一纳秒比大小。
             if one[..3].iter().any(|value| *value != 0.0) || two[..3].iter().any(|value| *value != 0.0) {
-                return NativeResult::Err(crate::error::create_range_error(
+                return NativeResult::Err(oxide_runtime_api::error::create_range_error(
                     vm,
                     "relativeTo is required for calendar units",
                 ));
             }
             let one_ns = native_try!(duration_time_nanoseconds(&one)
-                .ok_or_else(|| { crate::error::create_range_error(vm, "duration is out of range") }));
+                .ok_or_else(|| { oxide_runtime_api::error::create_range_error(vm, "duration is out of range") }));
             let two_ns = native_try!(duration_time_nanoseconds(&two)
-                .ok_or_else(|| { crate::error::create_range_error(vm, "duration is out of range") }));
+                .ok_or_else(|| { oxide_runtime_api::error::create_range_error(vm, "duration is out of range") }));
             one_ns.cmp(&two_ns)
         }
         Some(point) => {
@@ -1143,7 +1160,7 @@ pub fn duration_round<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     native_try!(ensure_duration(vm, obj));
     let round_to = if args.len() < 2 { JsValue::undefined() } else { vm.reg(args[1]) };
     if round_to.is_undefined() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "options parameter is required"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "options parameter is required"));
     }
 
     let values = duration_values(obj);
@@ -1162,11 +1179,11 @@ pub fn duration_round<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         (JsValue::undefined(), JsValue::undefined())
     } else {
         if !round_to.is_object() {
-            return NativeResult::Err(crate::error::create_type_error(vm, "roundTo must be an object"));
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "roundTo must be an object"));
         }
         let options_ptr = round_to.as_js_object_ptr();
         if options_ptr.is_null() {
-            return NativeResult::Err(crate::error::create_type_error(vm, "roundTo must be an object"));
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "roundTo must be an object"));
         }
         let options = unsafe { &*options_ptr };
         (
@@ -1188,7 +1205,7 @@ pub fn duration_round<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
             match plain_date_time_unit_index(&unit) {
                 Some(index) => Some(index),
                 None => {
-                    return NativeResult::Err(crate::error::create_range_error(vm, "invalid largestUnit"));
+                    return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid largestUnit"));
                 }
             }
         }
@@ -1199,7 +1216,7 @@ pub fn duration_round<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let smallest_index = match smallest_unit {
         Some(unit) => match plain_date_time_unit_index(&unit) {
             Some(index) => index,
-            None => return NativeResult::Err(crate::error::create_range_error(vm, "invalid smallestUnit")),
+            None => return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid smallestUnit")),
         },
         None => 9,
     };
@@ -1214,13 +1231,13 @@ pub fn duration_round<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 
     // 至少一个单位需要显式提供；largest 不能小于 smallest。
     if !smallest_provided && !largest_provided {
-        return NativeResult::Err(crate::error::create_range_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(
             vm,
             "at least one of smallestUnit or largestUnit is required",
         ));
     }
     if smallest_index < largest {
-        return NativeResult::Err(crate::error::create_range_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(
             vm,
             "largestUnit cannot be smaller than smallestUnit",
         ));
@@ -1230,11 +1247,11 @@ pub fn duration_round<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     const MAX_INCREMENT: [i128; 10] = [0, 0, 0, 0, 24, 60, 60, 1000, 1000, 1000];
     let max_increment = MAX_INCREMENT[smallest_index];
     if max_increment != 0 && (increment >= max_increment || max_increment % increment != 0) {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid rounding increment"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid rounding increment"));
     }
     // 日历单位的 increment 要求 largestUnit 与 smallestUnit 相同（防止窗口舍入歧义）。
     if increment > 1 && smallest_index == 3 && largest != smallest_index {
-        return NativeResult::Err(crate::error::create_range_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(
             vm,
             "rounding increments of calendar units require largestUnit to equal smallestUnit",
         ));
@@ -1281,9 +1298,9 @@ pub fn duration_round<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
             "duration is out of range"
         ));
         let smallest = native_try!(adapter::unit_from_index(smallest_index)
-            .ok_or_else(|| crate::error::create_range_error(vm, "invalid smallestUnit")));
+            .ok_or_else(|| oxide_runtime_api::error::create_range_error(vm, "invalid smallestUnit")));
         let largest_unit = native_try!(adapter::unit_from_index(largest)
-            .ok_or_else(|| crate::error::create_range_error(vm, "invalid largestUnit")));
+            .ok_or_else(|| oxide_runtime_api::error::create_range_error(vm, "invalid largestUnit")));
         let rounded = native_try!(adapter::map_temporal(
             vm,
             duration.round_with_provider(
@@ -1297,17 +1314,20 @@ pub fn duration_round<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         // 范围校验：判据作用在存储分量的纳秒加权和上，覆盖逐分量检查的盲区。
         const MAX_TIME_NANOSECONDS: i128 = (1_i128 << 53) * 1_000_000_000;
         let Some(stored_ns) = duration_time_nanoseconds(&result) else {
-            return NativeResult::Err(crate::error::create_range_error(vm, "invalid duration"));
+            return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid duration"));
         };
         if stored_ns.abs() >= MAX_TIME_NANOSECONDS {
-            return NativeResult::Err(crate::error::create_range_error(vm, "duration time fields are out of range"));
+            return NativeResult::Err(oxide_runtime_api::error::create_range_error(
+                vm,
+                "duration time fields are out of range",
+            ));
         }
         return make_duration(vm, result);
     }
 
     // 日历路径：需要 relativeTo，temporal 相对墙钟日期舍入平衡。
     let Some(point) = relative_date else {
-        return NativeResult::Err(crate::error::create_range_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(
             vm,
             "a starting point is required for rounding calendar units",
         ));
@@ -1324,10 +1344,9 @@ pub fn duration_round<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         "duration is out of range"
     ));
     let smallest = native_try!(adapter::unit_from_index(smallest_index)
-        .ok_or_else(|| crate::error::create_range_error(vm, "invalid smallestUnit")));
-    let largest_unit =
-        native_try!(adapter::unit_from_index(largest)
-            .ok_or_else(|| crate::error::create_range_error(vm, "invalid largestUnit")));
+        .ok_or_else(|| oxide_runtime_api::error::create_range_error(vm, "invalid smallestUnit")));
+    let largest_unit = native_try!(adapter::unit_from_index(largest)
+        .ok_or_else(|| oxide_runtime_api::error::create_range_error(vm, "invalid largestUnit")));
     let rounded = native_try!(adapter::map_temporal(
         vm,
         duration.round_with_provider(

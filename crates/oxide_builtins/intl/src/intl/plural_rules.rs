@@ -151,7 +151,7 @@ fn parse_pr_options<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<ResolvedPr, Js
     let numbering_system = if !numbering_system_opt.is_undefined() {
         let ns = to_string_full(numbering_system_opt, vm).map_err(|e| engine_error(vm, &e))?;
         if !super::number_format::valid_numbering_system(&ns) {
-            return Err(crate::error::create_range_error(vm, "invalid numbering system"));
+            return Err(oxide_runtime_api::error::create_range_error(vm, "invalid numbering system"));
         }
         ns.to_ascii_lowercase()
     } else {
@@ -193,7 +193,7 @@ fn parse_pr_options<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<ResolvedPr, Js
     } else {
         let n = to_integer_or_infinity(rounding_increment);
         if !n.is_finite() || n < 1.0 || n > u32::MAX as f64 {
-            return Err(crate::error::create_range_error(vm, "invalid rounding increment"));
+            return Err(oxide_runtime_api::error::create_range_error(vm, "invalid rounding increment"));
         }
         n as u32
     };
@@ -558,7 +558,10 @@ pub fn plural_rules_select_range<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeRe
     let start = if args.len() < 2 { JsValue::undefined() } else { vm.reg(args[1]) };
     let end = if args.len() < 3 { JsValue::undefined() } else { vm.reg(args[2]) };
     if start.is_undefined() || end.is_undefined() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "selectRange requires two arguments"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "selectRange requires two arguments",
+        ));
     }
     let x = match to_number_full(start, vm) {
         Ok(x) => x,
@@ -569,7 +572,7 @@ pub fn plural_rules_select_range<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeRe
         Err(e) => return NativeResult::Err(engine_error(vm, &e)),
     };
     if x.is_nan() || y.is_nan() {
-        return NativeResult::Err(crate::error::create_range_error(vm, "selectRange range is NaN"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "selectRange range is NaN"));
     }
     let r = read_resolved_pr(vm, pr);
     let cat = data::with_blob(|p| {

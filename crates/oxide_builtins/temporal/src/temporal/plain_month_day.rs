@@ -51,19 +51,19 @@ pub(crate) fn temporal_constructor_calendar_id<H: VmHost>(vm: &mut H, value: JsV
             } else if obj.is_plain_month_day_obj() || obj.is_plain_year_month_obj() {
                 3
             } else {
-                return Err(crate::error::create_type_error(vm, "invalid calendar"));
+                return Err(oxide_runtime_api::error::create_type_error(vm, "invalid calendar"));
             };
             return Ok(get_calendar_id(obj, slot));
         }
     }
-    Err(crate::error::create_type_error(vm, "invalid calendar"))
+    Err(oxide_runtime_api::error::create_type_error(vm, "invalid calendar"))
 }
 
 /// `Temporal.PlainMonthDay` 构造器：`new PlainMonthDay(month, day[, calendar[, referenceISOYear]])`。
 pub fn plain_month_day_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let ctor_proto = vm.builtin_proto(ProtoKind::PlainMonthDayProto);
     if !is_ctor_call(vm, args, ctor_proto) {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "Class constructor Temporal.PlainMonthDay cannot be invoked without 'new'",
         ));
@@ -82,7 +82,7 @@ pub fn plain_month_day_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> Native
         if v >= 0.0 && v <= u32::MAX as f64 {
             Ok(v as u32)
         } else {
-            Err(crate::error::create_range_error(vm, "invalid date component"))
+            Err(oxide_runtime_api::error::create_range_error(vm, "invalid date component"))
         }
     };
     let month = native_try!(to_u32(month));
@@ -97,15 +97,15 @@ pub fn plain_month_day_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> Native
     let ref_year = if ref_year_raw >= i32::MIN as f64 && ref_year_raw <= i32::MAX as f64 {
         ref_year_raw as i32
     } else {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid year"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid year"));
     };
     if !valid_iso_date(ref_year, month, day) {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid ISO date"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid ISO date"));
     }
     // 表示范围（ISODateWithinLimits）：-271821-04-19 … +275760-09-13。
     let day_count = days_from_civil(i128::from(ref_year), i128::from(month as i32), i128::from(day as i32));
     if !(-100_000_001..=100_000_000).contains(&day_count) {
-        return NativeResult::Err(crate::error::create_range_error(vm, "ISO date is out of range"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "ISO date is out of range"));
     }
     let calendar_value = vm.new_string(&calendar);
     initialize_temporal_receiver(
@@ -188,7 +188,7 @@ pub fn plain_month_day_to_locale_string<H: VmHost>(vm: &mut H, args: &[u8]) -> N
 
 /// `Temporal.PlainMonthDay.prototype.valueOf()`：Temporal 对象无值表示，恒 TypeError。
 pub fn plain_month_day_value_of<H: VmHost>(vm: &mut H, _args: &[u8]) -> NativeResult {
-    NativeResult::Err(crate::error::create_type_error(vm, "Temporal.PlainMonthDay has no valueOf"))
+    NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "Temporal.PlainMonthDay has no valueOf"))
 }
 
 // ==================== PlainMonthDay.from ====================
@@ -424,16 +424,22 @@ pub fn plain_month_day_from<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
     if value.is_string() {
         // 规范顺序：先解析（错误即抛，不触 options），再读 overflow（结果不受其影响）。
         let (month, day) = native_try!(parse_month_day_string(&to_string(value))
-            .map_err(|_| crate::error::create_range_error(vm, "invalid ISO 8601 month-day string")));
+            .map_err(|_| oxide_runtime_api::error::create_range_error(vm, "invalid ISO 8601 month-day string")));
         native_try!(temporal_overflow(vm, args));
         return make_plain_month_day(vm, month, day, 1972, "iso8601");
     }
     if !value.is_object() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "from() argument must be a string or an object"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "from() argument must be a string or an object",
+        ));
     }
     let ptr = value.as_js_object_ptr();
     if ptr.is_null() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "from() argument must be a string or an object"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "from() argument must be a string or an object",
+        ));
     }
     let obj = unsafe { &*ptr };
     // 实例快路径：槽直读，不触发属性。
@@ -478,17 +484,23 @@ pub fn plain_month_day_from<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
     let constrain = native_try!(temporal_overflow(vm, args));
     // era 族：双现 → RangeError；恰一个 → 忽略（ISO 无纪元体系）。
     if !era_raw.is_undefined() && !era_year_raw.is_undefined() {
-        return NativeResult::Err(crate::error::create_range_error(vm, "era and eraYear cannot both be present"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(
+            vm,
+            "era and eraYear cannot both be present",
+        ));
     }
     // 月来源：双给 → RangeError；双缺 → TypeError（先于日存在性）。
     if !month_raw.is_undefined() && month_code.is_some() {
-        return NativeResult::Err(crate::error::create_range_error(vm, "month and monthCode cannot both be present"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(
+            vm,
+            "month and monthCode cannot both be present",
+        ));
     }
     if month_raw.is_undefined() && month_code.is_none() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "month or monthCode is required"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "month or monthCode is required"));
     }
     if day_raw.is_undefined() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "day is required"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "day is required"));
     }
     // monthCode 两段校验：第一段语法（"M"+两位数字，可选再 +"L"）先于一切数值转换；
     // 第二段适配（闰月后缀、1..12 范围）在 year 转换之后。
@@ -501,7 +513,7 @@ pub fn plain_month_day_from<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
                 && b[2].is_ascii_digit()
                 && (b.len() == 3 || (b.len() == 4 && b[3] == b'L'));
             if !well_formed {
-                return NativeResult::Err(crate::error::create_range_error(vm, "invalid monthCode"));
+                return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid monthCode"));
             }
             (Some(u32::from(b[1] - b'0') * 10 + u32::from(b[2] - b'0')), b.len() == 4)
         }
@@ -519,7 +531,7 @@ pub fn plain_month_day_from<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
     // monthCode 第二段适配：闰月后缀或月值越界 → RangeError。
     if let Some(code) = month_code_num {
         if leap_month || !(1..=12).contains(&code) {
-            return NativeResult::Err(crate::error::create_range_error(vm, "invalid monthCode"));
+            return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid monthCode"));
         }
     }
     // 月定值：monthCode 与数值 month 并存须一致（冲突 → RangeError）；
@@ -527,23 +539,26 @@ pub fn plain_month_day_from<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
     let month = if let Some(code) = month_code_num {
         if let Some(f) = month_f {
             if f as u32 != code {
-                return NativeResult::Err(crate::error::create_range_error(vm, "month and monthCode conflict"));
+                return NativeResult::Err(oxide_runtime_api::error::create_range_error(
+                    vm,
+                    "month and monthCode conflict",
+                ));
             }
         }
         code
     } else {
         let f = match month_f {
             Some(v) => v,
-            None => return NativeResult::Err(crate::error::create_type_error(vm, "month is required")),
+            None => return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "month is required")),
         };
         if f < 1.0 {
-            return NativeResult::Err(crate::error::create_range_error(vm, "invalid month"));
+            return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid month"));
         }
         if f > 12.0 {
             if constrain {
                 12
             } else {
-                return NativeResult::Err(crate::error::create_range_error(vm, "invalid month"));
+                return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid month"));
             }
         } else {
             f as u32
@@ -551,7 +566,7 @@ pub fn plain_month_day_from<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
     };
     let day_f = native_try!(temporal_number_component(vm, day_raw));
     if day_f < 1.0 {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid day"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid day"));
     }
     // overflow 应用：月长按 year（bag 缺省 1972）判断；constrain 钳制，reject 抛错。
     let overflow_year = year.unwrap_or(1972);
@@ -561,7 +576,7 @@ pub fn plain_month_day_from<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
         if constrain {
             days
         } else {
-            return NativeResult::Err(crate::error::create_range_error(vm, "invalid day"));
+            return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid day"));
         }
     } else {
         day_i
@@ -582,7 +597,7 @@ pub fn plain_month_day_equals<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResul
     };
     let other_ptr = other.as_js_object_ptr();
     if other_ptr.is_null() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "incompatible receiver"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "incompatible receiver"));
     }
     let o = unsafe { &*other_ptr };
     let equal = get_double_prop(obj, 0) == get_double_prop(o, 0)
@@ -604,7 +619,7 @@ pub fn plain_month_day_with<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
     native_try!(reject_partial_object_with_calendar_or_time_zone(vm, like));
     let lptr = like.as_js_object_ptr();
     if lptr.is_null() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "invalid argument"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "invalid argument"));
     }
     let like_obj = unsafe { &*lptr };
     // Get 序（字典序）：day → month → monthCode → year；无识别字段 → TypeError。
@@ -620,7 +635,7 @@ pub fn plain_month_day_with<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
         .iter()
         .all(|raw| raw.is_undefined())
     {
-        return NativeResult::Err(crate::error::create_type_error(vm, "no properties present"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "no properties present"));
     }
     // monthCode 两段校验：语法（"M"+两位数字，可选 +"L"）先于 year 转换；
     // 适配（闰月后缀、1..12 范围）与冲突检查在 options 读取之后。
@@ -633,7 +648,7 @@ pub fn plain_month_day_with<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
                 && b[2].is_ascii_digit()
                 && (b.len() == 3 || (b.len() == 4 && b[3] == b'L'));
             if !well_formed {
-                return NativeResult::Err(crate::error::create_range_error(vm, "invalid monthCode"));
+                return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid monthCode"));
             }
             (Some(u32::from(b[1] - b'0') * 10 + u32::from(b[2] - b'0')), b.len() == 4)
         }
@@ -654,18 +669,18 @@ pub fn plain_month_day_with<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
     };
     if let Some(f) = month_f {
         if f < 1.0 {
-            return NativeResult::Err(crate::error::create_range_error(vm, "invalid month"));
+            return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid month"));
         }
     }
     if let Some(f) = day_f {
         if f < 1.0 {
-            return NativeResult::Err(crate::error::create_range_error(vm, "invalid day"));
+            return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid day"));
         }
     }
     let constrain = native_try!(temporal_overflow(vm, args));
     if let Some(code) = month_code_num {
         if leap_month || !(1..=12).contains(&code) {
-            return NativeResult::Err(crate::error::create_range_error(vm, "invalid monthCode"));
+            return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid monthCode"));
         }
     }
     // 月定值：receiver 月（槽 0）为缺省；monthCode 与数值 month 并存须一致；
@@ -673,7 +688,10 @@ pub fn plain_month_day_with<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
     let month = if let Some(code) = month_code_num {
         if let Some(f) = month_f {
             if f as u32 != code {
-                return NativeResult::Err(crate::error::create_range_error(vm, "month and monthCode conflict"));
+                return NativeResult::Err(oxide_runtime_api::error::create_range_error(
+                    vm,
+                    "month and monthCode conflict",
+                ));
             }
         }
         code
@@ -681,13 +699,13 @@ pub fn plain_month_day_with<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
         match month_f {
             Some(f) => {
                 if f < 1.0 {
-                    return NativeResult::Err(crate::error::create_range_error(vm, "invalid month"));
+                    return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid month"));
                 }
                 if f > 12.0 {
                     if constrain {
                         12
                     } else {
-                        return NativeResult::Err(crate::error::create_range_error(vm, "invalid month"));
+                        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid month"));
                     }
                 } else {
                     f as u32
@@ -706,7 +724,7 @@ pub fn plain_month_day_with<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
         if constrain {
             days
         } else {
-            return NativeResult::Err(crate::error::create_range_error(vm, "invalid day"));
+            return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid day"));
         }
     } else {
         day_i
@@ -724,16 +742,16 @@ pub fn plain_month_day_to_plain_date<H: VmHost>(vm: &mut H, args: &[u8]) -> Nati
     native_try!(ensure_plain_month_day(vm, obj));
     let item = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
     if !item.is_object() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "invalid argument"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "invalid argument"));
     }
     let iptr = item.as_js_object_ptr();
     if iptr.is_null() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "invalid argument"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "invalid argument"));
     }
     let item_obj = unsafe { &*iptr };
     let year_raw = native_try!(temporal_option_value(vm, item_obj, item, "year"));
     if year_raw.is_undefined() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "year is required"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "year is required"));
     }
     let year = native_try!(temporal_number_component(vm, year_raw)) as i32;
     let month = get_double_prop(obj, 0) as u32;
@@ -742,7 +760,7 @@ pub fn plain_month_day_to_plain_date<H: VmHost>(vm: &mut H, args: &[u8]) -> Nati
     // day 级表示范围：-100_000_001..=100_000_000。
     let day_count = days_from_civil(i128::from(year), i128::from(month), i128::from(day));
     if !(-100_000_001..=100_000_000).contains(&day_count) {
-        return NativeResult::Err(crate::error::create_range_error(vm, "date is out of range"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "date is out of range"));
     }
     let calendar = get_calendar_id(obj, 3);
     make_plain_date(vm, year, month, day, &calendar)
@@ -777,7 +795,7 @@ fn plain_month_day_apply_duration<H: VmHost>(vm: &mut H, args: &[u8], sign: i64)
     let constrain = native_try!(temporal_overflow(vm, args));
     // PMD 无年分量：years 与 weeks/days/时间分量均须为零。
     if values[0] != 0.0 || values[2..].iter().any(|value| *value != 0.0) {
-        return NativeResult::Err(crate::error::create_range_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(
             vm,
             "month-day cannot add years, weeks, days, or time units",
         ));
@@ -810,7 +828,7 @@ fn plain_month_day_apply_duration<H: VmHost>(vm: &mut H, args: &[u8], sign: i64)
     // ISODateWithinLimits（day 级）：-100_000_001..=100_000_000。
     let day_count = days_from_civil(i128::from(year), i128::from(month), i128::from(day));
     if !(-100_000_001..=100_000_000).contains(&day_count) {
-        return NativeResult::Err(crate::error::create_range_error(vm, "month-day is out of range"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "month-day is out of range"));
     }
     make_plain_month_day(vm, month as u32, day as u32, year as i32, &calendar)
 }
@@ -845,22 +863,22 @@ pub fn plain_month_day_round<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult
     let round_to = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
     let (increment, _mode, unit_value) = native_try!(parse_round_options(vm, round_to));
     let Some(unit_value) = unit_value else {
-        return NativeResult::Err(crate::error::create_range_error(vm, "smallestUnit is required"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "smallestUnit is required"));
     };
     if unit_value != "day" && unit_value != "days" {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid smallest unit"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid smallest unit"));
     }
     if increment > 1 {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid rounding increment"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid rounding increment"));
     }
     // 日已是整数且增量恒 1，舍入为恒等；钳到参考年月长。
     let day = day.min(days_in_month_iso(ref_year, month));
     if !valid_iso_date(ref_year, month, day) {
-        return NativeResult::Err(crate::error::create_range_error(vm, "month-day is out of range"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "month-day is out of range"));
     }
     let day_count = days_from_civil(i128::from(ref_year), i128::from(month), i128::from(day));
     if !(-100_000_001..=100_000_000).contains(&day_count) {
-        return NativeResult::Err(crate::error::create_range_error(vm, "month-day is out of range"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "month-day is out of range"));
     }
     make_plain_month_day(vm, month, day, ref_year, &calendar)
 }

@@ -29,6 +29,7 @@ use super::{
 
 pub(crate) const MAX_INSTANT_NS: i128 = 8_640_000_000_000_000_000_000;
 
+#[macro_export]
 macro_rules! native_try {
     ($expr:expr) => {
         match $expr {
@@ -37,7 +38,7 @@ macro_rules! native_try {
         }
     };
 }
-pub(crate) use native_try;
+pub use native_try;
 
 pub(crate) fn get_double_prop(obj: &JsObject, pos: usize) -> f64 {
     let v = obj.get_prop_at(pos);
@@ -77,42 +78,42 @@ pub(crate) fn get_instant_epoch_ns(obj: &JsObject) -> Option<i128> {
 
 pub(crate) fn ensure_instant<H: VmHost>(vm: &mut H, obj: &JsObject) -> Result<(), JsValue> {
     if !obj.is_instant_obj() {
-        return Err(crate::error::create_type_error(vm, "called on incompatible receiver"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "called on incompatible receiver"));
     }
     Ok(())
 }
 
 pub(crate) fn ensure_plain_date<H: VmHost>(vm: &mut H, obj: &JsObject) -> Result<(), JsValue> {
     if !obj.is_plain_date_obj() {
-        return Err(crate::error::create_type_error(vm, "called on incompatible receiver"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "called on incompatible receiver"));
     }
     Ok(())
 }
 
 pub(crate) fn ensure_plain_time<H: VmHost>(vm: &mut H, obj: &JsObject) -> Result<(), JsValue> {
     if !obj.is_plain_time_obj() {
-        return Err(crate::error::create_type_error(vm, "called on incompatible receiver"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "called on incompatible receiver"));
     }
     Ok(())
 }
 
 pub(crate) fn ensure_plain_date_time<H: VmHost>(vm: &mut H, obj: &JsObject) -> Result<(), JsValue> {
     if !obj.is_plain_date_time_obj() {
-        return Err(crate::error::create_type_error(vm, "called on incompatible receiver"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "called on incompatible receiver"));
     }
     Ok(())
 }
 
 pub(crate) fn ensure_duration<H: VmHost>(vm: &mut H, obj: &JsObject) -> Result<(), JsValue> {
     if !obj.is_duration_obj() {
-        return Err(crate::error::create_type_error(vm, "called on incompatible receiver"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "called on incompatible receiver"));
     }
     Ok(())
 }
 
 pub(crate) fn ensure_zoned_date_time<H: VmHost>(vm: &mut H, obj: &JsObject) -> Result<(), JsValue> {
     if !obj.is_zoned_date_time_obj() {
-        return Err(crate::error::create_type_error(vm, "called on incompatible receiver"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "called on incompatible receiver"));
     }
     Ok(())
 }
@@ -120,11 +121,11 @@ pub(crate) fn ensure_zoned_date_time<H: VmHost>(vm: &mut H, obj: &JsObject) -> R
 pub(crate) fn receiver_obj<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<*mut JsObject, JsValue> {
     let raw = vm.reg(if args.is_empty() { 0 } else { args[0] });
     if !raw.is_object() {
-        return Err(crate::error::create_type_error(vm, "called on incompatible receiver"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "called on incompatible receiver"));
     }
     let ptr = raw.as_js_object_ptr();
     if ptr.is_null() {
-        return Err(crate::error::create_type_error(vm, "called on incompatible receiver"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "called on incompatible receiver"));
     }
     Ok(ptr)
 }
@@ -142,7 +143,7 @@ pub(crate) fn initialize_temporal_receiver<H: VmHost, const N: usize>(
 }
 
 /// 读 receiver 是否为构造调用：`new` 时 this 的原型链包含相应构造器的 prototype。
-pub(crate) fn is_ctor_call<H: VmHost>(vm: &mut H, args: &[u8], proto_ptr: *const JsObject) -> bool {
+pub fn is_ctor_call<H: VmHost>(vm: &mut H, args: &[u8], proto_ptr: *const JsObject) -> bool {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     if !this_val.is_object() {
         return false;
@@ -192,7 +193,7 @@ pub(crate) fn make_zoned_date_time<H: VmHost>(
 
 pub(crate) fn native_engine_error<H: VmHost>(vm: &mut H, error: &str) -> JsValue {
     vm.take_uncaught_value()
-        .unwrap_or_else(|| crate::error::create_from_text(vm, error))
+        .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, error))
 }
 
 pub(crate) fn temporal_option_value<H: VmHost>(
@@ -208,7 +209,7 @@ pub(crate) fn temporal_option_number<H: VmHost>(vm: &mut H, value: JsValue) -> R
     let primitive = oxide_runtime_api::to_primitive(value, oxide_runtime_api::ToPrimitiveHint::Number, vm)
         .map_err(|error| native_engine_error(vm, &error))?;
     if primitive.is_symbol() || primitive.is_bigint() {
-        return Err(crate::error::create_type_error(vm, "cannot convert option to number"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "cannot convert option to number"));
     }
     Ok(to_number(primitive))
 }
@@ -217,7 +218,7 @@ pub(crate) fn temporal_option_string<H: VmHost>(vm: &mut H, value: JsValue) -> R
     let primitive = oxide_runtime_api::to_primitive(value, oxide_runtime_api::ToPrimitiveHint::String, vm)
         .map_err(|error| native_engine_error(vm, &error))?;
     if primitive.is_symbol() {
-        return Err(crate::error::create_type_error(vm, "cannot convert option to string"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "cannot convert option to string"));
     }
     Ok(to_string(primitive))
 }
@@ -227,7 +228,7 @@ pub(crate) fn temporal_string_strict<H: VmHost>(vm: &mut H, value: JsValue) -> R
     let primitive = oxide_runtime_api::to_primitive(value, oxide_runtime_api::ToPrimitiveHint::String, vm)
         .map_err(|error| native_engine_error(vm, &error))?;
     if !primitive.is_string() {
-        return Err(crate::error::create_type_error(vm, "expected a string"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "expected a string"));
     }
     Ok(to_string(primitive))
 }
@@ -252,11 +253,11 @@ pub(crate) fn parse_round_options<H: VmHost>(
         (JsValue::undefined(), JsValue::undefined(), round_to)
     } else {
         if !round_to.is_object() {
-            return Err(crate::error::create_type_error(vm, "roundTo must be a string or object"));
+            return Err(oxide_runtime_api::error::create_type_error(vm, "roundTo must be a string or object"));
         }
         let options_ptr = round_to.as_js_object_ptr();
         if options_ptr.is_null() {
-            return Err(crate::error::create_type_error(vm, "roundTo must be a string or object"));
+            return Err(oxide_runtime_api::error::create_type_error(vm, "roundTo must be a string or object"));
         }
         let options = unsafe { &*options_ptr };
         (
@@ -271,11 +272,11 @@ pub(crate) fn parse_round_options<H: VmHost>(
         temporal_option_number(vm, increment_raw)?
     };
     if !increment_value.is_finite() {
-        return Err(crate::error::create_range_error(vm, "invalid rounding increment"));
+        return Err(oxide_runtime_api::error::create_range_error(vm, "invalid rounding increment"));
     }
     let increment = increment_value.trunc();
     if !(1.0..=1_000_000_000.0).contains(&increment) {
-        return Err(crate::error::create_range_error(vm, "invalid rounding increment"));
+        return Err(oxide_runtime_api::error::create_range_error(vm, "invalid rounding increment"));
     }
     let mode_value = if mode_raw.is_undefined() {
         "halfExpand".to_string()
@@ -284,7 +285,7 @@ pub(crate) fn parse_round_options<H: VmHost>(
     };
     let mode = match instant_rounding_mode(&mode_value) {
         Some(mode) => mode,
-        None => return Err(crate::error::create_range_error(vm, "invalid rounding mode")),
+        None => return Err(oxide_runtime_api::error::create_range_error(vm, "invalid rounding mode")),
     };
     let smallest_unit = if unit_raw.is_undefined() {
         None
@@ -306,11 +307,11 @@ pub(crate) fn reject_partial_object_with_calendar_or_time_zone<H: VmHost>(
     vm: &mut H, value: JsValue,
 ) -> Result<(), JsValue> {
     if !value.is_object() {
-        return Err(crate::error::create_type_error(vm, "invalid argument"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "invalid argument"));
     }
     let ptr = value.as_js_object_ptr();
     if ptr.is_null() {
-        return Err(crate::error::create_type_error(vm, "invalid argument"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "invalid argument"));
     }
     let obj = unsafe { &*ptr };
     if obj.is_plain_date_obj()
@@ -320,15 +321,15 @@ pub(crate) fn reject_partial_object_with_calendar_or_time_zone<H: VmHost>(
         || obj.is_plain_month_day_obj()
         || obj.is_plain_year_month_obj()
     {
-        return Err(crate::error::create_type_error(vm, "invalid argument"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "invalid argument"));
     }
     let calendar = temporal_option_value(vm, obj, value, "calendar")?;
     if !calendar.is_undefined() {
-        return Err(crate::error::create_type_error(vm, "invalid argument"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "invalid argument"));
     }
     let time_zone = temporal_option_value(vm, obj, value, "timeZone")?;
     if !time_zone.is_undefined() {
-        return Err(crate::error::create_type_error(vm, "invalid argument"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "invalid argument"));
     }
     Ok(())
 }
@@ -381,13 +382,13 @@ pub(crate) fn plain_date_time_object_parts<H: VmHost>(
 
     // 缺失必填字段先抛 TypeError（先于任何 RangeError 值校验）。
     if day_raw.is_undefined() {
-        return Err(crate::error::create_type_error(vm, "day is required"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "day is required"));
     }
     if year_raw.is_undefined() {
-        return Err(crate::error::create_type_error(vm, "year is required"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "year is required"));
     }
     if month_raw.is_undefined() && month_code_raw.is_undefined() {
-        return Err(crate::error::create_type_error(vm, "month is required"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "month is required"));
     }
 
     // monthCode 必须是 string 类型，否则 TypeError。
@@ -395,11 +396,11 @@ pub(crate) fn plain_date_time_object_parts<H: VmHost>(
         None
     } else {
         if !month_code_raw.is_string() {
-            return Err(crate::error::create_type_error(vm, "monthCode must be a string"));
+            return Err(oxide_runtime_api::error::create_type_error(vm, "monthCode must be a string"));
         }
         let code = to_string(month_code_raw);
         if !month_code_well_formed(&code) {
-            return Err(crate::error::create_range_error(vm, "invalid monthCode"));
+            return Err(oxide_runtime_api::error::create_range_error(vm, "invalid monthCode"));
         }
         Some(code)
     };
@@ -496,13 +497,19 @@ pub(crate) fn resolve_date_time_parts<H: VmHost>(
     let month_code = match month_code {
         Some(code) => {
             if code.ends_with('L') {
-                return Err(crate::error::create_range_error(vm, "monthCode is not valid for ISO calendar"));
+                return Err(oxide_runtime_api::error::create_range_error(
+                    vm,
+                    "monthCode is not valid for ISO calendar",
+                ));
             }
             let number = code[1..3]
                 .parse::<f64>()
-                .map_err(|_| crate::error::create_range_error(vm, "invalid monthCode"))?;
+                .map_err(|_| oxide_runtime_api::error::create_range_error(vm, "invalid monthCode"))?;
             if !(1.0..=12.0).contains(&number) {
-                return Err(crate::error::create_range_error(vm, "monthCode is not valid for ISO calendar"));
+                return Err(oxide_runtime_api::error::create_range_error(
+                    vm,
+                    "monthCode is not valid for ISO calendar",
+                ));
             }
             Some(number)
         }
@@ -510,21 +517,21 @@ pub(crate) fn resolve_date_time_parts<H: VmHost>(
     };
     let month = match (month, month_code) {
         (Some(month), Some(code)) if month != code => {
-            return Err(crate::error::create_range_error(vm, "month and monthCode disagree"));
+            return Err(oxide_runtime_api::error::create_range_error(vm, "month and monthCode disagree"));
         }
         (Some(month), _) => month,
         (None, Some(code)) => code,
         (None, None) => unreachable!(),
     };
-    let day = day.ok_or_else(|| crate::error::create_type_error(vm, "day is required"))?;
-    let year = year.ok_or_else(|| crate::error::create_type_error(vm, "year is required"))?;
+    let day = day.ok_or_else(|| oxide_runtime_api::error::create_type_error(vm, "day is required"))?;
+    let year = year.ok_or_else(|| oxide_runtime_api::error::create_type_error(vm, "year is required"))?;
     let mut values = [year, month, day, hour, minute, second, millisecond, microsecond, nanosecond];
     if values.iter().any(|number| !number.is_finite()) || values[1..].iter().any(|number| *number < 0.0) {
-        return Err(crate::error::create_range_error(vm, "invalid date-time component"));
+        return Err(oxide_runtime_api::error::create_range_error(vm, "invalid date-time component"));
     }
     if constrain {
         if values[1] < 1.0 || values[2] < 1.0 {
-            return Err(crate::error::create_range_error(vm, "invalid date-time component"));
+            return Err(oxide_runtime_api::error::create_range_error(vm, "invalid date-time component"));
         }
         values[1] = values[1].clamp(1.0, 12.0);
         values[2] = values[2].clamp(1.0, days_in_month(values[0] as i128, values[1] as i128).unwrap_or(31) as f64);
@@ -541,13 +548,13 @@ pub(crate) fn resolve_date_time_parts<H: VmHost>(
     let year = if year.is_finite() && year >= i32::MIN as f64 && year <= i32::MAX as f64 {
         year as i32
     } else {
-        return Err(crate::error::create_range_error(vm, "invalid date-time component"));
+        return Err(oxide_runtime_api::error::create_range_error(vm, "invalid date-time component"));
     };
     let mut to_u32 = |v: f64| -> Result<u32, JsValue> {
         if v.is_finite() && v >= 0.0 && v <= u32::MAX as f64 {
             Ok(v as u32)
         } else {
-            Err(crate::error::create_range_error(vm, "invalid date-time component"))
+            Err(oxide_runtime_api::error::create_range_error(vm, "invalid date-time component"))
         }
     };
     let month = to_u32(month)?;
@@ -561,7 +568,7 @@ pub(crate) fn resolve_date_time_parts<H: VmHost>(
     if !valid_iso_date(year, month, day)
         || (!ignore_time && !valid_plain_time(hour, minute, second, millisecond, microsecond, nanosecond))
     {
-        return Err(crate::error::create_range_error(vm, "invalid date-time component"));
+        return Err(oxide_runtime_api::error::create_range_error(vm, "invalid date-time component"));
     }
     let total_ns = hour as f64 * 3_600_000_000_000.0
         + minute as f64 * 60_000_000_000.0
@@ -570,7 +577,7 @@ pub(crate) fn resolve_date_time_parts<H: VmHost>(
         + microsecond as f64 * 1_000.0
         + nanosecond as f64;
     if !ignore_time && !valid_plain_date_time_range(year, month, day, total_ns) {
-        return Err(crate::error::create_range_error(vm, "invalid date-time component"));
+        return Err(oxide_runtime_api::error::create_range_error(vm, "invalid date-time component"));
     }
     Ok((year, month, day, total_ns, calendar))
 }
@@ -581,11 +588,11 @@ pub(crate) fn temporal_overflow<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<bo
         return Ok(true);
     }
     if !options.is_object() {
-        return Err(crate::error::create_type_error(vm, "options must be an object"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "options must be an object"));
     }
     let ptr = options.as_js_object_ptr();
     if ptr.is_null() {
-        return Err(crate::error::create_type_error(vm, "options must be an object"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "options must be an object"));
     }
     let raw = temporal_option_value(vm, unsafe { &*ptr }, options, "overflow")?;
     if raw.is_undefined() {
@@ -595,7 +602,7 @@ pub(crate) fn temporal_overflow<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<bo
     match value.as_str() {
         "constrain" => Ok(true),
         "reject" => Ok(false),
-        _ => Err(crate::error::create_range_error(vm, "invalid overflow")),
+        _ => Err(oxide_runtime_api::error::create_range_error(vm, "invalid overflow")),
     }
 }
 
@@ -606,11 +613,11 @@ pub(crate) fn temporal_number_component<H: VmHost>(vm: &mut H, value: JsValue) -
     let primitive = oxide_runtime_api::to_primitive(value, oxide_runtime_api::ToPrimitiveHint::Number, vm)
         .map_err(|error| native_engine_error(vm, &error))?;
     if primitive.is_symbol() || primitive.is_bigint() {
-        return Err(crate::error::create_type_error(vm, "invalid number"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "invalid number"));
     }
     let number = to_number(primitive);
     if number.is_infinite() || number.is_nan() {
-        return Err(crate::error::create_range_error(vm, "invalid number"));
+        return Err(oxide_runtime_api::error::create_range_error(vm, "invalid number"));
     }
     Ok(number.trunc())
 }
@@ -653,11 +660,11 @@ pub(crate) fn temporal_to_show_calendar<H: VmHost>(vm: &mut H, args: &[u8]) -> R
         return Ok(ShowCalendar::Auto);
     }
     if !options.is_object() {
-        return Err(crate::error::create_type_error(vm, "options must be an object"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "options must be an object"));
     }
     let ptr = options.as_js_object_ptr();
     if ptr.is_null() {
-        return Err(crate::error::create_type_error(vm, "options must be an object"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "options must be an object"));
     }
     let raw = temporal_option_value(vm, unsafe { &*ptr }, options, "calendarName")?;
     if raw.is_undefined() {
@@ -669,7 +676,7 @@ pub(crate) fn temporal_to_show_calendar<H: VmHost>(vm: &mut H, args: &[u8]) -> R
         "critical" => Ok(ShowCalendar::Critical),
         "never" => Ok(ShowCalendar::Never),
         "auto" => Ok(ShowCalendar::Auto),
-        _ => Err(crate::error::create_range_error(vm, "invalid calendarName")),
+        _ => Err(oxide_runtime_api::error::create_range_error(vm, "invalid calendarName")),
     }
 }
 
@@ -683,7 +690,7 @@ pub(crate) fn month_day_bag_calendar_id<H: VmHost>(vm: &mut H, value: JsValue) -
     if value.is_string() {
         let text = to_string(value);
         return parse_temporal_calendar_string(&text)
-            .map_err(|_| crate::error::create_range_error(vm, "invalid calendar"));
+            .map_err(|_| oxide_runtime_api::error::create_range_error(vm, "invalid calendar"));
     }
     if value.is_object() {
         let ptr = value.as_js_object_ptr();
@@ -704,9 +711,9 @@ pub(crate) fn month_day_bag_calendar_id<H: VmHost>(vm: &mut H, value: JsValue) -
                 return Ok(get_calendar_id(obj, slot));
             }
         }
-        return Err(crate::error::create_type_error(vm, "invalid calendar"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "invalid calendar"));
     }
-    Err(crate::error::create_type_error(vm, "invalid calendar"))
+    Err(oxide_runtime_api::error::create_type_error(vm, "invalid calendar"))
 }
 
 pub(crate) fn parse_digits(bytes: &[u8], cursor: &mut usize, count: usize) -> Option<i128> {
@@ -757,12 +764,12 @@ pub(crate) fn parse_fractional_second_digits<H: VmHost>(
         FractionalSecondDigitsInput::Auto => Ok(None),
         FractionalSecondDigitsInput::String(value) if value == "auto" => Ok(None),
         FractionalSecondDigitsInput::String(_) => {
-            Err(crate::error::create_range_error(vm, "invalid fractionalSecondDigits"))
+            Err(oxide_runtime_api::error::create_range_error(vm, "invalid fractionalSecondDigits"))
         }
         FractionalSecondDigitsInput::Number(value) => {
             let digits = value.floor();
             if !digits.is_finite() || !(0.0..=9.0).contains(&digits) {
-                return Err(crate::error::create_range_error(vm, "invalid fractionalSecondDigits"));
+                return Err(oxide_runtime_api::error::create_range_error(vm, "invalid fractionalSecondDigits"));
             }
             Ok(Some(digits as usize))
         }
@@ -999,13 +1006,14 @@ pub(crate) fn to_temporal_time_zone_identifier<H: VmHost>(vm: &mut H, value: JsV
                 }
             }
         }
-        return Err(crate::error::create_type_error(vm, "invalid time zone"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "invalid time zone"));
     }
     if value.is_string() {
         let input = to_string(value);
-        return parse_time_zone_string(&input).ok_or_else(|| crate::error::create_range_error(vm, "invalid time zone"));
+        return parse_time_zone_string(&input)
+            .ok_or_else(|| oxide_runtime_api::error::create_range_error(vm, "invalid time zone"));
     }
-    Err(crate::error::create_type_error(vm, "invalid time zone"))
+    Err(oxide_runtime_api::error::create_type_error(vm, "invalid time zone"))
 }
 
 pub(crate) fn civil_from_days(days: i128) -> (i128, i128, i128) {
@@ -1420,7 +1428,7 @@ pub(crate) fn temporal_calendar_id<H: VmHost>(vm: &mut H, value: JsValue) -> Res
     if value.is_string() {
         return parse_temporal_calendar_string(&to_string(value))
             .map(Some)
-            .map_err(|_| crate::error::create_range_error(vm, "invalid calendar"));
+            .map_err(|_| oxide_runtime_api::error::create_range_error(vm, "invalid calendar"));
     }
     if value.is_object() {
         let ptr = value.as_js_object_ptr();
@@ -1440,7 +1448,7 @@ pub(crate) fn temporal_calendar_id<H: VmHost>(vm: &mut H, value: JsValue) -> Res
             }
         }
     }
-    Err(crate::error::create_type_error(vm, "invalid calendar"))
+    Err(oxide_runtime_api::error::create_type_error(vm, "invalid calendar"))
 }
 
 /// ToTemporalCalendar 严格版（构造器日历参数用）：字符串只走 18 项白名单，拒绝 ISO 串；
@@ -1449,7 +1457,7 @@ pub(crate) fn temporal_calendar_id_strict<H: VmHost>(vm: &mut H, value: JsValue)
     if value.is_string() {
         return parse_temporal_calendar_id_strict(&to_string(value))
             .map(Some)
-            .map_err(|_| crate::error::create_range_error(vm, "invalid calendar"));
+            .map_err(|_| oxide_runtime_api::error::create_range_error(vm, "invalid calendar"));
     }
     temporal_calendar_id(vm, value)
 }
@@ -1473,11 +1481,11 @@ pub(crate) fn zoned_date_time_plain_parts<H: VmHost>(
     vm: &mut H, obj: &JsObject,
 ) -> Result<(i32, u32, u32, f64), JsValue> {
     let Some(epoch_ns) = get_instant_epoch_ns(obj) else {
-        return Err(crate::error::create_range_error(vm, "invalid ZonedDateTime"));
+        return Err(oxide_runtime_api::error::create_range_error(vm, "invalid ZonedDateTime"));
     };
     let time_zone_id = to_string(obj.get_prop_at(1));
     let Some(offset_seconds) = zone_offset_seconds(&time_zone_id, epoch_ns.div_euclid(1_000_000_000) as i64) else {
-        return Err(crate::error::create_range_error(vm, "invalid time zone"));
+        return Err(oxide_runtime_api::error::create_range_error(vm, "invalid time zone"));
     };
     const DAY_NS: i128 = 86_400_000_000_000;
     let local_ns = epoch_ns + i128::from(offset_seconds) * 1_000_000_000;
@@ -1485,7 +1493,7 @@ pub(crate) fn zoned_date_time_plain_parts<H: VmHost>(
     let time_ns = local_ns.rem_euclid(DAY_NS) as f64;
     let (year, month, day) = civil_from_days(days);
     if !valid_plain_date_time_range(year as i32, month as u32, day as u32, time_ns) {
-        return Err(crate::error::create_range_error(vm, "invalid date-time"));
+        return Err(oxide_runtime_api::error::create_range_error(vm, "invalid date-time"));
     }
     Ok((year as i32, month as u32, day as u32, time_ns))
 }
@@ -1580,14 +1588,14 @@ pub(crate) fn make_plain_year_month<H: VmHost>(
 
 pub(crate) fn ensure_plain_month_day<H: VmHost>(vm: &mut H, obj: &JsObject) -> Result<(), JsValue> {
     if !obj.is_plain_month_day_obj() {
-        return Err(crate::error::create_type_error(vm, "called on incompatible receiver"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "called on incompatible receiver"));
     }
     Ok(())
 }
 
 pub(crate) fn ensure_plain_year_month<H: VmHost>(vm: &mut H, obj: &JsObject) -> Result<(), JsValue> {
     if !obj.is_plain_year_month_obj() {
-        return Err(crate::error::create_type_error(vm, "called on incompatible receiver"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "called on incompatible receiver"));
     }
     Ok(())
 }

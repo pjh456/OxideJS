@@ -39,7 +39,7 @@ use super::{
 pub fn zoned_date_time_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let ctor_proto = vm.builtin_proto(ProtoKind::ZonedDateTimeProto);
     if !is_ctor_call(vm, args, ctor_proto) {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "Class constructor Temporal.ZonedDateTime cannot be invoked without 'new'",
         ));
@@ -47,14 +47,17 @@ pub fn zoned_date_time_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> Native
     let epoch_raw = if args.len() < 2 { JsValue::undefined() } else { vm.reg(args[1]) };
     let epoch_ns = native_try!(primitive_to_bigint(vm, epoch_raw));
     if epoch_ns.unsigned_abs() > MAX_INSTANT_NS as u128 {
-        return NativeResult::Err(crate::error::create_range_error(vm, "ZonedDateTime outside supported range"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(
+            vm,
+            "ZonedDateTime outside supported range",
+        ));
     }
     if args.len() < 3 || !vm.reg(args[2]).is_string() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "invalid time zone"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "invalid time zone"));
     }
     let time_zone_input = to_string(vm.reg(args[2]));
     let Some(time_zone_id) = canonical_time_zone(&time_zone_input) else {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid time zone"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid time zone"));
     };
     let calendar = if args.len() >= 4 && !vm.reg(args[3]).is_undefined() {
         native_try!(temporal_calendar_id_strict(vm, vm.reg(args[3]))).unwrap_or_else(|| "iso8601".to_string())
@@ -183,11 +186,11 @@ fn zoned_date_time_options<H: VmHost>(
         return Ok((default_offset.to_string(), "compatible".to_string()));
     }
     if !options.is_object() {
-        return Err(crate::error::create_type_error(vm, "options must be an object"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "options must be an object"));
     }
     let ptr = options.as_js_object_ptr();
     if ptr.is_null() {
-        return Err(crate::error::create_type_error(vm, "options must be an object"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "options must be an object"));
     }
     let options_obj = unsafe { &*ptr };
 
@@ -199,7 +202,7 @@ fn zoned_date_time_options<H: VmHost>(
     } else {
         let value = temporal_option_string(vm, disambiguation_raw)?;
         if !matches!(value.as_str(), "compatible" | "earlier" | "later" | "reject") {
-            return Err(crate::error::create_range_error(vm, "invalid disambiguation"));
+            return Err(oxide_runtime_api::error::create_range_error(vm, "invalid disambiguation"));
         }
         value
     };
@@ -209,7 +212,7 @@ fn zoned_date_time_options<H: VmHost>(
     } else {
         let value = temporal_option_string(vm, offset_raw)?;
         if !matches!(value.as_str(), "prefer" | "use" | "ignore" | "reject") {
-            return Err(crate::error::create_range_error(vm, "invalid offset"));
+            return Err(oxide_runtime_api::error::create_range_error(vm, "invalid offset"));
         }
         value
     };
@@ -308,7 +311,7 @@ fn zoned_date_time_like_epoch_ns<H: VmHost>(
             let obj = unsafe { &*ptr };
             if obj.is_zoned_date_time_obj() {
                 let epoch_ns = get_instant_epoch_ns(obj)
-                    .ok_or_else(|| crate::error::create_range_error(vm, "invalid ZonedDateTime"))?;
+                    .ok_or_else(|| oxide_runtime_api::error::create_range_error(vm, "invalid ZonedDateTime"))?;
                 let time_zone_id = to_string(obj.get_prop_at(1));
                 let calendar_id = get_calendar_id(obj, 2);
                 return Ok((epoch_ns, time_zone_id, calendar_id));
@@ -319,7 +322,7 @@ fn zoned_date_time_like_epoch_ns<H: VmHost>(
     if value.is_string() {
         return zoned_date_time_string_parts(vm, &to_string(value), offset_mode);
     }
-    Err(crate::error::create_type_error(vm, "cannot convert to ZonedDateTime"))
+    Err(oxide_runtime_api::error::create_type_error(vm, "cannot convert to ZonedDateTime"))
 }
 
 /// 字符串分支：instant 解析 + 时区注解提取，按 offset 选项决定最终 epoch。
@@ -339,12 +342,12 @@ pub(crate) fn zoned_date_time_string_parts<H: VmHost>(
     vm: &mut H, input: &str, offset_mode: &str,
 ) -> Result<(i128, String, String), JsValue> {
     let Some((tz_annotation, _critical)) = extract_time_zone_annotation(input) else {
-        return Err(crate::error::create_range_error(vm, "invalid time zone"));
+        return Err(oxide_runtime_api::error::create_range_error(vm, "invalid time zone"));
     };
-    let time_zone_id =
-        canonical_time_zone(&tz_annotation).ok_or_else(|| crate::error::create_range_error(vm, "invalid time zone"))?;
+    let time_zone_id = canonical_time_zone(&tz_annotation)
+        .ok_or_else(|| oxide_runtime_api::error::create_range_error(vm, "invalid time zone"))?;
     let Some(body) = instant_string_without_annotations(input) else {
-        return Err(crate::error::create_range_error(vm, "invalid ISO 8601 date-time"));
+        return Err(oxide_runtime_api::error::create_range_error(vm, "invalid ISO 8601 date-time"));
     };
     let has_utc_designator = body.ends_with(['Z', 'z']);
     let string_offset_seconds = if has_utc_designator {
@@ -357,29 +360,30 @@ pub(crate) fn zoned_date_time_string_parts<H: VmHost>(
     const DAY_NS: i128 = 86_400_000_000_000;
     let (epoch_from_string, wall_parts) = if let Some((offset, _has_sub_minute)) = string_offset_seconds {
         let epoch_ns = parse_instant_string(input)
-            .ok_or_else(|| crate::error::create_range_error(vm, "invalid ISO 8601 date-time"))?;
+            .ok_or_else(|| oxide_runtime_api::error::create_range_error(vm, "invalid ISO 8601 date-time"))?;
         let wall_ns = epoch_ns + i128::from(offset) * 1_000_000_000;
         let days = wall_ns.div_euclid(DAY_NS);
         let (year, month, day) = civil_from_days(days);
         (Some(epoch_ns), (year as i32, month as u32, day as u32, wall_ns.rem_euclid(DAY_NS) as f64))
     } else {
         let (year, month, day, total_ns) = parse_temporal_string_impl(body, true)
-            .map_err(|_| crate::error::create_range_error(vm, "invalid ISO 8601 date-time"))?;
+            .map_err(|_| oxide_runtime_api::error::create_range_error(vm, "invalid ISO 8601 date-time"))?;
         (None, (year, month, day, total_ns))
     };
     // 墙钟日范围校验（CheckISODaysRange）：本地日期超出 ±10^8 天直接拒绝，
     // 即使换算回 epoch 仍在 Instant 界内（offset 能把越界墙钟拉回界内）。
     if days_from_civil(i128::from(wall_parts.0), i128::from(wall_parts.1), i128::from(wall_parts.2)).abs() > MAX_ISO_DAY
     {
-        return Err(crate::error::create_range_error(vm, "date-time out of range"));
+        return Err(oxide_runtime_api::error::create_range_error(vm, "date-time out of range"));
     }
     let wall_epoch =
         |offset_seconds: i64| local_to_epoch_ns(wall_parts.0, wall_parts.1, wall_parts.2, wall_parts.3, offset_seconds);
 
     // 时区偏移是 epoch 的函数：候选 epoch 取墙钟按 UTC 解释的单次查找近似。
-    let candidate_ns = wall_epoch(0).ok_or_else(|| crate::error::create_range_error(vm, "invalid date-time"))?;
+    let candidate_ns =
+        wall_epoch(0).ok_or_else(|| oxide_runtime_api::error::create_range_error(vm, "invalid date-time"))?;
     let time_zone_offset = zone_offset_seconds(&time_zone_id, candidate_ns.div_euclid(1_000_000_000) as i64)
-        .ok_or_else(|| crate::error::create_range_error(vm, "invalid time zone"))?;
+        .ok_or_else(|| oxide_runtime_api::error::create_range_error(vm, "invalid time zone"))?;
 
     // 按 offsetBehaviour 决策：Z → 字符串偏移的 epoch；无偏移 → 墙钟 + 时区偏移；
     // 有偏移 → use 取字符串偏移的 epoch；ignore 与 prefer 恒取候选点（墙钟 + 时区偏移，
@@ -397,16 +401,16 @@ pub(crate) fn zoned_date_time_string_parts<H: VmHost>(
                     if offset_matches(time_zone_offset, offset, has_sub_minute) {
                         wall_epoch(time_zone_offset)
                     } else {
-                        return Err(crate::error::create_range_error(vm, "offset and time zone disagree"));
+                        return Err(oxide_runtime_api::error::create_range_error(vm, "offset and time zone disagree"));
                     }
                 }
                 _ => unreachable!(),
             },
         }
     }
-    .ok_or_else(|| crate::error::create_range_error(vm, "invalid date-time"))?;
+    .ok_or_else(|| oxide_runtime_api::error::create_range_error(vm, "invalid date-time"))?;
     if epoch_ns.unsigned_abs() > MAX_INSTANT_NS as u128 {
-        return Err(crate::error::create_range_error(vm, "ZonedDateTime outside supported range"));
+        return Err(oxide_runtime_api::error::create_range_error(vm, "ZonedDateTime outside supported range"));
     }
     Ok((epoch_ns, time_zone_id, "iso8601".to_string()))
 }
@@ -426,11 +430,11 @@ fn zoned_date_time_bag_parts<H: VmHost>(
 ) -> Result<(i128, String, String), JsValue> {
     let time_zone_raw = temporal_option_value(vm, obj, value, "timeZone")?;
     if time_zone_raw.is_undefined() {
-        return Err(crate::error::create_type_error(vm, "timeZone is required"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "timeZone is required"));
     }
     let time_zone_input = temporal_option_string(vm, time_zone_raw)?;
     let time_zone_id = canonical_time_zone(&time_zone_input)
-        .ok_or_else(|| crate::error::create_range_error(vm, "invalid time zone"))?;
+        .ok_or_else(|| oxide_runtime_api::error::create_range_error(vm, "invalid time zone"))?;
 
     // offset 可选：语法校验（ToOffsetString 语义）先于数值字段转换。
     let offset_raw = temporal_option_value(vm, obj, value, "offset")?;
@@ -440,7 +444,7 @@ fn zoned_date_time_bag_parts<H: VmHost>(
         let offset_input = temporal_option_string(vm, offset_raw)?;
         Some(
             fixed_offset_seconds(&offset_input)
-                .ok_or_else(|| crate::error::create_range_error(vm, "invalid offset"))?,
+                .ok_or_else(|| oxide_runtime_api::error::create_range_error(vm, "invalid offset"))?,
         )
     };
 
@@ -449,9 +453,9 @@ fn zoned_date_time_bag_parts<H: VmHost>(
 
     // 时区偏移是 epoch 的函数：候选 epoch 取墙钟按 UTC 解释的单次查找近似。
     let candidate_ns = local_to_epoch_ns(year, month, day, total_ns, 0)
-        .ok_or_else(|| crate::error::create_range_error(vm, "invalid date-time"))?;
+        .ok_or_else(|| oxide_runtime_api::error::create_range_error(vm, "invalid date-time"))?;
     let time_zone_offset = zone_offset_seconds(&time_zone_id, candidate_ns.div_euclid(1_000_000_000) as i64)
-        .ok_or_else(|| crate::error::create_range_error(vm, "invalid time zone"))?;
+        .ok_or_else(|| oxide_runtime_api::error::create_range_error(vm, "invalid time zone"))?;
 
     // 按 offset 选项决定 epoch（InterpretISODateTimeOffset 固定偏移简化：候选恒唯一）。
     let epoch_ns = match (bag_offset_seconds, offset_mode) {
@@ -468,14 +472,14 @@ fn zoned_date_time_bag_parts<H: VmHost>(
             if offset == time_zone_offset {
                 local_to_epoch_ns(year, month, day, total_ns, offset)
             } else {
-                return Err(crate::error::create_range_error(vm, "offset and time zone disagree"));
+                return Err(oxide_runtime_api::error::create_range_error(vm, "offset and time zone disagree"));
             }
         }
         _ => unreachable!(),
     }
-    .ok_or_else(|| crate::error::create_range_error(vm, "invalid date-time"))?;
+    .ok_or_else(|| oxide_runtime_api::error::create_range_error(vm, "invalid date-time"))?;
     if epoch_ns.unsigned_abs() > MAX_INSTANT_NS as u128 {
-        return Err(crate::error::create_range_error(vm, "ZonedDateTime outside supported range"));
+        return Err(oxide_runtime_api::error::create_range_error(vm, "ZonedDateTime outside supported range"));
     }
     Ok((epoch_ns, time_zone_id, calendar.unwrap_or_else(|| "iso8601".to_string())))
 }
@@ -619,7 +623,7 @@ pub fn zoned_date_time_to_string<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeRe
     let obj = unsafe { &*ptr };
     native_try!(ensure_zoned_date_time(vm, obj));
     let Some(epoch_ns) = get_instant_epoch_ns(obj) else {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid ZonedDateTime"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid ZonedDateTime"));
     };
     let time_zone_id = to_string(obj.get_prop_at(1));
     let offset_seconds = native_try!(zoned_date_time_offset_seconds(vm, obj));
@@ -641,11 +645,11 @@ pub fn zoned_date_time_to_string<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeRe
         )
     } else {
         if !options_value.is_object() {
-            return NativeResult::Err(crate::error::create_type_error(vm, "options must be an object"));
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "options must be an object"));
         }
         let options_ptr = options_value.as_js_object_ptr();
         if options_ptr.is_null() {
-            return NativeResult::Err(crate::error::create_type_error(vm, "options must be an object"));
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "options must be an object"));
         }
         let options = unsafe { &*options_ptr };
         let calendar_raw = native_try!(temporal_option_value(vm, options, options_value, "calendarName"));
@@ -691,18 +695,18 @@ pub fn zoned_date_time_to_string<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeRe
 
     // 白名单校验（全部 Get 完成后统一校验）。
     if !matches!(offset_name.as_str(), "auto" | "never" | "always" | "critical") {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid offset option"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid offset option"));
     }
     if !matches!(time_zone_name.as_str(), "auto" | "never" | "critical") {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid timeZoneName option"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid timeZoneName option"));
     }
     if !matches!(calendar_name.as_str(), "auto" | "never" | "always" | "critical") {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid calendarName option"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid calendarName option"));
     }
 
     let fractional_digits = native_try!(parse_fractional_second_digits(vm, fractional_input));
     let Some(mode) = instant_rounding_mode(&mode_value) else {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid rounding mode"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid rounding mode"));
     };
     let (quantum_ns, include_seconds, output_digits) = match smallest_value.as_deref() {
         Some("minute" | "minutes") => (60_000_000_000, false, Some(0)),
@@ -710,17 +714,23 @@ pub fn zoned_date_time_to_string<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeRe
         Some("millisecond" | "milliseconds") => (1_000_000, true, Some(3)),
         Some("microsecond" | "microseconds") => (1_000, true, Some(6)),
         Some("nanosecond" | "nanoseconds") => (1, true, Some(9)),
-        Some(_) => return NativeResult::Err(crate::error::create_range_error(vm, "invalid smallest unit")),
+        Some(_) => return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid smallest unit")),
         None => match fractional_digits {
             Some(digits) => (10_i128.pow((9 - digits) as u32), true, Some(digits)),
             None => (1, true, None),
         },
     };
     let Some(rounded_ns) = round_instant_ns(epoch_ns, quantum_ns, mode) else {
-        return NativeResult::Err(crate::error::create_range_error(vm, "ZonedDateTime outside supported range"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(
+            vm,
+            "ZonedDateTime outside supported range",
+        ));
     };
     if rounded_ns.unsigned_abs() > MAX_INSTANT_NS as u128 {
-        return NativeResult::Err(crate::error::create_range_error(vm, "ZonedDateTime outside supported range"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(
+            vm,
+            "ZonedDateTime outside supported range",
+        ));
     }
     match format_zoned_date_time_iso(
         rounded_ns,
@@ -736,7 +746,7 @@ pub fn zoned_date_time_to_string<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeRe
         },
     ) {
         Some(output) => NativeResult::Ok(vm.new_string_owned(output)),
-        None => NativeResult::Err(crate::error::create_range_error(vm, "invalid ZonedDateTime")),
+        None => NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid ZonedDateTime")),
     }
 }
 
@@ -754,7 +764,7 @@ pub fn zoned_date_time_to_locale_string<H: VmHost>(vm: &mut H, args: &[u8]) -> N
 
 /// `Temporal.ZonedDateTime.prototype.valueOf()`：Temporal 对象禁止转原始值。
 pub fn zoned_date_time_value_of<H: VmHost>(vm: &mut H, _args: &[u8]) -> NativeResult {
-    NativeResult::Err(crate::error::create_type_error(vm, "Temporal.ZonedDateTime has no valueOf"))
+    NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "Temporal.ZonedDateTime has no valueOf"))
 }
 
 /// `Temporal.ZonedDateTime.prototype.withTimeZone(timeZone)`：返回同一 instant 换时区槽的新 ZDT。
@@ -772,19 +782,19 @@ pub fn zoned_date_time_with_time_zone<H: VmHost>(vm: &mut H, args: &[u8]) -> Nat
     let obj = unsafe { &*ptr };
     native_try!(ensure_zoned_date_time(vm, obj));
     let Some(epoch_ns) = get_instant_epoch_ns(obj) else {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid ZonedDateTime"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid ZonedDateTime"));
     };
     let calendar_id = get_calendar_id(obj, 2);
     if args.len() < 2 {
-        return NativeResult::Err(crate::error::create_type_error(vm, "timeZone is required"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "timeZone is required"));
     }
     let raw = vm.reg(args[1]);
     if !raw.is_string() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "invalid time zone"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "invalid time zone"));
     }
     let input = to_string(raw);
     let Some(time_zone_id) = canonical_time_zone(&input) else {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid time zone"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid time zone"));
     };
     make_zoned_date_time(vm, epoch_ns, &time_zone_id, &calendar_id)
 }
@@ -850,7 +860,7 @@ fn zoned_date_time_with_fields<H: VmHost>(
 ) -> Result<ZdtMergedFields, JsValue> {
     let ptr = value.as_js_object_ptr();
     if ptr.is_null() {
-        return Err(crate::error::create_type_error(vm, "invalid argument"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "invalid argument"));
     }
     let obj = unsafe { &*ptr };
 
@@ -885,7 +895,7 @@ fn zoned_date_time_with_fields<H: VmHost>(
     .iter()
     .all(|raw| raw.is_undefined())
     {
-        return Err(crate::error::create_type_error(vm, "no properties present"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "no properties present"));
     }
 
     // 数值字段的转换：先 ToNumber 再向零截断；结果为 NaN 或 ±Infinity 时抛
@@ -896,7 +906,7 @@ fn zoned_date_time_with_fields<H: VmHost>(
         } else {
             let number = temporal_option_number(vm, raw)?;
             if !number.is_finite() {
-                return Err(crate::error::create_range_error(vm, "invalid date-time component"));
+                return Err(oxide_runtime_api::error::create_range_error(vm, "invalid date-time component"));
             }
             Ok(Some(number.trunc()))
         }
@@ -912,7 +922,7 @@ fn zoned_date_time_with_fields<H: VmHost>(
     let year = convert_integer(vm, year_raw)?;
     if let Some(day) = day {
         if day < 1.0 {
-            return Err(crate::error::create_range_error(vm, "invalid date-time component"));
+            return Err(oxide_runtime_api::error::create_range_error(vm, "invalid date-time component"));
         }
     }
 
@@ -926,11 +936,11 @@ fn zoned_date_time_with_fields<H: VmHost>(
             code.len() >= 3 && code.starts_with('M') && code.as_bytes()[1..3].iter().all(u8::is_ascii_digit);
         let well_formed = digits_ok && (code.len() == 3 || (code.len() == 4 && code.ends_with('L')));
         if !well_formed {
-            return Err(crate::error::create_range_error(vm, "invalid monthCode"));
+            return Err(oxide_runtime_api::error::create_range_error(vm, "invalid monthCode"));
         }
         let number = code[1..3]
             .parse::<f64>()
-            .map_err(|_| crate::error::create_range_error(vm, "invalid monthCode"))?;
+            .map_err(|_| oxide_runtime_api::error::create_range_error(vm, "invalid monthCode"))?;
         Some((number, code.ends_with('L')))
     };
 
@@ -941,9 +951,9 @@ fn zoned_date_time_with_fields<H: VmHost>(
     } else {
         let offset_input = temporal_string_strict(vm, offset_raw)?;
         let (seconds, _has_sub_minute) = parse_any_offset_seconds(&offset_input)
-            .ok_or_else(|| crate::error::create_range_error(vm, "invalid offset"))?;
+            .ok_or_else(|| oxide_runtime_api::error::create_range_error(vm, "invalid offset"))?;
         if !valid_offset_fraction(&offset_input) {
-            return Err(crate::error::create_range_error(vm, "invalid offset"));
+            return Err(oxide_runtime_api::error::create_range_error(vm, "invalid offset"));
         }
         Some(seconds)
     };
@@ -1005,23 +1015,29 @@ pub fn zoned_date_time_with<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
     let receiver_month_f = month as f64;
     let merged_month = match (merged.month, merged.month_code) {
         (_, Some((_, true))) => {
-            return NativeResult::Err(crate::error::create_range_error(vm, "monthCode is not valid for ISO calendar"));
+            return NativeResult::Err(oxide_runtime_api::error::create_range_error(
+                vm,
+                "monthCode is not valid for ISO calendar",
+            ));
         }
         (Some(month), Some((code, false))) => {
             if code > 12.0 {
-                return NativeResult::Err(crate::error::create_range_error(
+                return NativeResult::Err(oxide_runtime_api::error::create_range_error(
                     vm,
                     "monthCode is not valid for ISO calendar",
                 ));
             }
             if month != code {
-                return NativeResult::Err(crate::error::create_range_error(vm, "month and monthCode disagree"));
+                return NativeResult::Err(oxide_runtime_api::error::create_range_error(
+                    vm,
+                    "month and monthCode disagree",
+                ));
             }
             code
         }
         (None, Some((code, false))) => {
             if code > 12.0 {
-                return NativeResult::Err(crate::error::create_range_error(
+                return NativeResult::Err(oxide_runtime_api::error::create_range_error(
                     vm,
                     "monthCode is not valid for ISO calendar",
                 ));
@@ -1039,7 +1055,7 @@ pub fn zoned_date_time_with<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
         (merged.year, month, merged.day.clamp(1.0, max_day))
     } else {
         if !valid_iso_date(merged.year, merged_month as u32, merged.day as u32) {
-            return NativeResult::Err(crate::error::create_range_error(vm, "invalid date-time component"));
+            return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid date-time component"));
         }
         (merged.year, merged_month, merged.day)
     };
@@ -1071,7 +1087,7 @@ pub fn zoned_date_time_with<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
             .zip(limits.iter())
             .any(|(value, limit)| *value < 0.0 || *value > *limit)
         {
-            return NativeResult::Err(crate::error::create_range_error(vm, "invalid time component"));
+            return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid time component"));
         }
         (values[0], values[1], values[2], values[3], values[4], values[5])
     };
@@ -1083,16 +1099,16 @@ pub fn zoned_date_time_with<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
         + microsecond * 1_000.0
         + nanosecond;
     if !valid_plain_date_time_range(year, month, day, total_ns) {
-        return NativeResult::Err(crate::error::create_range_error(vm, "date-time out of range"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "date-time out of range"));
     }
 
     // InterpretISODateTimeOffset：时区偏移是 epoch 的函数，候选 epoch 取墙钟按 UTC 解释的
     // 单次查找近似，zone 偏移作 offset 选项判据与墙钟回退。
     let candidate_ns = native_try!(local_to_epoch_ns(year, month, day, total_ns, 0)
-        .ok_or_else(|| crate::error::create_range_error(vm, "invalid date-time")));
+        .ok_or_else(|| oxide_runtime_api::error::create_range_error(vm, "invalid date-time")));
     let zone_offset_at_candidate =
         native_try!(zone_offset_seconds(&time_zone_id, candidate_ns.div_euclid(1_000_000_000) as i64)
-            .ok_or_else(|| crate::error::create_range_error(vm, "invalid time zone")));
+            .ok_or_else(|| oxide_runtime_api::error::create_range_error(vm, "invalid time zone")));
     // 输入偏移为合并偏移（partial 的 offset 优先，缺省取 receiver 偏移）；
     // offset 选项在输入偏移与候选 epoch 点 zone 偏移之间决策。
     let input_offset = merged.bag_offset.unwrap_or(offset_seconds);
@@ -1110,15 +1126,21 @@ pub fn zoned_date_time_with<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
             if input_offset == zone_offset_at_candidate {
                 local_to_epoch_ns(year, month, day, total_ns, input_offset)
             } else {
-                return NativeResult::Err(crate::error::create_range_error(vm, "offset and time zone disagree"));
+                return NativeResult::Err(oxide_runtime_api::error::create_range_error(
+                    vm,
+                    "offset and time zone disagree",
+                ));
             }
         }
         _ => unreachable!(),
     }
-    .ok_or_else(|| crate::error::create_range_error(vm, "invalid date-time"));
+    .ok_or_else(|| oxide_runtime_api::error::create_range_error(vm, "invalid date-time"));
     let epoch_ns = native_try!(epoch_ns);
     if epoch_ns.unsigned_abs() > MAX_INSTANT_NS as u128 {
-        return NativeResult::Err(crate::error::create_range_error(vm, "ZonedDateTime outside supported range"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(
+            vm,
+            "ZonedDateTime outside supported range",
+        ));
     }
     let calendar_id = get_calendar_id(obj, 2);
     make_zoned_date_time(vm, epoch_ns, &time_zone_id, &calendar_id)
@@ -1141,11 +1163,11 @@ pub fn zoned_date_time_with_calendar<H: VmHost>(vm: &mut H, args: &[u8]) -> Nati
     native_try!(ensure_zoned_date_time(vm, obj));
     let calendar_value = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
     if calendar_value.is_undefined() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "calendar is required"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "calendar is required"));
     }
     let calendar = native_try!(temporal_calendar_id(vm, calendar_value)).unwrap_or_else(|| "iso8601".to_string());
     let Some(epoch_ns) = get_instant_epoch_ns(obj) else {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid ZonedDateTime"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid ZonedDateTime"));
     };
     let time_zone_id = to_string(obj.get_prop_at(1));
     make_zoned_date_time(vm, epoch_ns, &time_zone_id, &calendar)
@@ -1179,10 +1201,13 @@ pub fn zoned_date_time_with_plain_time<H: VmHost>(vm: &mut H, args: &[u8]) -> Na
     let plain_time_like = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
     let time_ns = native_try!(plain_time_like_ns(vm, plain_time_like));
     let epoch_ns = local_to_epoch_ns(year, month, day, time_ns, offset_seconds)
-        .ok_or_else(|| crate::error::create_range_error(vm, "invalid date-time"));
+        .ok_or_else(|| oxide_runtime_api::error::create_range_error(vm, "invalid date-time"));
     let epoch_ns = native_try!(epoch_ns);
     if epoch_ns.unsigned_abs() > MAX_INSTANT_NS as u128 {
-        return NativeResult::Err(crate::error::create_range_error(vm, "ZonedDateTime outside supported range"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(
+            vm,
+            "ZonedDateTime outside supported range",
+        ));
     }
     let time_zone_id = to_string(obj.get_prop_at(1));
     let calendar_id = get_calendar_id(obj, 2);
@@ -1211,11 +1236,11 @@ fn zoned_date_time_other_epoch_ns<H: VmHost>(
             let obj = unsafe { &*ptr };
             if obj.is_zoned_date_time_obj() {
                 return get_instant_epoch_ns(obj)
-                    .ok_or_else(|| crate::error::create_range_error(vm, "invalid ZonedDateTime"));
+                    .ok_or_else(|| oxide_runtime_api::error::create_range_error(vm, "invalid ZonedDateTime"));
             }
             if obj.is_instant_obj() {
                 return get_instant_epoch_ns(obj)
-                    .ok_or_else(|| crate::error::create_range_error(vm, "invalid Instant"));
+                    .ok_or_else(|| oxide_runtime_api::error::create_range_error(vm, "invalid Instant"));
             }
             if obj.is_plain_date_time_obj() {
                 return zoned_date_time_other_wall_epoch_ns(
@@ -1253,7 +1278,7 @@ fn zoned_date_time_other_epoch_ns<H: VmHost>(
     if value.is_string() {
         return zoned_date_time_string_parts(vm, &to_string(value), "reject").map(|(epoch_ns, _, _)| epoch_ns);
     }
-    Err(crate::error::create_type_error(vm, "cannot convert to ZonedDateTime"))
+    Err(oxide_runtime_api::error::create_type_error(vm, "cannot convert to ZonedDateTime"))
 }
 
 /// 本地墙钟分量 + receiver 时区偏移 → epoch（PlainDate/PlainTime 系对象的 other 路径）。
@@ -1261,15 +1286,15 @@ fn zoned_date_time_other_wall_epoch_ns<H: VmHost>(
     vm: &mut H, year: i32, month: u32, day: u32, total_ns: f64, default_tz_id: &str,
 ) -> Result<i128, JsValue> {
     if !valid_iso_date(year, month, day) || !total_ns.is_finite() || !(0.0..86_400_000_000_000.0).contains(&total_ns) {
-        return Err(crate::error::create_range_error(vm, "invalid date-time component"));
+        return Err(oxide_runtime_api::error::create_range_error(vm, "invalid date-time component"));
     }
     // 时区偏移是 epoch 的函数：候选 epoch 取墙钟按 UTC 解释的单次查找近似。
     let candidate_ns = local_to_epoch_ns(year, month, day, total_ns, 0)
-        .ok_or_else(|| crate::error::create_range_error(vm, "invalid date-time"))?;
+        .ok_or_else(|| oxide_runtime_api::error::create_range_error(vm, "invalid date-time"))?;
     let offset_seconds = zone_offset_seconds(default_tz_id, candidate_ns.div_euclid(1_000_000_000) as i64)
-        .ok_or_else(|| crate::error::create_range_error(vm, "invalid time zone"))?;
+        .ok_or_else(|| oxide_runtime_api::error::create_range_error(vm, "invalid time zone"))?;
     local_to_epoch_ns(year, month, day, total_ns, offset_seconds)
-        .ok_or_else(|| crate::error::create_range_error(vm, "invalid date-time"))
+        .ok_or_else(|| oxide_runtime_api::error::create_range_error(vm, "invalid date-time"))
 }
 
 /// property bag 路径：timeZone 缺省 receiver 时区，offset 与 timeZone 冲突 RangeError。
@@ -1287,10 +1312,10 @@ fn zoned_date_time_other_bag_epoch_ns<H: VmHost>(
         default_tz_id.to_string()
     } else {
         if !time_zone_raw.is_string() {
-            return Err(crate::error::create_type_error(vm, "invalid time zone"));
+            return Err(oxide_runtime_api::error::create_type_error(vm, "invalid time zone"));
         }
         canonical_time_zone(&to_string(time_zone_raw))
-            .ok_or_else(|| crate::error::create_range_error(vm, "invalid time zone"))?
+            .ok_or_else(|| oxide_runtime_api::error::create_range_error(vm, "invalid time zone"))?
     };
 
     let offset_raw = temporal_option_value(vm, obj, value, "offset")?;
@@ -1298,30 +1323,30 @@ fn zoned_date_time_other_bag_epoch_ns<H: VmHost>(
         None
     } else {
         if !offset_raw.is_string() {
-            return Err(crate::error::create_type_error(vm, "invalid offset"));
+            return Err(oxide_runtime_api::error::create_type_error(vm, "invalid offset"));
         }
         let offset_input = to_string(offset_raw);
         Some(
             fixed_offset_seconds(&offset_input)
-                .ok_or_else(|| crate::error::create_range_error(vm, "invalid offset"))?,
+                .ok_or_else(|| oxide_runtime_api::error::create_range_error(vm, "invalid offset"))?,
         )
     };
 
     let (year, month, day, total_ns, _calendar) = plain_date_time_object_parts(vm, value, obj, false, false)?;
     // 时区偏移是 epoch 的函数：候选 epoch 取墙钟按 UTC 解释的单次查找近似。
     let candidate_ns = local_to_epoch_ns(year, month, day, total_ns, 0)
-        .ok_or_else(|| crate::error::create_range_error(vm, "invalid date-time"))?;
+        .ok_or_else(|| oxide_runtime_api::error::create_range_error(vm, "invalid date-time"))?;
     let time_zone_offset = zone_offset_seconds(&time_zone_id, candidate_ns.div_euclid(1_000_000_000) as i64)
-        .ok_or_else(|| crate::error::create_range_error(vm, "invalid time zone"))?;
+        .ok_or_else(|| oxide_runtime_api::error::create_range_error(vm, "invalid time zone"))?;
     if let Some(offset) = bag_offset_seconds {
         if offset != time_zone_offset {
-            return Err(crate::error::create_range_error(vm, "offset and time zone disagree"));
+            return Err(oxide_runtime_api::error::create_range_error(vm, "offset and time zone disagree"));
         }
     }
     let epoch_ns = local_to_epoch_ns(year, month, day, total_ns, time_zone_offset)
-        .ok_or_else(|| crate::error::create_range_error(vm, "invalid date-time"))?;
+        .ok_or_else(|| oxide_runtime_api::error::create_range_error(vm, "invalid date-time"))?;
     if epoch_ns.unsigned_abs() > MAX_INSTANT_NS as u128 {
-        return Err(crate::error::create_range_error(vm, "ZonedDateTime outside supported range"));
+        return Err(oxide_runtime_api::error::create_range_error(vm, "ZonedDateTime outside supported range"));
     }
     Ok(epoch_ns)
 }
@@ -1340,7 +1365,7 @@ fn zoned_date_time_difference<H: VmHost>(vm: &mut H, args: &[u8], since: bool) -
     let obj = unsafe { &*ptr };
     native_try!(ensure_zoned_date_time(vm, obj));
     let Some(epoch_r) = get_instant_epoch_ns(obj) else {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid ZonedDateTime"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid ZonedDateTime"));
     };
     let offset_seconds_r = native_try!(zoned_date_time_offset_seconds(vm, obj));
     let time_zone_id = to_string(obj.get_prop_at(1));
@@ -1427,11 +1452,11 @@ pub fn zoned_date_time_round<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult
     let obj = unsafe { &*ptr };
     native_try!(ensure_zoned_date_time(vm, obj));
     let Some(epoch_r) = get_instant_epoch_ns(obj) else {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid ZonedDateTime"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid ZonedDateTime"));
     };
     let time_zone_id = to_string(obj.get_prop_at(1));
     let Some(offset_seconds) = zone_offset_seconds(&time_zone_id, epoch_r.div_euclid(1_000_000_000) as i64) else {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid time zone"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid time zone"));
     };
     let calendar_id = get_calendar_id(obj, 2);
     let (y, m, d, time_ns) = native_try!(zoned_date_time_plain_parts(vm, obj));
@@ -1442,10 +1467,10 @@ pub fn zoned_date_time_round<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult
     let (increment, mode, unit_value) = native_try!(parse_round_options(vm, round_to));
 
     let Some(unit_value) = unit_value else {
-        return NativeResult::Err(crate::error::create_range_error(vm, "smallestUnit is required"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "smallestUnit is required"));
     };
     let Some((unit_ns, units_per_day)) = zoned_date_time_round_unit(&unit_value) else {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid smallest unit"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid smallest unit"));
     };
     // 真因子校验：时间单位增量须小于更高一级单位数量且整除（hour/24、minute/60、second/60 拒绝）；
     // day 特殊：更高一级数量=1，仅 increment==1 合法。
@@ -1455,43 +1480,58 @@ pub fn zoned_date_time_round<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult
         increment < units_per_day && units_per_day % increment == 0
     };
     if !increment_valid {
-        return NativeResult::Err(crate::error::create_range_error(vm, "rounding increment must divide a day"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(
+            vm,
+            "rounding increment must divide a day",
+        ));
     }
 
     const DAY_NS: i128 = 86_400_000_000_000;
     let result_ns = if unit_ns == DAY_NS {
         // day 路径：startNs/endNs 双算（越界 → RangeError），dayProgress 固定偏移下 ∈ [0, DAY)。
         let start_ns = native_try!(start_of_day_epoch_ns(y, m, d, offset_seconds)
-            .ok_or_else(|| crate::error::create_range_error(vm, "invalid start of day")));
+            .ok_or_else(|| oxide_runtime_api::error::create_range_error(vm, "invalid start of day")));
         native_try!(start_of_day_epoch_ns_by_days(
             days_from_civil(i128::from(y), i128::from(m), i128::from(d)) + 1,
             offset_seconds,
         )
-        .ok_or_else(|| crate::error::create_range_error(vm, "invalid start of day")));
+        .ok_or_else(|| oxide_runtime_api::error::create_range_error(vm, "invalid start of day")));
         let day_progress = epoch_r - start_ns;
         let Some(quantum_ns) = DAY_NS.checked_mul(increment) else {
-            return NativeResult::Err(crate::error::create_range_error(vm, "invalid rounding increment"));
+            return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid rounding increment"));
         };
         let Some(rounded) = round_instant_ns(day_progress, quantum_ns, mode) else {
-            return NativeResult::Err(crate::error::create_range_error(vm, "ZonedDateTime outside supported range"));
+            return NativeResult::Err(oxide_runtime_api::error::create_range_error(
+                vm,
+                "ZonedDateTime outside supported range",
+            ));
         };
         start_ns + rounded
     } else {
         // else 路径：本地墙钟时间舍入（可进位到 DAY → 自动跨日），再换算回 epoch。
         let Some(quantum_ns) = unit_ns.checked_mul(increment) else {
-            return NativeResult::Err(crate::error::create_range_error(vm, "invalid rounding increment"));
+            return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid rounding increment"));
         };
         let Some(rounded_time) = round_instant_ns(time_ns as i128, quantum_ns, mode) else {
-            return NativeResult::Err(crate::error::create_range_error(vm, "ZonedDateTime outside supported range"));
+            return NativeResult::Err(oxide_runtime_api::error::create_range_error(
+                vm,
+                "ZonedDateTime outside supported range",
+            ));
         };
         let Some(result) = local_to_epoch_ns(y, m, d, rounded_time as f64, offset_seconds) else {
-            return NativeResult::Err(crate::error::create_range_error(vm, "ZonedDateTime outside supported range"));
+            return NativeResult::Err(oxide_runtime_api::error::create_range_error(
+                vm,
+                "ZonedDateTime outside supported range",
+            ));
         };
         result
     };
 
     if result_ns.unsigned_abs() > MAX_INSTANT_NS as u128 {
-        return NativeResult::Err(crate::error::create_range_error(vm, "ZonedDateTime outside supported range"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(
+            vm,
+            "ZonedDateTime outside supported range",
+        ));
     }
     make_zoned_date_time(vm, result_ns, &time_zone_id, &calendar_id)
 }
@@ -1517,7 +1557,7 @@ macro_rules! zoned_date_time_epoch_getter {
             let obj = unsafe { &*ptr };
             native_try!(ensure_zoned_date_time(vm, obj));
             let Some(epoch_ns) = get_instant_epoch_ns(obj) else {
-                return NativeResult::Err(crate::error::create_range_error(vm, "invalid ZonedDateTime"));
+                return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid ZonedDateTime"));
             };
             NativeResult::Ok(JsValue::float(epoch_ns.div_euclid($divisor) as f64))
         }
@@ -1533,7 +1573,7 @@ macro_rules! zoned_date_time_naive_getter {
             native_try!(ensure_zoned_date_time(vm, obj));
             let (year, month, day, _) = native_try!(zoned_date_time_plain_parts(vm, obj));
             let Some(date) = NaiveDate::from_ymd_opt(year, month, day) else {
-                return NativeResult::Err(crate::error::create_range_error(vm, "invalid date"));
+                return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid date"));
             };
             NativeResult::Ok($body(&date))
         }
@@ -1599,11 +1639,11 @@ zoned_date_time_brand_only_getter!(zoned_date_time_era_year, JsValue::undefined(
 /// 调用方须先 ensure_zoned_date_time。
 fn zoned_date_time_offset_seconds<H: VmHost>(vm: &mut H, obj: &JsObject) -> Result<i64, JsValue> {
     let Some(epoch_ns) = get_instant_epoch_ns(obj) else {
-        return Err(crate::error::create_range_error(vm, "invalid ZonedDateTime"));
+        return Err(oxide_runtime_api::error::create_range_error(vm, "invalid ZonedDateTime"));
     };
     let time_zone_id = to_string(obj.get_prop_at(1));
     zone_offset_seconds(&time_zone_id, epoch_ns.div_euclid(1_000_000_000) as i64)
-        .ok_or_else(|| crate::error::create_range_error(vm, "invalid time zone"))
+        .ok_or_else(|| oxide_runtime_api::error::create_range_error(vm, "invalid time zone"))
 }
 
 /// `Temporal.ZonedDateTime.prototype.offset`：由偏移秒数规范化为 `±HH:MM` 字符串（秒非零时 `±HH:MM:SS`）。
@@ -1649,11 +1689,11 @@ pub fn zoned_date_time_get_time_zone_transition<H: VmHost>(vm: &mut H, args: &[u
     let time_zone_id = to_string(obj.get_prop_at(1));
     let calendar = get_calendar_id(obj, 2);
     let Some(epoch_ns) = get_instant_epoch_ns(obj) else {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid ZonedDateTime"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid ZonedDateTime"));
     };
     let direction_param = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
     if direction_param.is_undefined() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "direction is required"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "direction is required"));
     }
     // 读序：direction 先于固定偏移判定。字符串包装 bag 后取值即原串；
     // 对象走 Get（getter 可观察）。
@@ -1662,19 +1702,25 @@ pub fn zoned_date_time_get_time_zone_transition<H: VmHost>(vm: &mut H, args: &[u
     } else if direction_param.is_object() {
         let ptr = direction_param.as_js_object_ptr();
         if ptr.is_null() {
-            return NativeResult::Err(crate::error::create_type_error(vm, "direction must be a string or an object"));
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+                vm,
+                "direction must be a string or an object",
+            ));
         }
         let options = unsafe { &*ptr };
         native_try!(temporal_option_value(vm, options, direction_param, "direction"))
     } else {
-        return NativeResult::Err(crate::error::create_type_error(vm, "direction must be a string or an object"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "direction must be a string or an object",
+        ));
     };
     let direction = if direction_raw.is_undefined() {
-        return NativeResult::Err(crate::error::create_range_error(vm, "direction is required"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "direction is required"));
     } else {
         let value = native_try!(temporal_option_string(vm, direction_raw));
         if !matches!(value.as_str(), "next" | "previous") {
-            return NativeResult::Err(crate::error::create_range_error(vm, "invalid direction"));
+            return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid direction"));
         }
         value
     };
@@ -1718,10 +1764,10 @@ pub fn zoned_date_time_hours_in_day<H: VmHost>(vm: &mut H, args: &[u8]) -> Nativ
     let (year, month, day, _) = native_try!(zoned_date_time_plain_parts(vm, obj));
     let offset_seconds = native_try!(zoned_date_time_offset_seconds(vm, obj));
     let today = native_try!(start_of_day_epoch_ns(year, month, day, offset_seconds)
-        .ok_or_else(|| crate::error::create_range_error(vm, "invalid date")));
+        .ok_or_else(|| oxide_runtime_api::error::create_range_error(vm, "invalid date")));
     let days = days_from_civil(i128::from(year), i128::from(month), i128::from(day));
     let tomorrow = native_try!(start_of_day_epoch_ns_by_days(days + 1, offset_seconds)
-        .ok_or_else(|| crate::error::create_range_error(vm, "invalid date")));
+        .ok_or_else(|| oxide_runtime_api::error::create_range_error(vm, "invalid date")));
     NativeResult::Ok(JsValue::float((tomorrow - today) as f64 / 3_600_000_000_000.0))
 }
 
@@ -1961,14 +2007,14 @@ pub(crate) fn add_zoned_datetime<H: VmHost>(
 /// AddZonedError 到 JS RangeError 的映射（各 zoned 面 VM 包装共用）。
 pub(crate) fn map_add_zoned_error<H: VmHost>(vm: &mut H, error: AddZonedError) -> JsValue {
     match error {
-        AddZonedError::InvalidTimeZone => crate::error::create_range_error(vm, "invalid time zone"),
-        AddZonedError::OutOfDateTimeRange => crate::error::create_range_error(vm, "invalid date-time"),
+        AddZonedError::InvalidTimeZone => oxide_runtime_api::error::create_range_error(vm, "invalid time zone"),
+        AddZonedError::OutOfDateTimeRange => oxide_runtime_api::error::create_range_error(vm, "invalid date-time"),
         AddZonedError::OutOfInstantRange => {
-            crate::error::create_range_error(vm, "ZonedDateTime outside supported range")
+            oxide_runtime_api::error::create_range_error(vm, "ZonedDateTime outside supported range")
         }
-        AddZonedError::DayOutOfRange => crate::error::create_range_error(vm, "day out of range"),
-        AddZonedError::InvalidDate => crate::error::create_range_error(vm, "invalid date"),
-        AddZonedError::OutOfTimeRange => crate::error::create_range_error(vm, "duration is out of range"),
+        AddZonedError::DayOutOfRange => oxide_runtime_api::error::create_range_error(vm, "day out of range"),
+        AddZonedError::InvalidDate => oxide_runtime_api::error::create_range_error(vm, "invalid date"),
+        AddZonedError::OutOfTimeRange => oxide_runtime_api::error::create_range_error(vm, "duration is out of range"),
     }
 }
 
@@ -2309,7 +2355,7 @@ fn zoned_date_time_apply_duration<H: VmHost>(vm: &mut H, args: &[u8], sign: i64)
     let obj = unsafe { &*ptr };
     native_try!(ensure_zoned_date_time(vm, obj));
     let Some(epoch_ns) = get_instant_epoch_ns(obj) else {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid ZonedDateTime"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid ZonedDateTime"));
     };
     let time_zone_id = to_string(obj.get_prop_at(1));
     let val = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
@@ -2348,7 +2394,7 @@ pub fn zoned_date_time_to_instant<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeR
     let obj = unsafe { &*ptr };
     native_try!(ensure_zoned_date_time(vm, obj));
     let Some(epoch_ns) = get_instant_epoch_ns(obj) else {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid ZonedDateTime"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid ZonedDateTime"));
     };
     make_instant(vm, epoch_ns)
 }
@@ -2400,7 +2446,7 @@ pub fn zoned_date_time_start_of_day<H: VmHost>(vm: &mut H, args: &[u8]) -> Nativ
     let (year, month, day, _) = native_try!(zoned_date_time_plain_parts(vm, obj));
     let offset_seconds = native_try!(zoned_date_time_offset_seconds(vm, obj));
     let Some(epoch_ns) = start_of_day_epoch_ns(year, month, day, offset_seconds) else {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid date"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid date"));
     };
     make_zoned_date_time(vm, epoch_ns, &to_string(obj.get_prop_at(1)), &get_calendar_id(obj, 2))
 }

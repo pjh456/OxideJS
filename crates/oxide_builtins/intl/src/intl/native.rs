@@ -15,7 +15,7 @@ use oxide_types::value::JsValue;
 
 use super::cldr;
 use super::data;
-use crate::temporal::native_try;
+use oxide_builtins_temporal::temporal::native_try;
 
 /// 把 `Result<_, String>` 错误文本转为异常值：优先取调用期间产生的未捕获
 /// 异常（getter 抛出等），无则按文本恢复 kind 创建错误对象。
@@ -35,7 +35,7 @@ pub(crate) fn legacy_symbol_key<H: VmHost>(vm: &mut H) -> u32 {
 
 pub(crate) fn engine_error<H: VmHost>(vm: &mut H, text: &str) -> JsValue {
     vm.take_uncaught_value()
-        .unwrap_or_else(|| crate::error::create_from_text(vm, text))
+        .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, text))
 }
 
 /// 按元素列表构造普通数组（CreateArrayFromList 语义）。
@@ -62,7 +62,7 @@ pub(crate) fn make_array_from_list<H: VmHost>(vm: &mut H, items: &[JsValue]) -> 
 /// 单个标签的校验与规范化：结构校验（RangeError）→ 规范化。
 pub(crate) fn canonicalize_one<H: VmHost>(vm: &mut H, s: &str) -> Result<String, JsValue> {
     if !cldr::is_structurally_valid(s) {
-        return Err(crate::error::create_range_error(vm, "not a valid language tag"));
+        return Err(oxide_runtime_api::error::create_range_error(vm, "not a valid language tag"));
     }
     Ok(data::canonicalize_locale(s))
 }
@@ -109,7 +109,7 @@ pub(crate) fn canonicalize_locale_list<H: VmHost>(vm: &mut H, locales: JsValue) 
         } else if next.is_object() {
             to_string_full(next, vm).map_err(|e| engine_error(vm, &e))?
         } else {
-            return Err(crate::error::create_type_error(vm, "locales must be strings"));
+            return Err(oxide_runtime_api::error::create_type_error(vm, "locales must be strings"));
         };
         if !raw.contains(&s) {
             raw.push(s);
@@ -170,12 +170,12 @@ pub(crate) fn intl_ctor_pick<H: VmHost>(
         let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
         let ptr = this_val.as_js_object_ptr();
         if ptr.is_null() {
-            return Err(crate::error::create_type_error(vm, "Intl instance required"));
+            return Err(oxide_runtime_api::error::create_type_error(vm, "Intl instance required"));
         }
         return Ok((ptr, JsValue::undefined()));
     }
     if !legacy {
-        return Err(crate::error::create_type_error(vm, "constructor requires new"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "constructor requires new"));
     }
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     if !this_val.is_object() {
@@ -184,7 +184,7 @@ pub(crate) fn intl_ctor_pick<H: VmHost>(
         return Ok((ptr, inst));
     }
     let this_ptr = this_val.as_js_object_ptr();
-    if crate::temporal::is_ctor_call(vm, args, proto_ptr) {
+    if oxide_builtins_temporal::temporal::is_ctor_call(vm, args, proto_ptr) {
         let inst = make_intl_instance(vm, proto_ptr);
         let key = legacy_symbol_key(vm);
         let this_obj = unsafe { &mut *this_ptr };
@@ -276,7 +276,7 @@ pub fn supported_values_of<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         "numberingSystem" => NUMBERING_SYSTEMS.iter().map(|s| s.to_string()).collect(),
         "timeZone" => super::data::timezones(),
         "unit" => super::data::units(),
-        _ => return NativeResult::Err(crate::error::create_range_error(vm, "invalid key")),
+        _ => return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid key")),
     };
     let items: Vec<JsValue> = values.iter().map(|s| vm.new_string_owned(s.clone())).collect();
     NativeResult::Ok(make_array_from_list(vm, &items))

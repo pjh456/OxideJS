@@ -1754,7 +1754,7 @@ pub fn date_to_temporal_instant<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeRes
         return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid date"));
     }
     let ns = (ms as i128) * 1_000_000;
-    oxide_runtime_api::temporal::make_instant(vm, ns)
+    oxide_builtins_temporal::temporal::make_instant(vm, ns)
 }
 
 /// OrdinaryToPrimitive：按 [first, second] 序逐个查 `toString`/`valueOf`，

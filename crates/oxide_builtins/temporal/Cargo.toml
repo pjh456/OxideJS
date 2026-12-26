@@ -1,0 +1,20 @@
+[package]
+name = "oxide_builtins_temporal"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+rust-version.workspace = true
+description = "OxideJS - Temporal builtins (Now / Instant / date-time objects / ZonedDateTime / Duration) over timezone_provider tzdb"
+
+[dependencies]
+oxide_runtime_api = { path = "../../oxide_runtime_api" }
+oxide_types = { path = "../../oxide_types" }
+oxide_kernel = { path = "../../oxide_kernel" }
+chrono.workspace = true
+temporal.workspace = true
+timezone_provider.workspace = true
+num-traits = "0.2"
+num-bigint = "0.4"
+
+[lints]
+workspace = true

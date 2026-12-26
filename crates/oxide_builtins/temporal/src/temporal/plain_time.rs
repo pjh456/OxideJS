@@ -200,7 +200,7 @@ pub(crate) fn plain_time_like_ns<H: VmHost>(vm: &mut H, value: JsValue) -> Resul
     }
     if value.is_string() {
         return parse_plain_time_string(&to_string(value))
-            .ok_or_else(|| crate::error::create_range_error(vm, "invalid ISO 8601 time"));
+            .ok_or_else(|| oxide_runtime_api::error::create_range_error(vm, "invalid ISO 8601 time"));
     }
     if value.is_object() {
         let ptr = value.as_js_object_ptr();
@@ -218,7 +218,7 @@ pub(crate) fn plain_time_like_ns<H: VmHost>(vm: &mut H, value: JsValue) -> Resul
             return plain_time_bag_ns(vm, value, obj);
         }
     }
-    Err(crate::error::create_type_error(vm, "cannot convert to PlainTime"))
+    Err(oxide_runtime_api::error::create_type_error(vm, "cannot convert to PlainTime"))
 }
 
 /// ToTemporalTimeRecord（完整模式）：按字母序读时间字段，缺省 0，无字段 TypeError。
@@ -233,7 +233,7 @@ fn plain_time_bag_ns<H: VmHost>(vm: &mut H, value: JsValue, obj: &JsObject) -> R
         .iter()
         .all(|raw| raw.is_undefined())
     {
-        return Err(crate::error::create_type_error(vm, "no time units present"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "no time units present"));
     }
     let mut convert = |raw: JsValue| -> Result<f64, JsValue> {
         if raw.is_undefined() {
@@ -241,7 +241,7 @@ fn plain_time_bag_ns<H: VmHost>(vm: &mut H, value: JsValue, obj: &JsObject) -> R
         } else {
             let number = temporal_option_number(vm, raw)?;
             if !number.is_finite() {
-                return Err(crate::error::create_range_error(vm, "invalid time component"));
+                return Err(oxide_runtime_api::error::create_range_error(vm, "invalid time component"));
             }
             Ok(number.trunc())
         }
@@ -275,7 +275,7 @@ pub(crate) fn valid_plain_time(hour: u32, minute: u32, second: u32, ms: u32, us:
 pub fn plain_time_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let ctor_proto = vm.builtin_proto(ProtoKind::PlainTimeProto);
     if !is_ctor_call(vm, args, ctor_proto) {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "Class constructor Temporal.PlainTime cannot be invoked without 'new'",
         ));
@@ -302,14 +302,14 @@ pub fn plain_time_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResul
         .iter()
         .any(|value| *value < 0.0)
     {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid time component"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid time component"));
     }
     // f64 截断后可能超出 u32 范围，先做有界转换。
     let mut to_u32 = |v: f64| -> Result<u32, JsValue> {
         if v >= 0.0 && v <= u32::MAX as f64 {
             Ok(v as u32)
         } else {
-            Err(crate::error::create_range_error(vm, "invalid time component"))
+            Err(oxide_runtime_api::error::create_range_error(vm, "invalid time component"))
         }
     };
     let hour = native_try!(to_u32(hour_value));
@@ -319,7 +319,7 @@ pub fn plain_time_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResul
     let us = native_try!(to_u32(us_value));
     let ns = native_try!(to_u32(ns_value));
     if !valid_plain_time(hour, minute, second, ms, us, ns) {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid time component"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid time component"));
     }
     let total_ns = hour as f64 * 3.6e12
         + minute as f64 * 6e10
@@ -444,7 +444,7 @@ pub fn plain_time_with<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         .iter()
         .all(|c| c.is_none())
     {
-        return NativeResult::Err(crate::error::create_type_error(vm, "no properties present"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "no properties present"));
     }
 
     // options：字段读取完成后解析 overflow。
@@ -475,7 +475,7 @@ pub fn plain_time_with<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         // 不允许 f64→u32 饱和把负值静默归 0 而逃过范围检查。
         let limits = [23.0, 59.0, 59.0, 999.0, 999.0, 999.0];
         if merged.iter().zip(limits.iter()).any(|(v, limit)| *v < 0.0 || *v > *limit) {
-            return NativeResult::Err(crate::error::create_range_error(vm, "invalid time component"));
+            return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid time component"));
         }
         merged
     };
@@ -529,11 +529,11 @@ pub fn plain_time_to_string<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
         (FractionalSecondDigitsInput::Auto, "trunc".to_string(), None)
     } else {
         if !options_value.is_object() {
-            return NativeResult::Err(crate::error::create_type_error(vm, "options must be an object"));
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "options must be an object"));
         }
         let options_ptr = options_value.as_js_object_ptr();
         if options_ptr.is_null() {
-            return NativeResult::Err(crate::error::create_type_error(vm, "options must be an object"));
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "options must be an object"));
         }
         let options = unsafe { &*options_ptr };
         let fractional_raw = native_try!(temporal_option_value(vm, options, options_value, "fractionalSecondDigits"));
@@ -560,7 +560,7 @@ pub fn plain_time_to_string<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
     };
     let fractional_digits = native_try!(parse_fractional_second_digits(vm, fractional_input));
     let Some(mode) = instant_rounding_mode(&mode_value) else {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid rounding mode"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid rounding mode"));
     };
     let (quantum_ns, include_seconds, output_digits) = match smallest_value.as_deref() {
         Some("minute" | "minutes") => (60_000_000_000, false, Some(0)),
@@ -568,7 +568,7 @@ pub fn plain_time_to_string<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
         Some("millisecond" | "milliseconds") => (1_000_000, true, Some(3)),
         Some("microsecond" | "microseconds") => (1_000, true, Some(6)),
         Some("nanosecond" | "nanoseconds") => (1, true, Some(9)),
-        Some(_) => return NativeResult::Err(crate::error::create_range_error(vm, "invalid smallest unit")),
+        Some(_) => return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid smallest unit")),
         None => match fractional_digits {
             Some(digits) => (10_i128.pow((9 - digits) as u32), true, Some(digits)),
             None => (1, true, None),
@@ -577,7 +577,7 @@ pub fn plain_time_to_string<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
     // 舍入后可能跨到次日（rounding-cross-midnight），取模保持 0-24 域。
     const DAY_NS: i128 = 86_400_000_000_000;
     let Some(rounded_ns) = round_instant_ns(total_ns, quantum_ns, mode) else {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid time"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid time"));
     };
     let time_ns = rounded_ns.rem_euclid(DAY_NS);
     let output = format_plain_time_iso(time_ns, include_seconds, output_digits);
@@ -605,7 +605,7 @@ fn plain_time_default_string<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult
 
 /// `Temporal.PlainTime.prototype.valueOf()`：Temporal 对象禁止转原始值。
 pub fn plain_time_value_of<H: VmHost>(vm: &mut H, _args: &[u8]) -> NativeResult {
-    NativeResult::Err(crate::error::create_type_error(vm, "Temporal.PlainTime has no valueOf"))
+    NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "Temporal.PlainTime has no valueOf"))
 }
 
 /// `Temporal.PlainTime.from(item, options)`：从字符串、PlainTime/ZDT/PlainDateTime 实例或 property bag 构造。
@@ -616,7 +616,7 @@ pub fn plain_time_from<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         let total_ns = match parse_plain_time_string(&to_string(value)) {
             Some(ns) => ns,
             None => {
-                return NativeResult::Err(crate::error::create_range_error(vm, "invalid ISO 8601 time"));
+                return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid ISO 8601 time"));
             }
         };
         native_try!(temporal_overflow(vm, args));
@@ -818,18 +818,21 @@ pub fn plain_time_round<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let time_ns = get_double_prop(obj, 0) as i128;
 
     let Some(unit_value) = unit_value else {
-        return NativeResult::Err(crate::error::create_range_error(vm, "smallestUnit is required"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "smallestUnit is required"));
     };
     let Some((_, max_increment)) = plain_time_round_unit(&unit_value) else {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid smallest unit"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid smallest unit"));
     };
     // 真因子校验：增量须严格小于最大增量且能整除（MaximumTemporalDurationRoundingIncrement
     // 语义；instant_round 只查 % 的缺陷不在此沿用）。
     if increment >= max_increment || max_increment % increment != 0 {
-        return NativeResult::Err(crate::error::create_range_error(vm, "rounding increment must divide a day"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(
+            vm,
+            "rounding increment must divide a day",
+        ));
     }
     let unit = native_try!(adapter::unit_from_value(&unit_value)
-        .ok_or_else(|| crate::error::create_range_error(vm, "invalid smallest unit")));
+        .ok_or_else(|| oxide_runtime_api::error::create_range_error(vm, "invalid smallest unit")));
     let time = native_try!(adapter::map_temporal(vm, adapter::plain_time(time_ns), "invalid time"));
     let rounded = native_try!(adapter::map_temporal(
         vm,

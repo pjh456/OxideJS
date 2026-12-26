@@ -17,7 +17,7 @@ use icu_provider::{DataMarker, IterableDynamicDataProvider};
 use icu_provider_blob::BlobDataProvider;
 
 /// 嵌入的 CLDR 49 blob，`&'static` 供 `try_new_from_static_blob` 直接借用。
-static INTL_BLOB: &[u8] = include_bytes!("../../../../third_party/icu4x/intl.blob");
+static INTL_BLOB: &[u8] = include_bytes!("../../../../../third_party/icu4x/intl.blob");
 
 thread_local! {
     static PROVIDER: BlobDataProvider = BlobDataProvider::try_new_from_static_blob(INTL_BLOB)

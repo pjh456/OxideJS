@@ -85,7 +85,7 @@ pub(crate) fn tz_canonical_name(name: &str) -> Option<&'static str> {
 
 /// ASCII 大小写不敏感的规范区名（Intl timeZone 选项的接受面）：与 tz_canonical_name
 /// 同源（normalizer 索引本身大小写不敏感），保留此名以对齐调用点。
-pub(crate) fn tz_canonical_name_ci(name: &str) -> Option<&'static str> {
+pub fn tz_canonical_name_ci(name: &str) -> Option<&'static str> {
     tz_canonical_name(name)
 }
 
@@ -104,7 +104,7 @@ pub(crate) fn tz_offset_seconds(zone: &str, epoch_s: i64) -> Option<i64> {
 
 /// 统一时区偏移查找（epoch 依赖）：固定偏移区（数值偏移串）走快速路径恒返常量，
 /// IANA 区走 provider。
-pub(crate) fn zone_offset_seconds(zone: &str, epoch_s: i64) -> Option<i64> {
+pub fn zone_offset_seconds(zone: &str, epoch_s: i64) -> Option<i64> {
     if let Some(offset) = fixed_offset_seconds(zone) {
         return Some(offset);
     }

@@ -1432,28 +1432,28 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
     ));
     // Temporal.Now：8 个方法与 @@toStringTag。
     for (name, fn_ptr, nargs) in [
-        ("instant", oxide_runtime_api::temporal::now_instant::<V> as *const (), 0),
-        ("timeZoneId", oxide_runtime_api::temporal::now_time_zone_id::<V> as *const (), 0),
-        ("plainDateISO", oxide_runtime_api::temporal::now_plain_date_iso::<V> as *const (), 0),
+        ("instant", oxide_builtins_temporal::temporal::now_instant::<V> as *const (), 0),
+        ("timeZoneId", oxide_builtins_temporal::temporal::now_time_zone_id::<V> as *const (), 0),
+        ("plainDateISO", oxide_builtins_temporal::temporal::now_plain_date_iso::<V> as *const (), 0),
         (
             "plainDateTimeISO",
-            oxide_runtime_api::temporal::now_plain_date_time_iso::<V> as *const (),
+            oxide_builtins_temporal::temporal::now_plain_date_time_iso::<V> as *const (),
             0,
         ),
-        ("plainTimeISO", oxide_runtime_api::temporal::now_plain_time_iso::<V> as *const (), 0),
+        ("plainTimeISO", oxide_builtins_temporal::temporal::now_plain_time_iso::<V> as *const (), 0),
         (
             "plainMonthDayISO",
-            oxide_runtime_api::temporal::now_plain_month_day_iso::<V> as *const (),
+            oxide_builtins_temporal::temporal::now_plain_month_day_iso::<V> as *const (),
             0,
         ),
         (
             "plainYearMonthISO",
-            oxide_runtime_api::temporal::now_plain_year_month_iso::<V> as *const (),
+            oxide_builtins_temporal::temporal::now_plain_year_month_iso::<V> as *const (),
             0,
         ),
         (
             "zonedDateTimeISO",
-            oxide_runtime_api::temporal::now_zoned_date_time_iso::<V> as *const (),
+            oxide_builtins_temporal::temporal::now_zoned_date_time_iso::<V> as *const (),
             0,
         ),
     ] {
@@ -1471,37 +1471,37 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
         BuiltinCtorSlot::TemporalInstantConstructor,
         1,
         1,
-        oxide_runtime_api::temporal::instant_constructor::<V> as *const (),
+        oxide_builtins_temporal::temporal::instant_constructor::<V> as *const (),
     ));
     for (name, fn_ptr, nargs) in [
-        ("from", oxide_runtime_api::temporal::instant_from::<V> as *const (), 1),
-        ("compare", oxide_runtime_api::temporal::instant_compare::<V> as *const (), 2),
+        ("from", oxide_builtins_temporal::temporal::instant_from::<V> as *const (), 1),
+        ("compare", oxide_builtins_temporal::temporal::instant_compare::<V> as *const (), 2),
         (
             "fromEpochMilliseconds",
-            oxide_runtime_api::temporal::instant_from_epoch_milliseconds::<V> as *const (),
+            oxide_builtins_temporal::temporal::instant_from_epoch_milliseconds::<V> as *const (),
             1,
         ),
         (
             "fromEpochNanoseconds",
-            oxide_runtime_api::temporal::instant_from_epoch_nanoseconds::<V> as *const (),
+            oxide_builtins_temporal::temporal::instant_from_epoch_nanoseconds::<V> as *const (),
             1,
         ),
     ] {
         specs.push(BuiltinSpec::ctor_method(name, BuiltinCtorSlot::TemporalInstantConstructor, nargs, fn_ptr));
     }
     for (name, getter) in [
-        ("epochSeconds", oxide_runtime_api::temporal::instant_epoch_seconds::<V> as *const ()),
+        ("epochSeconds", oxide_builtins_temporal::temporal::instant_epoch_seconds::<V> as *const ()),
         (
             "epochMilliseconds",
-            oxide_runtime_api::temporal::instant_epoch_milliseconds::<V> as *const (),
+            oxide_builtins_temporal::temporal::instant_epoch_milliseconds::<V> as *const (),
         ),
         (
             "epochMicroseconds",
-            oxide_runtime_api::temporal::instant_epoch_microseconds::<V> as *const (),
+            oxide_builtins_temporal::temporal::instant_epoch_microseconds::<V> as *const (),
         ),
         (
             "epochNanoseconds",
-            oxide_runtime_api::temporal::instant_epoch_nanoseconds::<V> as *const (),
+            oxide_builtins_temporal::temporal::instant_epoch_nanoseconds::<V> as *const (),
         ),
     ] {
         specs.push(BuiltinSpec::proto_accessor_getter(
@@ -1511,27 +1511,27 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
         ));
     }
     for (name, fn_ptr, nargs) in [
-        ("add", oxide_runtime_api::temporal::instant_add::<V> as *const (), 1),
-        ("equals", oxide_runtime_api::temporal::instant_equals::<V> as *const (), 1),
-        ("round", oxide_runtime_api::temporal::instant_round::<V> as *const (), 1),
-        ("since", oxide_runtime_api::temporal::instant_since::<V> as *const (), 1),
-        ("subtract", oxide_runtime_api::temporal::instant_subtract::<V> as *const (), 1),
-        ("toJSON", oxide_runtime_api::temporal::instant_to_json::<V> as *const (), 0),
+        ("add", oxide_builtins_temporal::temporal::instant_add::<V> as *const (), 1),
+        ("equals", oxide_builtins_temporal::temporal::instant_equals::<V> as *const (), 1),
+        ("round", oxide_builtins_temporal::temporal::instant_round::<V> as *const (), 1),
+        ("since", oxide_builtins_temporal::temporal::instant_since::<V> as *const (), 1),
+        ("subtract", oxide_builtins_temporal::temporal::instant_subtract::<V> as *const (), 1),
+        ("toJSON", oxide_builtins_temporal::temporal::instant_to_json::<V> as *const (), 0),
         (
             "toLocaleString",
-            oxide_runtime_api::temporal::instant_to_locale_string::<V> as *const (),
+            oxide_builtins_temporal::temporal::instant_to_locale_string::<V> as *const (),
             0,
         ),
-        ("toString", oxide_runtime_api::temporal::instant_to_string::<V> as *const (), 0),
+        ("toString", oxide_builtins_temporal::temporal::instant_to_string::<V> as *const (), 0),
         (
             "toZonedDateTimeISO",
-            oxide_runtime_api::temporal::instant_to_zoned_date_time_iso::<V> as *const (),
+            oxide_builtins_temporal::temporal::instant_to_zoned_date_time_iso::<V> as *const (),
             1,
         ),
-        ("until", oxide_runtime_api::temporal::instant_until::<V> as *const (), 1),
-        ("valueOf", oxide_runtime_api::temporal::instant_value_of::<V> as *const (), 0),
-        ("with", oxide_runtime_api::temporal::instant_with::<V> as *const (), 1),
-        ("toDate", oxide_runtime_api::temporal::instant_to_date::<V> as *const (), 0),
+        ("until", oxide_builtins_temporal::temporal::instant_until::<V> as *const (), 1),
+        ("valueOf", oxide_builtins_temporal::temporal::instant_value_of::<V> as *const (), 0),
+        ("with", oxide_builtins_temporal::temporal::instant_with::<V> as *const (), 1),
+        ("toDate", oxide_builtins_temporal::temporal::instant_to_date::<V> as *const (), 0),
     ] {
         specs.push(BuiltinSpec::proto_method(
             name,
@@ -1552,11 +1552,11 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
         BuiltinCtorSlot::TemporalZonedDateTimeConstructor,
         2,
         2,
-        oxide_runtime_api::temporal::zoned_date_time_constructor::<V> as *const (),
+        oxide_builtins_temporal::temporal::zoned_date_time_constructor::<V> as *const (),
     ));
     for (name, fn_ptr, nargs) in [
-        ("from", oxide_runtime_api::temporal::zoned_date_time_from::<V> as *const (), 1),
-        ("compare", oxide_runtime_api::temporal::zoned_date_time_compare::<V> as *const (), 2),
+        ("from", oxide_builtins_temporal::temporal::zoned_date_time_from::<V> as *const (), 1),
+        ("compare", oxide_builtins_temporal::temporal::zoned_date_time_compare::<V> as *const (), 2),
     ] {
         specs.push(BuiltinSpec::ctor_method(
             name,
@@ -1568,55 +1568,97 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
     for (name, getter) in [
         (
             "epochNanoseconds",
-            oxide_runtime_api::temporal::zoned_date_time_epoch_nanoseconds::<V> as *const (),
+            oxide_builtins_temporal::temporal::zoned_date_time_epoch_nanoseconds::<V> as *const (),
         ),
-        ("timeZoneId", oxide_runtime_api::temporal::zoned_date_time_time_zone_id::<V> as *const ()),
-        ("calendarId", oxide_runtime_api::temporal::zoned_date_time_calendar_id::<V> as *const ()),
+        (
+            "timeZoneId",
+            oxide_builtins_temporal::temporal::zoned_date_time_time_zone_id::<V> as *const (),
+        ),
+        (
+            "calendarId",
+            oxide_builtins_temporal::temporal::zoned_date_time_calendar_id::<V> as *const (),
+        ),
         (
             "epochSeconds",
-            oxide_runtime_api::temporal::zoned_date_time_epoch_seconds::<V> as *const (),
+            oxide_builtins_temporal::temporal::zoned_date_time_epoch_seconds::<V> as *const (),
         ),
         (
             "epochMilliseconds",
-            oxide_runtime_api::temporal::zoned_date_time_epoch_milliseconds::<V> as *const (),
+            oxide_builtins_temporal::temporal::zoned_date_time_epoch_milliseconds::<V> as *const (),
         ),
         (
             "epochMicroseconds",
-            oxide_runtime_api::temporal::zoned_date_time_epoch_microseconds::<V> as *const (),
+            oxide_builtins_temporal::temporal::zoned_date_time_epoch_microseconds::<V> as *const (),
         ),
-        ("offset", oxide_runtime_api::temporal::zoned_date_time_offset::<V> as *const ()),
+        ("offset", oxide_builtins_temporal::temporal::zoned_date_time_offset::<V> as *const ()),
         (
             "offsetNanoseconds",
-            oxide_runtime_api::temporal::zoned_date_time_offset_nanoseconds::<V> as *const (),
+            oxide_builtins_temporal::temporal::zoned_date_time_offset_nanoseconds::<V> as *const (),
         ),
-        ("year", oxide_runtime_api::temporal::zoned_date_time_year::<V> as *const ()),
-        ("month", oxide_runtime_api::temporal::zoned_date_time_month::<V> as *const ()),
-        ("day", oxide_runtime_api::temporal::zoned_date_time_day::<V> as *const ()),
-        ("hour", oxide_runtime_api::temporal::zoned_date_time_hour::<V> as *const ()),
-        ("minute", oxide_runtime_api::temporal::zoned_date_time_minute::<V> as *const ()),
-        ("second", oxide_runtime_api::temporal::zoned_date_time_second::<V> as *const ()),
-        ("millisecond", oxide_runtime_api::temporal::zoned_date_time_millisecond::<V> as *const ()),
-        ("microsecond", oxide_runtime_api::temporal::zoned_date_time_microsecond::<V> as *const ()),
-        ("nanosecond", oxide_runtime_api::temporal::zoned_date_time_nanosecond::<V> as *const ()),
-        ("dayOfWeek", oxide_runtime_api::temporal::zoned_date_time_day_of_week::<V> as *const ()),
-        ("dayOfYear", oxide_runtime_api::temporal::zoned_date_time_day_of_year::<V> as *const ()),
-        ("weekOfYear", oxide_runtime_api::temporal::zoned_date_time_week_of_year::<V> as *const ()),
-        ("yearOfWeek", oxide_runtime_api::temporal::zoned_date_time_year_of_week::<V> as *const ()),
-        ("monthCode", oxide_runtime_api::temporal::zoned_date_time_month_code::<V> as *const ()),
+        ("year", oxide_builtins_temporal::temporal::zoned_date_time_year::<V> as *const ()),
+        ("month", oxide_builtins_temporal::temporal::zoned_date_time_month::<V> as *const ()),
+        ("day", oxide_builtins_temporal::temporal::zoned_date_time_day::<V> as *const ()),
+        ("hour", oxide_builtins_temporal::temporal::zoned_date_time_hour::<V> as *const ()),
+        ("minute", oxide_builtins_temporal::temporal::zoned_date_time_minute::<V> as *const ()),
+        ("second", oxide_builtins_temporal::temporal::zoned_date_time_second::<V> as *const ()),
+        (
+            "millisecond",
+            oxide_builtins_temporal::temporal::zoned_date_time_millisecond::<V> as *const (),
+        ),
+        (
+            "microsecond",
+            oxide_builtins_temporal::temporal::zoned_date_time_microsecond::<V> as *const (),
+        ),
+        (
+            "nanosecond",
+            oxide_builtins_temporal::temporal::zoned_date_time_nanosecond::<V> as *const (),
+        ),
+        (
+            "dayOfWeek",
+            oxide_builtins_temporal::temporal::zoned_date_time_day_of_week::<V> as *const (),
+        ),
+        (
+            "dayOfYear",
+            oxide_builtins_temporal::temporal::zoned_date_time_day_of_year::<V> as *const (),
+        ),
+        (
+            "weekOfYear",
+            oxide_builtins_temporal::temporal::zoned_date_time_week_of_year::<V> as *const (),
+        ),
+        (
+            "yearOfWeek",
+            oxide_builtins_temporal::temporal::zoned_date_time_year_of_week::<V> as *const (),
+        ),
+        (
+            "monthCode",
+            oxide_builtins_temporal::temporal::zoned_date_time_month_code::<V> as *const (),
+        ),
         (
             "daysInMonth",
-            oxide_runtime_api::temporal::zoned_date_time_days_in_month::<V> as *const (),
+            oxide_builtins_temporal::temporal::zoned_date_time_days_in_month::<V> as *const (),
         ),
-        ("daysInWeek", oxide_runtime_api::temporal::zoned_date_time_days_in_week::<V> as *const ()),
-        ("daysInYear", oxide_runtime_api::temporal::zoned_date_time_days_in_year::<V> as *const ()),
+        (
+            "daysInWeek",
+            oxide_builtins_temporal::temporal::zoned_date_time_days_in_week::<V> as *const (),
+        ),
+        (
+            "daysInYear",
+            oxide_builtins_temporal::temporal::zoned_date_time_days_in_year::<V> as *const (),
+        ),
         (
             "monthsInYear",
-            oxide_runtime_api::temporal::zoned_date_time_months_in_year::<V> as *const (),
+            oxide_builtins_temporal::temporal::zoned_date_time_months_in_year::<V> as *const (),
         ),
-        ("inLeapYear", oxide_runtime_api::temporal::zoned_date_time_in_leap_year::<V> as *const ()),
-        ("era", oxide_runtime_api::temporal::zoned_date_time_era::<V> as *const ()),
-        ("eraYear", oxide_runtime_api::temporal::zoned_date_time_era_year::<V> as *const ()),
-        ("hoursInDay", oxide_runtime_api::temporal::zoned_date_time_hours_in_day::<V> as *const ()),
+        (
+            "inLeapYear",
+            oxide_builtins_temporal::temporal::zoned_date_time_in_leap_year::<V> as *const (),
+        ),
+        ("era", oxide_builtins_temporal::temporal::zoned_date_time_era::<V> as *const ()),
+        ("eraYear", oxide_builtins_temporal::temporal::zoned_date_time_era_year::<V> as *const ()),
+        (
+            "hoursInDay",
+            oxide_builtins_temporal::temporal::zoned_date_time_hours_in_day::<V> as *const (),
+        ),
     ] {
         specs.push(BuiltinSpec::proto_accessor_getter(
             name,
@@ -1630,60 +1672,76 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
         oxide_types::private_key::WELL_KNOWN_SYMBOL_TO_STRING_TAG,
     ));
     for (name, fn_ptr, nargs) in [
-        ("toJSON", oxide_runtime_api::temporal::zoned_date_time_to_json::<V> as *const (), 0),
+        ("toJSON", oxide_builtins_temporal::temporal::zoned_date_time_to_json::<V> as *const (), 0),
         (
             "toLocaleString",
-            oxide_runtime_api::temporal::zoned_date_time_to_locale_string::<V> as *const (),
+            oxide_builtins_temporal::temporal::zoned_date_time_to_locale_string::<V> as *const (),
             0,
         ),
-        ("toString", oxide_runtime_api::temporal::zoned_date_time_to_string::<V> as *const (), 0),
-        ("valueOf", oxide_runtime_api::temporal::zoned_date_time_value_of::<V> as *const (), 0),
+        (
+            "toString",
+            oxide_builtins_temporal::temporal::zoned_date_time_to_string::<V> as *const (),
+            0,
+        ),
+        (
+            "valueOf",
+            oxide_builtins_temporal::temporal::zoned_date_time_value_of::<V> as *const (),
+            0,
+        ),
         (
             "withTimeZone",
-            oxide_runtime_api::temporal::zoned_date_time_with_time_zone::<V> as *const (),
+            oxide_builtins_temporal::temporal::zoned_date_time_with_time_zone::<V> as *const (),
             1,
         ),
-        ("equals", oxide_runtime_api::temporal::zoned_date_time_equals::<V> as *const (), 1),
-        ("round", oxide_runtime_api::temporal::zoned_date_time_round::<V> as *const (), 1),
-        ("until", oxide_runtime_api::temporal::zoned_date_time_until::<V> as *const (), 1),
-        ("since", oxide_runtime_api::temporal::zoned_date_time_since::<V> as *const (), 1),
-        ("with", oxide_runtime_api::temporal::zoned_date_time_with::<V> as *const (), 1),
+        ("equals", oxide_builtins_temporal::temporal::zoned_date_time_equals::<V> as *const (), 1),
+        ("round", oxide_builtins_temporal::temporal::zoned_date_time_round::<V> as *const (), 1),
+        ("until", oxide_builtins_temporal::temporal::zoned_date_time_until::<V> as *const (), 1),
+        ("since", oxide_builtins_temporal::temporal::zoned_date_time_since::<V> as *const (), 1),
+        ("with", oxide_builtins_temporal::temporal::zoned_date_time_with::<V> as *const (), 1),
         (
             "withCalendar",
-            oxide_runtime_api::temporal::zoned_date_time_with_calendar::<V> as *const (),
+            oxide_builtins_temporal::temporal::zoned_date_time_with_calendar::<V> as *const (),
             1,
         ),
         (
             "withPlainTime",
-            oxide_runtime_api::temporal::zoned_date_time_with_plain_time::<V> as *const (),
+            oxide_builtins_temporal::temporal::zoned_date_time_with_plain_time::<V> as *const (),
             1,
         ),
-        ("add", oxide_runtime_api::temporal::zoned_date_time_add::<V> as *const (), 1),
-        ("subtract", oxide_runtime_api::temporal::zoned_date_time_subtract::<V> as *const (), 1),
-        ("toInstant", oxide_runtime_api::temporal::zoned_date_time_to_instant::<V> as *const (), 0),
+        ("add", oxide_builtins_temporal::temporal::zoned_date_time_add::<V> as *const (), 1),
+        (
+            "subtract",
+            oxide_builtins_temporal::temporal::zoned_date_time_subtract::<V> as *const (),
+            1,
+        ),
+        (
+            "toInstant",
+            oxide_builtins_temporal::temporal::zoned_date_time_to_instant::<V> as *const (),
+            0,
+        ),
         (
             "toPlainDate",
-            oxide_runtime_api::temporal::zoned_date_time_to_plain_date::<V> as *const (),
+            oxide_builtins_temporal::temporal::zoned_date_time_to_plain_date::<V> as *const (),
             0,
         ),
         (
             "toPlainDateTime",
-            oxide_runtime_api::temporal::zoned_date_time_to_plain_date_time::<V> as *const (),
+            oxide_builtins_temporal::temporal::zoned_date_time_to_plain_date_time::<V> as *const (),
             0,
         ),
         (
             "toPlainTime",
-            oxide_runtime_api::temporal::zoned_date_time_to_plain_time::<V> as *const (),
+            oxide_builtins_temporal::temporal::zoned_date_time_to_plain_time::<V> as *const (),
             0,
         ),
         (
             "startOfDay",
-            oxide_runtime_api::temporal::zoned_date_time_start_of_day::<V> as *const (),
+            oxide_builtins_temporal::temporal::zoned_date_time_start_of_day::<V> as *const (),
             0,
         ),
         (
             "getTimeZoneTransition",
-            oxide_runtime_api::temporal::zoned_date_time_get_time_zone_transition::<V> as *const (),
+            oxide_builtins_temporal::temporal::zoned_date_time_get_time_zone_transition::<V> as *const (),
             1,
         ),
     ] {
@@ -1701,11 +1759,11 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
         BuiltinCtorSlot::TemporalPlainDateConstructor,
         3,
         3,
-        oxide_runtime_api::temporal::plain_date_constructor::<V> as *const (),
+        oxide_builtins_temporal::temporal::plain_date_constructor::<V> as *const (),
     ));
     for (name, fn_ptr, nargs) in [
-        ("from", oxide_runtime_api::temporal::plain_date_from::<V> as *const (), 1),
-        ("compare", oxide_runtime_api::temporal::plain_date_compare::<V> as *const (), 2),
+        ("from", oxide_builtins_temporal::temporal::plain_date_from::<V> as *const (), 1),
+        ("compare", oxide_builtins_temporal::temporal::plain_date_compare::<V> as *const (), 2),
     ] {
         specs.push(BuiltinSpec::ctor_method(
             name,
@@ -1715,22 +1773,28 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
         ));
     }
     for (name, getter) in [
-        ("year", oxide_runtime_api::temporal::plain_date_year::<V> as *const ()),
-        ("month", oxide_runtime_api::temporal::plain_date_month::<V> as *const ()),
-        ("day", oxide_runtime_api::temporal::plain_date_day::<V> as *const ()),
-        ("dayOfWeek", oxide_runtime_api::temporal::plain_date_day_of_week::<V> as *const ()),
-        ("dayOfYear", oxide_runtime_api::temporal::plain_date_day_of_year::<V> as *const ()),
-        ("daysInMonth", oxide_runtime_api::temporal::plain_date_days_in_month::<V> as *const ()),
-        ("daysInWeek", oxide_runtime_api::temporal::plain_date_days_in_week::<V> as *const ()),
-        ("daysInYear", oxide_runtime_api::temporal::plain_date_days_in_year::<V> as *const ()),
-        ("monthsInYear", oxide_runtime_api::temporal::plain_date_months_in_year::<V> as *const ()),
-        ("inLeapYear", oxide_runtime_api::temporal::plain_date_in_leap_year::<V> as *const ()),
-        ("weekOfYear", oxide_runtime_api::temporal::plain_date_week_of_year::<V> as *const ()),
-        ("yearOfWeek", oxide_runtime_api::temporal::plain_date_year_of_week::<V> as *const ()),
-        ("monthCode", oxide_runtime_api::temporal::plain_date_month_code::<V> as *const ()),
-        ("era", oxide_runtime_api::temporal::plain_date_era::<V> as *const ()),
-        ("eraYear", oxide_runtime_api::temporal::plain_date_era_year::<V> as *const ()),
-        ("calendarId", oxide_runtime_api::temporal::plain_date_calendar_id::<V> as *const ()),
+        ("year", oxide_builtins_temporal::temporal::plain_date_year::<V> as *const ()),
+        ("month", oxide_builtins_temporal::temporal::plain_date_month::<V> as *const ()),
+        ("day", oxide_builtins_temporal::temporal::plain_date_day::<V> as *const ()),
+        ("dayOfWeek", oxide_builtins_temporal::temporal::plain_date_day_of_week::<V> as *const ()),
+        ("dayOfYear", oxide_builtins_temporal::temporal::plain_date_day_of_year::<V> as *const ()),
+        (
+            "daysInMonth",
+            oxide_builtins_temporal::temporal::plain_date_days_in_month::<V> as *const (),
+        ),
+        ("daysInWeek", oxide_builtins_temporal::temporal::plain_date_days_in_week::<V> as *const ()),
+        ("daysInYear", oxide_builtins_temporal::temporal::plain_date_days_in_year::<V> as *const ()),
+        (
+            "monthsInYear",
+            oxide_builtins_temporal::temporal::plain_date_months_in_year::<V> as *const (),
+        ),
+        ("inLeapYear", oxide_builtins_temporal::temporal::plain_date_in_leap_year::<V> as *const ()),
+        ("weekOfYear", oxide_builtins_temporal::temporal::plain_date_week_of_year::<V> as *const ()),
+        ("yearOfWeek", oxide_builtins_temporal::temporal::plain_date_year_of_week::<V> as *const ()),
+        ("monthCode", oxide_builtins_temporal::temporal::plain_date_month_code::<V> as *const ()),
+        ("era", oxide_builtins_temporal::temporal::plain_date_era::<V> as *const ()),
+        ("eraYear", oxide_builtins_temporal::temporal::plain_date_era_year::<V> as *const ()),
+        ("calendarId", oxide_builtins_temporal::temporal::plain_date_calendar_id::<V> as *const ()),
     ] {
         specs.push(BuiltinSpec::proto_accessor_getter(
             name,
@@ -1739,37 +1803,41 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
         ));
     }
     for (name, fn_ptr, nargs) in [
-        ("toString", oxide_runtime_api::temporal::plain_date_to_string::<V> as *const (), 0),
-        ("toJSON", oxide_runtime_api::temporal::plain_date_to_json::<V> as *const (), 0),
-        ("valueOf", oxide_runtime_api::temporal::plain_date_value_of::<V> as *const (), 0),
-        ("equals", oxide_runtime_api::temporal::plain_date_equals::<V> as *const (), 1),
-        ("add", oxide_runtime_api::temporal::plain_date_add::<V> as *const (), 1),
-        ("subtract", oxide_runtime_api::temporal::plain_date_subtract::<V> as *const (), 1),
-        ("until", oxide_runtime_api::temporal::plain_date_until::<V> as *const (), 1),
-        ("since", oxide_runtime_api::temporal::plain_date_since::<V> as *const (), 1),
-        ("with", oxide_runtime_api::temporal::plain_date_with::<V> as *const (), 1),
-        ("withCalendar", oxide_runtime_api::temporal::plain_date_with_calendar::<V> as *const (), 1),
+        ("toString", oxide_builtins_temporal::temporal::plain_date_to_string::<V> as *const (), 0),
+        ("toJSON", oxide_builtins_temporal::temporal::plain_date_to_json::<V> as *const (), 0),
+        ("valueOf", oxide_builtins_temporal::temporal::plain_date_value_of::<V> as *const (), 0),
+        ("equals", oxide_builtins_temporal::temporal::plain_date_equals::<V> as *const (), 1),
+        ("add", oxide_builtins_temporal::temporal::plain_date_add::<V> as *const (), 1),
+        ("subtract", oxide_builtins_temporal::temporal::plain_date_subtract::<V> as *const (), 1),
+        ("until", oxide_builtins_temporal::temporal::plain_date_until::<V> as *const (), 1),
+        ("since", oxide_builtins_temporal::temporal::plain_date_since::<V> as *const (), 1),
+        ("with", oxide_builtins_temporal::temporal::plain_date_with::<V> as *const (), 1),
+        (
+            "withCalendar",
+            oxide_builtins_temporal::temporal::plain_date_with_calendar::<V> as *const (),
+            1,
+        ),
         (
             "toPlainDateTime",
-            oxide_runtime_api::temporal::plain_date_to_plain_date_time::<V> as *const (),
+            oxide_builtins_temporal::temporal::plain_date_to_plain_date_time::<V> as *const (),
             0,
         ),
         (
             "toPlainMonthDay",
-            oxide_runtime_api::temporal::plain_date_to_plain_month_day::<V> as *const (),
+            oxide_builtins_temporal::temporal::plain_date_to_plain_month_day::<V> as *const (),
             0,
         ),
         (
             "toPlainYearMonth",
-            oxide_runtime_api::temporal::plain_date_to_plain_year_month::<V> as *const (),
+            oxide_builtins_temporal::temporal::plain_date_to_plain_year_month::<V> as *const (),
             0,
         ),
         (
             "toZonedDateTime",
-            oxide_runtime_api::temporal::plain_date_to_zoned_datetime::<V> as *const (),
+            oxide_builtins_temporal::temporal::plain_date_to_zoned_datetime::<V> as *const (),
             1,
         ),
-        ("round", oxide_runtime_api::temporal::plain_date_round::<V> as *const (), 1),
+        ("round", oxide_builtins_temporal::temporal::plain_date_round::<V> as *const (), 1),
     ] {
         specs.push(BuiltinSpec::proto_method(
             name,
@@ -1790,11 +1858,11 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
         BuiltinCtorSlot::TemporalPlainTimeConstructor,
         0,
         6,
-        oxide_runtime_api::temporal::plain_time_constructor::<V> as *const (),
+        oxide_builtins_temporal::temporal::plain_time_constructor::<V> as *const (),
     ));
     for (name, fn_ptr, nargs) in [
-        ("from", oxide_runtime_api::temporal::plain_time_from::<V> as *const (), 1),
-        ("compare", oxide_runtime_api::temporal::plain_time_compare::<V> as *const (), 2),
+        ("from", oxide_builtins_temporal::temporal::plain_time_from::<V> as *const (), 1),
+        ("compare", oxide_builtins_temporal::temporal::plain_time_compare::<V> as *const (), 2),
     ] {
         specs.push(BuiltinSpec::ctor_method(
             name,
@@ -1804,12 +1872,12 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
         ));
     }
     for (name, getter) in [
-        ("hour", oxide_runtime_api::temporal::plain_time_hour::<V> as *const ()),
-        ("minute", oxide_runtime_api::temporal::plain_time_minute::<V> as *const ()),
-        ("second", oxide_runtime_api::temporal::plain_time_second::<V> as *const ()),
-        ("millisecond", oxide_runtime_api::temporal::plain_time_millisecond::<V> as *const ()),
-        ("microsecond", oxide_runtime_api::temporal::plain_time_microsecond::<V> as *const ()),
-        ("nanosecond", oxide_runtime_api::temporal::plain_time_nanosecond::<V> as *const ()),
+        ("hour", oxide_builtins_temporal::temporal::plain_time_hour::<V> as *const ()),
+        ("minute", oxide_builtins_temporal::temporal::plain_time_minute::<V> as *const ()),
+        ("second", oxide_builtins_temporal::temporal::plain_time_second::<V> as *const ()),
+        ("millisecond", oxide_builtins_temporal::temporal::plain_time_millisecond::<V> as *const ()),
+        ("microsecond", oxide_builtins_temporal::temporal::plain_time_microsecond::<V> as *const ()),
+        ("nanosecond", oxide_builtins_temporal::temporal::plain_time_nanosecond::<V> as *const ()),
     ] {
         specs.push(BuiltinSpec::proto_accessor_getter(
             name,
@@ -1818,21 +1886,21 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
         ));
     }
     for (name, fn_ptr, nargs) in [
-        ("toString", oxide_runtime_api::temporal::plain_time_to_string::<V> as *const (), 0),
-        ("toJSON", oxide_runtime_api::temporal::plain_time_to_json::<V> as *const (), 0),
+        ("toString", oxide_builtins_temporal::temporal::plain_time_to_string::<V> as *const (), 0),
+        ("toJSON", oxide_builtins_temporal::temporal::plain_time_to_json::<V> as *const (), 0),
         (
             "toLocaleString",
-            oxide_runtime_api::temporal::plain_time_to_locale_string::<V> as *const (),
+            oxide_builtins_temporal::temporal::plain_time_to_locale_string::<V> as *const (),
             0,
         ),
-        ("valueOf", oxide_runtime_api::temporal::plain_time_value_of::<V> as *const (), 0),
-        ("equals", oxide_runtime_api::temporal::plain_time_equals::<V> as *const (), 1),
-        ("until", oxide_runtime_api::temporal::plain_time_until::<V> as *const (), 1),
-        ("since", oxide_runtime_api::temporal::plain_time_since::<V> as *const (), 1),
-        ("add", oxide_runtime_api::temporal::plain_time_add::<V> as *const (), 1),
-        ("subtract", oxide_runtime_api::temporal::plain_time_subtract::<V> as *const (), 1),
-        ("round", oxide_runtime_api::temporal::plain_time_round::<V> as *const (), 1),
-        ("with", oxide_runtime_api::temporal::plain_time_with::<V> as *const (), 1),
+        ("valueOf", oxide_builtins_temporal::temporal::plain_time_value_of::<V> as *const (), 0),
+        ("equals", oxide_builtins_temporal::temporal::plain_time_equals::<V> as *const (), 1),
+        ("until", oxide_builtins_temporal::temporal::plain_time_until::<V> as *const (), 1),
+        ("since", oxide_builtins_temporal::temporal::plain_time_since::<V> as *const (), 1),
+        ("add", oxide_builtins_temporal::temporal::plain_time_add::<V> as *const (), 1),
+        ("subtract", oxide_builtins_temporal::temporal::plain_time_subtract::<V> as *const (), 1),
+        ("round", oxide_builtins_temporal::temporal::plain_time_round::<V> as *const (), 1),
+        ("with", oxide_builtins_temporal::temporal::plain_time_with::<V> as *const (), 1),
     ] {
         specs.push(BuiltinSpec::proto_method(
             name,
@@ -1853,11 +1921,11 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
         BuiltinCtorSlot::TemporalPlainDateTimeConstructor,
         3,
         3,
-        oxide_runtime_api::temporal::plain_date_time_constructor::<V> as *const (),
+        oxide_builtins_temporal::temporal::plain_date_time_constructor::<V> as *const (),
     ));
     for (name, fn_ptr, nargs) in [
-        ("from", oxide_runtime_api::temporal::plain_date_time_from::<V> as *const (), 1),
-        ("compare", oxide_runtime_api::temporal::plain_date_time_compare::<V> as *const (), 2),
+        ("from", oxide_builtins_temporal::temporal::plain_date_time_from::<V> as *const (), 1),
+        ("compare", oxide_builtins_temporal::temporal::plain_date_time_compare::<V> as *const (), 2),
     ] {
         specs.push(BuiltinSpec::ctor_method(
             name,
@@ -1867,34 +1935,70 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
         ));
     }
     for (name, getter) in [
-        ("year", oxide_runtime_api::temporal::plain_date_time_year::<V> as *const ()),
-        ("month", oxide_runtime_api::temporal::plain_date_time_month::<V> as *const ()),
-        ("day", oxide_runtime_api::temporal::plain_date_time_day::<V> as *const ()),
-        ("dayOfWeek", oxide_runtime_api::temporal::plain_date_time_day_of_week::<V> as *const ()),
-        ("dayOfYear", oxide_runtime_api::temporal::plain_date_time_day_of_year::<V> as *const ()),
+        ("year", oxide_builtins_temporal::temporal::plain_date_time_year::<V> as *const ()),
+        ("month", oxide_builtins_temporal::temporal::plain_date_time_month::<V> as *const ()),
+        ("day", oxide_builtins_temporal::temporal::plain_date_time_day::<V> as *const ()),
+        (
+            "dayOfWeek",
+            oxide_builtins_temporal::temporal::plain_date_time_day_of_week::<V> as *const (),
+        ),
+        (
+            "dayOfYear",
+            oxide_builtins_temporal::temporal::plain_date_time_day_of_year::<V> as *const (),
+        ),
         (
             "daysInMonth",
-            oxide_runtime_api::temporal::plain_date_time_days_in_month::<V> as *const (),
+            oxide_builtins_temporal::temporal::plain_date_time_days_in_month::<V> as *const (),
         ),
-        ("daysInWeek", oxide_runtime_api::temporal::plain_date_time_days_in_week::<V> as *const ()),
-        ("daysInYear", oxide_runtime_api::temporal::plain_date_time_days_in_year::<V> as *const ()),
+        (
+            "daysInWeek",
+            oxide_builtins_temporal::temporal::plain_date_time_days_in_week::<V> as *const (),
+        ),
+        (
+            "daysInYear",
+            oxide_builtins_temporal::temporal::plain_date_time_days_in_year::<V> as *const (),
+        ),
         (
             "monthsInYear",
-            oxide_runtime_api::temporal::plain_date_time_months_in_year::<V> as *const (),
+            oxide_builtins_temporal::temporal::plain_date_time_months_in_year::<V> as *const (),
         ),
-        ("inLeapYear", oxide_runtime_api::temporal::plain_date_time_in_leap_year::<V> as *const ()),
-        ("weekOfYear", oxide_runtime_api::temporal::plain_date_time_week_of_year::<V> as *const ()),
-        ("yearOfWeek", oxide_runtime_api::temporal::plain_date_time_year_of_week::<V> as *const ()),
-        ("monthCode", oxide_runtime_api::temporal::plain_date_time_month_code::<V> as *const ()),
-        ("era", oxide_runtime_api::temporal::plain_date_time_era::<V> as *const ()),
-        ("eraYear", oxide_runtime_api::temporal::plain_date_time_era_year::<V> as *const ()),
-        ("hour", oxide_runtime_api::temporal::plain_date_time_hour::<V> as *const ()),
-        ("minute", oxide_runtime_api::temporal::plain_date_time_minute::<V> as *const ()),
-        ("second", oxide_runtime_api::temporal::plain_date_time_second::<V> as *const ()),
-        ("millisecond", oxide_runtime_api::temporal::plain_date_time_millisecond::<V> as *const ()),
-        ("microsecond", oxide_runtime_api::temporal::plain_date_time_microsecond::<V> as *const ()),
-        ("nanosecond", oxide_runtime_api::temporal::plain_date_time_nanosecond::<V> as *const ()),
-        ("calendarId", oxide_runtime_api::temporal::plain_date_time_calendar_id::<V> as *const ()),
+        (
+            "inLeapYear",
+            oxide_builtins_temporal::temporal::plain_date_time_in_leap_year::<V> as *const (),
+        ),
+        (
+            "weekOfYear",
+            oxide_builtins_temporal::temporal::plain_date_time_week_of_year::<V> as *const (),
+        ),
+        (
+            "yearOfWeek",
+            oxide_builtins_temporal::temporal::plain_date_time_year_of_week::<V> as *const (),
+        ),
+        (
+            "monthCode",
+            oxide_builtins_temporal::temporal::plain_date_time_month_code::<V> as *const (),
+        ),
+        ("era", oxide_builtins_temporal::temporal::plain_date_time_era::<V> as *const ()),
+        ("eraYear", oxide_builtins_temporal::temporal::plain_date_time_era_year::<V> as *const ()),
+        ("hour", oxide_builtins_temporal::temporal::plain_date_time_hour::<V> as *const ()),
+        ("minute", oxide_builtins_temporal::temporal::plain_date_time_minute::<V> as *const ()),
+        ("second", oxide_builtins_temporal::temporal::plain_date_time_second::<V> as *const ()),
+        (
+            "millisecond",
+            oxide_builtins_temporal::temporal::plain_date_time_millisecond::<V> as *const (),
+        ),
+        (
+            "microsecond",
+            oxide_builtins_temporal::temporal::plain_date_time_microsecond::<V> as *const (),
+        ),
+        (
+            "nanosecond",
+            oxide_builtins_temporal::temporal::plain_date_time_nanosecond::<V> as *const (),
+        ),
+        (
+            "calendarId",
+            oxide_builtins_temporal::temporal::plain_date_time_calendar_id::<V> as *const (),
+        ),
     ] {
         specs.push(BuiltinSpec::proto_accessor_getter(
             name,
@@ -1905,39 +2009,51 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
     for (name, fn_ptr, nargs) in [
         (
             "toPlainDate",
-            oxide_runtime_api::temporal::plain_date_time_to_plain_date::<V> as *const (),
+            oxide_builtins_temporal::temporal::plain_date_time_to_plain_date::<V> as *const (),
             0,
         ),
         (
             "toPlainTime",
-            oxide_runtime_api::temporal::plain_date_time_to_plain_time::<V> as *const (),
+            oxide_builtins_temporal::temporal::plain_date_time_to_plain_time::<V> as *const (),
             0,
         ),
         (
             "toZonedDateTime",
-            oxide_runtime_api::temporal::plain_date_time_to_zoned_datetime::<V> as *const (),
+            oxide_builtins_temporal::temporal::plain_date_time_to_zoned_datetime::<V> as *const (),
             1,
         ),
-        ("valueOf", oxide_runtime_api::temporal::plain_date_time_value_of::<V> as *const (), 0),
-        ("toString", oxide_runtime_api::temporal::plain_date_time_to_string::<V> as *const (), 0),
-        ("toJSON", oxide_runtime_api::temporal::plain_date_time_to_json::<V> as *const (), 0),
-        ("add", oxide_runtime_api::temporal::plain_date_time_add::<V> as *const (), 1),
-        ("subtract", oxide_runtime_api::temporal::plain_date_time_subtract::<V> as *const (), 1),
-        ("until", oxide_runtime_api::temporal::plain_date_time_until::<V> as *const (), 1),
-        ("since", oxide_runtime_api::temporal::plain_date_time_since::<V> as *const (), 1),
-        ("equals", oxide_runtime_api::temporal::plain_date_time_equals::<V> as *const (), 1),
-        ("with", oxide_runtime_api::temporal::plain_date_time_with::<V> as *const (), 1),
+        (
+            "valueOf",
+            oxide_builtins_temporal::temporal::plain_date_time_value_of::<V> as *const (),
+            0,
+        ),
+        (
+            "toString",
+            oxide_builtins_temporal::temporal::plain_date_time_to_string::<V> as *const (),
+            0,
+        ),
+        ("toJSON", oxide_builtins_temporal::temporal::plain_date_time_to_json::<V> as *const (), 0),
+        ("add", oxide_builtins_temporal::temporal::plain_date_time_add::<V> as *const (), 1),
+        (
+            "subtract",
+            oxide_builtins_temporal::temporal::plain_date_time_subtract::<V> as *const (),
+            1,
+        ),
+        ("until", oxide_builtins_temporal::temporal::plain_date_time_until::<V> as *const (), 1),
+        ("since", oxide_builtins_temporal::temporal::plain_date_time_since::<V> as *const (), 1),
+        ("equals", oxide_builtins_temporal::temporal::plain_date_time_equals::<V> as *const (), 1),
+        ("with", oxide_builtins_temporal::temporal::plain_date_time_with::<V> as *const (), 1),
         (
             "withCalendar",
-            oxide_runtime_api::temporal::plain_date_time_with_calendar::<V> as *const (),
+            oxide_builtins_temporal::temporal::plain_date_time_with_calendar::<V> as *const (),
             1,
         ),
         (
             "withPlainTime",
-            oxide_runtime_api::temporal::plain_date_time_with_plain_time::<V> as *const (),
+            oxide_builtins_temporal::temporal::plain_date_time_with_plain_time::<V> as *const (),
             0,
         ),
-        ("round", oxide_runtime_api::temporal::plain_date_time_round::<V> as *const (), 1),
+        ("round", oxide_builtins_temporal::temporal::plain_date_time_round::<V> as *const (), 1),
     ] {
         specs.push(BuiltinSpec::proto_method(
             name,
@@ -1958,11 +2074,11 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
         BuiltinCtorSlot::TemporalDurationConstructor,
         0,
         10,
-        oxide_runtime_api::temporal::duration_constructor::<V> as *const (),
+        oxide_builtins_temporal::temporal::duration_constructor::<V> as *const (),
     ));
     for (name, fn_ptr, nargs) in [
-        ("from", oxide_runtime_api::temporal::duration_from::<V> as *const (), 1),
-        ("compare", oxide_runtime_api::temporal::duration_compare::<V> as *const (), 2),
+        ("from", oxide_builtins_temporal::temporal::duration_from::<V> as *const (), 1),
+        ("compare", oxide_builtins_temporal::temporal::duration_compare::<V> as *const (), 2),
     ] {
         specs.push(BuiltinSpec::ctor_method(
             name,
@@ -1972,18 +2088,18 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
         ));
     }
     for (name, getter) in [
-        ("years", oxide_runtime_api::temporal::duration_years::<V> as *const ()),
-        ("months", oxide_runtime_api::temporal::duration_months::<V> as *const ()),
-        ("weeks", oxide_runtime_api::temporal::duration_weeks::<V> as *const ()),
-        ("days", oxide_runtime_api::temporal::duration_days::<V> as *const ()),
-        ("hours", oxide_runtime_api::temporal::duration_hours::<V> as *const ()),
-        ("minutes", oxide_runtime_api::temporal::duration_minutes::<V> as *const ()),
-        ("seconds", oxide_runtime_api::temporal::duration_seconds::<V> as *const ()),
-        ("milliseconds", oxide_runtime_api::temporal::duration_milliseconds::<V> as *const ()),
-        ("microseconds", oxide_runtime_api::temporal::duration_microseconds::<V> as *const ()),
-        ("nanoseconds", oxide_runtime_api::temporal::duration_nanoseconds::<V> as *const ()),
-        ("sign", oxide_runtime_api::temporal::duration_sign::<V> as *const ()),
-        ("blank", oxide_runtime_api::temporal::duration_blank::<V> as *const ()),
+        ("years", oxide_builtins_temporal::temporal::duration_years::<V> as *const ()),
+        ("months", oxide_builtins_temporal::temporal::duration_months::<V> as *const ()),
+        ("weeks", oxide_builtins_temporal::temporal::duration_weeks::<V> as *const ()),
+        ("days", oxide_builtins_temporal::temporal::duration_days::<V> as *const ()),
+        ("hours", oxide_builtins_temporal::temporal::duration_hours::<V> as *const ()),
+        ("minutes", oxide_builtins_temporal::temporal::duration_minutes::<V> as *const ()),
+        ("seconds", oxide_builtins_temporal::temporal::duration_seconds::<V> as *const ()),
+        ("milliseconds", oxide_builtins_temporal::temporal::duration_milliseconds::<V> as *const ()),
+        ("microseconds", oxide_builtins_temporal::temporal::duration_microseconds::<V> as *const ()),
+        ("nanoseconds", oxide_builtins_temporal::temporal::duration_nanoseconds::<V> as *const ()),
+        ("sign", oxide_builtins_temporal::temporal::duration_sign::<V> as *const ()),
+        ("blank", oxide_builtins_temporal::temporal::duration_blank::<V> as *const ()),
     ] {
         specs.push(BuiltinSpec::proto_accessor_getter(
             name,
@@ -1992,22 +2108,22 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
         ));
     }
     for (name, fn_ptr, nargs) in [
-        ("abs", oxide_runtime_api::temporal::duration_abs::<V> as *const (), 0),
-        ("negated", oxide_runtime_api::temporal::duration_negated::<V> as *const (), 0),
-        ("add", oxide_runtime_api::temporal::duration_add::<V> as *const (), 1),
-        ("subtract", oxide_runtime_api::temporal::duration_subtract::<V> as *const (), 1),
-        ("equals", oxide_runtime_api::temporal::duration_equals::<V> as *const (), 1),
-        ("round", oxide_runtime_api::temporal::duration_round::<V> as *const (), 1),
-        ("with", oxide_runtime_api::temporal::duration_with::<V> as *const (), 1),
-        ("total", oxide_runtime_api::temporal::duration_total::<V> as *const (), 1),
-        ("toString", oxide_runtime_api::temporal::duration_to_string::<V> as *const (), 0),
-        ("toJSON", oxide_runtime_api::temporal::duration_to_json::<V> as *const (), 0),
+        ("abs", oxide_builtins_temporal::temporal::duration_abs::<V> as *const (), 0),
+        ("negated", oxide_builtins_temporal::temporal::duration_negated::<V> as *const (), 0),
+        ("add", oxide_builtins_temporal::temporal::duration_add::<V> as *const (), 1),
+        ("subtract", oxide_builtins_temporal::temporal::duration_subtract::<V> as *const (), 1),
+        ("equals", oxide_builtins_temporal::temporal::duration_equals::<V> as *const (), 1),
+        ("round", oxide_builtins_temporal::temporal::duration_round::<V> as *const (), 1),
+        ("with", oxide_builtins_temporal::temporal::duration_with::<V> as *const (), 1),
+        ("total", oxide_builtins_temporal::temporal::duration_total::<V> as *const (), 1),
+        ("toString", oxide_builtins_temporal::temporal::duration_to_string::<V> as *const (), 0),
+        ("toJSON", oxide_builtins_temporal::temporal::duration_to_json::<V> as *const (), 0),
         (
             "toLocaleString",
-            oxide_runtime_api::temporal::duration_to_locale_string::<V> as *const (),
+            oxide_builtins_temporal::temporal::duration_to_locale_string::<V> as *const (),
             0,
         ),
-        ("valueOf", oxide_runtime_api::temporal::duration_value_of::<V> as *const (), 0),
+        ("valueOf", oxide_builtins_temporal::temporal::duration_value_of::<V> as *const (), 0),
     ] {
         specs.push(BuiltinSpec::proto_method(
             name,
@@ -2028,18 +2144,24 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
         BuiltinCtorSlot::TemporalPlainMonthDayConstructor,
         2,
         2,
-        oxide_runtime_api::temporal::plain_month_day_constructor::<V> as *const (),
+        oxide_builtins_temporal::temporal::plain_month_day_constructor::<V> as *const (),
     ));
     specs.push(BuiltinSpec::ctor_method(
         "from",
         BuiltinCtorSlot::TemporalPlainMonthDayConstructor,
         1,
-        oxide_runtime_api::temporal::plain_month_day_from::<V> as *const (),
+        oxide_builtins_temporal::temporal::plain_month_day_from::<V> as *const (),
     ));
     for (name, getter) in [
-        ("day", oxide_runtime_api::temporal::plain_month_day_day::<V> as *const ()),
-        ("monthCode", oxide_runtime_api::temporal::plain_month_day_month_code::<V> as *const ()),
-        ("calendarId", oxide_runtime_api::temporal::plain_month_day_calendar_id::<V> as *const ()),
+        ("day", oxide_builtins_temporal::temporal::plain_month_day_day::<V> as *const ()),
+        (
+            "monthCode",
+            oxide_builtins_temporal::temporal::plain_month_day_month_code::<V> as *const (),
+        ),
+        (
+            "calendarId",
+            oxide_builtins_temporal::temporal::plain_month_day_calendar_id::<V> as *const (),
+        ),
     ] {
         specs.push(BuiltinSpec::proto_accessor_getter(
             name,
@@ -2048,24 +2170,36 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
         ));
     }
     for (name, fn_ptr, nargs) in [
-        ("toString", oxide_runtime_api::temporal::plain_month_day_to_string::<V> as *const (), 0),
-        ("toJSON", oxide_runtime_api::temporal::plain_month_day_to_json::<V> as *const (), 0),
         (
-            "toLocaleString",
-            oxide_runtime_api::temporal::plain_month_day_to_locale_string::<V> as *const (),
+            "toString",
+            oxide_builtins_temporal::temporal::plain_month_day_to_string::<V> as *const (),
             0,
         ),
-        ("valueOf", oxide_runtime_api::temporal::plain_month_day_value_of::<V> as *const (), 0),
-        ("equals", oxide_runtime_api::temporal::plain_month_day_equals::<V> as *const (), 1),
-        ("with", oxide_runtime_api::temporal::plain_month_day_with::<V> as *const (), 1),
+        ("toJSON", oxide_builtins_temporal::temporal::plain_month_day_to_json::<V> as *const (), 0),
+        (
+            "toLocaleString",
+            oxide_builtins_temporal::temporal::plain_month_day_to_locale_string::<V> as *const (),
+            0,
+        ),
+        (
+            "valueOf",
+            oxide_builtins_temporal::temporal::plain_month_day_value_of::<V> as *const (),
+            0,
+        ),
+        ("equals", oxide_builtins_temporal::temporal::plain_month_day_equals::<V> as *const (), 1),
+        ("with", oxide_builtins_temporal::temporal::plain_month_day_with::<V> as *const (), 1),
         (
             "toPlainDate",
-            oxide_runtime_api::temporal::plain_month_day_to_plain_date::<V> as *const (),
+            oxide_builtins_temporal::temporal::plain_month_day_to_plain_date::<V> as *const (),
             1,
         ),
-        ("add", oxide_runtime_api::temporal::plain_month_day_add::<V> as *const (), 1),
-        ("subtract", oxide_runtime_api::temporal::plain_month_day_subtract::<V> as *const (), 1),
-        ("round", oxide_runtime_api::temporal::plain_month_day_round::<V> as *const (), 1),
+        ("add", oxide_builtins_temporal::temporal::plain_month_day_add::<V> as *const (), 1),
+        (
+            "subtract",
+            oxide_builtins_temporal::temporal::plain_month_day_subtract::<V> as *const (),
+            1,
+        ),
+        ("round", oxide_builtins_temporal::temporal::plain_month_day_round::<V> as *const (), 1),
     ] {
         specs.push(BuiltinSpec::proto_method(
             name,
@@ -2086,11 +2220,15 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
         BuiltinCtorSlot::TemporalPlainYearMonthConstructor,
         2,
         2,
-        oxide_runtime_api::temporal::plain_year_month_constructor::<V> as *const (),
+        oxide_builtins_temporal::temporal::plain_year_month_constructor::<V> as *const (),
     ));
     for (name, fn_ptr, nargs) in [
-        ("from", oxide_runtime_api::temporal::plain_year_month_from::<V> as *const (), 1),
-        ("compare", oxide_runtime_api::temporal::plain_year_month_compare::<V> as *const (), 2),
+        ("from", oxide_builtins_temporal::temporal::plain_year_month_from::<V> as *const (), 1),
+        (
+            "compare",
+            oxide_builtins_temporal::temporal::plain_year_month_compare::<V> as *const (),
+            2,
+        ),
     ] {
         specs.push(BuiltinSpec::ctor_method(
             name,
@@ -2100,22 +2238,34 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
         ));
     }
     for (name, getter) in [
-        ("year", oxide_runtime_api::temporal::plain_year_month_year::<V> as *const ()),
-        ("month", oxide_runtime_api::temporal::plain_year_month_month::<V> as *const ()),
-        ("monthCode", oxide_runtime_api::temporal::plain_year_month_month_code::<V> as *const ()),
-        ("calendarId", oxide_runtime_api::temporal::plain_year_month_calendar_id::<V> as *const ()),
+        ("year", oxide_builtins_temporal::temporal::plain_year_month_year::<V> as *const ()),
+        ("month", oxide_builtins_temporal::temporal::plain_year_month_month::<V> as *const ()),
+        (
+            "monthCode",
+            oxide_builtins_temporal::temporal::plain_year_month_month_code::<V> as *const (),
+        ),
+        (
+            "calendarId",
+            oxide_builtins_temporal::temporal::plain_year_month_calendar_id::<V> as *const (),
+        ),
         (
             "daysInMonth",
-            oxide_runtime_api::temporal::plain_year_month_days_in_month::<V> as *const (),
+            oxide_builtins_temporal::temporal::plain_year_month_days_in_month::<V> as *const (),
         ),
-        ("daysInYear", oxide_runtime_api::temporal::plain_year_month_days_in_year::<V> as *const ()),
+        (
+            "daysInYear",
+            oxide_builtins_temporal::temporal::plain_year_month_days_in_year::<V> as *const (),
+        ),
         (
             "monthsInYear",
-            oxide_runtime_api::temporal::plain_year_month_months_in_year::<V> as *const (),
+            oxide_builtins_temporal::temporal::plain_year_month_months_in_year::<V> as *const (),
         ),
-        ("inLeapYear", oxide_runtime_api::temporal::plain_year_month_in_leap_year::<V> as *const ()),
-        ("era", oxide_runtime_api::temporal::plain_year_month_era::<V> as *const ()),
-        ("eraYear", oxide_runtime_api::temporal::plain_year_month_era_year::<V> as *const ()),
+        (
+            "inLeapYear",
+            oxide_builtins_temporal::temporal::plain_year_month_in_leap_year::<V> as *const (),
+        ),
+        ("era", oxide_builtins_temporal::temporal::plain_year_month_era::<V> as *const ()),
+        ("eraYear", oxide_builtins_temporal::temporal::plain_year_month_era_year::<V> as *const ()),
     ] {
         specs.push(BuiltinSpec::proto_accessor_getter(
             name,
@@ -2124,26 +2274,38 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
         ));
     }
     for (name, fn_ptr, nargs) in [
-        ("toString", oxide_runtime_api::temporal::plain_year_month_to_string::<V> as *const (), 0),
-        ("toJSON", oxide_runtime_api::temporal::plain_year_month_to_json::<V> as *const (), 0),
         (
-            "toLocaleString",
-            oxide_runtime_api::temporal::plain_year_month_to_locale_string::<V> as *const (),
+            "toString",
+            oxide_builtins_temporal::temporal::plain_year_month_to_string::<V> as *const (),
             0,
         ),
-        ("valueOf", oxide_runtime_api::temporal::plain_year_month_value_of::<V> as *const (), 0),
-        ("equals", oxide_runtime_api::temporal::plain_year_month_equals::<V> as *const (), 1),
-        ("add", oxide_runtime_api::temporal::plain_year_month_add::<V> as *const (), 1),
-        ("subtract", oxide_runtime_api::temporal::plain_year_month_subtract::<V> as *const (), 1),
-        ("with", oxide_runtime_api::temporal::plain_year_month_with::<V> as *const (), 1),
+        ("toJSON", oxide_builtins_temporal::temporal::plain_year_month_to_json::<V> as *const (), 0),
         (
-            "toPlainDate",
-            oxide_runtime_api::temporal::plain_year_month_to_plain_date::<V> as *const (),
+            "toLocaleString",
+            oxide_builtins_temporal::temporal::plain_year_month_to_locale_string::<V> as *const (),
+            0,
+        ),
+        (
+            "valueOf",
+            oxide_builtins_temporal::temporal::plain_year_month_value_of::<V> as *const (),
+            0,
+        ),
+        ("equals", oxide_builtins_temporal::temporal::plain_year_month_equals::<V> as *const (), 1),
+        ("add", oxide_builtins_temporal::temporal::plain_year_month_add::<V> as *const (), 1),
+        (
+            "subtract",
+            oxide_builtins_temporal::temporal::plain_year_month_subtract::<V> as *const (),
             1,
         ),
-        ("until", oxide_runtime_api::temporal::plain_year_month_until::<V> as *const (), 1),
-        ("since", oxide_runtime_api::temporal::plain_year_month_since::<V> as *const (), 1),
-        ("round", oxide_runtime_api::temporal::plain_year_month_round::<V> as *const (), 1),
+        ("with", oxide_builtins_temporal::temporal::plain_year_month_with::<V> as *const (), 1),
+        (
+            "toPlainDate",
+            oxide_builtins_temporal::temporal::plain_year_month_to_plain_date::<V> as *const (),
+            1,
+        ),
+        ("until", oxide_builtins_temporal::temporal::plain_year_month_until::<V> as *const (), 1),
+        ("since", oxide_builtins_temporal::temporal::plain_year_month_since::<V> as *const (), 1),
+        ("round", oxide_builtins_temporal::temporal::plain_year_month_round::<V> as *const (), 1),
     ] {
         specs.push(BuiltinSpec::proto_method(
             name,
@@ -2188,8 +2350,12 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
     // Intl 命名空间：global 槽、2 个静态方法与 @@toStringTag。
     specs.push(BuiltinSpec::global_value("Intl", BuiltinCtorSlot::IntlObject));
     for (name, fn_ptr, nargs) in [
-        ("getCanonicalLocales", oxide_runtime_api::intl::get_canonical_locales::<V> as *const (), 1),
-        ("supportedValuesOf", oxide_runtime_api::intl::supported_values_of::<V> as *const (), 1),
+        (
+            "getCanonicalLocales",
+            oxide_builtins_intl::intl::get_canonical_locales::<V> as *const (),
+            1,
+        ),
+        ("supportedValuesOf", oxide_builtins_intl::intl::supported_values_of::<V> as *const (), 1),
     ] {
         specs.push(BuiltinSpec::ctor_method(name, BuiltinCtorSlot::IntlObject, nargs, fn_ptr));
     }
@@ -2204,70 +2370,70 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
         (
             "NumberFormat",
             BuiltinCtorSlot::IntlNumberFormatConstructor,
-            oxide_runtime_api::intl::number_format_constructor::<V> as *const (),
+            oxide_builtins_intl::intl::number_format_constructor::<V> as *const (),
             0,
             "Intl.NumberFormat",
         ),
         (
             "DateTimeFormat",
             BuiltinCtorSlot::IntlDateTimeFormatConstructor,
-            oxide_runtime_api::intl::date_time_format_constructor::<V> as *const (),
+            oxide_builtins_intl::intl::date_time_format_constructor::<V> as *const (),
             0,
             "Intl.DateTimeFormat",
         ),
         (
             "Collator",
             BuiltinCtorSlot::IntlCollatorConstructor,
-            oxide_runtime_api::intl::collator_constructor::<V> as *const (),
+            oxide_builtins_intl::intl::collator_constructor::<V> as *const (),
             0,
             "Intl.Collator",
         ),
         (
             "PluralRules",
             BuiltinCtorSlot::IntlPluralRulesConstructor,
-            oxide_runtime_api::intl::plural_rules_constructor::<V> as *const (),
+            oxide_builtins_intl::intl::plural_rules_constructor::<V> as *const (),
             0,
             "Intl.PluralRules",
         ),
         (
             "ListFormat",
             BuiltinCtorSlot::IntlListFormatConstructor,
-            oxide_runtime_api::intl::list_format_constructor::<V> as *const (),
+            oxide_builtins_intl::intl::list_format_constructor::<V> as *const (),
             0,
             "Intl.ListFormat",
         ),
         (
             "RelativeTimeFormat",
             BuiltinCtorSlot::IntlRelativeTimeFormatConstructor,
-            oxide_runtime_api::intl::relative_time_format_constructor::<V> as *const (),
+            oxide_builtins_intl::intl::relative_time_format_constructor::<V> as *const (),
             0,
             "Intl.RelativeTimeFormat",
         ),
         (
             "DisplayNames",
             BuiltinCtorSlot::IntlDisplayNamesConstructor,
-            oxide_runtime_api::intl::display_names_constructor::<V> as *const (),
+            oxide_builtins_intl::intl::display_names_constructor::<V> as *const (),
             2,
             "Intl.DisplayNames",
         ),
         (
             "Segmenter",
             BuiltinCtorSlot::IntlSegmenterConstructor,
-            oxide_runtime_api::intl::segmenter_constructor::<V> as *const (),
+            oxide_builtins_intl::intl::segmenter_constructor::<V> as *const (),
             0,
             "Intl.Segmenter",
         ),
         (
             "Locale",
             BuiltinCtorSlot::IntlLocaleConstructor,
-            oxide_runtime_api::intl::locale_constructor::<V> as *const (),
+            oxide_builtins_intl::intl::locale_constructor::<V> as *const (),
             1,
             "Intl.Locale",
         ),
         (
             "DurationFormat",
             BuiltinCtorSlot::IntlDurationFormatConstructor,
-            oxide_runtime_api::intl::duration_format_constructor::<V> as *const (),
+            oxide_builtins_intl::intl::duration_format_constructor::<V> as *const (),
             0,
             "Intl.DurationFormat",
         ),
@@ -2277,7 +2443,7 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
             "supportedLocalesOf",
             ctor_slot,
             1,
-            oxide_runtime_api::intl::supported_locales_of::<V> as *const (),
+            oxide_builtins_intl::intl::supported_locales_of::<V> as *const (),
         ));
         specs.push(BuiltinSpec::symbol_data_prop(
             tag,
@@ -2290,17 +2456,17 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
     specs.push(BuiltinSpec::proto_accessor_getter(
         "format",
         BuiltinCtorSlot::IntlNumberFormatConstructor,
-        oxide_runtime_api::intl::number_format_format_getter::<V> as *const (),
+        oxide_builtins_intl::intl::number_format_format_getter::<V> as *const (),
     ));
     for (name, fn_ptr, nargs) in [
         (
             "formatToParts",
-            oxide_runtime_api::intl::number_format_format_to_parts::<V> as *const (),
+            oxide_builtins_intl::intl::number_format_format_to_parts::<V> as *const (),
             1,
         ),
         (
             "resolvedOptions",
-            oxide_runtime_api::intl::number_format_resolved_options::<V> as *const (),
+            oxide_builtins_intl::intl::number_format_resolved_options::<V> as *const (),
             0,
         ),
     ] {
@@ -2312,11 +2478,11 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
         ));
     }
     for (name, fn_ptr, nargs) in [
-        ("select", oxide_runtime_api::intl::plural_rules_select::<V> as *const (), 1),
-        ("selectRange", oxide_runtime_api::intl::plural_rules_select_range::<V> as *const (), 2),
+        ("select", oxide_builtins_intl::intl::plural_rules_select::<V> as *const (), 1),
+        ("selectRange", oxide_builtins_intl::intl::plural_rules_select_range::<V> as *const (), 2),
         (
             "resolvedOptions",
-            oxide_runtime_api::intl::plural_rules_resolved_options::<V> as *const (),
+            oxide_builtins_intl::intl::plural_rules_resolved_options::<V> as *const (),
             0,
         ),
     ] {
@@ -2331,23 +2497,27 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
     specs.push(BuiltinSpec::proto_accessor_getter(
         "format",
         BuiltinCtorSlot::IntlDateTimeFormatConstructor,
-        oxide_runtime_api::intl::date_time_format_format_getter::<V> as *const (),
+        oxide_builtins_intl::intl::date_time_format_format_getter::<V> as *const (),
     ));
     for (name, fn_ptr, nargs) in [
-        ("formatRange", oxide_runtime_api::intl::date_time_format_format_range::<V> as *const (), 2),
+        (
+            "formatRange",
+            oxide_builtins_intl::intl::date_time_format_format_range::<V> as *const (),
+            2,
+        ),
         (
             "formatRangeToParts",
-            oxide_runtime_api::intl::date_time_format_format_range_to_parts::<V> as *const (),
+            oxide_builtins_intl::intl::date_time_format_format_range_to_parts::<V> as *const (),
             2,
         ),
         (
             "formatToParts",
-            oxide_runtime_api::intl::date_time_format_format_to_parts::<V> as *const (),
+            oxide_builtins_intl::intl::date_time_format_format_to_parts::<V> as *const (),
             1,
         ),
         (
             "resolvedOptions",
-            oxide_runtime_api::intl::date_time_format_resolved_options::<V> as *const (),
+            oxide_builtins_intl::intl::date_time_format_resolved_options::<V> as *const (),
             0,
         ),
     ] {
@@ -2362,13 +2532,13 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
     specs.push(BuiltinSpec::proto_accessor_getter(
         "compare",
         BuiltinCtorSlot::IntlCollatorConstructor,
-        oxide_runtime_api::intl::collator_compare_getter::<V> as *const (),
+        oxide_builtins_intl::intl::collator_compare_getter::<V> as *const (),
     ));
     specs.push(BuiltinSpec::proto_method(
         "resolvedOptions",
         BuiltinCtorSlot::IntlCollatorConstructor,
         0,
-        oxide_runtime_api::intl::collator_resolved_options::<V> as *const (),
+        oxide_builtins_intl::intl::collator_resolved_options::<V> as *const (),
     ));
     // Event 族四组构造器（global 槽与构造器面 length 2，native 形参 2）。
     for (name, ctor_slot, ctor_fn) in [

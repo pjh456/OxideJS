@@ -1,0 +1,25 @@
+[package]
+name = "oxide_builtins_intl"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+rust-version.workspace = true
+description = "OxideJS - Intl feature domain (Locale, ten constructor/prototype pairs, getCanonicalLocales) over ICU4X blob data"
+
+[dependencies]
+oxide_builtins_temporal = { path = "../temporal" }
+oxide_runtime_api = { path = "../../oxide_runtime_api" }
+oxide_types = { path = "../../oxide_types" }
+oxide_kernel = { path = "../../oxide_kernel" }
+icu.workspace = true
+icu_experimental.workspace = true
+icu_provider.workspace = true
+icu_provider_blob.workspace = true
+icu_locale_fallback.workspace = true
+fixed_decimal.workspace = true
+writeable.workspace = true
+tinystr.workspace = true
+regex.workspace = true
+
+[lints]
+workspace = true

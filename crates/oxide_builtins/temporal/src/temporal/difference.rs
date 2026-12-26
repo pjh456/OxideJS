@@ -603,11 +603,11 @@ pub(crate) fn parse_difference_settings<H: VmHost>(
         (None, 1.0, "trunc".to_string(), default_smallest.to_string())
     } else {
         if !options_value.is_object() {
-            return Err(crate::error::create_type_error(vm, "options must be an object"));
+            return Err(oxide_runtime_api::error::create_type_error(vm, "options must be an object"));
         }
         let options_ptr = options_value.as_js_object_ptr();
         if options_ptr.is_null() {
-            return Err(crate::error::create_type_error(vm, "options must be an object"));
+            return Err(oxide_runtime_api::error::create_type_error(vm, "options must be an object"));
         }
         let options = unsafe { &*options_ptr };
         let largest_raw = match temporal_option_value(vm, options, options_value, "largestUnit") {
@@ -635,7 +635,7 @@ pub(crate) fn parse_difference_settings<H: VmHost>(
 
     let smallest_index = match unit_index(&smallest_raw) {
         Some(index) => index,
-        None => return Err(crate::error::create_range_error(vm, "invalid smallestUnit")),
+        None => return Err(oxide_runtime_api::error::create_range_error(vm, "invalid smallestUnit")),
     };
     // auto/缺省：LargerOfTwoTemporalUnits(default_largest, smallestUnit)。
     // 索引 0=year…3=day…9=nanosecond，更大单位取更小索引，故为 min(default_largest, smallest)。
@@ -643,29 +643,29 @@ pub(crate) fn parse_difference_settings<H: VmHost>(
         Some(value) if value == "auto" => smallest_index.min(default_largest),
         Some(value) => match unit_index(&value) {
             Some(index) => index,
-            None => return Err(crate::error::create_range_error(vm, "invalid largestUnit")),
+            None => return Err(oxide_runtime_api::error::create_range_error(vm, "invalid largestUnit")),
         },
         None => smallest_index.min(default_largest),
     };
     if largest_index > smallest_index {
-        return Err(crate::error::create_range_error(vm, "smallestUnit exceeds largestUnit"));
+        return Err(oxide_runtime_api::error::create_range_error(vm, "smallestUnit exceeds largestUnit"));
     }
     let Some(mode) = instant_rounding_mode(&mode_value) else {
-        return Err(crate::error::create_range_error(vm, "invalid roundingMode"));
+        return Err(oxide_runtime_api::error::create_range_error(vm, "invalid roundingMode"));
     };
     if !increment_value.is_finite() {
-        return Err(crate::error::create_range_error(vm, "invalid roundingIncrement"));
+        return Err(oxide_runtime_api::error::create_range_error(vm, "invalid roundingIncrement"));
     }
     let increment = increment_value.trunc();
     if !(1.0..=1_000_000_000.0).contains(&increment) {
-        return Err(crate::error::create_range_error(vm, "invalid roundingIncrement"));
+        return Err(oxide_runtime_api::error::create_range_error(vm, "invalid roundingIncrement"));
     }
     let increment = increment as i128;
     const UNIT_LIMITS: [i128; 6] = [24, 60, 60, 1_000, 1_000, 1_000];
     if smallest_index >= 4 {
         let limit = UNIT_LIMITS[smallest_index - 4];
         if increment >= limit || limit % increment != 0 {
-            return Err(crate::error::create_range_error(vm, "invalid roundingIncrement"));
+            return Err(oxide_runtime_api::error::create_range_error(vm, "invalid roundingIncrement"));
         }
     }
     Ok(DifferenceSettings {
@@ -691,11 +691,11 @@ pub(crate) fn parse_year_month_difference_settings<H: VmHost>(
         (None, 1.0, "trunc".to_string(), default_smallest.to_string())
     } else {
         if !options_value.is_object() {
-            return Err(crate::error::create_type_error(vm, "options must be an object"));
+            return Err(oxide_runtime_api::error::create_type_error(vm, "options must be an object"));
         }
         let options_ptr = options_value.as_js_object_ptr();
         if options_ptr.is_null() {
-            return Err(crate::error::create_type_error(vm, "options must be an object"));
+            return Err(oxide_runtime_api::error::create_type_error(vm, "options must be an object"));
         }
         let options = unsafe { &*options_ptr };
         let largest_raw = match temporal_option_value(vm, options, options_value, "largestUnit") {
@@ -723,29 +723,29 @@ pub(crate) fn parse_year_month_difference_settings<H: VmHost>(
 
     let smallest_index = match plain_year_month_unit_index(&smallest_raw) {
         Some(index) => index,
-        None => return Err(crate::error::create_range_error(vm, "invalid smallestUnit")),
+        None => return Err(oxide_runtime_api::error::create_range_error(vm, "invalid smallestUnit")),
     };
     // auto/缺省：LargerOfTwoTemporalUnits(year, smallestUnit)。更大单位取更小索引。
     let largest_index = match largest_raw {
         Some(value) if value == "auto" => smallest_index.min(default_largest),
         Some(value) => match plain_year_month_unit_index(&value) {
             Some(index) => index,
-            None => return Err(crate::error::create_range_error(vm, "invalid largestUnit")),
+            None => return Err(oxide_runtime_api::error::create_range_error(vm, "invalid largestUnit")),
         },
         None => smallest_index.min(default_largest),
     };
     if largest_index > smallest_index {
-        return Err(crate::error::create_range_error(vm, "smallestUnit exceeds largestUnit"));
+        return Err(oxide_runtime_api::error::create_range_error(vm, "smallestUnit exceeds largestUnit"));
     }
     let Some(mode) = instant_rounding_mode(&mode_value) else {
-        return Err(crate::error::create_range_error(vm, "invalid roundingMode"));
+        return Err(oxide_runtime_api::error::create_range_error(vm, "invalid roundingMode"));
     };
     if !increment_value.is_finite() {
-        return Err(crate::error::create_range_error(vm, "invalid roundingIncrement"));
+        return Err(oxide_runtime_api::error::create_range_error(vm, "invalid roundingIncrement"));
     }
     let increment = increment_value.trunc();
     if !(1.0..=1_000_000_000.0).contains(&increment) {
-        return Err(crate::error::create_range_error(vm, "invalid roundingIncrement"));
+        return Err(oxide_runtime_api::error::create_range_error(vm, "invalid roundingIncrement"));
     }
     Ok(DifferenceSettings {
         largest_index,
@@ -843,6 +843,7 @@ pub(crate) fn nudge_iso_difference<H: VmHost>(
             }
         }
     })();
-    let duration = result.map_err(|_| crate::error::create_range_error(vm, "difference is out of range"))?;
+    let duration =
+        result.map_err(|_| oxide_runtime_api::error::create_range_error(vm, "difference is out of range"))?;
     Ok(super::adapter::duration_to_slots(&duration))
 }

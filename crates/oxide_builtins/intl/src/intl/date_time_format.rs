@@ -25,7 +25,7 @@ use super::native::{engine_error, make_array_from_list};
 use super::number_format::{
     get_option, get_option_enum, new_plain_object, parse_locale, receiver, resolve_locales, set_prop, unwrap_intl,
 };
-use crate::temporal::time_zone::zone_offset_seconds;
+use oxide_builtins_temporal::temporal::time_zone::zone_offset_seconds;
 
 /// 解析后的 DateTimeFormat 选项（构造期决议，存于实例命名键的 JS 对象）。
 #[derive(Clone)]
@@ -112,7 +112,7 @@ fn parse_dtf_options<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<ResolvedDtf, 
         "gregory".to_string()
     };
     if !is_uli_calendar(&calendar) {
-        return Err(crate::error::create_range_error(vm, "invalid calendar"));
+        return Err(oxide_runtime_api::error::create_range_error(vm, "invalid calendar"));
     }
     let numbering_system = if !nu_opt.is_undefined() {
         let ns = to_string_full(nu_opt, vm).map_err(|e| engine_error(vm, &e))?;
@@ -173,7 +173,7 @@ fn parse_dtf_options<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<ResolvedDtf, 
     } else {
         let n = to_number_full(frac_opt, vm).map_err(|e| engine_error(vm, &e))?;
         if !n.is_finite() || n.fract() != 0.0 || !(1.0..=3.0).contains(&n) {
-            return Err(crate::error::create_range_error(vm, "fractionalSecondDigits out of range"));
+            return Err(oxide_runtime_api::error::create_range_error(vm, "fractionalSecondDigits out of range"));
         }
         Some(n as u8)
     };
@@ -202,7 +202,10 @@ fn parse_dtf_options<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<ResolvedDtf, 
 
     let (date_style, time_style, skeleton, fields) = if date_style.is_some() || time_style.is_some() {
         if any_explicit {
-            return Err(crate::error::create_type_error(vm, "dateStyle/timeStyle conflict with components"));
+            return Err(oxide_runtime_api::error::create_type_error(
+                vm,
+                "dateStyle/timeStyle conflict with components",
+            ));
         }
         let skel = style_skeleton(date_style.as_deref(), time_style.as_deref(), hour_cycle.as_deref());
         let fields = style_fields(date_style.as_deref(), time_style.as_deref(), hour_cycle.as_deref());
@@ -497,10 +500,10 @@ fn resolve_time_zone<H: VmHost>(vm: &mut H, tz: &str) -> Result<String, JsValue>
     if let Some(off) = parse_offset_string(trimmed) {
         return Ok(format_offset_zone(off));
     }
-    if let Some(name) = crate::temporal::time_zone::tz_canonical_name_ci(trimmed) {
+    if let Some(name) = oxide_builtins_temporal::temporal::time_zone::tz_canonical_name_ci(trimmed) {
         return Ok(name.to_string());
     }
-    Err(crate::error::create_range_error(vm, "invalid time zone"))
+    Err(oxide_runtime_api::error::create_range_error(vm, "invalid time zone"))
 }
 
 /// 偏移串按 ECMA-402 UTCOffset 文法解析为秒：±HH、±HHMM、±HH:MM、±HH:MM:SS。
@@ -734,7 +737,7 @@ pub fn date_time_format_bound_format<H: VmHost>(vm: &mut H, args: &[u8]) -> Nati
 fn to_epoch_ms<H: VmHost>(vm: &mut H, value: JsValue) -> Result<i64, JsValue> {
     let x = to_number_full(value, vm).map_err(|e| engine_error(vm, &e))?;
     if x.is_nan() || x.abs() > 8.64e15 {
-        return Err(crate::error::create_range_error(vm, "invalid time value"));
+        return Err(oxide_runtime_api::error::create_range_error(vm, "invalid time value"));
     }
     Ok(x as i64)
 }

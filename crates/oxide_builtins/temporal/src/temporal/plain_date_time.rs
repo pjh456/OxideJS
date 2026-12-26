@@ -28,7 +28,7 @@ use super::{
 pub fn plain_date_time_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let ctor_proto = vm.builtin_proto(ProtoKind::PlainDateTimeProto);
     if !is_ctor_call(vm, args, ctor_proto) {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "Class constructor Temporal.PlainDateTime cannot be invoked without 'new'",
         ));
@@ -69,20 +69,20 @@ pub fn plain_date_time_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> Native
         nanosecond_value,
     ];
     if components.iter().any(|value| !value.is_finite()) {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid date-time component"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid date-time component"));
     }
 
     // f64 截断后可能超出目标整型范围，先做有界转换。
     let year = if year_value >= i32::MIN as f64 && year_value <= i32::MAX as f64 {
         year_value as i32
     } else {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid year"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid year"));
     };
     let mut to_u32 = |v: f64| -> Result<u32, JsValue> {
         if v >= 0.0 && v <= u32::MAX as f64 {
             Ok(v as u32)
         } else {
-            Err(crate::error::create_range_error(vm, "invalid date-time component"))
+            Err(oxide_runtime_api::error::create_range_error(vm, "invalid date-time component"))
         }
     };
     let month = native_try!(to_u32(month_value));
@@ -98,7 +98,7 @@ pub fn plain_date_time_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> Native
         || !valid_iso_date(year, month, day)
         || !valid_plain_time(hour, minute, second, millisecond, microsecond, nanosecond)
     {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid date-time component"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid date-time component"));
     }
 
     let calendar = if args.len() > 10 && !vm.reg(args[10]).is_undefined() {
@@ -114,7 +114,7 @@ pub fn plain_date_time_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> Native
         + microsecond as f64 * 1_000.0
         + nanosecond as f64;
     if !valid_plain_date_time_range(year, month, day, total_ns) {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid date-time component"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid date-time component"));
     }
     let calendar_value = vm.new_string(&calendar);
     initialize_temporal_receiver(
@@ -141,14 +141,14 @@ fn plain_date_time_like_parts<H: VmHost>(
     if value.is_string() {
         return parse_plain_date_time_string(&to_string(value))
             .map(|(year, month, day, total_ns)| (year, month, day, total_ns, None))
-            .map_err(|_| crate::error::create_range_error(vm, "invalid ISO 8601 date-time"));
+            .map_err(|_| oxide_runtime_api::error::create_range_error(vm, "invalid ISO 8601 date-time"));
     }
     if !value.is_object() {
-        return Err(crate::error::create_type_error(vm, "cannot convert to PlainDateTime"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "cannot convert to PlainDateTime"));
     }
     let ptr = value.as_js_object_ptr();
     if ptr.is_null() {
-        return Err(crate::error::create_type_error(vm, "cannot convert to PlainDateTime"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "cannot convert to PlainDateTime"));
     }
     let obj = unsafe { &*ptr };
     if obj.is_plain_date_time_obj() {
@@ -184,7 +184,10 @@ pub fn plain_date_time_from<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
         let (year, month, day, total_ns) = match parse_plain_date_time_string(&to_string(value)) {
             Ok(parts) => parts,
             Err(_) => {
-                return NativeResult::Err(crate::error::create_range_error(vm, "invalid ISO 8601 date-time"));
+                return NativeResult::Err(oxide_runtime_api::error::create_range_error(
+                    vm,
+                    "invalid ISO 8601 date-time",
+                ));
             }
         };
         native_try!(temporal_overflow(vm, args));
@@ -248,7 +251,7 @@ pub fn plain_date_time_with<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
     native_try!(reject_partial_object_with_calendar_or_time_zone(vm, value));
     let vptr = value.as_js_object_ptr();
     if vptr.is_null() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "invalid argument"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "invalid argument"));
     }
     let vobj = unsafe { &*vptr };
     // 读序由规范固定：day → hour → microsecond → millisecond → minute → month
@@ -328,17 +331,17 @@ pub fn plain_date_time_with<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
     .iter()
     .all(|raw| raw.is_undefined())
     {
-        return NativeResult::Err(crate::error::create_type_error(vm, "no properties present"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "no properties present"));
     }
     // 月/日小于 1 的 RangeError 先于 options 校验抛出。
     if let Some(month) = month {
         if month < 1.0 {
-            return NativeResult::Err(crate::error::create_range_error(vm, "invalid month"));
+            return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid month"));
         }
     }
     if let Some(day) = day {
         if day < 1.0 {
-            return NativeResult::Err(crate::error::create_range_error(vm, "invalid day"));
+            return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid day"));
         }
     }
     let constrain = native_try!(temporal_overflow(vm, args));
@@ -400,7 +403,8 @@ plain_date_time_date_getter!(plain_date_time_day, 2);
 
 fn plain_date_time_naive<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<NaiveDate, JsValue> {
     let (year, month, day, _) = plain_date_time_parts(vm, args)?;
-    NaiveDate::from_ymd_opt(year, month, day).ok_or_else(|| crate::error::create_range_error(vm, "invalid date"))
+    NaiveDate::from_ymd_opt(year, month, day)
+        .ok_or_else(|| oxide_runtime_api::error::create_range_error(vm, "invalid date"))
 }
 
 /// `Temporal.PlainDateTime.prototype.dayOfWeek` getter。
@@ -565,11 +569,11 @@ pub fn plain_date_time_to_zoned_datetime<H: VmHost>(vm: &mut H, args: &[u8]) -> 
         "compatible".to_string()
     } else {
         if !options.is_object() {
-            return NativeResult::Err(crate::error::create_type_error(vm, "options must be an object"));
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "options must be an object"));
         }
         let ptr = options.as_js_object_ptr();
         if ptr.is_null() {
-            return NativeResult::Err(crate::error::create_type_error(vm, "options must be an object"));
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "options must be an object"));
         }
         let options_obj = unsafe { &*ptr };
         let raw = native_try!(temporal_option_value(vm, options_obj, options, "disambiguation"));
@@ -578,7 +582,7 @@ pub fn plain_date_time_to_zoned_datetime<H: VmHost>(vm: &mut H, args: &[u8]) -> 
         } else {
             let value = native_try!(temporal_option_string(vm, raw));
             if !matches!(value.as_str(), "compatible" | "earlier" | "later" | "reject") {
-                return NativeResult::Err(crate::error::create_range_error(vm, "invalid disambiguation"));
+                return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid disambiguation"));
             }
             value
         }
@@ -614,7 +618,7 @@ pub fn plain_date_time_with_calendar<H: VmHost>(vm: &mut H, args: &[u8]) -> Nati
     native_try!(ensure_plain_date_time(vm, obj));
     let calendar_value = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
     if calendar_value.is_undefined() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "calendar is required"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "calendar is required"));
     }
     let calendar = native_try!(temporal_calendar_id(vm, calendar_value)).unwrap_or_else(|| "iso8601".to_string());
     make_plain_date_time(
@@ -648,14 +652,14 @@ pub fn plain_date_time_with_plain_time<H: VmHost>(vm: &mut H, args: &[u8]) -> Na
     let time_like = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
     let time_ns = native_try!(plain_time_like_ns(vm, time_like));
     if !valid_plain_date_time_range(year, month, day, time_ns) {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid date-time"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid date-time"));
     }
     make_plain_date_time(vm, year, month, day, time_ns, &calendar)
 }
 
 /// Temporal 对象禁止隐式转换为原始值。
 pub fn plain_date_time_value_of<H: VmHost>(vm: &mut H, _args: &[u8]) -> NativeResult {
-    NativeResult::Err(crate::error::create_type_error(vm, "Temporal.PlainDateTime has no valueOf"))
+    NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "Temporal.PlainDateTime has no valueOf"))
 }
 
 /// 格式化 PlainDateTime 本地 ISO 日期时间（无偏移），可裁秒与小数位并追加日历注解。
@@ -706,11 +710,11 @@ pub fn plain_date_time_to_string<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeRe
         ("auto".to_string(), FractionalSecondDigitsInput::Auto, "trunc".to_string(), None)
     } else {
         if !options_value.is_object() {
-            return NativeResult::Err(crate::error::create_type_error(vm, "options must be an object"));
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "options must be an object"));
         }
         let options_ptr = options_value.as_js_object_ptr();
         if options_ptr.is_null() {
-            return NativeResult::Err(crate::error::create_type_error(vm, "options must be an object"));
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "options must be an object"));
         }
         let options = unsafe { &*options_ptr };
         let calendar_raw = native_try!(temporal_option_value(vm, options, options_value, "calendarName"));
@@ -744,11 +748,11 @@ pub fn plain_date_time_to_string<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeRe
 
     match calendar_name.as_str() {
         "auto" | "always" | "never" | "critical" => {}
-        _ => return NativeResult::Err(crate::error::create_range_error(vm, "invalid calendarName")),
+        _ => return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid calendarName")),
     }
     let fractional_digits = native_try!(parse_fractional_second_digits(vm, fractional_input));
     let Some(mode) = instant_rounding_mode(&mode_value) else {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid rounding mode"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid rounding mode"));
     };
     let (quantum_ns, include_seconds, output_digits) = match smallest_value.as_deref() {
         Some("minute" | "minutes") => (60_000_000_000, false, Some(0)),
@@ -756,7 +760,7 @@ pub fn plain_date_time_to_string<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeRe
         Some("millisecond" | "milliseconds") => (1_000_000, true, Some(3)),
         Some("microsecond" | "microseconds") => (1_000, true, Some(6)),
         Some("nanosecond" | "nanoseconds") => (1, true, Some(9)),
-        Some(_) => return NativeResult::Err(crate::error::create_range_error(vm, "invalid smallest unit")),
+        Some(_) => return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid smallest unit")),
         None => match fractional_digits {
             Some(digits) => (10_i128.pow((9 - digits) as u32), true, Some(digits)),
             None => (1, true, None),
@@ -764,14 +768,14 @@ pub fn plain_date_time_to_string<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeRe
     };
     const DAY_NS: i128 = 86_400_000_000_000;
     let Some(rounded_ns) = round_instant_ns(total_ns as i128, quantum_ns, mode) else {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid date-time"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid date-time"));
     };
     let extra_days = rounded_ns / DAY_NS;
     let time_ns = rounded_ns % DAY_NS;
     let total_days = days_from_civil(i128::from(year), i128::from(month), i128::from(day)) + extra_days;
     let (year, month, day) = civil_from_days(total_days);
     if !valid_plain_date_time_range(year as i32, month as u32, day as u32, time_ns as f64) {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid date-time"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid date-time"));
     }
     let output = format_plain_date_time_iso(
         year as i32,
@@ -833,7 +837,7 @@ fn plain_date_time_apply_duration<H: VmHost>(vm: &mut H, args: &[u8], sign: i64)
         + i128::from(result.nanosecond());
     let (yy, mm, dd) = (result.year() as i128, result.month() as i128, result.day() as i128);
     if !valid_plain_date_time_range(yy as i32, mm as u32, dd as u32, new_time_ns as f64) {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid date-time"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid date-time"));
     }
     make_plain_date_time(vm, yy as i32, mm as u32, dd as u32, new_time_ns as f64, &calendar)
 }
@@ -933,10 +937,10 @@ pub fn plain_date_time_round<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult
     let round_to = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
     let (increment, mode, unit_value) = native_try!(parse_round_options(vm, round_to));
     let Some(unit_value) = unit_value else {
-        return NativeResult::Err(crate::error::create_range_error(vm, "smallestUnit is required"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "smallestUnit is required"));
     };
     let Some((unit_ns, max_increment)) = plain_date_time_round_unit(&unit_value) else {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid smallest unit"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid smallest unit"));
     };
     const DAY_NS: i128 = 86_400_000_000_000;
     // 真因子校验：day 为闭区间（上界 1，仅 increment=1 合法）；时间单位增量须严格小于
@@ -947,10 +951,13 @@ pub fn plain_date_time_round<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult
         increment < max_increment && max_increment % increment == 0
     };
     if !increment_valid {
-        return NativeResult::Err(crate::error::create_range_error(vm, "rounding increment must divide a day"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(
+            vm,
+            "rounding increment must divide a day",
+        ));
     }
     let unit = native_try!(adapter::unit_from_value(&unit_value)
-        .ok_or_else(|| crate::error::create_range_error(vm, "invalid smallest unit")));
+        .ok_or_else(|| oxide_runtime_api::error::create_range_error(vm, "invalid smallest unit")));
     let dt = native_try!(adapter::map_temporal(
         vm,
         adapter::plain_date_time((i128::from(year), i128::from(month), i128::from(day)), time_ns, &calendar),
@@ -969,7 +976,7 @@ pub fn plain_date_time_round<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult
         + i128::from(rounded.microsecond()) * 1_000
         + i128::from(rounded.nanosecond());
     if !valid_iso_date(year, month, day) || !valid_plain_date_time_range(year, month, day, time_ns as f64) {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid date-time"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid date-time"));
     }
     make_plain_date_time(vm, year, month, day, time_ns as f64, &calendar)
 }

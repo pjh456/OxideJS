@@ -100,7 +100,7 @@ pub(crate) fn calendar(id: &str) -> TemporalResult<Calendar> {
 
 /// temporal 错误统一映射为调用方给定的 RangeError 文案。
 pub(crate) fn map_temporal<H: VmHost, T>(vm: &mut H, result: TemporalResult<T>, message: &str) -> Result<T, JsValue> {
-    result.map_err(|_| crate::error::create_range_error(vm, message))
+    result.map_err(|_| oxide_runtime_api::error::create_range_error(vm, message))
 }
 
 /// 十个 f64 槽转 temporal Duration。分量须已是整数且在可表示范围内。

@@ -21,9 +21,11 @@ pub use oxide_builtins_core::{console, error, function, global, object, proxy, r
 pub use oxide_builtins_host::{
     broadcast_channel, disposable_stack, event, event_target, host, message_channel, message_value, structured_clone,
 };
+pub use oxide_builtins_intl::intl;
 pub use oxide_builtins_iterators::iterator;
 pub use oxide_builtins_json::json;
 pub use oxide_builtins_module::{eval, module, to_source};
 pub use oxide_builtins_primitives::{boolean, builtin_specs, data_view, date, math, number, symbol, typed_array};
 pub use oxide_builtins_string::{regexp, string};
-pub use oxide_runtime_api::{array_buffer, atomics, bigint, builtins_log, intl, ta_codec, temporal};
+pub use oxide_builtins_temporal::temporal;
+pub use oxide_runtime_api::{array_buffer, atomics, bigint, builtins_log, ta_codec};

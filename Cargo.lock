@@ -1675,11 +1675,13 @@ dependencies = [
  "oxide_builtins_collections",
  "oxide_builtins_core",
  "oxide_builtins_host",
+ "oxide_builtins_intl",
  "oxide_builtins_iterators",
  "oxide_builtins_json",
  "oxide_builtins_module",
  "oxide_builtins_primitives",
  "oxide_builtins_string",
+ "oxide_builtins_temporal",
  "oxide_compiler",
  "oxide_kernel",
  "oxide_log",
@@ -1743,6 +1745,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxide_builtins_intl"
+version = "0.21.86"
+dependencies = [
+ "fixed_decimal",
+ "icu",
+ "icu_experimental",
+ "icu_locale_fallback",
+ "icu_provider",
+ "icu_provider_blob",
+ "oxide_builtins_temporal",
+ "oxide_kernel",
+ "oxide_runtime_api",
+ "oxide_types",
+ "regex",
+ "tinystr",
+ "writeable",
+]
+
+[[package]]
 name = "oxide_builtins_iterators"
 version = "0.21.86"
 dependencies = [
@@ -1784,10 +1805,12 @@ dependencies = [
  "oxide_builtins_collections",
  "oxide_builtins_core",
  "oxide_builtins_host",
+ "oxide_builtins_intl",
  "oxide_builtins_iterators",
  "oxide_builtins_json",
  "oxide_builtins_module",
  "oxide_builtins_string",
+ "oxide_builtins_temporal",
  "oxide_kernel",
  "oxide_runtime_api",
  "oxide_types",
@@ -1804,6 +1827,20 @@ dependencies = [
  "oxide_types",
  "regress",
  "unicode-normalization",
+]
+
+[[package]]
+name = "oxide_builtins_temporal"
+version = "0.21.86"
+dependencies = [
+ "chrono",
+ "num-bigint",
+ "num-traits",
+ "oxide_kernel",
+ "oxide_runtime_api",
+ "oxide_types",
+ "temporal",
+ "timezone_provider",
 ]
 
 [[package]]
@@ -2042,13 +2079,6 @@ dependencies = [
 name = "oxide_runtime_api"
 version = "0.21.86"
 dependencies = [
- "chrono",
- "fixed_decimal",
- "icu",
- "icu_experimental",
- "icu_locale_fallback",
- "icu_provider",
- "icu_provider_blob",
  "indexmap",
  "num-bigint",
  "num-integer",
@@ -2060,10 +2090,6 @@ dependencies = [
  "oxide_types",
  "regex",
  "ryu",
- "temporal",
- "timezone_provider",
- "tinystr",
- "writeable",
 ]
 
 [[package]]

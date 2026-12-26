@@ -259,10 +259,13 @@ pub(crate) fn primitive_to_bigint<H: VmHost>(vm: &mut H, raw: JsValue) -> Result
             return Ok(0);
         }
         return trimmed.parse::<i128>().map_err(|_| {
-            crate::error::create_syntax_error(vm, "Cannot convert string to BigInt: invalid integer literal")
+            oxide_runtime_api::error::create_syntax_error(
+                vm,
+                "Cannot convert string to BigInt: invalid integer literal",
+            )
         });
     }
-    Err(crate::error::create_type_error(vm, "Cannot convert value to a BigInt"))
+    Err(oxide_runtime_api::error::create_type_error(vm, "Cannot convert value to a BigInt"))
 }
 
 fn instant_like_epoch_ns<H: VmHost>(vm: &mut H, value: JsValue) -> Result<i128, JsValue> {
@@ -272,23 +275,24 @@ fn instant_like_epoch_ns<H: VmHost>(vm: &mut H, value: JsValue) -> Result<i128, 
             let obj = unsafe { &*ptr };
             if obj.is_instant_obj() {
                 return get_instant_epoch_ns(obj)
-                    .ok_or_else(|| crate::error::create_range_error(vm, "invalid Instant"));
+                    .ok_or_else(|| oxide_runtime_api::error::create_range_error(vm, "invalid Instant"));
             }
             if obj.is_function() {
-                return Err(crate::error::create_range_error(vm, "invalid ISO 8601 string"));
+                return Err(oxide_runtime_api::error::create_range_error(vm, "invalid ISO 8601 string"));
             }
         }
         // 对象按规范走 ToString -> ParseTemporalInstantString（解析失败 RangeError）。
         let input = oxide_runtime_api::to_string_full(value, vm).map_err(|error| native_engine_error(vm, &error))?;
         return parse_instant_string(&input)
-            .ok_or_else(|| crate::error::create_range_error(vm, "invalid ISO 8601 string"));
+            .ok_or_else(|| oxide_runtime_api::error::create_range_error(vm, "invalid ISO 8601 string"));
     }
     // 非字符串原始值（undefined/null/boolean/number/bigint/symbol）按规范直接抛 TypeError。
     if !value.is_string() {
-        return Err(crate::error::create_type_error(vm, "cannot convert to Instant"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "cannot convert to Instant"));
     }
     let input = to_string(value);
-    parse_instant_string(&input).ok_or_else(|| crate::error::create_range_error(vm, "invalid ISO 8601 string"))
+    parse_instant_string(&input)
+        .ok_or_else(|| oxide_runtime_api::error::create_range_error(vm, "invalid ISO 8601 string"))
 }
 
 /// `Temporal.Now.instant()`：返回当前时刻的 Temporal.Instant。
@@ -317,10 +321,10 @@ fn now_time_zone_param<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<String, JsV
         return Ok("UTC".to_string());
     }
     if !raw.is_string() {
-        return Err(crate::error::create_type_error(vm, "invalid time zone"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "invalid time zone"));
     }
     let input = to_string(raw);
-    parse_time_zone_string(&input).ok_or_else(|| crate::error::create_range_error(vm, "invalid time zone"))
+    parse_time_zone_string(&input).ok_or_else(|| oxide_runtime_api::error::create_range_error(vm, "invalid time zone"))
 }
 
 /// `Temporal.Now.plainDateISO([timeZone])`：返回当前 UTC 日期的 PlainDate。
@@ -377,7 +381,7 @@ pub fn now_zoned_date_time_iso<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResu
 pub fn instant_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let ctor_proto = vm.builtin_proto(ProtoKind::InstantProto);
     if !is_ctor_call(vm, args, ctor_proto) {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "Class constructor Temporal.Instant cannot be invoked without 'new'",
         ));
@@ -385,7 +389,7 @@ pub fn instant_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let raw = if args.len() < 2 { JsValue::undefined() } else { vm.reg(args[1]) };
     let epoch_ns = native_try!(primitive_to_bigint(vm, raw));
     if epoch_ns.unsigned_abs() > MAX_INSTANT_NS as u128 {
-        return NativeResult::Err(crate::error::create_range_error(vm, "Instant outside supported range"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "Instant outside supported range"));
     }
     let epoch_value = vm.new_bigint(num_bigint::BigInt::from(epoch_ns));
     initialize_temporal_receiver(vm, args, JsObject::OBJ_TYPE_INSTANT, [epoch_value])
@@ -406,11 +410,11 @@ pub fn instant_from_epoch_milliseconds<H: VmHost>(vm: &mut H, args: &[u8]) -> Na
         Err(error) => return NativeResult::Err(native_engine_error(vm, &error)),
     };
     if primitive.is_bigint() || primitive.is_symbol() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "Cannot convert value to a number"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "Cannot convert value to a number"));
     }
     let epoch_ms = to_number(primitive);
     if !epoch_ms.is_finite() || epoch_ms.fract() != 0.0 || epoch_ms.abs() > 8_640_000_000_000_000.0 {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid epoch milliseconds"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid epoch milliseconds"));
     }
     make_instant(vm, (epoch_ms as i128) * 1_000_000)
 }
@@ -420,7 +424,7 @@ pub fn instant_from_epoch_nanoseconds<H: VmHost>(vm: &mut H, args: &[u8]) -> Nat
     let raw = if args.len() < 2 { JsValue::undefined() } else { vm.reg(args[1]) };
     let epoch_ns = native_try!(primitive_to_bigint(vm, raw));
     if epoch_ns.unsigned_abs() > MAX_INSTANT_NS as u128 {
-        return NativeResult::Err(crate::error::create_range_error(vm, "Instant outside supported range"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "Instant outside supported range"));
     }
     make_instant(vm, epoch_ns)
 }
@@ -446,7 +450,7 @@ pub fn instant_epoch_seconds<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult
     native_try!(ensure_instant(vm, obj));
     let epoch_ns = match get_instant_epoch_ns(obj) {
         Some(value) => value,
-        None => return NativeResult::Err(crate::error::create_range_error(vm, "invalid Instant")),
+        None => return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid Instant")),
     };
     NativeResult::Ok(JsValue::float(epoch_ns.div_euclid(1_000_000_000) as f64))
 }
@@ -458,7 +462,7 @@ pub fn instant_epoch_milliseconds<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeR
     native_try!(ensure_instant(vm, obj));
     let epoch_ns = match get_instant_epoch_ns(obj) {
         Some(value) => value,
-        None => return NativeResult::Err(crate::error::create_range_error(vm, "invalid Instant")),
+        None => return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid Instant")),
     };
     NativeResult::Ok(JsValue::float(epoch_ns.div_euclid(1_000_000) as f64))
 }
@@ -470,7 +474,7 @@ pub fn instant_epoch_microseconds<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeR
     native_try!(ensure_instant(vm, obj));
     let epoch_ns = match get_instant_epoch_ns(obj) {
         Some(value) => value,
-        None => return NativeResult::Err(crate::error::create_range_error(vm, "invalid Instant")),
+        None => return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid Instant")),
     };
     NativeResult::Ok(JsValue::float(epoch_ns.div_euclid(1_000) as f64))
 }
@@ -486,7 +490,7 @@ pub fn instant_epoch_nanoseconds<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeRe
     } else {
         match get_instant_epoch_ns(obj) {
             Some(epoch_ns) => NativeResult::Ok(vm.new_bigint(num_bigint::BigInt::from(epoch_ns))),
-            None => NativeResult::Err(crate::error::create_range_error(vm, "invalid Instant")),
+            None => NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid Instant")),
         }
     }
 }
@@ -497,7 +501,7 @@ pub fn instant_equals<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let obj = unsafe { &*ptr };
     native_try!(ensure_instant(vm, obj));
     let Some(epoch_ns) = get_instant_epoch_ns(obj) else {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid Instant"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid Instant"));
     };
 
     let other = if args.len() < 2 { JsValue::undefined() } else { vm.reg(args[1]) };
@@ -510,25 +514,26 @@ fn instant_add_duration<H: VmHost>(vm: &mut H, args: &[u8], direction: i128) -> 
     let obj = unsafe { &*ptr };
     native_try!(ensure_instant(vm, obj));
     let Some(epoch_ns) = get_instant_epoch_ns(obj) else {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid Instant"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid Instant"));
     };
 
     let duration_like = if args.len() < 2 { JsValue::undefined() } else { vm.reg(args[1]) };
     let values = native_try!(duration_like_values(vm, duration_like));
     if values[..4].iter().any(|value| *value != 0.0) {
-        return NativeResult::Err(crate::error::create_range_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(
             vm,
             "Instant arithmetic does not support date units",
         ));
     }
     if duration_time_nanoseconds(&values).is_none() {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid duration"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid duration"));
     }
     let duration = native_try!(adapter::map_temporal(vm, adapter::duration_from_slots(&values), "invalid duration"));
     let instant = native_try!(adapter::map_temporal(vm, adapter::instant(epoch_ns), "Instant outside supported range"));
     let result = if direction > 0 { instant.add(&duration) } else { instant.subtract(&duration) };
-    let result =
-        native_try!(result.map_err(|_| crate::error::create_range_error(vm, "Instant outside supported range")));
+    let result = native_try!(
+        result.map_err(|_| oxide_runtime_api::error::create_range_error(vm, "Instant outside supported range"))
+    );
     make_instant(vm, result.as_i128())
 }
 
@@ -621,27 +626,30 @@ pub fn instant_round<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let obj = unsafe { &*ptr };
     native_try!(ensure_instant(vm, obj));
     let Some(epoch_ns) = get_instant_epoch_ns(obj) else {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid Instant"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid Instant"));
     };
 
     let round_to = if args.len() < 2 { JsValue::undefined() } else { vm.reg(args[1]) };
     let (increment, mode, unit_value) = native_try!(parse_round_options(vm, round_to));
     let Some(unit_value) = unit_value else {
-        return NativeResult::Err(crate::error::create_range_error(vm, "smallestUnit is required"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "smallestUnit is required"));
     };
     let Some((_, units_per_day)) = instant_round_unit(&unit_value) else {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid smallest unit"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid smallest unit"));
     };
     // 整除校验用每更高一级单位数量（Instant 语义：增量须整除一天）。
     if units_per_day % increment != 0 {
-        return NativeResult::Err(crate::error::create_range_error(vm, "rounding increment must divide a day"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(
+            vm,
+            "rounding increment must divide a day",
+        ));
     }
     let unit = native_try!(adapter::unit_from_value(&unit_value)
-        .ok_or_else(|| crate::error::create_range_error(vm, "invalid smallest unit")));
+        .ok_or_else(|| oxide_runtime_api::error::create_range_error(vm, "invalid smallest unit")));
     let instant = native_try!(adapter::map_temporal(vm, adapter::instant(epoch_ns), "Instant outside supported range"));
     let rounded = native_try!(instant
         .round(adapter::rounding_options(None, unit, increment, mode))
-        .map_err(|_| crate::error::create_range_error(vm, "Instant outside supported range")));
+        .map_err(|_| oxide_runtime_api::error::create_range_error(vm, "Instant outside supported range")));
     make_instant(vm, rounded.as_i128())
 }
 
@@ -662,7 +670,7 @@ fn instant_difference<H: VmHost>(vm: &mut H, args: &[u8], since: bool) -> Native
     let obj = unsafe { &*ptr };
     native_try!(ensure_instant(vm, obj));
     let Some(epoch_ns) = get_instant_epoch_ns(obj) else {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid Instant"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid Instant"));
     };
 
     // other 必须先完成 Instant 转换，之后才读取 options。
@@ -674,11 +682,11 @@ fn instant_difference<H: VmHost>(vm: &mut H, args: &[u8], since: bool) -> Native
         (None, 1.0, "trunc".to_string(), "nanosecond".to_string())
     } else {
         if !options_value.is_object() {
-            return NativeResult::Err(crate::error::create_type_error(vm, "options must be an object"));
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "options must be an object"));
         }
         let options_ptr = options_value.as_js_object_ptr();
         if options_ptr.is_null() {
-            return NativeResult::Err(crate::error::create_type_error(vm, "options must be an object"));
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "options must be an object"));
         }
         let options = unsafe { &*options_ptr };
         let largest_raw = native_try!(temporal_option_value(vm, options, options_value, "largestUnit"));
@@ -709,31 +717,34 @@ fn instant_difference<H: VmHost>(vm: &mut H, args: &[u8], since: bool) -> Native
     };
 
     let Some((smallest_index, _, increment_limit)) = instant_difference_unit(&smallest_value) else {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid smallest unit"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid smallest unit"));
     };
     let largest_index = match largest_value {
         Some(value) => match instant_difference_unit(&value) {
             Some((index, _, _)) => index,
-            None => return NativeResult::Err(crate::error::create_range_error(vm, "invalid largest unit")),
+            None => return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid largest unit")),
         },
         None => smallest_index.min(2),
     };
     let Some(mode) = instant_rounding_mode(&mode_value) else {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid rounding mode"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid rounding mode"));
     };
     if !increment_value.is_finite() {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid rounding increment"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid rounding increment"));
     }
     let increment = increment_value.trunc();
     if !(1.0..=1_000_000_000.0).contains(&increment) {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid rounding increment"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid rounding increment"));
     }
     let increment = increment as i128;
     if increment >= increment_limit || increment_limit % increment != 0 {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid rounding increment"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid rounding increment"));
     }
     if largest_index > smallest_index {
-        return NativeResult::Err(crate::error::create_range_error(vm, "smallest unit exceeds largest unit"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(
+            vm,
+            "smallest unit exceeds largest unit",
+        ));
     }
 
     let settings = DifferenceSettings {
@@ -747,7 +758,8 @@ fn instant_difference<H: VmHost>(vm: &mut H, args: &[u8], since: bool) -> Native
     let ts = adapter::difference_settings(&settings, adapter::instant_unit_from_index);
     let duration = if since { a.since(&b, ts) } else { a.until(&b, ts) };
     let duration =
-        native_try!(duration.map_err(|_| crate::error::create_range_error(vm, "Instant difference is out of range")));
+        native_try!(duration
+            .map_err(|_| oxide_runtime_api::error::create_range_error(vm, "Instant difference is out of range")));
     let values = adapter::duration_to_slots(&duration);
     make_duration(vm, values)
 }
@@ -809,11 +821,11 @@ fn instant_default_string<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let obj = unsafe { &*ptr };
     native_try!(ensure_instant(vm, obj));
     let Some(epoch_ns) = get_instant_epoch_ns(obj) else {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid Instant"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid Instant"));
     };
     match format_instant_iso(epoch_ns, None, true, None) {
         Some(output) => NativeResult::Ok(vm.new_string_owned(output)),
-        None => NativeResult::Err(crate::error::create_range_error(vm, "invalid Instant")),
+        None => NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid Instant")),
     }
 }
 
@@ -824,18 +836,18 @@ pub fn instant_to_string<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     native_try!(ensure_instant(vm, obj));
     let epoch_ns = match get_instant_epoch_ns(obj) {
         Some(value) => value,
-        None => return NativeResult::Err(crate::error::create_range_error(vm, "invalid Instant")),
+        None => return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid Instant")),
     };
     let options_value = if args.len() < 2 { JsValue::undefined() } else { vm.reg(args[1]) };
     let (fractional_input, mode_value, smallest_value, time_zone_raw) = if options_value.is_undefined() {
         (FractionalSecondDigitsInput::Auto, "trunc".to_string(), None, JsValue::undefined())
     } else {
         if !options_value.is_object() {
-            return NativeResult::Err(crate::error::create_type_error(vm, "options must be an object"));
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "options must be an object"));
         }
         let options_ptr = options_value.as_js_object_ptr();
         if options_ptr.is_null() {
-            return NativeResult::Err(crate::error::create_type_error(vm, "options must be an object"));
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "options must be an object"));
         }
         let options = unsafe { &*options_ptr };
         let fractional_raw = native_try!(temporal_option_value(vm, options, options_value, "fractionalSecondDigits"));
@@ -864,7 +876,7 @@ pub fn instant_to_string<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 
     let fractional_digits = native_try!(parse_fractional_second_digits(vm, fractional_input));
     let Some(mode) = instant_rounding_mode(&mode_value) else {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid rounding mode"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid rounding mode"));
     };
     let (quantum_ns, include_seconds, output_digits) = match smallest_value.as_deref() {
         Some("minute" | "minutes") => (60_000_000_000, false, Some(0)),
@@ -872,7 +884,7 @@ pub fn instant_to_string<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         Some("millisecond" | "milliseconds") => (1_000_000, true, Some(3)),
         Some("microsecond" | "microseconds") => (1_000, true, Some(6)),
         Some("nanosecond" | "nanoseconds") => (1, true, Some(9)),
-        Some(_) => return NativeResult::Err(crate::error::create_range_error(vm, "invalid smallest unit")),
+        Some(_) => return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid smallest unit")),
         None => match fractional_digits {
             Some(digits) => (10_i128.pow((9 - digits) as u32), true, Some(digits)),
             None => (1, true, None),
@@ -882,27 +894,27 @@ pub fn instant_to_string<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         None
     } else {
         if !time_zone_raw.is_string() {
-            return NativeResult::Err(crate::error::create_type_error(vm, "invalid time zone"));
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "invalid time zone"));
         }
         let time_zone = to_string(time_zone_raw);
         // 偏移查找只接受规范 ID，原始选项串先经规范化（datetime 串、"Z"、IANA 区名均在此接受）。
         let Some(time_zone_id) = canonical_time_zone(&time_zone) else {
-            return NativeResult::Err(crate::error::create_range_error(vm, "invalid time zone"));
+            return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid time zone"));
         };
         match zone_offset_seconds(&time_zone_id, epoch_ns.div_euclid(1_000_000_000) as i64) {
             Some(offset) => Some(offset),
-            None => return NativeResult::Err(crate::error::create_range_error(vm, "invalid time zone")),
+            None => return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid time zone")),
         }
     };
     let Some(rounded_ns) = round_instant_ns(epoch_ns, quantum_ns, mode) else {
-        return NativeResult::Err(crate::error::create_range_error(vm, "Instant outside supported range"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "Instant outside supported range"));
     };
     if rounded_ns.unsigned_abs() > MAX_INSTANT_NS as u128 {
-        return NativeResult::Err(crate::error::create_range_error(vm, "Instant outside supported range"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "Instant outside supported range"));
     }
     match format_instant_iso(rounded_ns, offset_seconds, include_seconds, output_digits) {
         Some(output) => NativeResult::Ok(vm.new_string_owned(output)),
-        None => NativeResult::Err(crate::error::create_range_error(vm, "invalid Instant")),
+        None => NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid Instant")),
     }
 }
 
@@ -922,18 +934,18 @@ pub fn instant_to_zoned_date_time_iso<H: VmHost>(vm: &mut H, args: &[u8]) -> Nat
     let obj = unsafe { &*ptr };
     native_try!(ensure_instant(vm, obj));
     let Some(epoch_ns) = get_instant_epoch_ns(obj) else {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid Instant"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid Instant"));
     };
     if args.len() < 2 {
-        return NativeResult::Err(crate::error::create_type_error(vm, "timeZone is required"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "timeZone is required"));
     }
     let raw = vm.reg(args[1]);
     if !raw.is_string() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "invalid time zone"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "invalid time zone"));
     }
     let input = to_string(raw);
     let Some(time_zone_id) = canonical_time_zone(&input) else {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid time zone"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid time zone"));
     };
     make_zoned_date_time(vm, epoch_ns, &time_zone_id, "iso8601")
 }
@@ -944,14 +956,14 @@ fn to_numeric_epoch_ns<H: VmHost>(vm: &mut H, value: JsValue) -> Result<i128, Js
     if value.is_number() {
         let number = to_number(value);
         if !number.is_finite() || number.fract() != 0.0 {
-            return Err(crate::error::create_range_error(vm, "invalid epochNanoseconds"));
+            return Err(oxide_runtime_api::error::create_range_error(vm, "invalid epochNanoseconds"));
         }
         return Ok(number as i128);
     }
     if value.is_bigint() {
         return Ok(vm.bigint_value(value).to_i128().unwrap_or(i128::MAX));
     }
-    Err(crate::error::create_type_error(vm, "invalid epochNanoseconds"))
+    Err(oxide_runtime_api::error::create_type_error(vm, "invalid epochNanoseconds"))
 }
 
 /// `Temporal.Instant.prototype.with(properties)`：properties.epochNanoseconds
@@ -968,20 +980,20 @@ pub fn instant_with<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     native_try!(ensure_instant(vm, obj));
     let properties = if args.len() < 2 { JsValue::undefined() } else { vm.reg(args[1]) };
     if !properties.is_object() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "properties must be an object"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "properties must be an object"));
     }
     let pptr = properties.as_js_object_ptr();
     if pptr.is_null() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "properties must be an object"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "properties must be an object"));
     }
     let properties_obj = unsafe { &*pptr };
     let raw = native_try!(temporal_option_value(vm, properties_obj, properties, "epochNanoseconds"));
     if raw.is_undefined() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "epochNanoseconds is required"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "epochNanoseconds is required"));
     }
     let epoch_ns = native_try!(to_numeric_epoch_ns(vm, raw));
     if epoch_ns.unsigned_abs() > MAX_INSTANT_NS as u128 {
-        return NativeResult::Err(crate::error::create_range_error(vm, "Instant outside supported range"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "Instant outside supported range"));
     }
     make_instant(vm, epoch_ns)
 }
@@ -993,7 +1005,7 @@ pub fn instant_to_date<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let obj = unsafe { &*ptr };
     native_try!(ensure_instant(vm, obj));
     let Some(epoch_ns) = get_instant_epoch_ns(obj) else {
-        return NativeResult::Err(crate::error::create_range_error(vm, "invalid Instant"));
+        return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid Instant"));
     };
     let epoch_ms = epoch_ns.div_euclid(1_000_000) as f64;
     let mut date = JsObject::new_empty(EMPTY_SHAPE_ID, JsValue::from_js_object(vm.builtin_proto(ProtoKind::DateProto)));
@@ -1004,5 +1016,5 @@ pub fn instant_to_date<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 
 /// `Temporal.Instant.prototype.valueOf()`：Temporal 对象禁止转原始值。
 pub fn instant_value_of<H: VmHost>(vm: &mut H, _args: &[u8]) -> NativeResult {
-    NativeResult::Err(crate::error::create_type_error(vm, "Temporal.Instant has no valueOf"))
+    NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "Temporal.Instant has no valueOf"))
 }

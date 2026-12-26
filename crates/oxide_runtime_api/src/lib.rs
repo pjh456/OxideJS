@@ -39,8 +39,6 @@ pub mod builtins_log;
 /// Error 内置对象的 `create_*` 构造助手与文本恢复（`split_kinded` 等）；
 /// Error 构造器与原型方法在 `oxide_builtins_core::error`。
 pub mod error;
-/// Intl 特性域（骨架阶段）：命名空间、十组构造器/原型对、getCanonicalLocales。
-pub mod intl;
 /// Map 存储结构常驻模块（`MapInner` 槽表与容量访问器）；Map 内置方法与 GC
 /// 接线函数族在 `oxide_builtins_collections::map`。
 pub mod map;
@@ -55,8 +53,6 @@ pub mod ta_codec;
 /// TypedArray/DataView 载荷类型与 vtable（实现在 `oxide_builtins_primitives`，
 /// runtime_api 属性路径经 vtable 分派，对本 crate 外的 primitives 零依赖）。
 pub mod ta_view;
-/// Temporal 内置对象实现（目录模块树：Now / Instant / PlainDate / PlainTime / PlainDateTime / PlainMonthDay / PlainYearMonth / ZonedDateTime / Duration）。
-pub mod temporal;
 
 /// 内置绑定声明式注册表（`BuiltinSpec` / `BuiltinRegistry` 与静态注入钩子）。
 pub mod builtin_registry;
