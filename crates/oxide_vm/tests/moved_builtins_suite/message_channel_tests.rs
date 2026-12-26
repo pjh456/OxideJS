@@ -1,13 +1,13 @@
 //! message_channel 迁入测试（原 oxide_runtime_api 单元测，随实现迁 oxide_vm 编译）。
 
+use oxide_builtins_host::message_channel::*;
 use oxide_kernel::message_queue;
 use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
-use oxide_runtime_api::message_channel::*;
 use oxide_runtime_api::*;
 use oxide_types::object::{JsObject, NativeFnPtr};
 use oxide_types::value::JsValue;
 
-use oxide_runtime_api::message_value::MessageValue;
+use oxide_builtins_host::message_value::MessageValue;
 use oxide_test262::test262_host::register_host_hook;
 use oxide_vm::vm::Vm;
 use std::mem;

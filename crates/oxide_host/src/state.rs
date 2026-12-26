@@ -4,7 +4,9 @@
 //! trait 实现（`HostWaiterHost` / `HostListenerHost` 包装）。未注入槽的 Vm
 //! 走 oxide_vm 侧直读直写路径，语义相同。
 
-use oxide_runtime_api::{HostAtomics, HostEventTarget, ListenerEntry};
+use oxide_builtins_host::event_target::ListenerEntry;
+use oxide_builtins_host::host::HostEventTarget;
+use oxide_runtime_api::HostAtomics;
 use oxide_types::object::JsObject;
 use oxide_types::value::JsValue;
 use oxide_vm::vm::{HostAtomicsSlot, HostEventSlot, HostListenerStore, HostWaiterStore, Vm};

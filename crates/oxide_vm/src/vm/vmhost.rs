@@ -3,11 +3,10 @@
 use std::ffi::c_void;
 use std::sync::Arc;
 
+use oxide_builtins_host::event_target::ListenerEntry;
+use oxide_builtins_host::message_value::MessageValue;
 use oxide_kernel::KernelCore;
-use oxide_runtime_api::message_value::MessageValue;
-use oxide_runtime_api::{
-    EvalCallForm, HostKernel, HostProperties, ListenerEntry, ModuleEvalState, ProtoKind, ShapeNode,
-};
+use oxide_runtime_api::{EvalCallForm, HostKernel, HostProperties, ModuleEvalState, ProtoKind, ShapeNode};
 use oxide_types::mem::P;
 use oxide_types::object::{Cell, JsObject, PropAttributes};
 use oxide_types::value::JsValue;
@@ -707,7 +706,7 @@ impl oxide_runtime_api::HostAtomics for Vm {
     }
 }
 
-impl oxide_runtime_api::HostWorkerDelivery for Vm {
+impl oxide_builtins_host::host::HostWorkerDelivery for Vm {
     fn spawn_worker(&mut self, script: &str, name: &str, location: &str) -> Result<u64, String> {
         self.spawn_worker(script, name, location)
     }
@@ -720,7 +719,7 @@ impl oxide_runtime_api::HostWorkerDelivery for Vm {
     fn worker_request_close(&mut self) {
         self.worker_request_close()
     }
-    fn poll_worker_messages(&mut self, id: u64) -> oxide_runtime_api::WorkerPoll {
+    fn poll_worker_messages(&mut self, id: u64) -> oxide_builtins_host::host::WorkerPoll {
         self.poll_worker_messages(id)
     }
     fn deliver_worker_messages(&mut self) -> bool {
@@ -761,7 +760,7 @@ impl oxide_runtime_api::HostBroadcast for Vm {
 }
 
 #[cfg(feature = "host")]
-impl oxide_runtime_api::HostEventTarget for Vm {
+impl oxide_builtins_host::host::HostEventTarget for Vm {
     fn et_register(&self, target: *mut JsObject, entry: ListenerEntry) {
         self.et_register(target, entry)
     }
@@ -775,7 +774,7 @@ impl oxide_runtime_api::HostEventTarget for Vm {
 
 /// 关闭 `host` 特性时无监听器存储：登记与注销 no-op、查询恒空。
 #[cfg(not(feature = "host"))]
-impl oxide_runtime_api::HostEventTarget for Vm {
+impl oxide_builtins_host::host::HostEventTarget for Vm {
     fn et_register(&self, _target: *mut JsObject, _entry: ListenerEntry) {}
     fn et_unregister(&self, _target: *mut JsObject, _type_si: u32, _callback: JsValue, _capture: bool) {}
     fn et_lookup(&self, _target: *mut JsObject) -> Vec<ListenerEntry> {

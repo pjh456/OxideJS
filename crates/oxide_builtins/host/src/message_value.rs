@@ -26,11 +26,11 @@ use oxide_types::value::JsValue;
 
 use oxide_runtime_api::{to_string_full, ProtoKind, VmHost};
 
-use crate::map::MapInner;
-use crate::native_result::create_new_array;
-use crate::object::{walk_own_keys, walk_own_symbol_keys};
-use crate::set::{SetInner, SetKey};
 use crate::structured_clone::data_clone_error;
+use oxide_runtime_api::create_new_array;
+use oxide_runtime_api::map::MapInner;
+use oxide_runtime_api::object::{walk_own_keys, walk_own_symbol_keys};
+use oxide_runtime_api::set::{SetInner, SetKey};
 
 /// 跨 realm 值传递的中间表示：`Send` 枚举、无 realm 局部指针（无 `*mut JsObject`、
 /// 无 session 字符串指针、无 `NativeFnPtr`），全部载荷 owned 或 `Arc` 共享。
@@ -100,7 +100,7 @@ pub fn parse_transfer_list<H: VmHost>(vm: &mut H, transfer: JsValue) -> Result<H
     if transfer.is_undefined() {
         return Ok(set);
     }
-    crate::iterator::iterate_elements(vm, transfer, |vm, e| {
+    oxide_runtime_api::iterator::iterate_elements(vm, transfer, |vm, e| {
         if !e.is_object() || !unsafe { &*e.as_js_object_ptr() }.is_array_buffer_obj() {
             return Err(crate::structured_clone::data_clone_error(
                 vm,
@@ -291,7 +291,7 @@ fn detach_boxed<H: VmHost>(vm: &mut H, src: &JsObject) -> MessageValue {
 fn detach_array_buffer<H: VmHost>(
     vm: &mut H, src: &JsObject, transfer: &HashSet<*const JsObject>,
 ) -> Result<MessageValue, JsValue> {
-    let Some(payload_ptr) = crate::array_buffer::array_buffer_payload_ptr(src) else {
+    let Some(payload_ptr) = oxide_runtime_api::array_buffer::array_buffer_payload_ptr(src) else {
         return Err(data_clone_error(vm, "ArrayBuffer internal state invalid"));
     };
     let src_ptr = src as *const JsObject;
@@ -372,7 +372,7 @@ fn detach_error<H: VmHost>(
             if let Some(exc) = vm.take_uncaught_value() {
                 return Err(exc);
             }
-            return Err(crate::error::create_type_error(vm, &e));
+            return Err(oxide_runtime_api::error::create_type_error(vm, &e));
         }
     };
     let name = vm.lookup_str(name_val).unwrap_or_else(|| "Error".to_string());
@@ -412,7 +412,7 @@ fn read_own_value<H: VmHost>(
             if let Some(exc) = vm.take_uncaught_value() {
                 return Err(exc);
             }
-            Err(crate::error::create_type_error(vm, &e))
+            Err(oxide_runtime_api::error::create_type_error(vm, &e))
         }
     }
 }
@@ -602,9 +602,9 @@ fn number_to_js(n: f64) -> JsValue {
 
 /// ArrayBuffer 臂 rehydrate：分配新定长 AB 填字节。
 fn rehydrate_array_buffer<H: VmHost>(vm: &mut H, bytes: &Arc<Vec<u8>>) -> JsValue {
-    let proto = crate::array_buffer::default_array_buffer_proto(vm);
+    let proto = oxide_runtime_api::array_buffer::default_array_buffer_proto(vm);
     let data = (**bytes).clone();
-    let ptr = crate::array_buffer::new_array_buffer(vm, data, 0, proto);
+    let ptr = oxide_runtime_api::array_buffer::new_array_buffer(vm, data, 0, proto);
     JsValue::from_js_object(ptr)
 }
 

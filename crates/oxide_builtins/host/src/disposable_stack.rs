@@ -48,30 +48,30 @@ pub fn require_dispose_capability<H: VmHost>(
     vm: &mut H, this_val: JsValue, type_tag: u8,
 ) -> Result<*mut DisposeCapability, JsValue> {
     if !this_val.is_object() {
-        return Err(crate::error::create_type_error(vm, "called on non-DisposableStack object"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "called on non-DisposableStack object"));
     }
     let obj_ptr = this_val.as_js_object_ptr();
     if obj_ptr.is_null() {
-        return Err(crate::error::create_type_error(vm, "DisposableStack internal state invalid"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "DisposableStack internal state invalid"));
     }
     // SAFETY: obj_ptr 是 JsObject 的非空、对齐指针；对象在 native 执行期间
     // 被根保持、不被回收，指针在本调用内有效。
     let obj = unsafe { &*obj_ptr };
     if obj.type_tag != type_tag {
-        return Err(crate::error::create_type_error(
+        return Err(oxide_runtime_api::error::create_type_error(
             vm,
             "DisposableStack.prototype method called on incompatible receiver",
         ));
     }
     let cap_ptr = get_capability_ptr(obj);
     if cap_ptr.is_null() {
-        return Err(crate::error::create_type_error(vm, "DisposableStack internal state invalid"));
+        return Err(oxide_runtime_api::error::create_type_error(vm, "DisposableStack internal state invalid"));
     }
     Ok(cap_ptr)
 }
 
 fn disposed_reference_error<H: VmHost>(vm: &mut H) -> JsValue {
-    crate::error::create_reference_error(vm, "DisposableStack has been disposed")
+    oxide_runtime_api::error::create_reference_error(vm, "DisposableStack has been disposed")
 }
 
 /// 接收者原型链是否命中对应栈类型内建原型（上限 16 层，普通调用接收者不命中）。
@@ -115,7 +115,10 @@ fn receiver_intrinsic_proto(this_val: JsValue, stack_proto_val: JsValue) -> bool
 fn stack_constructor_impl<H: VmHost>(vm: &mut H, args: &[u8], proto_val: JsValue, type_tag: u8) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     if !vm.constructing_native() && !receiver_intrinsic_proto(this_val, proto_val) {
-        return NativeResult::Err(crate::error::create_type_error(vm, "DisposableStack must be called with new"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "DisposableStack must be called with new",
+        ));
     }
     let new_target = vm.reg(255);
     let gpf_proto = if new_target.is_object() {
@@ -125,7 +128,7 @@ fn stack_constructor_impl<H: VmHost>(vm: &mut H, args: &[u8], proto_val: JsValue
         let proto_si = vm.perm_intern("prototype");
         let proto = match vm.ordinary_get(nt_obj, proto_si, new_target) {
             Ok(v) => v,
-            Err(err) => return NativeResult::Err(crate::iterator::engine_error(vm, &err)),
+            Err(err) => return NativeResult::Err(oxide_runtime_api::iterator::engine_error(vm, &err)),
         };
         if proto.is_object() {
             proto
@@ -173,16 +176,19 @@ pub fn disposable_stack_use<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
         return NativeResult::Ok(value);
     }
     if !value.is_object() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "value is not an Object"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "value is not an Object"));
     }
     let value_obj = unsafe { &*value.as_js_object_ptr() };
     let dispose_key = oxide_types::private_key::encode_symbol_key(vm.realm_id(), 12);
     let method = match vm.ordinary_get(value_obj, dispose_key, value) {
         Ok(m) => m,
-        Err(err) => return NativeResult::Err(crate::iterator::engine_error(vm, &err)),
+        Err(err) => return NativeResult::Err(oxide_runtime_api::iterator::engine_error(vm, &err)),
     };
-    if method.is_null() || method.is_undefined() || !crate::iterator::is_callable(method) {
-        return NativeResult::Err(crate::error::create_type_error(vm, "value[Symbol.dispose] is not callable"));
+    if method.is_null() || method.is_undefined() || !oxide_runtime_api::iterator::is_callable(method) {
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "value[Symbol.dispose] is not callable",
+        ));
     }
     cap_ref.entries.push(DisposeEntry {
         value,
@@ -211,8 +217,8 @@ pub fn disposable_stack_adopt<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResul
     }
     let value = vm.reg(if args.len() > 1 { args[1] } else { 0 });
     let on_dispose = vm.reg(if args.len() > 2 { args[2] } else { 0 });
-    if !crate::iterator::is_callable(on_dispose) {
-        return NativeResult::Err(crate::error::create_type_error(vm, "onDispose is not callable"));
+    if !oxide_runtime_api::iterator::is_callable(on_dispose) {
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "onDispose is not callable"));
     }
     cap_ref.entries.push(DisposeEntry {
         value,
@@ -258,29 +264,32 @@ pub fn async_disposable_stack_use<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeR
         return NativeResult::Ok(value);
     }
     if !value.is_object() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "value is not an Object"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "value is not an Object"));
     }
     let value_obj = unsafe { &*value.as_js_object_ptr() };
     let async_dispose_key = encode_symbol_key(vm.realm_id(), 11);
     let method = match vm.ordinary_get(value_obj, async_dispose_key, value) {
         Ok(m) => m,
-        Err(err) => return NativeResult::Err(crate::iterator::engine_error(vm, &err)),
+        Err(err) => return NativeResult::Err(oxide_runtime_api::iterator::engine_error(vm, &err)),
     };
     if method.is_null() || method.is_undefined() {
         // 键 11 缺失：回落读 @@dispose（读取顺序测试断言键 11 先、键 12 后）。
         let dispose_key = encode_symbol_key(vm.realm_id(), 12);
         let sync_method = match vm.ordinary_get(value_obj, dispose_key, value) {
             Ok(m) => m,
-            Err(err) => return NativeResult::Err(crate::iterator::engine_error(vm, &err)),
+            Err(err) => return NativeResult::Err(oxide_runtime_api::iterator::engine_error(vm, &err)),
         };
         if sync_method.is_null() || sync_method.is_undefined() {
-            return NativeResult::Err(crate::error::create_type_error(
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(
                 vm,
                 "value has no callable Symbol.asyncDispose or Symbol.dispose method",
             ));
         }
-        if !crate::iterator::is_callable(sync_method) {
-            return NativeResult::Err(crate::error::create_type_error(vm, "value[Symbol.dispose] is not callable"));
+        if !oxide_runtime_api::iterator::is_callable(sync_method) {
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+                vm,
+                "value[Symbol.dispose] is not callable",
+            ));
         }
         cap_ref.entries.push(DisposeEntry {
             value,
@@ -291,8 +300,11 @@ pub fn async_disposable_stack_use<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeR
         });
         return NativeResult::Ok(value);
     }
-    if !crate::iterator::is_callable(method) {
-        return NativeResult::Err(crate::error::create_type_error(vm, "value[Symbol.asyncDispose] is not callable"));
+    if !oxide_runtime_api::iterator::is_callable(method) {
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "value[Symbol.asyncDispose] is not callable",
+        ));
     }
     cap_ref.entries.push(DisposeEntry {
         value,
@@ -322,8 +334,8 @@ pub fn async_disposable_stack_adopt<H: VmHost>(vm: &mut H, args: &[u8]) -> Nativ
     }
     let value = vm.reg(if args.len() > 1 { args[1] } else { 0 });
     let on_dispose = vm.reg(if args.len() > 2 { args[2] } else { 0 });
-    if !crate::iterator::is_callable(on_dispose) {
-        return NativeResult::Err(crate::error::create_type_error(vm, "onDisposeAsync is not callable"));
+    if !oxide_runtime_api::iterator::is_callable(on_dispose) {
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "onDisposeAsync is not callable"));
     }
     cap_ref.entries.push(DisposeEntry {
         value,
@@ -351,8 +363,8 @@ pub fn async_disposable_stack_defer<H: VmHost>(vm: &mut H, args: &[u8]) -> Nativ
         return NativeResult::Err(disposed_reference_error(vm));
     }
     let on_dispose = vm.reg(if args.len() > 1 { args[1] } else { 0 });
-    if !crate::iterator::is_callable(on_dispose) {
-        return NativeResult::Err(crate::error::create_type_error(vm, "onDisposeAsync is not callable"));
+    if !oxide_runtime_api::iterator::is_callable(on_dispose) {
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "onDisposeAsync is not callable"));
     }
     cap_ref.entries.push(DisposeEntry {
         value: JsValue::undefined(),
@@ -380,8 +392,8 @@ pub fn disposable_stack_defer<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResul
         return NativeResult::Err(disposed_reference_error(vm));
     }
     let on_dispose = vm.reg(if args.len() > 1 { args[1] } else { 0 });
-    if !crate::iterator::is_callable(on_dispose) {
-        return NativeResult::Err(crate::error::create_type_error(vm, "onDispose is not callable"));
+    if !oxide_runtime_api::iterator::is_callable(on_dispose) {
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "onDispose is not callable"));
     }
     cap_ref.entries.push(DisposeEntry {
         value: JsValue::undefined(),
@@ -505,7 +517,7 @@ pub fn call_entry_method<H: VmHost>(vm: &mut H, entry: &DisposeEntry) -> Result<
     };
     call_result.map_err(|err| {
         vm.take_uncaught_value()
-            .unwrap_or_else(|| crate::error::create_kind_error(vm, "Error", &err))
+            .unwrap_or_else(|| oxide_runtime_api::error::create_kind_error(vm, "Error", &err))
     })
 }
 
@@ -514,7 +526,7 @@ pub fn call_entry_method<H: VmHost>(vm: &mut H, entry: &DisposeEntry) -> Result<
 pub fn merge_dispose_error<H: VmHost>(vm: &mut H, completion: Option<JsValue>, err: JsValue) -> Option<JsValue> {
     Some(match completion {
         None => err,
-        Some(prev) => crate::error::create_suppressed_error(vm, err, prev),
+        Some(prev) => oxide_runtime_api::error::create_suppressed_error(vm, err, prev),
     })
 }
 

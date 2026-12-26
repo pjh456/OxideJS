@@ -560,7 +560,7 @@ impl Vm {
 
     /// 向 worker 投递一条消息（委托宿主实现表）。
     pub fn worker_post_message(
-        &mut self, id: u64, msg: oxide_runtime_api::message_value::MessageValue,
+        &mut self, id: u64, msg: oxide_builtins_host::message_value::MessageValue,
     ) -> Result<(), String> {
         #[cfg(feature = "host")]
         if let Some(slot) = self.host_worker {
@@ -591,14 +591,14 @@ impl Vm {
     }
 
     /// 轮询 worker 消息（委托宿主实现表；未注入时返空轮询结果）。
-    pub fn poll_worker_messages(&mut self, id: u64) -> oxide_runtime_api::WorkerPoll {
+    pub fn poll_worker_messages(&mut self, id: u64) -> oxide_builtins_host::host::WorkerPoll {
         #[cfg(feature = "host")]
         if let Some(slot) = self.host_worker {
             return (slot.poll_worker_messages)(self, id);
         }
         #[cfg(not(feature = "host"))]
         let _ = id;
-        oxide_runtime_api::WorkerPoll {
+        oxide_builtins_host::host::WorkerPoll {
             messages: Vec::new(),
             errors: Vec::new(),
             message_errors: Vec::new(),

@@ -6,7 +6,7 @@ use oxide_runtime_api::{BuiltinConstValue, BuiltinCtorSlot, BuiltinRegistry, Bui
 /// 建目标 VM 类型的内置 spec 注册表：global 普通函数（含 `__module*` 模块
 /// 求值辅助，`__moduleWaitAll` 由 VM 侧注册时追加）、核心构造器、Object/
 /// Function/Error 原型方法与 Reflect/console/stub 表。
-pub fn build_builtin_specs<V: VmHost>() -> BuiltinRegistry {
+pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarget>() -> BuiltinRegistry {
     let mut specs: Vec<BuiltinSpec> = Vec::new();
     // global 普通函数：历史两张手写表（脏重建路径 12 个、新建 VM 路径 23 个）
     // 的并集；安装器按名幂等，重复经过不产生双份属性。
@@ -24,7 +24,7 @@ pub fn build_builtin_specs<V: VmHost>() -> BuiltinRegistry {
         // eval 为 VM 本地实现，spec 由 VM 侧注册表追加（名槽幂等，先注册者赢）。
         (
             "structuredClone",
-            oxide_runtime_api::structured_clone::structured_clone_entry::<V> as *const (),
+            oxide_builtins_host::structured_clone::structured_clone_entry::<V> as *const (),
             1,
         ),
     ] {
@@ -2339,72 +2339,72 @@ pub fn build_builtin_specs<V: VmHost>() -> BuiltinRegistry {
         (
             "Event",
             BuiltinCtorSlot::EventConstructor,
-            oxide_runtime_api::event::event_constructor::<V> as *const (),
+            oxide_builtins_host::event::event_constructor::<V> as *const (),
         ),
         (
             "MessageEvent",
             BuiltinCtorSlot::MessageEventConstructor,
-            oxide_runtime_api::event::message_event_constructor::<V> as *const (),
+            oxide_builtins_host::event::message_event_constructor::<V> as *const (),
         ),
         (
             "ErrorEvent",
             BuiltinCtorSlot::ErrorEventConstructor,
-            oxide_runtime_api::event::error_event_constructor::<V> as *const (),
+            oxide_builtins_host::event::error_event_constructor::<V> as *const (),
         ),
         (
             "CustomEvent",
             BuiltinCtorSlot::CustomEventConstructor,
-            oxide_runtime_api::event::custom_event_constructor::<V> as *const (),
+            oxide_builtins_host::event::custom_event_constructor::<V> as *const (),
         ),
     ] {
         specs.push(BuiltinSpec::global_constructor(name, ctor_slot, 2, 2, ctor_fn));
     }
     // Event.prototype 方法与 getter（表序即安装顺序）。
     for (name, fn_ptr, nargs) in [
-        ("preventDefault", oxide_runtime_api::event::event_prevent_default::<V> as *const (), 0),
-        ("stopPropagation", oxide_runtime_api::event::event_stop_propagation::<V> as *const (), 0),
+        ("preventDefault", oxide_builtins_host::event::event_prevent_default::<V> as *const (), 0),
+        ("stopPropagation", oxide_builtins_host::event::event_stop_propagation::<V> as *const (), 0),
         (
             "stopImmediatePropagation",
-            oxide_runtime_api::event::event_stop_immediate_propagation::<V> as *const (),
+            oxide_builtins_host::event::event_stop_immediate_propagation::<V> as *const (),
             0,
         ),
-        ("composedPath", oxide_runtime_api::event::event_composed_path::<V> as *const (), 0),
+        ("composedPath", oxide_builtins_host::event::event_composed_path::<V> as *const (), 0),
     ] {
         specs.push(BuiltinSpec::proto_method(name, BuiltinCtorSlot::EventConstructor, nargs, fn_ptr));
     }
     for (name, fn_ptr) in [
-        ("type", oxide_runtime_api::event::event_type_getter::<V> as *const ()),
-        ("target", oxide_runtime_api::event::event_target_getter::<V> as *const ()),
-        ("currentTarget", oxide_runtime_api::event::event_current_target_getter::<V> as *const ()),
-        ("eventPhase", oxide_runtime_api::event::event_phase_getter::<V> as *const ()),
-        ("isTrusted", oxide_runtime_api::event::event_is_trusted_getter::<V> as *const ()),
-        ("bubbles", oxide_runtime_api::event::event_bubbles_getter::<V> as *const ()),
-        ("cancelable", oxide_runtime_api::event::event_cancelable_getter::<V> as *const ()),
+        ("type", oxide_builtins_host::event::event_type_getter::<V> as *const ()),
+        ("target", oxide_builtins_host::event::event_target_getter::<V> as *const ()),
+        ("currentTarget", oxide_builtins_host::event::event_current_target_getter::<V> as *const ()),
+        ("eventPhase", oxide_builtins_host::event::event_phase_getter::<V> as *const ()),
+        ("isTrusted", oxide_builtins_host::event::event_is_trusted_getter::<V> as *const ()),
+        ("bubbles", oxide_builtins_host::event::event_bubbles_getter::<V> as *const ()),
+        ("cancelable", oxide_builtins_host::event::event_cancelable_getter::<V> as *const ()),
         (
             "defaultPrevented",
-            oxide_runtime_api::event::event_default_prevented_getter::<V> as *const (),
+            oxide_builtins_host::event::event_default_prevented_getter::<V> as *const (),
         ),
-        ("composed", oxide_runtime_api::event::event_composed_getter::<V> as *const ()),
+        ("composed", oxide_builtins_host::event::event_composed_getter::<V> as *const ()),
     ] {
         specs.push(BuiltinSpec::proto_accessor_getter(name, BuiltinCtorSlot::EventConstructor, fn_ptr));
     }
     // MessageEvent.prototype getter。
     for (name, fn_ptr) in [
-        ("data", oxide_runtime_api::event::message_event_data_getter::<V> as *const ()),
-        ("origin", oxide_runtime_api::event::message_event_origin_getter::<V> as *const ()),
-        ("lastEpoch", oxide_runtime_api::event::message_event_last_epoch_getter::<V> as *const ()),
-        ("source", oxide_runtime_api::event::message_event_source_getter::<V> as *const ()),
-        ("ports", oxide_runtime_api::event::message_event_ports_getter::<V> as *const ()),
+        ("data", oxide_builtins_host::event::message_event_data_getter::<V> as *const ()),
+        ("origin", oxide_builtins_host::event::message_event_origin_getter::<V> as *const ()),
+        ("lastEpoch", oxide_builtins_host::event::message_event_last_epoch_getter::<V> as *const ()),
+        ("source", oxide_builtins_host::event::message_event_source_getter::<V> as *const ()),
+        ("ports", oxide_builtins_host::event::message_event_ports_getter::<V> as *const ()),
     ] {
         specs.push(BuiltinSpec::proto_accessor_getter(name, BuiltinCtorSlot::MessageEventConstructor, fn_ptr));
     }
     // ErrorEvent.prototype getter。
     for (name, fn_ptr) in [
-        ("message", oxide_runtime_api::event::error_event_message_getter::<V> as *const ()),
-        ("filename", oxide_runtime_api::event::error_event_filename_getter::<V> as *const ()),
-        ("lineno", oxide_runtime_api::event::error_event_lineno_getter::<V> as *const ()),
-        ("colno", oxide_runtime_api::event::error_event_colno_getter::<V> as *const ()),
-        ("error", oxide_runtime_api::event::error_event_error_getter::<V> as *const ()),
+        ("message", oxide_builtins_host::event::error_event_message_getter::<V> as *const ()),
+        ("filename", oxide_builtins_host::event::error_event_filename_getter::<V> as *const ()),
+        ("lineno", oxide_builtins_host::event::error_event_lineno_getter::<V> as *const ()),
+        ("colno", oxide_builtins_host::event::error_event_colno_getter::<V> as *const ()),
+        ("error", oxide_builtins_host::event::error_event_error_getter::<V> as *const ()),
     ] {
         specs.push(BuiltinSpec::proto_accessor_getter(name, BuiltinCtorSlot::ErrorEventConstructor, fn_ptr));
     }
@@ -2412,23 +2412,23 @@ pub fn build_builtin_specs<V: VmHost>() -> BuiltinRegistry {
     specs.push(BuiltinSpec::proto_accessor_getter(
         "detail",
         BuiltinCtorSlot::CustomEventConstructor,
-        oxide_runtime_api::event::custom_event_detail_getter::<V> as *const (),
+        oxide_builtins_host::event::custom_event_detail_getter::<V> as *const (),
     ));
     // EventTarget.prototype 三方法（无构造器，仅原型）。
     for (name, fn_ptr, nargs) in [
         (
             "addEventListener",
-            oxide_runtime_api::event_target::event_target_add_event_listener::<V> as *const (),
+            oxide_builtins_host::event_target::event_target_add_event_listener::<V> as *const (),
             3,
         ),
         (
             "removeEventListener",
-            oxide_runtime_api::event_target::event_target_remove_event_listener::<V> as *const (),
+            oxide_builtins_host::event_target::event_target_remove_event_listener::<V> as *const (),
             3,
         ),
         (
             "dispatchEvent",
-            oxide_runtime_api::event_target::event_target_dispatch_event::<V> as *const (),
+            oxide_builtins_host::event_target::event_target_dispatch_event::<V> as *const (),
             1,
         ),
     ] {
@@ -2440,23 +2440,23 @@ pub fn build_builtin_specs<V: VmHost>() -> BuiltinRegistry {
         BuiltinCtorSlot::MessageChannelConstructor,
         0,
         0,
-        oxide_runtime_api::message_channel::message_channel_constructor::<V> as *const (),
+        oxide_builtins_host::message_channel::message_channel_constructor::<V> as *const (),
     ));
     for (name, fn_ptr, nargs) in [
         (
             "postMessage",
-            oxide_runtime_api::message_channel::message_port_post_message::<V> as *const (),
+            oxide_builtins_host::message_channel::message_port_post_message::<V> as *const (),
             2,
         ),
-        ("close", oxide_runtime_api::message_channel::message_port_close::<V> as *const (), 0),
-        ("start", oxide_runtime_api::message_channel::message_port_start::<V> as *const (), 0),
+        ("close", oxide_builtins_host::message_channel::message_port_close::<V> as *const (), 0),
+        ("start", oxide_builtins_host::message_channel::message_port_start::<V> as *const (), 0),
     ] {
         specs.push(BuiltinSpec::proto_method(name, BuiltinCtorSlot::MessageChannelConstructor, nargs, fn_ptr));
     }
     specs.push(BuiltinSpec::proto_accessor_getter(
         "readyState",
         BuiltinCtorSlot::MessageChannelConstructor,
-        oxide_runtime_api::message_channel::message_port_ready_state::<V> as *const (),
+        oxide_builtins_host::message_channel::message_port_ready_state::<V> as *const (),
     ));
     // BroadcastChannel 域：构造器、原型方法与 name/readyState。
     specs.push(BuiltinSpec::global_constructor(
@@ -2464,17 +2464,17 @@ pub fn build_builtin_specs<V: VmHost>() -> BuiltinRegistry {
         BuiltinCtorSlot::BroadcastChannelConstructor,
         1,
         1,
-        oxide_runtime_api::broadcast_channel::broadcast_channel_constructor::<V> as *const (),
+        oxide_builtins_host::broadcast_channel::broadcast_channel_constructor::<V> as *const (),
     ));
     for (name, fn_ptr, nargs) in [
         (
             "postMessage",
-            oxide_runtime_api::broadcast_channel::broadcast_channel_post_message::<V> as *const (),
+            oxide_builtins_host::broadcast_channel::broadcast_channel_post_message::<V> as *const (),
             1,
         ),
         (
             "close",
-            oxide_runtime_api::broadcast_channel::broadcast_channel_close::<V> as *const (),
+            oxide_builtins_host::broadcast_channel::broadcast_channel_close::<V> as *const (),
             0,
         ),
     ] {
@@ -2486,10 +2486,10 @@ pub fn build_builtin_specs<V: VmHost>() -> BuiltinRegistry {
         ));
     }
     for (name, fn_ptr) in [
-        ("name", oxide_runtime_api::broadcast_channel::broadcast_channel_name::<V> as *const ()),
+        ("name", oxide_builtins_host::broadcast_channel::broadcast_channel_name::<V> as *const ()),
         (
             "readyState",
-            oxide_runtime_api::broadcast_channel::broadcast_channel_ready_state::<V> as *const (),
+            oxide_builtins_host::broadcast_channel::broadcast_channel_ready_state::<V> as *const (),
         ),
     ] {
         specs.push(BuiltinSpec::proto_accessor_getter(
@@ -2500,22 +2500,30 @@ pub fn build_builtin_specs<V: VmHost>() -> BuiltinRegistry {
     }
     // DisposableStack 原型方法、disposed getter 与 @@toStringTag（构造器 Box 自建）。
     for (name, fn_ptr, nargs) in [
-        ("use", oxide_runtime_api::disposable_stack::disposable_stack_use::<V> as *const (), 1),
-        ("adopt", oxide_runtime_api::disposable_stack::disposable_stack_adopt::<V> as *const (), 2),
-        ("defer", oxide_runtime_api::disposable_stack::disposable_stack_defer::<V> as *const (), 1),
+        ("use", oxide_builtins_host::disposable_stack::disposable_stack_use::<V> as *const (), 1),
+        (
+            "adopt",
+            oxide_builtins_host::disposable_stack::disposable_stack_adopt::<V> as *const (),
+            2,
+        ),
+        (
+            "defer",
+            oxide_builtins_host::disposable_stack::disposable_stack_defer::<V> as *const (),
+            1,
+        ),
         (
             "dispose",
-            oxide_runtime_api::disposable_stack::disposable_stack_dispose::<V> as *const (),
+            oxide_builtins_host::disposable_stack::disposable_stack_dispose::<V> as *const (),
             0,
         ),
-        ("move", oxide_runtime_api::disposable_stack::disposable_stack_move::<V> as *const (), 0),
+        ("move", oxide_builtins_host::disposable_stack::disposable_stack_move::<V> as *const (), 0),
     ] {
         specs.push(BuiltinSpec::proto_method(name, BuiltinCtorSlot::DisposableStackProto, nargs, fn_ptr));
     }
     specs.push(BuiltinSpec::proto_accessor_getter(
         "disposed",
         BuiltinCtorSlot::DisposableStackProto,
-        oxide_runtime_api::disposable_stack::disposable_stack_disposed_getter::<V> as *const (),
+        oxide_builtins_host::disposable_stack::disposable_stack_disposed_getter::<V> as *const (),
     ));
     specs.push(BuiltinSpec::symbol_data_prop(
         "DisposableStack",

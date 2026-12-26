@@ -1,6 +1,6 @@
 //! message_value 迁入测试（原 oxide_runtime_api 单元测，随实现迁 oxide_vm 编译）。
 
-use oxide_runtime_api::message_value::*;
+use oxide_builtins_host::message_value::*;
 
 use oxide_runtime_api::map::MapInner;
 use oxide_runtime_api::set::{SetInner, SetKey};

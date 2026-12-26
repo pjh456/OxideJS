@@ -13,9 +13,11 @@
 //! 内置实现模块（error、iterator、object 等）落本 crate；原始值域
 //! （number、math、boolean、symbol、date）与 TypedArray/DataView、
 //! `builtin_specs` 表落 `oxide_builtins_primitives`，String 与 RegExp 落
-//! `oxide_builtins_string`，Array 落 `oxide_builtins_array`（均为
-//! `oxide_builtins` 的嵌套 crate）。Array 域共享助手（`from_engine_error`、
-//! `create_new_array`、`to_integer_or_infinity_bounded`、`is_constructor_value`、
+//! `oxide_builtins_string`，Array 落 `oxide_builtins_array`，Event 族、
+//! MessageChannel/MessageValue/BroadcastChannel、structuredClone 与
+//! DisposableStack 落 `oxide_builtins_host`（均为 `oxide_builtins` 的嵌套
+//! crate）。Array 域共享助手（`from_engine_error`、`create_new_array`、
+//! `to_integer_or_infinity_bounded`、`is_constructor_value`、
 //! `arraylike_get`）留本 crate 常驻模块。
 //! `oxide_builtins` 转出各 crate 的模块，内置 spec 表由入口侧
 //! （Engine）组装注入。
@@ -29,18 +31,12 @@ pub mod array_buffer;
 pub mod atomics;
 /// BigInt 内置对象实现（constructor 与 prototype 的 toString）。
 pub mod bigint;
-/// BroadcastChannel 载荷盒（mpsc 发送/接收对与通道名，GC size/drop 两自由函数）。
-pub mod broadcast_channel;
 /// builtins 层日志宏（`builtins_error`/`builtins_info` 等），target 为 `oxide::builtins`。
 pub mod builtins_log;
 /// Console 全局对象实现（log/warn/error/info/debug/trace 方法）。
 pub mod console;
-/// DisposableStack/AsyncDisposableStack 内置对象实现（资源栈状态盒与 GC 追踪）。
-pub mod disposable_stack;
 /// Error 内置对象实现（各类 Error 构造函数与 stack/toString）。
 pub mod error;
-/// Event 基类实现（构造器、原型 getter 与传播方法，载荷盒与 GC 三自由函数族）。
-pub mod event;
 /// Function 内置对象实现（call/apply/bind/toString）。
 pub mod function;
 /// 全局函数模块（URI 编解码与 Annex B 的 escape/unescape）。
@@ -54,11 +50,6 @@ pub mod json;
 /// Map 存储结构常驻模块（`MapInner` 槽表与容量访问器）；Map 内置方法与 GC
 /// 接线函数族在 `oxide_builtins_collections::map`。
 pub mod map;
-/// MessagePort 载荷盒（mpsc 双端与对端端口边，GC 三自由函数族）。
-pub mod message_channel;
-/// MessageValue 跨 realm 值传递抽象（`detach_message` / `rehydrate_message` 与
-/// `Send` 中间表示，供 worker 调度跨线程消息复用）。
-pub mod message_value;
 /// 模块命名空间与求值辅助（import 实现内部用）。
 pub mod module;
 /// Object 内置对象实现（keys/create/assign/defineProperty 等静态方法）。
@@ -70,8 +61,6 @@ pub mod reflect;
 /// Set 存储结构常驻模块（`SetKey` 键包装与 `SetInner` 类型别名）；Set 内置
 /// 方法在 `oxide_builtins_collections::set`。
 pub mod set;
-/// 结构化克隆核（递归遍历加 seen 映射保共享引用、逐类型分派、DataCloneError 报错路径）。
-pub mod structured_clone;
 /// 未实现特性的占位 native 实现（统一抛 TypeError）。
 pub mod stubs;
 /// TypedArray base64/hex 编解码纯函数（FromBase64/FromHex 状态机与编码输出）。
@@ -90,8 +79,6 @@ pub mod builtin_registry;
 mod coercion;
 /// 动态编译服务接口（`Vm` 经它解耦对编译器的直接依赖）。
 pub mod compiler_service;
-/// EventTarget 监听器注册表数据类型（`ListenerEntry` / `EventTargetState`）。
-pub mod event_target;
 /// builtins 依赖的 `VmHost` 能力面：门面组合各能力子 trait。
 mod host;
 /// builtin native 函数的三态返回值。
@@ -111,10 +98,8 @@ pub use coercion::{
     to_units_full, well_known_symbol_name, write_number_into, ToPrimitiveHint,
 };
 pub use compiler_service::{CompilerService, ModuleSourceLoader};
-pub use event_target::{EventTargetState, ListenerEntry};
 pub use host::{
-    EvalCallForm, HostAtomics, HostBroadcast, HostCalls, HostCoercion, HostDynamicCompile, HostErrors, HostEventTarget,
-    HostKernel, HostProperties, HostRegisters, HostSymbols, HostValues, HostWorkerDelivery, ModuleEvalState, ProtoKind,
-    ShapeNode, VmHost, WorkerMail, WorkerOutMail, WorkerPoll,
+    EvalCallForm, HostAtomics, HostBroadcast, HostCalls, HostCoercion, HostDynamicCompile, HostErrors, HostKernel,
+    HostProperties, HostRegisters, HostSymbols, HostValues, ModuleEvalState, ProtoKind, ShapeNode, VmHost,
 };
 pub use native_result::{arraylike_get, create_new_array, from_engine_error, is_constructor_value, NativeResult};

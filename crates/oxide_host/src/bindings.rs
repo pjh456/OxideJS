@@ -14,9 +14,10 @@
 
 use std::cell::{Cell, RefCell};
 
+use oxide_builtins_host::host::HostWorkerDelivery;
+use oxide_builtins_host::message_value::{detach_message, parse_transfer_list};
 use oxide_kernel::message_queue::Sender;
-use oxide_runtime_api::message_value::{detach_message, parse_transfer_list};
-use oxide_runtime_api::{HostCalls, HostWorkerDelivery, NativeResult};
+use oxide_runtime_api::{HostCalls, NativeResult};
 use oxide_types::object::JsObject;
 use oxide_types::value::JsValue;
 use oxide_vm::vm::Vm;
@@ -228,7 +229,7 @@ pub fn message_event_constructor(vm: &mut Vm, args: &[u8]) -> NativeResult {
 
     // 建真实 MessageEvent 盒（type 取 type_val 的字符串形态）。
     let type_text = vm.lookup_str(type_val).unwrap_or_default();
-    let ptr = oxide_runtime_api::event::create_message_event_box(vm, data_val, &type_text);
+    let ptr = oxide_builtins_host::event::create_message_event_box(vm, data_val, &type_text);
     NativeResult::Ok(JsValue::from_js_object(ptr))
 }
 
@@ -258,6 +259,6 @@ pub fn build_error_event(vm: &mut Vm, args: &[u8]) -> NativeResult {
     // 建真实 ErrorEvent 盒（type 与 message 取实参的字符串形态）。
     let type_text = vm.lookup_str(type_val).unwrap_or_default();
     let message_text = vm.lookup_str(message_val).unwrap_or_default();
-    let ptr = oxide_runtime_api::event::create_error_event_box(vm, &message_text, &type_text);
+    let ptr = oxide_builtins_host::event::create_error_event_box(vm, &message_text, &type_text);
     NativeResult::Ok(JsValue::from_js_object(ptr))
 }

@@ -1,15 +1,15 @@
 //! EventTarget 监听器注册表的数据类型：`ListenerEntry`（单条监听器登记）与
 //! `EventTargetState`（一个目标的监听器集合，注册表值）。
 //!
-//! 本类型落 `oxide_runtime_api`（`VmHost` trait 所在层）：`et_register` /
-//! `et_lookup` 的签名引用 `ListenerEntry`，而 trait 不依赖 `oxide_builtins`
-//! （依赖方向 `runtime_api ← builtins`），故类型须落在 trait 可引用的层。
+//! 本类型随域落 `oxide_builtins_host`：`HostEventTarget` trait（本 crate
+//! `host` 模块）的 `et_register` / `et_lookup` 签名引用 `ListenerEntry`，
+//! 二者同 crate 直接互引。
 //!
 //! 行为面同在本模块：`addEventListener` / `removeEventListener` /
 //! `dispatchEvent` 三原型方法（监听器注册表按 VmHost 三方法操作）。
 
 use crate::event;
-use crate::{NativeResult, VmHost};
+use oxide_runtime_api::{NativeResult, VmHost};
 use oxide_types::value::JsValue;
 
 /// 单条监听器登记：事件类型 si、回调函数、捕获标志、once 标志、属性 handler 标志。
@@ -60,7 +60,7 @@ fn parse_event_options<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<(bool, bool
                 if let Some(exc) = vm.take_uncaught_value() {
                     return Err(exc);
                 }
-                return Err(crate::error::create_type_error(vm, "Event options property getter failed"));
+                return Err(oxide_runtime_api::error::create_type_error(vm, "Event options property getter failed"));
             }
         }
     }
@@ -78,10 +78,15 @@ fn parse_event_options<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<(bool, bool
 ///
 /// # 副作用
 /// - 写注册表（`et_register`）。
-pub fn event_target_add_event_listener<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+pub fn event_target_add_event_listener<H: VmHost + crate::host::HostEventTarget>(
+    vm: &mut H, args: &[u8],
+) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     if !this_val.is_object() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "addEventListener called on non-object"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "addEventListener called on non-object",
+        ));
     }
     let this_ptr = this_val.as_js_object_ptr();
 
@@ -93,18 +98,24 @@ pub fn event_target_add_event_listener<H: VmHost>(vm: &mut H, args: &[u8]) -> Na
             if let Some(exc) = vm.take_uncaught_value() {
                 return NativeResult::Err(exc);
             }
-            return NativeResult::Err(crate::error::create_type_error(vm, "Cannot convert event type to a string"));
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+                vm,
+                "Cannot convert event type to a string",
+            ));
         }
     };
     if type_str.is_empty() {
-        return NativeResult::Err(crate::error::create_syntax_error(vm, "The provided type is empty"));
+        return NativeResult::Err(oxide_runtime_api::error::create_syntax_error(vm, "The provided type is empty"));
     }
     let type_si = vm.perm_intern(&type_str);
 
     // callback 须为函数（首版不支持对象形 handleEvent）。
     let callback = if args.len() > 2 { vm.reg(args[2]) } else { JsValue::undefined() };
-    if !crate::iterator::is_callable(callback) {
-        return NativeResult::Err(crate::error::create_type_error(vm, "Event listener callback must be a function"));
+    if !oxide_runtime_api::iterator::is_callable(callback) {
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "Event listener callback must be a function",
+        ));
     }
 
     // options：布尔（capture）或对象（once / capture）。
@@ -141,10 +152,15 @@ pub fn event_target_add_event_listener<H: VmHost>(vm: &mut H, args: &[u8]) -> Na
 ///
 /// # 副作用
 /// - 写注册表（`et_unregister`）。
-pub fn event_target_remove_event_listener<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+pub fn event_target_remove_event_listener<H: VmHost + crate::host::HostEventTarget>(
+    vm: &mut H, args: &[u8],
+) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     if !this_val.is_object() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "removeEventListener called on non-object"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "removeEventListener called on non-object",
+        ));
     }
     let this_ptr = this_val.as_js_object_ptr();
 
@@ -156,7 +172,10 @@ pub fn event_target_remove_event_listener<H: VmHost>(vm: &mut H, args: &[u8]) ->
             if let Some(exc) = vm.take_uncaught_value() {
                 return NativeResult::Err(exc);
             }
-            return NativeResult::Err(crate::error::create_type_error(vm, "Cannot convert event type to a string"));
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+                vm,
+                "Cannot convert event type to a string",
+            ));
         }
     };
     let type_si = vm.perm_intern(&type_str);
@@ -188,26 +207,29 @@ pub fn event_target_remove_event_listener<H: VmHost>(vm: &mut H, args: &[u8]) ->
 ///
 /// # 副作用
 /// - 写事件载荷盒（target / currentTarget / eventPhase）；移除 `once` 条目。
-pub fn event_target_dispatch_event<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+pub fn event_target_dispatch_event<H: VmHost + crate::host::HostEventTarget>(vm: &mut H, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     if !this_val.is_object() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "dispatchEvent called on non-object"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "dispatchEvent called on non-object",
+        ));
     }
     let this_ptr = this_val.as_js_object_ptr();
 
     // event 品牌守卫：须为事件系对象（Event 基类或派生类标签）。
     let event_val = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
     if !event_val.is_object() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "dispatchEvent requires an Event"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "dispatchEvent requires an Event"));
     }
     let event_ptr = event_val.as_js_object_ptr();
     if event_ptr.is_null() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "dispatchEvent requires an Event"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "dispatchEvent requires an Event"));
     }
     // SAFETY: event_val 已确认是对象值，event_ptr 指向合法 JsObject。
     let event_obj = unsafe { &*event_ptr };
     if !event::is_event_family_obj(event_obj) {
-        return NativeResult::Err(crate::error::create_type_error(vm, "dispatchEvent requires an Event"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "dispatchEvent requires an Event"));
     }
 
     // 设派发目标与阶段（AT_TARGET = 2）。
@@ -244,7 +266,7 @@ pub fn event_target_dispatch_event<H: VmHost>(vm: &mut H, args: &[u8]) -> Native
                 if let Some(exc) = vm.take_uncaught_value() {
                     return NativeResult::Err(exc);
                 }
-                return NativeResult::Err(crate::error::create_type_error(vm, "Event listener threw"));
+                return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "Event listener threw"));
             }
         }
         // 调用窗口后重读事件对象（窗口内可发生 GC，原地不搬移但重读守纪律）。

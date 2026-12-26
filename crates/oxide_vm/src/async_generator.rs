@@ -1015,7 +1015,7 @@ impl Vm {
 
         // 拒绝角色：拒绝值合并进合并错误。
         let completion = if is_reject {
-            oxide_runtime_api::disposable_stack::merge_dispose_error(self, completion, value)
+            oxide_builtins_host::disposable_stack::merge_dispose_error(self, completion, value)
         } else {
             completion
         };

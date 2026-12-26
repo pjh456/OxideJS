@@ -110,9 +110,12 @@ pub fn drop_message_port_native(obj: &mut JsObject) -> u64 {
 /// # 注意事项
 /// - 端口固定挂 %MessagePort.prototype%，不读 new.target（与 HTML 规范一致）；
 /// - 构造器不占 BuiltinWorld P 字段（绑定层就地填充占位）。
-pub fn message_channel_constructor<H: VmHost>(vm: &mut H, _args: &[u8]) -> NativeResult {
+pub fn message_channel_constructor<H: VmHost + crate::host::HostEventTarget>(vm: &mut H, _args: &[u8]) -> NativeResult {
     if !vm.constructing_native() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "MessageChannel constructor requires new"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "MessageChannel constructor requires new",
+        ));
     }
 
     let (a_to_b_tx, b_rx) = message_queue::channel::<MessageValue>();
@@ -146,7 +149,7 @@ pub fn message_channel_constructor<H: VmHost>(vm: &mut H, _args: &[u8]) -> Nativ
 }
 
 /// 建单枚端口对象：空形状对象挂载荷盒，`alloc_object` 入对象表。
-fn make_port_object<H: VmHost>(
+fn make_port_object<H: VmHost + crate::host::HostEventTarget>(
     vm: &mut H, proto_val: JsValue, peer: message_queue::Sender<MessageValue>,
     rx: message_queue::Receiver<MessageValue>,
 ) -> (*mut JsObject, *mut MessagePortInner) {
@@ -178,21 +181,27 @@ fn make_port_object<H: VmHost>(
 /// # 边界与前提
 /// - 源对象由调用方寄存器保活；
 /// - 同步重入：handler 内再 postMessage 同通道则嵌套 drain（try_recv 非阻塞，无死锁）。
-pub fn message_port_post_message<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+pub fn message_port_post_message<H: VmHost + crate::host::HostEventTarget>(vm: &mut H, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(args[0]);
     if !this_val.is_object() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "postMessage called on a non-object"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "postMessage called on a non-object",
+        ));
     }
     let this_ptr = this_val.as_js_object_ptr();
     // SAFETY: is_object 保证非空指针；对象在 native 执行期间被根保持、不被回收。
     let this_obj = unsafe { &*this_ptr };
     let Some(inner_ptr) = message_port_payload_ptr(this_obj) else {
-        return NativeResult::Err(crate::error::create_type_error(vm, "postMessage called on a non-MessagePort"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "postMessage called on a non-MessagePort",
+        ));
     };
     // SAFETY: inner_ptr 经 message_port_payload_ptr 校验为存活载荷盒；标量读取
     // 短命，不跨 JS 调用。
     if unsafe { (*inner_ptr).closed } {
-        return NativeResult::Err(crate::error::create_type_error(vm, "port is closed"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "port is closed"));
     }
 
     let message = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
@@ -209,12 +218,12 @@ pub fn message_port_post_message<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeRe
     // SAFETY: 同 inner_ptr 校验；peer_port 构造期回填完成，指针有效。
     let peer_port = unsafe { (*inner_ptr).peer_port };
     if peer_port.is_null() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "port has no peer"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "port has no peer"));
     }
     // SAFETY: 对端 rx 由对端载荷盒保活，对端存活则接收端存活，SendError 理论
     // 不达（防御性报 TypeError）。
     if unsafe { (*inner_ptr).peer.send(mv) }.is_err() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "peer port is gone"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "peer port is gone"));
     }
 
     match drain_port(vm, peer_port) {
@@ -237,7 +246,7 @@ pub fn message_port_post_message<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeRe
 /// - rehydrate 新对象与事件盒经 `alloc_object` 入对象表即成根，交付后无引用自然回收；
 /// - 同步重入：handler 内再 postMessage 同通道则嵌套 drain（try_recv 非阻塞，无死锁）；
 /// - messageerror 交付路径为前向钩子（rehydrate 当前不可失败，触发点不可达）。
-fn drain_port<H: VmHost>(vm: &mut H, peer_port: *mut JsObject) -> Result<(), JsValue> {
+fn drain_port<H: VmHost + crate::host::HostEventTarget>(vm: &mut H, peer_port: *mut JsObject) -> Result<(), JsValue> {
     // SAFETY: peer_port 是有效端口对象（双向 GC 边保活）。
     let peer_obj = unsafe { &*peer_port };
     let Some(inner_ptr) = message_port_payload_ptr(peer_obj) else {
@@ -267,16 +276,16 @@ fn drain_port<H: VmHost>(vm: &mut H, peer_port: *mut JsObject) -> Result<(), JsV
 /// # 边界
 /// - this 须为 MessagePort；
 /// - 不拆 peer_port 环（两端口自然共亡拆环）；对端 close 事件延后。
-pub fn message_port_close<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+pub fn message_port_close<H: VmHost + crate::host::HostEventTarget>(vm: &mut H, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(args[0]);
     if !this_val.is_object() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "close called on a non-object"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "close called on a non-object"));
     }
     let this_ptr = this_val.as_js_object_ptr();
     // SAFETY: is_object 保证非空指针；对象在 native 执行期间被根保持、不被回收。
     let this_obj = unsafe { &*this_ptr };
     let Some(inner_ptr) = message_port_payload_ptr(this_obj) else {
-        return NativeResult::Err(crate::error::create_type_error(vm, "close called on a non-MessagePort"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "close called on a non-MessagePort"));
     };
     // SAFETY: inner_ptr 是有效载荷盒，标志写短命、不跨 JS 调用。
     unsafe { (*inner_ptr).closed = true };
@@ -284,31 +293,34 @@ pub fn message_port_close<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 }
 
 /// MessagePort.start()：no-op（端口自动激活，无需显式启动）。
-pub fn message_port_start<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+pub fn message_port_start<H: VmHost + crate::host::HostEventTarget>(vm: &mut H, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(args[0]);
     if !this_val.is_object() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "start called on a non-object"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "start called on a non-object"));
     }
     let this_ptr = this_val.as_js_object_ptr();
     // SAFETY: is_object 保证非空指针；对象在 native 执行期间被根保持、不被回收。
     let this_obj = unsafe { &*this_ptr };
     if message_port_payload_ptr(this_obj).is_none() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "start called on a non-MessagePort"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "start called on a non-MessagePort"));
     }
     NativeResult::Ok(JsValue::undefined())
 }
 
 /// MessagePort.readyState：读 closed 标志返 "open" / "closed"。
-pub fn message_port_ready_state<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+pub fn message_port_ready_state<H: VmHost + crate::host::HostEventTarget>(vm: &mut H, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(args[0]);
     if !this_val.is_object() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "readyState called on a non-object"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "readyState called on a non-object"));
     }
     let this_ptr = this_val.as_js_object_ptr();
     // SAFETY: is_object 保证非空指针；对象在 native 执行期间被根保持、不被回收。
     let this_obj = unsafe { &*this_ptr };
     let Some(inner_ptr) = message_port_payload_ptr(this_obj) else {
-        return NativeResult::Err(crate::error::create_type_error(vm, "readyState called on a non-MessagePort"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "readyState called on a non-MessagePort",
+        ));
     };
     // SAFETY: inner_ptr 是有效载荷盒，标志读短命、不跨 JS 调用。
     let closed = unsafe { (*inner_ptr).closed };

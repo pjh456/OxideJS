@@ -825,7 +825,7 @@ impl Vm {
             match self.dispose_value(value, hint)? {
                 DisposeOutcome::Done | DisposeOutcome::NoMethod => {}
                 DisposeOutcome::Err(exc) => {
-                    completion = oxide_runtime_api::disposable_stack::merge_dispose_error(self, completion, exc);
+                    completion = oxide_builtins_host::disposable_stack::merge_dispose_error(self, completion, exc);
                 }
                 DisposeOutcome::Suspended(promise) => {
                     // 异步挂起：登记在途状态（水位已在循环前弹出，恢复后续循环不
@@ -890,7 +890,7 @@ impl Vm {
             match self.dispose_value(value, hint)? {
                 DisposeOutcome::Done | DisposeOutcome::NoMethod => {}
                 DisposeOutcome::Err(exc) => {
-                    completion = oxide_runtime_api::disposable_stack::merge_dispose_error(self, completion, exc);
+                    completion = oxide_builtins_host::disposable_stack::merge_dispose_error(self, completion, exc);
                     threw = true;
                 }
                 DisposeOutcome::Suspended(promise) => {

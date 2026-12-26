@@ -212,7 +212,7 @@ pub fn drop_array_buffer_native(obj: &mut JsObject) -> u64 {
 }
 
 /// 默认缓冲区原型 %SharedArrayBuffer.prototype%（构造器回落路径与各定长建点共用）。
-pub(crate) fn default_shared_array_buffer_proto<H: VmHost>(vm: &H) -> JsValue {
+pub fn default_shared_array_buffer_proto<H: VmHost>(vm: &H) -> JsValue {
     JsValue::from_js_object(vm.builtin_proto(ProtoKind::SharedArrayBufferProto))
 }
 

@@ -280,12 +280,12 @@ fn event_inner_of_mut<'a>(this_val: JsValue) -> Option<&'a mut EventInner> {
 /// - receiver 的 `native_fn` 槽写入载荷盒、`type_tag` 置 Event 标签。
 pub fn event_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     if !vm.constructing_native() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "Event constructor requires new"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "Event constructor requires new"));
     }
 
     let this_val = vm.reg(args[0]);
     if !this_val.is_object() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "Event constructor requires new"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "Event constructor requires new"));
     }
 
     // type 经完整 ToString 转串（对象经 ToPrimitive，Symbol 抛 TypeError）。
@@ -296,11 +296,14 @@ pub fn event_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
             if let Some(exc) = vm.take_uncaught_value() {
                 return NativeResult::Err(exc);
             }
-            return NativeResult::Err(crate::error::create_type_error(vm, "Cannot convert value to a string"));
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+                vm,
+                "Cannot convert value to a string",
+            ));
         }
     };
     if type_str.is_empty() {
-        return NativeResult::Err(crate::error::create_syntax_error(vm, "The provided type is empty"));
+        return NativeResult::Err(oxide_runtime_api::error::create_syntax_error(vm, "The provided type is empty"));
     }
 
     // init 字典读 bubbles / cancelable / composed（缺省或非对象时取 false）。
@@ -323,7 +326,7 @@ pub fn event_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
                         if let Some(exc) = vm.take_uncaught_value() {
                             return NativeResult::Err(exc);
                         }
-                        return NativeResult::Err(crate::error::create_type_error(
+                        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
                             vm,
                             "Event init property getter failed",
                         ));
@@ -394,7 +397,7 @@ pub fn create_event_box<H: VmHost>(vm: &mut H, type_str: &str) -> *mut JsObject 
 pub fn event_type_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     let Some(inner) = event_inner_of(this_val) else {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "Event.prototype.type getter called on non-Event object",
         ));
@@ -406,7 +409,7 @@ pub fn event_type_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 pub fn event_target_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     let Some(inner) = event_inner_of(this_val) else {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "Event.prototype.target getter called on non-Event object",
         ));
@@ -418,7 +421,7 @@ pub fn event_target_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 pub fn event_current_target_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     let Some(inner) = event_inner_of(this_val) else {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "Event.prototype.currentTarget getter called on non-Event object",
         ));
@@ -430,7 +433,7 @@ pub fn event_current_target_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> Native
 pub fn event_phase_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     let Some(inner) = event_inner_of(this_val) else {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "Event.prototype.eventPhase getter called on non-Event object",
         ));
@@ -442,7 +445,7 @@ pub fn event_phase_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 pub fn event_is_trusted_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     let Some(inner) = event_inner_of(this_val) else {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "Event.prototype.isTrusted getter called on non-Event object",
         ));
@@ -454,7 +457,7 @@ pub fn event_is_trusted_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResu
 pub fn event_bubbles_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     let Some(inner) = event_inner_of(this_val) else {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "Event.prototype.bubbles getter called on non-Event object",
         ));
@@ -466,7 +469,7 @@ pub fn event_bubbles_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
 pub fn event_cancelable_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     let Some(inner) = event_inner_of(this_val) else {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "Event.prototype.cancelable getter called on non-Event object",
         ));
@@ -478,7 +481,7 @@ pub fn event_cancelable_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResu
 pub fn event_default_prevented_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     let Some(inner) = event_inner_of(this_val) else {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "Event.prototype.defaultPrevented getter called on non-Event object",
         ));
@@ -490,7 +493,7 @@ pub fn event_default_prevented_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> Nat
 pub fn event_composed_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     let Some(inner) = event_inner_of(this_val) else {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "Event.prototype.composed getter called on non-Event object",
         ));
@@ -502,7 +505,7 @@ pub fn event_composed_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult
 pub fn event_prevent_default<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     let Some(inner) = event_inner_of_mut(this_val) else {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "Event.prototype.preventDefault called on non-Event object",
         ));
@@ -517,7 +520,7 @@ pub fn event_prevent_default<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult
 pub fn event_stop_propagation<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     let Some(inner) = event_inner_of_mut(this_val) else {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "Event.prototype.stopPropagation called on non-Event object",
         ));
@@ -530,7 +533,7 @@ pub fn event_stop_propagation<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResul
 pub fn event_stop_immediate_propagation<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     let Some(inner) = event_inner_of_mut(this_val) else {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "Event.prototype.stopImmediatePropagation called on non-Event object",
         ));
@@ -544,7 +547,7 @@ pub fn event_stop_immediate_propagation<H: VmHost>(vm: &mut H, args: &[u8]) -> N
 pub fn event_composed_path<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     let Some(_) = event_inner_of(this_val) else {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "Event.prototype.composedPath called on non-Event object",
         ));
@@ -687,12 +690,18 @@ pub fn create_message_event_box<H: VmHost>(vm: &mut H, data: JsValue, type_str: 
 /// - receiver 的 `native_fn` 槽写入载荷盒、`type_tag` 置 MessageEvent 标签。
 pub fn message_event_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     if !vm.constructing_native() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "MessageEvent constructor requires new"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "MessageEvent constructor requires new",
+        ));
     }
 
     let this_val = vm.reg(args[0]);
     if !this_val.is_object() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "MessageEvent constructor requires new"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "MessageEvent constructor requires new",
+        ));
     }
 
     // type 经完整 ToString 转串（对象经 ToPrimitive，Symbol 抛 TypeError）。
@@ -703,11 +712,14 @@ pub fn message_event_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeRe
             if let Some(exc) = vm.take_uncaught_value() {
                 return NativeResult::Err(exc);
             }
-            return NativeResult::Err(crate::error::create_type_error(vm, "Cannot convert value to a string"));
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+                vm,
+                "Cannot convert value to a string",
+            ));
         }
     };
     if type_str.is_empty() {
-        return NativeResult::Err(crate::error::create_syntax_error(vm, "The provided type is empty"));
+        return NativeResult::Err(oxide_runtime_api::error::create_syntax_error(vm, "The provided type is empty"));
     }
 
     // init 字典读 data / origin / lastEpoch / source / ports（缺省或非对象
@@ -733,7 +745,7 @@ pub fn message_event_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeRe
                         if let Some(exc) = vm.take_uncaught_value() {
                             return NativeResult::Err(exc);
                         }
-                        return NativeResult::Err(crate::error::create_type_error(
+                        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
                             vm,
                             "MessageEvent init property getter failed",
                         ));
@@ -752,7 +764,7 @@ pub fn message_event_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeRe
                     if let Some(exc) = vm.take_uncaught_value() {
                         return NativeResult::Err(exc);
                     }
-                    return NativeResult::Err(crate::error::create_type_error(
+                    return NativeResult::Err(oxide_runtime_api::error::create_type_error(
                         vm,
                         "MessageEvent init property getter failed",
                     ));
@@ -778,7 +790,7 @@ pub fn message_event_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeRe
                     if let Some(exc) = vm.take_uncaught_value() {
                         return NativeResult::Err(exc);
                     }
-                    return NativeResult::Err(crate::error::create_type_error(
+                    return NativeResult::Err(oxide_runtime_api::error::create_type_error(
                         vm,
                         "MessageEvent init property getter failed",
                     ));
@@ -851,7 +863,7 @@ fn message_event_inner_of<'a>(this_val: JsValue) -> Option<&'a MessageEventInner
 pub fn message_event_data_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     let Some(inner) = message_event_inner_of(this_val) else {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "MessageEvent.prototype.data getter called on non-MessageEvent object",
         ));
@@ -863,7 +875,7 @@ pub fn message_event_data_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeRe
 pub fn message_event_origin_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     let Some(inner) = message_event_inner_of(this_val) else {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "MessageEvent.prototype.origin getter called on non-MessageEvent object",
         ));
@@ -875,7 +887,7 @@ pub fn message_event_origin_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> Native
 pub fn message_event_last_epoch_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     let Some(inner) = message_event_inner_of(this_val) else {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "MessageEvent.prototype.lastEpoch getter called on non-MessageEvent object",
         ));
@@ -887,7 +899,7 @@ pub fn message_event_last_epoch_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> Na
 pub fn message_event_source_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     let Some(inner) = message_event_inner_of(this_val) else {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "MessageEvent.prototype.source getter called on non-MessageEvent object",
         ));
@@ -899,7 +911,7 @@ pub fn message_event_source_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> Native
 pub fn message_event_ports_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     let Some(inner) = message_event_inner_of(this_val) else {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "MessageEvent.prototype.ports getter called on non-MessageEvent object",
         ));
@@ -1044,12 +1056,18 @@ pub fn create_error_event_box<H: VmHost>(vm: &mut H, message: &str, type_str: &s
 /// - receiver 的 `native_fn` 槽写入载荷盒、`type_tag` 置 ErrorEvent 标签。
 pub fn error_event_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     if !vm.constructing_native() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "ErrorEvent constructor requires new"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "ErrorEvent constructor requires new",
+        ));
     }
 
     let this_val = vm.reg(args[0]);
     if !this_val.is_object() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "ErrorEvent constructor requires new"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "ErrorEvent constructor requires new",
+        ));
     }
 
     // type 经完整 ToString 转串（对象经 ToPrimitive，Symbol 抛 TypeError）。
@@ -1060,11 +1078,14 @@ pub fn error_event_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResu
             if let Some(exc) = vm.take_uncaught_value() {
                 return NativeResult::Err(exc);
             }
-            return NativeResult::Err(crate::error::create_type_error(vm, "Cannot convert value to a string"));
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+                vm,
+                "Cannot convert value to a string",
+            ));
         }
     };
     if type_str.is_empty() {
-        return NativeResult::Err(crate::error::create_syntax_error(vm, "The provided type is empty"));
+        return NativeResult::Err(oxide_runtime_api::error::create_syntax_error(vm, "The provided type is empty"));
     }
 
     // init 字典读 message / filename / lineno / colno / error（缺省或非对象
@@ -1090,7 +1111,7 @@ pub fn error_event_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResu
                         if let Some(exc) = vm.take_uncaught_value() {
                             return NativeResult::Err(exc);
                         }
-                        return NativeResult::Err(crate::error::create_type_error(
+                        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
                             vm,
                             "ErrorEvent init property getter failed",
                         ));
@@ -1110,7 +1131,7 @@ pub fn error_event_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResu
                         if let Some(exc) = vm.take_uncaught_value() {
                             return NativeResult::Err(exc);
                         }
-                        return NativeResult::Err(crate::error::create_type_error(
+                        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
                             vm,
                             "ErrorEvent init property getter failed",
                         ));
@@ -1191,7 +1212,7 @@ fn error_event_inner_of<'a>(this_val: JsValue) -> Option<&'a ErrorEventInner> {
 pub fn error_event_message_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     let Some(inner) = error_event_inner_of(this_val) else {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "ErrorEvent.prototype.message getter called on non-ErrorEvent object",
         ));
@@ -1203,7 +1224,7 @@ pub fn error_event_message_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeR
 pub fn error_event_filename_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     let Some(inner) = error_event_inner_of(this_val) else {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "ErrorEvent.prototype.filename getter called on non-ErrorEvent object",
         ));
@@ -1215,7 +1236,7 @@ pub fn error_event_filename_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> Native
 pub fn error_event_lineno_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     let Some(inner) = error_event_inner_of(this_val) else {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "ErrorEvent.prototype.lineno getter called on non-ErrorEvent object",
         ));
@@ -1227,7 +1248,7 @@ pub fn error_event_lineno_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeRe
 pub fn error_event_colno_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     let Some(inner) = error_event_inner_of(this_val) else {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "ErrorEvent.prototype.colno getter called on non-ErrorEvent object",
         ));
@@ -1239,7 +1260,7 @@ pub fn error_event_colno_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeRes
 pub fn error_event_error_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     let Some(inner) = error_event_inner_of(this_val) else {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "ErrorEvent.prototype.error getter called on non-ErrorEvent object",
         ));
@@ -1328,12 +1349,18 @@ pub fn drop_custom_event_native(obj: &mut JsObject) -> u64 {
 /// - receiver 的 `native_fn` 槽写入载荷盒、`type_tag` 置 CustomEvent 标签。
 pub fn custom_event_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     if !vm.constructing_native() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "CustomEvent constructor requires new"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "CustomEvent constructor requires new",
+        ));
     }
 
     let this_val = vm.reg(args[0]);
     if !this_val.is_object() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "CustomEvent constructor requires new"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "CustomEvent constructor requires new",
+        ));
     }
 
     // type 经完整 ToString 转串（对象经 ToPrimitive，Symbol 抛 TypeError）。
@@ -1344,11 +1371,14 @@ pub fn custom_event_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeRes
             if let Some(exc) = vm.take_uncaught_value() {
                 return NativeResult::Err(exc);
             }
-            return NativeResult::Err(crate::error::create_type_error(vm, "Cannot convert value to a string"));
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+                vm,
+                "Cannot convert value to a string",
+            ));
         }
     };
     if type_str.is_empty() {
-        return NativeResult::Err(crate::error::create_syntax_error(vm, "The provided type is empty"));
+        return NativeResult::Err(oxide_runtime_api::error::create_syntax_error(vm, "The provided type is empty"));
     }
 
     // init 字典读 detail（缺省或非对象时取缺省）。
@@ -1370,7 +1400,7 @@ pub fn custom_event_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeRes
                     if let Some(exc) = vm.take_uncaught_value() {
                         return NativeResult::Err(exc);
                     }
-                    return NativeResult::Err(crate::error::create_type_error(
+                    return NativeResult::Err(oxide_runtime_api::error::create_type_error(
                         vm,
                         "CustomEvent init property getter failed",
                     ));
@@ -1434,7 +1464,7 @@ fn custom_event_inner_of<'a>(this_val: JsValue) -> Option<&'a CustomEventInner> 
 pub fn custom_event_detail_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(if args.is_empty() { 0 } else { args[0] });
     let Some(inner) = custom_event_inner_of(this_val) else {
-        return NativeResult::Err(crate::error::create_type_error(
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "CustomEvent.prototype.detail getter called on non-CustomEvent object",
         ));

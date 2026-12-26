@@ -8,11 +8,11 @@
 //! 本模块只放 concrete `&mut Vm` 的 native 函数与 spec 表；worker 派生 /
 //! 投递 / 终止经 `HostWorkerDelivery` trait 调用注入表实现。
 
+use oxide_builtins_host::event_target::ListenerEntry;
+use oxide_builtins_host::host::HostWorkerDelivery;
+use oxide_builtins_host::message_value::{detach_message, parse_transfer_list};
 use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
-use oxide_runtime_api::message_value::{detach_message, parse_transfer_list};
-use oxide_runtime_api::{
-    BuiltinCtorSlot, BuiltinSpec, HostKernel, HostWorkerDelivery, ListenerEntry, NativeResult, ProtoKind,
-};
+use oxide_runtime_api::{BuiltinCtorSlot, BuiltinSpec, HostKernel, NativeResult, ProtoKind};
 use oxide_types::object::{JsObject, PropAttributes};
 use oxide_types::value::JsValue;
 

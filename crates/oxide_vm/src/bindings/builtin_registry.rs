@@ -76,22 +76,22 @@ pub fn vm_local_builtin_specs() -> Vec<BuiltinSpec> {
     for (name, fn_ptr, nargs) in [
         (
             "use",
-            oxide_runtime_api::disposable_stack::async_disposable_stack_use::<Vm> as *const (),
+            oxide_builtins_host::disposable_stack::async_disposable_stack_use::<Vm> as *const (),
             1,
         ),
         (
             "adopt",
-            oxide_runtime_api::disposable_stack::async_disposable_stack_adopt::<Vm> as *const (),
+            oxide_builtins_host::disposable_stack::async_disposable_stack_adopt::<Vm> as *const (),
             2,
         ),
         (
             "defer",
-            oxide_runtime_api::disposable_stack::async_disposable_stack_defer::<Vm> as *const (),
+            oxide_builtins_host::disposable_stack::async_disposable_stack_defer::<Vm> as *const (),
             1,
         ),
         (
             "move",
-            oxide_runtime_api::disposable_stack::async_disposable_stack_move::<Vm> as *const (),
+            oxide_builtins_host::disposable_stack::async_disposable_stack_move::<Vm> as *const (),
             0,
         ),
         ("disposeAsync", crate::async_disposable::dispose_async as *const (), 0),
@@ -101,7 +101,7 @@ pub fn vm_local_builtin_specs() -> Vec<BuiltinSpec> {
     specs.push(BuiltinSpec::proto_accessor_getter(
         "disposed",
         BuiltinCtorSlot::AsyncDisposableStackProto,
-        oxide_runtime_api::disposable_stack::async_disposable_stack_disposed_getter::<Vm> as *const (),
+        oxide_builtins_host::disposable_stack::async_disposable_stack_disposed_getter::<Vm> as *const (),
     ));
     specs.push(BuiltinSpec::symbol_data_prop(
         "AsyncDisposableStack",

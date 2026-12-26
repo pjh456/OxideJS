@@ -8,6 +8,7 @@ description = "OxideJS - host worker runtime: worker threads, event loops, messa
 
 [dependencies]
 oxide_bytecode = { path = "../oxide_bytecode" }
+oxide_builtins_host = { path = "../oxide_builtins/host" }
 oxide_builtins_primitives = { path = "../oxide_builtins/primitives" }
 oxide_kernel = { path = "../oxide_kernel" }
 oxide_log = { path = "../oxide_log" }

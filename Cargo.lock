@@ -1673,6 +1673,7 @@ dependencies = [
  "num-traits",
  "oxide_builtins_array",
  "oxide_builtins_collections",
+ "oxide_builtins_host",
  "oxide_builtins_primitives",
  "oxide_builtins_string",
  "oxide_compiler",
@@ -1711,6 +1712,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxide_builtins_host"
+version = "0.21.86"
+dependencies = [
+ "num-bigint",
+ "oxide_kernel",
+ "oxide_log",
+ "oxide_runtime_api",
+ "oxide_types",
+ "regress",
+]
+
+[[package]]
 name = "oxide_builtins_primitives"
 version = "0.21.86"
 dependencies = [
@@ -1721,6 +1734,7 @@ dependencies = [
  "num-traits",
  "oxide_builtins_array",
  "oxide_builtins_collections",
+ "oxide_builtins_host",
  "oxide_builtins_string",
  "oxide_kernel",
  "oxide_runtime_api",
@@ -1767,6 +1781,7 @@ dependencies = [
  "crossbeam-channel",
  "ctrlc",
  "libc",
+ "oxide_builtins_host",
  "oxide_bytecode",
  "oxide_code_cache",
  "oxide_compiler",
@@ -1877,6 +1892,7 @@ dependencies = [
 name = "oxide_host"
 version = "0.21.86"
 dependencies = [
+ "oxide_builtins_host",
  "oxide_builtins_primitives",
  "oxide_bytecode",
  "oxide_compiler",
@@ -1990,7 +2006,6 @@ dependencies = [
  "oxide_log",
  "oxide_types",
  "regex",
- "regress",
  "ryu",
  "temporal",
  "timezone_provider",
@@ -2049,6 +2064,7 @@ dependencies = [
  "oxide_builtins",
  "oxide_builtins_array",
  "oxide_builtins_collections",
+ "oxide_builtins_host",
  "oxide_builtins_primitives",
  "oxide_builtins_string",
  "oxide_bytecode",

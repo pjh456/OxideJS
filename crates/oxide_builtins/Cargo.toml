@@ -9,6 +9,7 @@ description = "OxideJS - Generic builtin JS functions parameterized over VmHost"
 [dependencies]
 oxide_builtins_array = { path = "./array" }
 oxide_builtins_collections = { path = "./collections" }
+oxide_builtins_host = { path = "./host" }
 oxide_builtins_primitives = { path = "./primitives" }
 oxide_builtins_string = { path = "./string" }
 oxide_runtime_api = { path = "../oxide_runtime_api" }

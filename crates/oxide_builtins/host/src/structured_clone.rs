@@ -31,10 +31,10 @@ use oxide_types::value::JsValue;
 
 use oxide_runtime_api::{to_string_full, NativeResult, ProtoKind, VmHost};
 
-use crate::map::MapInner;
-use crate::native_result::create_new_array;
-use crate::object::{walk_own_keys, walk_own_symbol_keys};
-use crate::set::{SetInner, SetKey};
+use oxide_runtime_api::create_new_array;
+use oxide_runtime_api::map::MapInner;
+use oxide_runtime_api::object::{walk_own_keys, walk_own_symbol_keys};
+use oxide_runtime_api::set::{SetInner, SetKey};
 
 /// 克隆状态：`seen` 映射保共享引用（同源对象二次出现复用同一克隆，循环引用不
 /// 死循环）；`transfer_placeholders` 记录转移条目（源指针、克隆指针）——克隆体
@@ -82,7 +82,10 @@ pub fn structured_clone_entry<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResul
             return NativeResult::Err(e);
         }
     } else if options.is_null() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "structuredClone options must be an object"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "structuredClone options must be an object",
+        ));
     }
     let cloned = match clone_value(vm, &mut state, value) {
         Ok(v) => v,
@@ -117,14 +120,14 @@ fn parse_transfer_list<H: VmHost>(vm: &mut H, options: JsValue, state: &mut Clon
             if let Some(exc) = vm.take_uncaught_value() {
                 return Err(exc);
             }
-            return Err(crate::error::create_type_error(vm, &e));
+            return Err(oxide_runtime_api::error::create_type_error(vm, &e));
         }
     };
     if transfer_val.is_undefined() {
         return Ok(());
     }
     // ToList：经迭代协议逐元素消费（GetIterator 加步进循环加异常时 IteratorClose）。
-    crate::iterator::iterate_elements(vm, transfer_val, |vm, e| {
+    oxide_runtime_api::iterator::iterate_elements(vm, transfer_val, |vm, e| {
         if !e.is_object() || !unsafe { &*e.as_js_object_ptr() }.is_array_buffer_obj() {
             return Err(data_clone_error(vm, "transfer list element is not an ArrayBuffer"));
         }
@@ -134,13 +137,13 @@ fn parse_transfer_list<H: VmHost>(vm: &mut H, options: JsValue, state: &mut Clon
         }
         // SAFETY: is_object 保证非空指针；对象在 native 执行期间被根保持、不被回收。
         let src = unsafe { &*e.as_js_object_ptr() };
-        let Some(payload_ptr) = crate::array_buffer::array_buffer_payload_ptr(src) else {
+        let Some(payload_ptr) = oxide_runtime_api::array_buffer::array_buffer_payload_ptr(src) else {
             return Err(data_clone_error(vm, "ArrayBuffer internal state invalid"));
         };
         // SAFETY: payload_ptr 经 array_buffer_payload_ptr 校验为存活载荷盒；标量
         // 拷出后借用即结束，不跨 JS 调用。
         let max_byte_length = unsafe { (*payload_ptr).max_byte_length };
-        let proto = crate::array_buffer::default_array_buffer_proto(vm);
+        let proto = oxide_runtime_api::array_buffer::default_array_buffer_proto(vm);
         let clone_ptr = alloc_buffer_object(vm, Vec::new(), max_byte_length, false, proto);
         state.seen.insert(src_ptr, clone_ptr);
         state.transfer_placeholders.push((src_ptr, clone_ptr));
@@ -158,14 +161,14 @@ fn finish_transfer<H: VmHost>(vm: &mut H, state: &mut CloneState) -> Result<(), 
     for (src_ptr, clone_ptr) in &state.transfer_placeholders {
         // SAFETY: 源对象由调用方寄存器保活（值图根），载荷指针本段有效。
         let src = unsafe { &**src_ptr };
-        let Some(src_payload) = crate::array_buffer::array_buffer_payload_ptr(src) else {
+        let Some(src_payload) = oxide_runtime_api::array_buffer::array_buffer_payload_ptr(src) else {
             return Err(data_clone_error(vm, "ArrayBuffer internal state invalid"));
         };
         // SAFETY: clone_ptr 是本克隆核新分配的占位对象，载荷指针本段有效。
         let clone_payload = unsafe {
             (**clone_ptr)
                 .native_fn()
-                .map(|p| p.as_ptr() as *mut crate::array_buffer::ArrayBufferPayload)
+                .map(|p| p.as_ptr() as *mut oxide_runtime_api::array_buffer::ArrayBufferPayload)
                 .unwrap()
         };
         // SAFETY: 两载荷指针均经校验为存活载荷盒；移动为标量操作，不跨 JS 调用。
@@ -306,7 +309,7 @@ fn fill_error<H: VmHost>(
                     if let Some(exc) = vm.take_uncaught_value() {
                         return Err(exc);
                     }
-                    return Err(crate::error::create_type_error(vm, "Cannot convert value to a string"));
+                    return Err(oxide_runtime_api::error::create_type_error(vm, "Cannot convert value to a string"));
                 }
             };
             let msg_val = vm.new_string(&msg_str);
@@ -340,7 +343,7 @@ fn fill_object_props<H: VmHost>(
     if let Err(msg) = vm.ensure_deferred_ns_evaluation(src, None) {
         let exc = vm
             .take_uncaught_value()
-            .unwrap_or_else(|| crate::error::create_from_text(vm, &msg));
+            .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &msg));
         return Err(exc);
     }
     let str_keys = walk_own_keys(vm, src);
@@ -382,7 +385,7 @@ fn read_own_value<H: VmHost>(
             if let Some(exc) = vm.take_uncaught_value() {
                 return Err(exc);
             }
-            Err(crate::error::create_type_error(vm, &e))
+            Err(oxide_runtime_api::error::create_type_error(vm, &e))
         }
     }
 }
@@ -403,7 +406,7 @@ fn define_on_clone<H: VmHost>(
     let clone = unsafe { &mut *clone_ptr };
     match vm.define_data_property(clone, si, val, attrs) {
         Ok(()) => Ok(()),
-        Err(e) => Err(crate::error::create_type_error(vm, &e)),
+        Err(e) => Err(oxide_runtime_api::error::create_type_error(vm, &e)),
     }
 }
 
@@ -528,7 +531,10 @@ fn alloc_regexp_clone<H: VmHost>(vm: &mut H, src: &JsObject) -> Result<*mut JsOb
             obj.set_native_fn(Some(unsafe { NativeFnPtr::from_raw(re_ptr as *const ()) }));
         }
         Err(e) => {
-            return Err(crate::error::create_syntax_error(vm, &format!("Invalid regular expression: {e}")));
+            return Err(oxide_runtime_api::error::create_syntax_error(
+                vm,
+                &format!("Invalid regular expression: {e}"),
+            ));
         }
     }
     obj.type_tag = JsObject::OBJ_TYPE_REGEXP;
@@ -554,7 +560,7 @@ fn alloc_error_clone<H: VmHost>(vm: &mut H, src: &JsObject) -> Result<*mut JsObj
             if let Some(exc) = vm.take_uncaught_value() {
                 return Err(exc);
             }
-            return Err(crate::error::create_type_error(vm, &e));
+            return Err(oxide_runtime_api::error::create_type_error(vm, &e));
         }
     };
     // 归一化：七标准名取对应标准原型，其余（非字符串或自定义名）取 %Error.prototype%。
@@ -576,7 +582,7 @@ fn alloc_error_clone<H: VmHost>(vm: &mut H, src: &JsObject) -> Result<*mut JsObj
 /// 不会到达此处）；存储态上限照抄，克隆是新缓冲（immutable 恒 false，不继承
 /// 源标志），detached 源报 DataCloneError。
 fn alloc_array_buffer_clone<H: VmHost>(vm: &mut H, src: &JsObject) -> Result<*mut JsObject, JsValue> {
-    let Some(payload_ptr) = crate::array_buffer::array_buffer_payload_ptr(src) else {
+    let Some(payload_ptr) = oxide_runtime_api::array_buffer::array_buffer_payload_ptr(src) else {
         return Err(data_clone_error(vm, "ArrayBuffer internal state invalid"));
     };
     // SAFETY: payload_ptr 经 array_buffer_payload_ptr 校验为存活载荷盒；标量
@@ -589,7 +595,7 @@ fn alloc_array_buffer_clone<H: VmHost>(vm: &mut H, src: &JsObject) -> Result<*mu
     if detached {
         return Err(data_clone_error(vm, "detached ArrayBuffer is not cloneable"));
     }
-    let proto = crate::array_buffer::default_array_buffer_proto(vm);
+    let proto = oxide_runtime_api::array_buffer::default_array_buffer_proto(vm);
     // 克隆是新缓冲：immutable 恒 false（不继承源标志），存储态上限照抄。
     let clone_ptr = alloc_buffer_object(vm, bytes, max_byte_length, false, proto);
     Ok(clone_ptr)
@@ -601,7 +607,7 @@ fn alloc_buffer_object<H: VmHost>(
 ) -> *mut JsObject {
     let mut obj = JsObject::new_empty(EMPTY_SHAPE_ID, proto);
     obj.type_tag = JsObject::OBJ_TYPE_ARRAY_BUFFER;
-    let payload = crate::array_buffer::ArrayBufferPayload {
+    let payload = oxide_runtime_api::array_buffer::ArrayBufferPayload {
         bytes,
         detached: false,
         max_byte_length,
@@ -617,13 +623,13 @@ fn alloc_buffer_object<H: VmHost>(
 /// 分配 SharedArrayBuffer 克隆：共享同一载荷盒（引用计数加一），两对象共享
 /// 字节缓冲；SAB 无 detach 路径。
 fn alloc_shared_array_buffer_clone<H: VmHost>(vm: &mut H, src: &JsObject) -> Result<*mut JsObject, JsValue> {
-    let Some(payload_ptr) = crate::array_buffer::shared_array_buffer_payload_ptr(src) else {
+    let Some(payload_ptr) = oxide_runtime_api::array_buffer::shared_array_buffer_payload_ptr(src) else {
         return Err(data_clone_error(vm, "SharedArrayBuffer internal state invalid"));
     };
     // SAFETY: payload_ptr 经 shared_array_buffer_payload_ptr 校验为存活载荷盒；
     // 克隆共享同一载荷（引用计数加一），释放经计数归零统一收口。
     unsafe { Arc::increment_strong_count(payload_ptr) };
-    let proto = crate::array_buffer::default_shared_array_buffer_proto(vm);
+    let proto = oxide_runtime_api::array_buffer::default_shared_array_buffer_proto(vm);
     let mut obj = JsObject::new_empty(EMPTY_SHAPE_ID, proto);
     obj.type_tag = JsObject::OBJ_TYPE_SHARED_ARRAY_BUFFER;
     obj.set_native_fn(Some(unsafe { NativeFnPtr::from_raw(payload_ptr as *const ()) }));
@@ -637,7 +643,7 @@ fn alloc_typed_array_clone<H: VmHost>(
 ) -> Result<*mut JsObject, JsValue> {
     let Some(data_ptr) = src
         .native_fn()
-        .map(|p| p.as_ptr() as *const crate::ta_view::TypedArrayData)
+        .map(|p| p.as_ptr() as *const oxide_runtime_api::ta_view::TypedArrayData)
         .filter(|p| !p.is_null())
     else {
         return Err(data_clone_error(vm, "TypedArray internal state invalid"));
@@ -645,8 +651,11 @@ fn alloc_typed_array_clone<H: VmHost>(
     // SAFETY: data_ptr 经对象类型标签校验为存活状态盒；Copy 语义，不跨 JS 调用持借用。
     let data = unsafe { *data_ptr };
     let cloned_buffer = clone_value(vm, state, data.buffer)?;
-    let proto = JsValue::from_js_object((crate::ta_view::ta_vtable().proto_ptr)(vm as *mut H as *mut (), data.kind));
-    let clone_ptr = (crate::ta_view::ta_vtable().create)(
+    let proto = JsValue::from_js_object((oxide_runtime_api::ta_view::ta_vtable().proto_ptr)(
+        vm as *mut H as *mut (),
+        data.kind,
+    ));
+    let clone_ptr = (oxide_runtime_api::ta_view::ta_vtable().create)(
         vm as *mut H as *mut (),
         data.kind,
         cloned_buffer,
@@ -665,7 +674,7 @@ fn alloc_data_view_clone<H: VmHost>(
 ) -> Result<*mut JsObject, JsValue> {
     let Some(data_ptr) = src
         .native_fn()
-        .map(|p| p.as_ptr() as *const crate::ta_view::DataViewData)
+        .map(|p| p.as_ptr() as *const oxide_runtime_api::ta_view::DataViewData)
         .filter(|p| !p.is_null())
     else {
         return Err(data_clone_error(vm, "DataView internal state invalid"));
@@ -676,7 +685,7 @@ fn alloc_data_view_clone<H: VmHost>(
     let proto = JsValue::from_js_object(vm.builtin_proto(ProtoKind::DataViewProto));
     let mut obj = JsObject::new_empty(EMPTY_SHAPE_ID, proto);
     obj.type_tag = JsObject::OBJ_TYPE_DATA_VIEW;
-    let new_data = Box::into_raw(Box::new(crate::ta_view::DataViewData {
+    let new_data = Box::into_raw(Box::new(oxide_runtime_api::ta_view::DataViewData {
         buffer: cloned_buffer,
         byte_offset: data.byte_offset,
         byte_length: data.byte_length,
@@ -714,7 +723,7 @@ fn is_boxed_cloneable(src: &JsObject) -> bool {
 ///
 /// 供同 crate 的跨 realm 值传递抽象（`message_value`）复用。
 pub(crate) fn data_clone_error<H: VmHost>(vm: &mut H, msg: &str) -> JsValue {
-    let err = crate::error::create_kind_error(vm, "DataCloneError", msg);
+    let err = oxide_runtime_api::error::create_kind_error(vm, "DataCloneError", msg);
     let si_name = vm.perm_intern("name");
     let name_val = vm.new_string("DataCloneError");
     // 新建错误对象形状为空，define 恒成功；失败忽略（不影响异常值身份）。

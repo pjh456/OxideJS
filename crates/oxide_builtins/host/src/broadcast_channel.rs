@@ -92,9 +92,14 @@ pub fn drop_broadcast_channel_native(obj: &mut JsObject) -> u64 {
 /// # 注意事项
 /// - 通道固定挂 %BroadcastChannel.prototype%，不读 new.target；
 /// - 构造器不占 BuiltinWorld P 字段（绑定层就地填充占位）。
-pub fn broadcast_channel_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+pub fn broadcast_channel_constructor<H: VmHost + crate::host::HostEventTarget>(
+    vm: &mut H, args: &[u8],
+) -> NativeResult {
     if !vm.constructing_native() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "BroadcastChannel constructor requires new"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "BroadcastChannel constructor requires new",
+        ));
     }
 
     let name_val = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
@@ -104,7 +109,7 @@ pub fn broadcast_channel_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> Nati
             if let Some(exc) = vm.take_uncaught_value() {
                 return NativeResult::Err(exc);
             }
-            return NativeResult::Err(crate::error::create_type_error(vm, &e));
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &e));
         }
     };
 
@@ -146,21 +151,29 @@ pub fn broadcast_channel_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> Nati
 /// - 源对象由调用方寄存器保活；
 /// - 不广播给自己（`peer_ptr == this_ptr` 跳过）；
 /// - 同步重入：handler 内再 postMessage 同通道则嵌套广播（try_recv 非阻塞，无死锁）。
-pub fn broadcast_channel_post_message<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+pub fn broadcast_channel_post_message<H: VmHost + crate::host::HostEventTarget>(
+    vm: &mut H, args: &[u8],
+) -> NativeResult {
     let this_val = vm.reg(args[0]);
     if !this_val.is_object() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "postMessage called on a non-object"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "postMessage called on a non-object",
+        ));
     }
     let this_ptr = this_val.as_js_object_ptr();
     // SAFETY: is_object 保证非空指针；对象在 native 执行期间被根保持、不被回收。
     let this_obj = unsafe { &*this_ptr };
     let Some(inner_ptr) = broadcast_channel_payload_ptr(this_obj) else {
-        return NativeResult::Err(crate::error::create_type_error(vm, "postMessage called on a non-BroadcastChannel"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "postMessage called on a non-BroadcastChannel",
+        ));
     };
     // SAFETY: inner_ptr 经 broadcast_channel_payload_ptr 校验为存活载荷盒；标量读取
     // 短命，不跨 JS 调用。
     if unsafe { (*inner_ptr).closed } {
-        return NativeResult::Err(crate::error::create_type_error(vm, "channel is closed"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "channel is closed"));
     }
 
     let message = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
@@ -187,7 +200,7 @@ pub fn broadcast_channel_post_message<H: VmHost>(vm: &mut H, args: &[u8]) -> Nat
         // SAFETY: 对端 rx 由对端载荷盒保活，对端存活则接收端存活，SendError 理论
         // 不达（防御性报 TypeError）。
         if unsafe { (*peer_inner).tx.send(mv.clone()) }.is_err() {
-            return NativeResult::Err(crate::error::create_type_error(vm, "peer channel is gone"));
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "peer channel is gone"));
         }
     }
 
@@ -221,7 +234,7 @@ pub fn broadcast_channel_post_message<H: VmHost>(vm: &mut H, args: &[u8]) -> Nat
 /// - rehydrate 新对象与事件盒经 `alloc_object` 入对象表即成根，交付后无引用自然回收；
 /// - 同步重入：handler 内再 postMessage 同通道则嵌套 drain（try_recv 非阻塞，无死锁）；
 /// - messageerror 交付路径为前向钩子（rehydrate 当前不可失败，触发点不可达）。
-fn drain_channel<H: VmHost>(vm: &mut H, channel: *mut JsObject) -> Result<(), JsValue> {
+fn drain_channel<H: VmHost + crate::host::HostEventTarget>(vm: &mut H, channel: *mut JsObject) -> Result<(), JsValue> {
     // SAFETY: channel 是有效通道对象（调用前已校验存活）。
     let channel_obj = unsafe { &*channel };
     let Some(inner_ptr) = broadcast_channel_payload_ptr(channel_obj) else {
@@ -252,16 +265,19 @@ fn drain_channel<H: VmHost>(vm: &mut H, channel: *mut JsObject) -> Result<(), Js
 /// # 边界
 /// - this 须为 BroadcastChannel；
 /// - 不拆 tx/rx 环（两端口自然共亡）。
-pub fn broadcast_channel_close<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+pub fn broadcast_channel_close<H: VmHost + crate::host::HostEventTarget>(vm: &mut H, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(args[0]);
     if !this_val.is_object() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "close called on a non-object"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "close called on a non-object"));
     }
     let this_ptr = this_val.as_js_object_ptr();
     // SAFETY: is_object 保证非空指针；对象在 native 执行期间被根保持、不被回收。
     let this_obj = unsafe { &*this_ptr };
     let Some(inner_ptr) = broadcast_channel_payload_ptr(this_obj) else {
-        return NativeResult::Err(crate::error::create_type_error(vm, "close called on a non-BroadcastChannel"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "close called on a non-BroadcastChannel",
+        ));
     };
     // SAFETY: inner_ptr 是有效载荷盒，标志写短命、不跨 JS 调用。
     unsafe { (*inner_ptr).closed = true };
@@ -273,16 +289,19 @@ pub fn broadcast_channel_close<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResu
 }
 
 /// BroadcastChannel.name：读通道名字段返 JS 字符串。
-pub fn broadcast_channel_name<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+pub fn broadcast_channel_name<H: VmHost + crate::host::HostEventTarget>(vm: &mut H, args: &[u8]) -> NativeResult {
     let this_val = vm.reg(args[0]);
     if !this_val.is_object() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "name called on a non-object"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "name called on a non-object"));
     }
     let this_ptr = this_val.as_js_object_ptr();
     // SAFETY: is_object 保证非空指针；对象在 native 执行期间被根保持、不被回收。
     let this_obj = unsafe { &*this_ptr };
     let Some(inner_ptr) = broadcast_channel_payload_ptr(this_obj) else {
-        return NativeResult::Err(crate::error::create_type_error(vm, "name called on a non-BroadcastChannel"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "name called on a non-BroadcastChannel",
+        ));
     };
     // SAFETY: inner_ptr 是有效载荷盒，name 字段读短命、不跨 JS 调用。
     let name = unsafe { (*inner_ptr).name.clone() };
@@ -290,16 +309,21 @@ pub fn broadcast_channel_name<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResul
 }
 
 /// BroadcastChannel.readyState：读 closed 标志返 "open" / "closed"。
-pub fn broadcast_channel_ready_state<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+pub fn broadcast_channel_ready_state<H: VmHost + crate::host::HostEventTarget>(
+    vm: &mut H, args: &[u8],
+) -> NativeResult {
     let this_val = vm.reg(args[0]);
     if !this_val.is_object() {
-        return NativeResult::Err(crate::error::create_type_error(vm, "readyState called on a non-object"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "readyState called on a non-object"));
     }
     let this_ptr = this_val.as_js_object_ptr();
     // SAFETY: is_object 保证非空指针；对象在 native 执行期间被根保持、不被回收。
     let this_obj = unsafe { &*this_ptr };
     let Some(inner_ptr) = broadcast_channel_payload_ptr(this_obj) else {
-        return NativeResult::Err(crate::error::create_type_error(vm, "readyState called on a non-BroadcastChannel"));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "readyState called on a non-BroadcastChannel",
+        ));
     };
     // SAFETY: inner_ptr 是有效载荷盒，标志读短命、不跨 JS 调用。
     let closed = unsafe { (*inner_ptr).closed };

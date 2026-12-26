@@ -1,6 +1,6 @@
 //! structured_clone 迁入测试（原 oxide_runtime_api 单元测，随实现迁 oxide_vm 编译）。
 
-use oxide_runtime_api::structured_clone::*;
+use oxide_builtins_host::structured_clone::*;
 use oxide_runtime_api::*;
 
 use oxide_runtime_api::map::MapInner;

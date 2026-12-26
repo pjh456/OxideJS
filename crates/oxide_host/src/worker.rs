@@ -15,9 +15,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use oxide_builtins_host::message_value::{rehydrate_message, MessageValue};
 use oxide_kernel::kernel::KernelCore;
 use oxide_kernel::message_queue::{channel, Receiver, Sender, Timeout};
-use oxide_runtime_api::message_value::{rehydrate_message, MessageValue};
 use oxide_runtime_api::{CompilerService, NativeResult};
 use oxide_types::object::JsObject;
 use oxide_types::value::JsValue;
@@ -25,7 +25,7 @@ use oxide_vm::vm::{Vm, WorkerHandle};
 use oxide_vm::{vm_debug, vm_warn};
 
 /// worker 入站邮件（主线程 → worker 线程）：数据 / 错误 / 关停三面。
-pub use oxide_runtime_api::{WorkerMail, WorkerOutMail, WorkerPoll};
+pub use oxide_builtins_host::host::{WorkerMail, WorkerOutMail, WorkerPoll};
 
 /// worker 事件循环：在 worker 线程内运行。
 ///
@@ -376,7 +376,7 @@ pub fn cleanup_disconnected_workers(vm: &mut Vm) {
 pub fn dispatch_event_on(vm: &mut Vm, target: JsValue, event: JsValue) {
     vm.set_reg(0, target);
     vm.set_reg(1, event);
-    let _ = oxide_runtime_api::event_target::event_target_dispatch_event(vm, &[0, 1]);
+    let _ = oxide_builtins_host::event_target::event_target_dispatch_event(vm, &[0, 1]);
 }
 
 /// 交付错误事件：建事件、经 `dispatchEvent` 交付（注册表查监听器）。

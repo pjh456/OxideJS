@@ -1046,12 +1046,12 @@ pub fn bind_global_builtin_slots(
     );
     configure_existing_ctor(
         &world.message_channel_constructor,
-        oxide_runtime_api::message_channel::message_channel_constructor::<crate::vm::Vm> as *const (),
+        oxide_builtins_host::message_channel::message_channel_constructor::<crate::vm::Vm> as *const (),
         0,
     );
     configure_existing_ctor(
         &world.broadcast_channel_constructor,
-        oxide_runtime_api::broadcast_channel::broadcast_channel_constructor::<crate::vm::Vm> as *const (),
+        oxide_builtins_host::broadcast_channel::broadcast_channel_constructor::<crate::vm::Vm> as *const (),
         1,
     );
 

@@ -17,7 +17,6 @@ oxide_log = { path = "../oxide_log" }
 ryu.workspace = true
 indexmap.workspace = true
 regex.workspace = true
-regress.workspace = true
 chrono.workspace = true
 temporal.workspace = true
 timezone_provider.workspace = true

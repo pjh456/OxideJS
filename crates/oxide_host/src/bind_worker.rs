@@ -189,17 +189,17 @@ pub fn bind_worker(env: oxide_vm::bindings::BindEnv<'_>, global: &mut JsObject) 
             &[
                 (
                     "addEventListener",
-                    oxide_runtime_api::event_target::event_target_add_event_listener::<Vm> as *const (),
+                    oxide_builtins_host::event_target::event_target_add_event_listener::<Vm> as *const (),
                     3,
                 ),
                 (
                     "removeEventListener",
-                    oxide_runtime_api::event_target::event_target_remove_event_listener::<Vm> as *const (),
+                    oxide_builtins_host::event_target::event_target_remove_event_listener::<Vm> as *const (),
                     3,
                 ),
                 (
                     "dispatchEvent",
-                    oxide_runtime_api::event_target::event_target_dispatch_event::<Vm> as *const (),
+                    oxide_builtins_host::event_target::event_target_dispatch_event::<Vm> as *const (),
                     1,
                 ),
             ],

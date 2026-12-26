@@ -711,8 +711,9 @@ fn eval_compiled(
 /// # 边界与前提
 /// - 终止条件为无活跃 worker；用户脚本建 Worker 不 terminate 时恒转（有意，
 ///   页面寿命 = worker 寿命）。
-/// - 经 `HostWorkerDelivery`（`VmHost` 子 trait）调用，宿主实现无须绑定具体 `Vm`。
-fn run_worker_event_loop<H: VmHost>(vm: &mut H) {
+/// - 经 `HostWorkerDelivery`（宿主域子 trait，随 `oxide_builtins_host` 迁入）调用，
+///   宿主实现无须绑定具体 `Vm`。
+fn run_worker_event_loop<H: VmHost + oxide_builtins_host::host::HostWorkerDelivery>(vm: &mut H) {
     while !vm.active_workers().is_empty() {
         let delivered = vm.deliver_worker_messages();
         vm.cleanup_disconnected_workers();

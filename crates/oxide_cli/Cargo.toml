@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 oxide_bytecode = { path = "../oxide_bytecode" }
+oxide_builtins_host = { path = "../oxide_builtins/host" }
 oxide_code_cache = { path = "../oxide_code_cache" }
 oxide_parser = { path = "../oxide_parser" }
 oxide_types = { path = "../oxide_types" }

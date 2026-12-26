@@ -22,6 +22,7 @@ members = [
     "crates/oxide_builtins",
     "crates/oxide_builtins/array",
     "crates/oxide_builtins/collections",
+    "crates/oxide_builtins/host",
     "crates/oxide_builtins/primitives",
     "crates/oxide_builtins/string",
     "crates/oxide_engine",

@@ -12,9 +12,10 @@ use crate::native_box_dispatch;
 use crate::vm::RootGroup;
 use crate::vm::Vm;
 use oxide_builtins_collections::{map, set, weak_map, weak_set};
+use oxide_builtins_host::{broadcast_channel, disposable_stack, event, message_channel};
 use oxide_builtins_primitives::{data_view, typed_array};
 use oxide_builtins_string::regexp;
-use oxide_runtime_api::{array_buffer, broadcast_channel, disposable_stack, event, message_channel, module};
+use oxide_runtime_api::{array_buffer, module};
 
 /// session 级 mark-sweep GC 的状态与统计。
 ///

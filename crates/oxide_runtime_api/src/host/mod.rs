@@ -7,13 +7,11 @@ mod calls;
 mod coercion;
 mod dynamic_compile;
 mod errors;
-mod event_target;
 mod kernel;
 mod properties;
 mod registers;
 mod symbols;
 mod values;
-mod worker;
 
 pub use atomics::HostAtomics;
 pub use broadcast::HostBroadcast;
@@ -21,13 +19,11 @@ pub use calls::HostCalls;
 pub use coercion::HostCoercion;
 pub use dynamic_compile::HostDynamicCompile;
 pub use errors::HostErrors;
-pub use event_target::HostEventTarget;
 pub use kernel::HostKernel;
 pub use properties::HostProperties;
 pub use registers::HostRegisters;
 pub use symbols::HostSymbols;
 pub use values::HostValues;
-pub use worker::{HostWorkerDelivery, WorkerMail, WorkerOutMail, WorkerPoll};
 
 use oxide_types::value::JsValue;
 
@@ -192,7 +188,7 @@ impl EvalCallForm {
 ///
 /// 边界：本门面是单 realm 接口——所有方法只作用于所属 VM 的当前 realm，
 /// 不含跨 realm（跨线程）值传递方法。跨 realm 值传递由
-/// `oxide_builtins::message_value` 的独立函数实现（源 realm 侧 `detach_message`、
+/// `oxide_builtins_host::message_value` 的独立函数实现（源 realm 侧 `detach_message`、
 /// 目标 realm 侧 `rehydrate_message`，经 `MessageValue` 中间表示），不挂子 trait，
 /// 免污染单 realm 接口。门面亦无 realm 查找方法：`HostSymbols::realm_id` 只用于
 /// 符号编码（符号身份 = (realm 编号, 局部下标) 的 realm 维度），不用于查找他
@@ -204,13 +200,11 @@ pub trait VmHost:
     + HostCoercion
     + HostDynamicCompile
     + HostErrors
-    + HostEventTarget
     + HostKernel
     + HostProperties
     + HostRegisters
     + HostSymbols
     + HostValues
-    + HostWorkerDelivery
 {
 }
 
@@ -222,13 +216,11 @@ impl<
             + HostCoercion
             + HostDynamicCompile
             + HostErrors
-            + HostEventTarget
             + HostKernel
             + HostProperties
             + HostRegisters
             + HostSymbols
-            + HostValues
-            + HostWorkerDelivery,
+            + HostValues,
     > VmHost for T
 {
 }
