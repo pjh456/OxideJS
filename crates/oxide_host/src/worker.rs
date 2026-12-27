@@ -36,7 +36,8 @@ pub use oxide_builtins_host::host::{HostError, WorkerMail, WorkerOutMail, Worker
 /// 3. 编译 worker 脚本（worker 的程序）；失败则经 worker → 主线程通道错误面上报
 ///    错误串，不 panic，worker 继续事件循环（可被干净终止）。
 /// 4. 编译成功则运行脚本（worker 的程序）；运行期未捕获异常同样经错误面上报。
-/// 5. 循环 `recv_timeout(100ms)`：处理 `Message` / `Error` / `Wake` / `Terminate` / 超时。
+/// 5. 循环 `recv_timeout(100ms)`：处理 `Message` / `Error` / `Wake` / `Terminate`；
+///    超时先结算到期 waitAsync 再查断开。
 ///
 /// # 边界与前提
 /// - `script` 是 worker 的程序源码（普通脚本），编译与运行均在 worker 线程内完成。
@@ -102,7 +103,9 @@ fn worker_event_loop(
             }
             Ok(WorkerMail::Terminate) => break,
             Err(Timeout) => {
-                // 超时：主线程全部发送端 drop 即断开，worker 退出。
+                // 超时：先结算本 realm 到期的 waitAsync 并跑反应（空闲 worker 无
+                // 其他唤醒路径），再查断开：主线程全部发送端 drop 即断开，worker 退出。
+                vm.drain_microtasks();
                 if rx.is_disconnected() {
                     break;
                 }
@@ -1330,6 +1333,44 @@ mod tests {
             vm.lookup_str(global_value_opt(&vm, "waitResult").expect("waitResult 应被设置"))
                 .expect("waitResult 应可读"),
             "ok"
+        );
+
+        vm.shutdown_workers();
+        let _ = std::fs::remove_file(&worker_path);
+    }
+
+    /// 端到端：空闲 worker 的 waitAsync 短超时经 recv_timeout 超时分支结算为
+    /// "timed-out" 并回传。主线程登记后不再发消息，只有超时分支 drain 能结算。
+    #[test]
+    fn worker_e2e_atomics_wait_async_idle_timeout() {
+        let mut vm = vm_with_compiler();
+        let worker_path = write_worker_script(
+            "var ta = new Int32Array(new SharedArrayBuffer(4)); var r = Atomics.waitAsync(ta, 0, 0, 1); self.postMessage(r.async); r.value.then(function(v) { self.postMessage(v); });",
+        );
+        let main_script = format!(
+            "var w = new Worker('{}'); w.addEventListener('message', function(e) {{ if (e.data === true) {{ globalThis.asyncFlag = true; }} else {{ globalThis.settled = e.data; }} }});",
+            worker_path.display()
+        );
+        vm.run(&Arc::new(compile_script(&main_script))).expect("主脚本应运行");
+
+        // 轮询至 worker 回传结算值 "timed-out"。worker 空闲，结算只经超时分支。
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            vm.deliver_worker_messages();
+            vm.cleanup_disconnected_workers();
+            if global_value_opt(&vm, "settled").is_some_and(|v| v.is_string()) {
+                break;
+            }
+            if Instant::now() >= deadline {
+                panic!("10 秒内空闲 worker 未结算超时 waitAsync");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(global_value_opt(&vm, "asyncFlag"), Some(JsValue::bool(true)), "worker 应先登记 waitAsync");
+        assert_eq!(
+            vm.lookup_str(global_value_opt(&vm, "settled").expect("settled 应被设置"))
+                .expect("settled 应可读"),
+            "timed-out"
         );
 
         vm.shutdown_workers();
