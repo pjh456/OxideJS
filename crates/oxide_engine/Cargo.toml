@@ -19,6 +19,8 @@ oxide_host = { path = "../oxide_host", optional = true }
 oxide_types = { path = "../oxide_types" }
 oxide_runtime_api = { path = "../oxide_runtime_api" }
 oxide_builtins = { path = "../oxide_builtins" }
+anyhow.workspace = true
+thiserror.workspace = true
 
 [features]
 default = ["host"]

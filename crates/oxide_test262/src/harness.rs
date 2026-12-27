@@ -185,13 +185,13 @@ fn build_harness_source(meta: &TestMeta, harness: &HarnessSources, demote: bool)
 /// 后写者覆盖先写者，最坏多编译一次，不影响正确性。
 pub(crate) fn get_harness_prefix(
     meta: &TestMeta, harness: &HarnessSources, cache: &ArcSwap<HarnessPrefixCache>,
-) -> Result<String, String> {
+) -> anyhow::Result<String> {
     let key = harness_key(meta);
     if let Some(prefix) = cache.load().get(&key) {
         return Ok(prefix.clone());
     }
 
-    let source = build_harness_source(meta, harness, false)?;
+    let source = build_harness_source(meta, harness, false).map_err(|e| anyhow::anyhow!("{e}"))?;
     let mut map = cache.load().as_ref().clone();
     map.insert(key, source.clone());
     cache.store(Arc::new(map));
@@ -209,12 +209,12 @@ pub(crate) fn get_harness_prefix(
 pub(crate) fn get_harness_module(
     meta: &TestMeta, harness: &HarnessSources, engine: &Engine, compiler: &Compiler,
     cache: &ArcSwap<HarnessModuleCache>,
-) -> Result<Arc<CompiledModule>, String> {
+) -> anyhow::Result<Arc<CompiledModule>> {
     let key = harness_key(meta);
     if let Some(m) = cache.load().get(&key) {
         return Ok(Arc::clone(m));
     }
-    let source = build_harness_source(meta, harness, true)?;
+    let source = build_harness_source(meta, harness, true).map_err(|e| anyhow::anyhow!("{e}"))?;
     let module = engine.compile_with(&source, compiler)?;
     let mut map = cache.load().as_ref().clone();
     map.insert(key, Arc::clone(&module));

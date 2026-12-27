@@ -41,36 +41,29 @@ use super::workers::{self, WorkerRouter};
 
 /// server 启动与运行错误：绑定失败、认领被拒、接受连接失败、读取身份失败、
 /// 信号处理器注册失败、交接失败。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, thiserror::Error, Clone, PartialEq, Eq)]
 pub enum ServerError {
     /// sidecar 认领未通过（已有同版本存活 server 或存活证据不足以裁决）。
+    #[error("sidecar 认领被拒：{0:?}")]
     ClaimRefused(ClaimResult),
     /// socket 绑定失败（含删除 stale socket 文件重试一次后仍失败）。
+    #[error("socket 绑定失败：{0}")]
     BindFailed(String),
     /// 接受连接失败（accept 返回非 WouldBlock 错误）。
+    #[error("接受连接失败：{0}")]
     AcceptFailed(String),
     /// 读取身份失败（sidecar 写后读回解析失败）。
+    #[error("读取身份失败：{0}")]
     IdentityReadFailed(String),
     /// worker 线程异常退出（panic 载荷文本）。
+    #[error("worker 线程异常退出：{0}")]
     WorkerPanic(String),
     /// 信号处理器注册失败（系统级错误，非"已注册"的幂等情形）。
+    #[error("信号处理器注册失败：{0}")]
     SignalInstallFailed(String),
     /// 交接失败（连不上旧 server、旧 server 不受理 yield、或交接后重新认领未通过）。
+    #[error("交接接管失败：{0}")]
     YieldFailed(String),
-}
-
-impl std::fmt::Display for ServerError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            ServerError::ClaimRefused(result) => write!(f, "sidecar 认领被拒：{result:?}"),
-            ServerError::BindFailed(msg) => write!(f, "socket 绑定失败：{msg}"),
-            ServerError::AcceptFailed(msg) => write!(f, "接受连接失败：{msg}"),
-            ServerError::IdentityReadFailed(msg) => write!(f, "读取身份失败：{msg}"),
-            ServerError::WorkerPanic(msg) => write!(f, "worker 线程异常退出：{msg}"),
-            ServerError::SignalInstallFailed(msg) => write!(f, "信号处理器注册失败：{msg}"),
-            ServerError::YieldFailed(msg) => write!(f, "交接接管失败：{msg}"),
-        }
-    }
 }
 
 /// server 运行配置：监听端点与 sidecar 路径可注入。

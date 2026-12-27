@@ -16,6 +16,8 @@
 
 use std::sync::Arc;
 
+use thiserror::Error;
+
 use oxide_bytecode::module::CompiledModule;
 use oxide_compiler::compiler::compiled_module_cache_key;
 use oxide_compiler::DefaultCompilerService;
@@ -36,10 +38,13 @@ pub fn no_regalloc_compiler() -> Compiler {
 }
 
 /// 模块臂编译错误：解析期与编译期分变体，调用方分别判定。
+#[derive(Debug, Error)]
 pub enum ModuleCompileError {
     /// 解析期失败：携带首条错误消息。
+    #[error("{0}")]
     Parse(String),
     /// 编译期失败：携带编译器错误串。
+    #[error("{0}")]
     Compile(String),
 }
 
@@ -97,7 +102,7 @@ impl Engine {
     ///
     /// # 副作用
     /// - 缓存未命中时编译产物写入 CodeForge。
-    pub fn compile(&self, source: &str) -> Result<Arc<CompiledModule>, String> {
+    pub fn compile(&self, source: &str) -> anyhow::Result<Arc<CompiledModule>> {
         self.compile_with(source, &Compiler::new())
     }
 
@@ -109,7 +114,7 @@ impl Engine {
     /// # 步骤
     /// 1. 线程本地分配器上解析源码为 Program。
     /// 2. 源文本摘要作缓存键，CodeForge 未命中时调给定编译器编译并缓存。
-    pub fn compile_with(&self, source: &str, compiler: &Compiler) -> Result<Arc<CompiledModule>, String> {
+    pub fn compile_with(&self, source: &str, compiler: &Compiler) -> anyhow::Result<Arc<CompiledModule>> {
         oxide_parser::with_parse_allocator(|allocator| {
             let program =
                 oxide_parser::parse(allocator, source).map_err(|errs| oxide_diag::CompileError::Unsupported {
@@ -117,10 +122,11 @@ impl Engine {
                 })?;
 
             let hash = compiled_module_cache_key(source);
-            self.kernel
+            let module = self
+                .kernel
                 .code_forge()
-                .get_or_insert_with(hash, || compiler.compile(&program))
-                .map_err(|e| e.to_string())
+                .get_or_insert_with(hash, || compiler.compile(&program))?;
+            Ok(module)
         })
     }
 
@@ -138,10 +144,10 @@ impl Engine {
     /// - 模块顶层恒严格：产物 `is_strict` 为真，VM 装载后顶层直接 eval 走
     ///   严格路径（跳过撞词法检查，var 绑定 eval 自身新环境）。
     /// - 解析或编译失败返回各条消息换行拼接的单一错误串。
-    pub fn compile_module_source(&self, source: &str, module_path: &str) -> Result<Arc<CompiledModule>, String> {
+    pub fn compile_module_source(&self, source: &str, module_path: &str) -> anyhow::Result<Arc<CompiledModule>> {
         oxide_parser::with_parse_allocator(|allocator| {
             let program = oxide_parser::parse_module(allocator, source)
-                .map_err(|errs| errs.into_iter().map(|e| e.message).collect::<Vec<_>>().join("\n"))?;
+                .map_err(|errs| anyhow::anyhow!(errs.into_iter().map(|e| e.message).collect::<Vec<_>>().join("\n")))?;
             let mut loader = FileModuleLoader;
             let module = Compiler::new().compile_module(&program, module_path, &mut loader)?;
             Ok(Arc::new(module))
@@ -168,11 +174,11 @@ impl Engine {
     }
 
     /// 编译 + 池借出 Vm 执行，返回完成值（eval 便捷路径）。
-    pub fn eval(&self, source: &str) -> Result<JsValue, String> {
+    pub fn eval(&self, source: &str) -> anyhow::Result<JsValue> {
         let module = self.compile(source)?;
         let mut guard = self.pool.spawn();
         set_host_worker_slot(guard.vm_mut());
-        let value = guard.vm_mut().run(&module).map_err(|e| e.to_string())?;
+        let value = guard.vm_mut().run(&module)?;
         // guard drop 即 full_reset，回收 session 串；返回的 JsValue 指向 session
         // JsString，不物化即悬垂。字符串结果拷入 leaked JsString 跨过 reset。
         Ok(materialize_eval_result(value))
@@ -320,7 +326,7 @@ mod tests {
             Ok(_) => panic!("解析失败应返回错误"),
             Err(e) => e,
         };
-        assert!(!err.is_empty(), "解析错误消息不应为空");
+        assert!(!err.to_string().is_empty(), "解析错误消息不应为空");
         assert_eq!(engine.kernel().code_forge().len(), 0, "解析失败不应写入缓存");
     }
 }

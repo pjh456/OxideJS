@@ -19,6 +19,7 @@ oxide_types = { path = "../oxide_types" }
 oxide_net = { path = "../oxide_net" }
 oxide_log = { path = "../oxide_log" }
 walkdir = "2"
+anyhow.workspace = true
 arc-swap.workspace = true
 
 [dev-dependencies]

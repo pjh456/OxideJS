@@ -19,6 +19,7 @@ ctrlc.workspace = true
 libc = "0.2"
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
+thiserror.workspace = true
 
 [lints]
 workspace = true

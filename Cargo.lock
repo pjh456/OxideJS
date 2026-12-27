@@ -1955,6 +1955,7 @@ name = "oxide_cli"
 version = "0.21.86"
 dependencies = [
  "ansi_term",
+ "anyhow",
  "clap",
  "oxide_bench",
  "oxide_builtins_host",
@@ -2071,6 +2072,7 @@ dependencies = [
 name = "oxide_engine"
 version = "0.21.86"
 dependencies = [
+ "anyhow",
  "oxide_builtins",
  "oxide_builtins_primitives",
  "oxide_bytecode",
@@ -2083,6 +2085,7 @@ dependencies = [
  "oxide_runtime_api",
  "oxide_types",
  "oxide_vm",
+ "thiserror",
 ]
 
 [[package]]
@@ -2270,12 +2273,14 @@ dependencies = [
  "oxide_vm",
  "serde",
  "serde_json",
+ "thiserror",
 ]
 
 [[package]]
 name = "oxide_test262"
 version = "0.21.86"
 dependencies = [
+ "anyhow",
  "arc-swap",
  "oxide_bytecode",
  "oxide_compiler",

@@ -34,9 +34,10 @@ use runner::{build_runner_engine, process_path, CURRENT_TEST_PATH};
 /// 单个 kernel 生命周期至多创建 512 个 Vm；用户配置超此值时钳到该上界。
 const MAX_KERNEL_BATCH: usize = 512;
 
-/// 程序入口：安装带当前测试路径的 panic hook，并在大栈线程上运行测试。
+/// 程序入口：安装带当前测试路径与 backtrace 的 panic hook，并在大栈线程上运行测试。
 fn main() {
-    // 安装 panic hook，打印崩溃发生时正在运行的测试。
+    // 安装 panic hook，打印崩溃发生时正在运行的测试与栈轨迹
+    // （std::backtrace::Backtrace，RUST_BACKTRACE=1 时生成完整帧）。
     // 覆盖 Rust panic；OS 级崩溃（ACCESS_VIOLATION）由测试前的 eprintln! 捕获——
     // 硬崩溃前打印的最后一行即标识文件。
     std::panic::set_hook(Box::new(|info| {
@@ -45,8 +46,9 @@ fn main() {
             test262_error!("CRASH in test: {}", path);
             eprintln!("CRASH in test: {path}");
         }
-        test262_error!("panic: {}", info);
-        eprintln!("panic: {info}");
+        let backtrace = std::backtrace::Backtrace::force_capture();
+        test262_error!("panic: {info}\n{backtrace}");
+        eprintln!("panic: {info}\n{backtrace}");
     }));
 
     let result = std::thread::Builder::new()

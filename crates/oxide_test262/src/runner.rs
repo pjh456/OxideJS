@@ -150,9 +150,9 @@ fn run_test_inner(
             Err(e) => {
                 let dur = start.elapsed().as_millis() as u64;
                 if no_skip {
-                    return TestResult::fail(path.to_path_buf(), dur, e);
+                    return TestResult::fail(path.to_path_buf(), dur, e.to_string());
                 }
-                return TestResult::skip(path.to_path_buf(), e);
+                return TestResult::skip(path.to_path_buf(), e.to_string());
             }
         };
         // 模块臂经引擎 compile_module_with 入口：共享编译器 parse_module + compile_module，
@@ -187,9 +187,9 @@ fn run_test_inner(
             Err(e) => {
                 let dur = start.elapsed().as_millis() as u64;
                 if no_skip {
-                    return TestResult::fail(path.to_path_buf(), dur, e);
+                    return TestResult::fail(path.to_path_buf(), dur, e.to_string());
                 }
-                return TestResult::skip(path.to_path_buf(), e);
+                return TestResult::skip(path.to_path_buf(), e.to_string());
             }
         };
         let mut test_body = String::from(strip_meta(source));

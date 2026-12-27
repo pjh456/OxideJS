@@ -238,7 +238,18 @@ impl LogLevel {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    match dispatch(cli) {
+        Ok(code) => code,
+        Err(err) => {
+            eprintln!("{}", Red.paint(err.to_string()));
+            ExitCode::FAILURE
+        }
+    }
+}
 
+/// 子命令分派：各臂经 anyhow 传播错误，main 统一红色打印退 1；
+/// 未实现命令经 Ok 携带退出码 2，契约不变。
+fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
     match cli.command {
         Some(Commands::Eval { code, trace }) => {
             let engine = make_engine(cli.verbose, cli.quiet);
@@ -247,16 +258,16 @@ fn main() -> ExitCode {
         Some(Commands::Run { file, repeat, trace }) => {
             let engine = make_engine(cli.verbose, cli.quiet);
             for n in 0..repeat {
-                let code = run(&file, &engine, trace, cli.profile);
+                let code = run(&file, &engine, trace, cli.profile)?;
                 // 失败即终止并传播退出码，供脚本与 CI 区分成败。
                 if code != ExitCode::SUCCESS {
-                    return code;
+                    return Ok(code);
                 }
                 if n + 1 < repeat {
                     eprintln!("[oxide] iteration {}/{} done", n + 1, repeat);
                 }
             }
-            ExitCode::SUCCESS
+            Ok(ExitCode::SUCCESS)
         }
         Some(Commands::Compile {
             expr,
@@ -281,7 +292,7 @@ fn main() -> ExitCode {
             // `steps & (period - 1) == 0` 判定退化（周期不整除步数序列）。
             if sample != 0 && sample & (sample - 1) != 0 {
                 eprintln!("--sample period must be 0 (disabled) or a power of two, got {sample}");
-                return ExitCode::FAILURE;
+                return Ok(ExitCode::FAILURE);
             }
             let config = BenchConfig {
                 mode: mode.unwrap_or_else(|| "js".to_string()),
@@ -292,9 +303,9 @@ fn main() -> ExitCode {
                 sample_period: sample,
                 sample_top,
             };
-            run_benchmarks(config, &engine)
+            Ok(run_benchmarks(config, &engine))
         }
-        Some(Commands::Test { .. }) => not_implemented("test"),
+        Some(Commands::Test { .. }) => Ok(not_implemented("test")),
         Some(Commands::Server { command }) => server_command(command),
         None => repl(),
     }
@@ -331,7 +342,7 @@ fn main() -> ExitCode {
 /// - cleanup 可能向 sidecar 记录的进程发 SIGTERM 并删除残留文件。
 /// - 控制臂向 server 建立并关闭一条 Unix socket 连接。
 /// - watchdog spawn 脱离的 server 子进程，崩溃后经同一入口重启。
-fn server_command(command: ServerCommands) -> ExitCode {
+fn server_command(command: ServerCommands) -> anyhow::Result<ExitCode> {
     match command {
         ServerCommands::Start {
             rm,
@@ -374,19 +385,19 @@ fn server_command(command: ServerCommands) -> ExitCode {
         ServerCommands::Cleanup => match well_known_cleanup() {
             CleanupOutcome::Clean => {
                 println!("无残留：sidecar 与 socket 文件均不存在。");
-                ExitCode::SUCCESS
+                Ok(ExitCode::SUCCESS)
             }
             CleanupOutcome::Removed => {
                 println!("残留已清理：孤儿文件已删除。");
-                ExitCode::SUCCESS
+                Ok(ExitCode::SUCCESS)
             }
             CleanupOutcome::RefusedLiveServer => {
                 eprintln!("存在存活 server 且进程号无法可靠确定，未触碰文件，需人工检查。");
-                ExitCode::FAILURE
+                Ok(ExitCode::FAILURE)
             }
             CleanupOutcome::KillFailed => {
                 eprintln!("已发终止信号但进程在等待窗口内未退出，未触碰文件。");
-                ExitCode::FAILURE
+                Ok(ExitCode::FAILURE)
             }
         },
         ServerCommands::Stop => control_arm(&ServerRequest::Shutdown, |response| match response {
@@ -454,7 +465,7 @@ fn server_command(command: ServerCommands) -> ExitCode {
                 _ => None,
             })
         }
-        ServerCommands::Watchdog { workers } => watchdog::run_watchdog(workers),
+        ServerCommands::Watchdog { workers } => Ok(watchdog::run_watchdog(workers)),
     }
 }
 
@@ -485,22 +496,14 @@ fn render_forge_status(
 
 /// 控制臂公共入口：发请求，成功打印渲染文本退 0，失败打印消息退 1。
 /// 渲染函数返回 None 表示响应变体与请求不匹配（防御性兜底）。
-fn control_arm(request: &ServerRequest, render: fn(&ServerResponse) -> Option<String>) -> ExitCode {
-    match send_control_request(request) {
-        Ok(response) => match render(&response) {
-            Some(text) => {
-                println!("{text}");
-                ExitCode::SUCCESS
-            }
-            None => {
-                eprintln!("{}", Red.paint(format!("意外的响应帧：{response:?}")));
-                ExitCode::FAILURE
-            }
-        },
-        Err(err) => {
-            eprintln!("{}", Red.paint(err.to_string()));
-            ExitCode::FAILURE
+fn control_arm(request: &ServerRequest, render: fn(&ServerResponse) -> Option<String>) -> anyhow::Result<ExitCode> {
+    let response = send_control_request(request).map_err(|err| anyhow::anyhow!("{err}"))?;
+    match render(&response) {
+        Some(text) => {
+            println!("{text}");
+            Ok(ExitCode::SUCCESS)
         }
+        None => Err(anyhow::anyhow!("意外的响应帧：{response:?}")),
     }
 }
 
@@ -522,21 +525,16 @@ fn control_arm(request: &ServerRequest, render: fn(&ServerResponse) -> Option<St
 ///
 /// # 副作用
 /// - server 为脱离进程，CLI 退出后由 init 收领继续运行。
-fn start_daemon(workers: Option<u32>, host: IpAddr, port: u16) -> ExitCode {
+fn start_daemon(workers: Option<u32>, host: IpAddr, port: u16) -> anyhow::Result<ExitCode> {
     // spawn：脱离子进程，标准流全空，不等待。
-    if let Err(err) = spawn::spawn_detached_server(workers, host, port) {
-        eprintln!("{}", Red.paint(format!("spawn server 进程失败：{err}")));
-        return ExitCode::FAILURE;
-    }
+    spawn::spawn_detached_server(workers, host, port).map_err(|err| anyhow::anyhow!("spawn server 进程失败：{err}"))?;
 
     // 就绪探测：单循环全覆盖「sidecar 出现 + 健康请求通过」。
-    if let Err(msg) = spawn::wait_server_ready(Duration::from_secs(10)) {
-        eprintln!("{}", Red.paint(format!("{msg}（可用 `oxide server cleanup` 人工检查）")));
-        return ExitCode::FAILURE;
-    }
+    spawn::wait_server_ready(Duration::from_secs(10))
+        .map_err(|msg| anyhow::anyhow!("{msg}（可用 `oxide server cleanup` 人工检查）"))?;
 
     println!("server 已启动");
-    ExitCode::SUCCESS
+    Ok(ExitCode::SUCCESS)
 }
 
 /// restart 子命令：向存活 server 发关闭请求，等其退出后拉起新 server 进程。
@@ -558,39 +556,30 @@ fn start_daemon(workers: Option<u32>, host: IpAddr, port: u16) -> ExitCode {
 /// # 副作用
 /// - 旧 server 排空退出并删除 sidecar 与 socket 文件。
 /// - 新 server 为脱离进程，CLI 退出后由 init 收领继续运行。
-fn restart_command() -> ExitCode {
+fn restart_command() -> anyhow::Result<ExitCode> {
     // 发关闭请求：三分支错误都以红色打印退 1，无 server 时消息即预设不满足提示。
-    if let Err(err) = send_control_request(&ServerRequest::Shutdown) {
-        eprintln!("{}", Red.paint(err.to_string()));
-        return ExitCode::FAILURE;
-    }
+    send_control_request(&ServerRequest::Shutdown).map_err(|err| anyhow::anyhow!("{err}"))?;
 
     // 等旧 server 退出：sidecar 是退出序列的最后删除项，消失即排水完成。
     let sidecar_path = sidecar::well_known_sidecar_path();
     let deadline = Instant::now() + Duration::from_secs(10);
     while sidecar_path.exists() {
         if Instant::now() >= deadline {
-            eprintln!("{}", Red.paint("server 未在 10 秒内退出，可用 `oxide server cleanup` 人工检查"));
-            return ExitCode::FAILURE;
+            return Err(anyhow::anyhow!("server 未在 10 秒内退出，可用 `oxide server cleanup` 人工检查"));
         }
         std::thread::sleep(Duration::from_millis(50));
     }
 
     // 拉起新 server：脱离进程，标准流全空，不等待。新 server 按缺省配置拉起
     // （well-known 绑定地址与端口，不继承旧旗标）。
-    if let Err(err) = spawn::spawn_detached_server(None, sidecar::WELL_KNOWN_BIND_ADDR, sidecar::WELL_KNOWN_PORT) {
-        eprintln!("{}", Red.paint(format!("拉起新 server 失败：{err}")));
-        return ExitCode::FAILURE;
-    }
+    spawn::spawn_detached_server(None, sidecar::WELL_KNOWN_BIND_ADDR, sidecar::WELL_KNOWN_PORT)
+        .map_err(|err| anyhow::anyhow!("拉起新 server 失败：{err}"))?;
 
     // 就绪探测：健康请求通过即新 server 的监听与 accept 循环在运行。
-    if let Err(msg) = spawn::wait_server_ready(Duration::from_secs(10)) {
-        eprintln!("{}", Red.paint(format!("新 {msg}")));
-        return ExitCode::FAILURE;
-    }
+    spawn::wait_server_ready(Duration::from_secs(10)).map_err(|msg| anyhow::anyhow!("新 {msg}"))?;
 
     println!("已重启");
-    ExitCode::SUCCESS
+    Ok(ExitCode::SUCCESS)
 }
 
 /// log 子命令：读 well-known 日志文件，按级别阈值与最后 N 行过滤后打印；
@@ -601,40 +590,28 @@ fn restart_command() -> ExitCode {
 ///    `--follow` 同样行为，保持单一）。
 /// 2. 读文件、过滤、逐行打印；io 错误以红色打印退 1。
 /// 3. `--follow` 时进入阻塞跟踪循环（标准输入中断即进程默认行为退出）。
-fn log_command(follow: bool, level: Option<Level>, lines: Option<usize>) -> ExitCode {
+fn log_command(follow: bool, level: Option<Level>, lines: Option<usize>) -> anyhow::Result<ExitCode> {
     let path = sidecar::well_known_log_path();
     if !path.exists() {
-        eprintln!("{}", Red.paint(format!("日志文件不存在：{}（server 可能未启动过）", path.display())));
-        return ExitCode::FAILURE;
+        return Err(anyhow::anyhow!("日志文件不存在：{}（server 可能未启动过）", path.display()));
     }
 
-    match server_log::read_log(&path, level, lines) {
-        Ok(log_lines) => {
-            for line in log_lines {
-                println!("{line}");
-            }
-        }
-        Err(err) => {
-            eprintln!("{}", Red.paint(format!("读取日志文件失败：{err}")));
-            return ExitCode::FAILURE;
-        }
+    let log_lines =
+        server_log::read_log(&path, level, lines).map_err(|err| anyhow::anyhow!("读取日志文件失败：{err}"))?;
+    for line in log_lines {
+        println!("{line}");
     }
 
     if follow {
         server_log::follow(&path, level);
     }
-    ExitCode::SUCCESS
+    Ok(ExitCode::SUCCESS)
 }
 
 /// 启动结果到退出码：成功退 0，错误以红色打印到 stderr 后退 1。
-fn start_result(result: Result<(), oxide_server::server::server::ServerError>) -> ExitCode {
-    match result {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(err) => {
-            eprintln!("{}", Red.paint(format!("server 启动失败：{err}")));
-            ExitCode::FAILURE
-        }
-    }
+fn start_result(result: Result<(), oxide_server::server::server::ServerError>) -> anyhow::Result<ExitCode> {
+    result.map_err(|err| anyhow::anyhow!("server 启动失败：{err}"))?;
+    Ok(ExitCode::SUCCESS)
 }
 
 /// 建引擎：`KernelConfig::standard()` 按 -v / -q 填 `log_levels` 后 `Engine::new`。
@@ -650,13 +627,12 @@ fn make_engine(verbose: bool, quiet: bool) -> Engine {
     Engine::new(config)
 }
 
-fn eval(code: &str, engine: &Engine, trace: bool, profile: bool, print_result: bool) -> ExitCode {
+fn eval(code: &str, engine: &Engine, trace: bool, profile: bool, print_result: bool) -> anyhow::Result<ExitCode> {
     let module = match engine.compile(code) {
         Ok(m) => m,
         Err(err) => {
-            compiler_error!("compile error: {}", err);
-            eprintln!("{}", Red.paint(err));
-            return ExitCode::FAILURE;
+            compiler_error!("compile error: {err}");
+            return Err(anyhow::anyhow!("{err}"));
         }
     };
     eval_compiled(module, engine, trace, profile, print_result)
@@ -669,7 +645,7 @@ fn eval(code: &str, engine: &Engine, trace: bool, profile: bool, print_result: b
 /// - 编译失败在调用方已处理，本函数只接已编译模块。
 fn eval_compiled(
     module: Arc<CompiledModule>, engine: &Engine, trace: bool, profile: bool, print_result: bool,
-) -> ExitCode {
+) -> anyhow::Result<ExitCode> {
     let mut guard = engine.spawn();
     guard.vm_mut().set_instruction_trace(trace);
     let exec_start = Instant::now();
@@ -690,12 +666,11 @@ fn eval_compiled(
             // 主线程事件循环：消费 worker 消息、清理已断开 worker，直至无活跃
             // worker（脚本建了 Worker 不 terminate 时恒转，符合页面寿命语义）。
             run_worker_event_loop(guard.vm_mut());
-            ExitCode::SUCCESS
+            Ok(ExitCode::SUCCESS)
         }
         Err(err) => {
-            vm_error!("runtime error: {}", err);
-            eprintln!("{}", Red.paint(err.to_string()));
-            ExitCode::FAILURE
+            vm_error!("runtime error: {err}");
+            Err(anyhow::anyhow!("{err}"))
         }
     }
 }
@@ -727,34 +702,33 @@ fn format_result(vm: &oxide_vm::vm::Vm, string_forge: &PermInterner, shape_forge
     println!("{}", format_js_value(vm, string_forge, shape_forge, val));
 }
 
-fn run(file: &str, engine: &Engine, trace: bool, profile: bool) -> ExitCode {
-    match fs::read_to_string(file) {
-        Ok(source) => {
-            // `.mjs` 恒按 ES module 编译（node 的扩展名口径）：模块管线顶层恒严格，
-            // 顶层直接 eval 走严格 eval（跳过撞词法检查，var 绑定 eval 自身新环境）。
-            // 其余扩展名保持 unambiguous 内容口径（含 import/export 才按模块文法解析）。
-            if Path::new(file).extension().is_some_and(|e| e == "mjs") {
-                match engine.compile_module_source(&source, file) {
-                    Ok(module) => eval_compiled(module, engine, trace, profile, false),
-                    Err(err) => {
-                        compiler_error!("compile error: {}", err);
-                        eprintln!("{}", Red.paint(err));
-                        ExitCode::FAILURE
-                    }
-                }
-            } else {
-                eval(&source, engine, trace, profile, false)
-            }
-        }
+fn run(file: &str, engine: &Engine, trace: bool, profile: bool) -> anyhow::Result<ExitCode> {
+    let source = match fs::read_to_string(file) {
+        Ok(source) => source,
         Err(err) => {
             kernel_error!("cannot read {}: {}", file, err);
-            eprintln!("{}", Red.paint(format!("Cannot read {file}: {err}")));
-            ExitCode::FAILURE
+            return Err(anyhow::anyhow!("Cannot read {file}: {err}"));
         }
+    };
+    // `.mjs` 恒按 ES module 编译（node 的扩展名口径）：模块管线顶层恒严格，
+    // 顶层直接 eval 走严格 eval（跳过撞词法检查，var 绑定 eval 自身新环境）。
+    // 其余扩展名保持 unambiguous 内容口径（含 import/export 才按模块文法解析）。
+    if Path::new(file).extension().is_some_and(|e| e == "mjs") {
+        match engine.compile_module_source(&source, file) {
+            Ok(module) => eval_compiled(module, engine, trace, profile, false),
+            Err(err) => {
+                compiler_error!("compile error: {err}");
+                Err(anyhow::anyhow!("{err}"))
+            }
+        }
+    } else {
+        eval(&source, engine, trace, profile, false)
     }
 }
 
-fn compile(engine: &Engine, expr: Option<String>, file: Option<String>, no_dce: bool, no_regalloc: bool) -> ExitCode {
+fn compile(
+    engine: &Engine, expr: Option<String>, file: Option<String>, no_dce: bool, no_regalloc: bool,
+) -> anyhow::Result<ExitCode> {
     let source = if let Some(code) = expr {
         code
     } else if let Some(path) = file {
@@ -762,14 +736,12 @@ fn compile(engine: &Engine, expr: Option<String>, file: Option<String>, no_dce: 
             Ok(s) => s,
             Err(err) => {
                 kernel_error!("cannot read {}: {}", path, err);
-                eprintln!("{}", Red.paint(format!("Cannot read {path}: {err}")));
-                return ExitCode::FAILURE;
+                return Err(anyhow::anyhow!("Cannot read {path}: {err}"));
             }
         }
     } else {
         kernel_error!("compile requires -e '<code>' or a file path");
-        eprintln!("{}", Red.paint("compile requires -e '<code>' or a file path"));
-        return ExitCode::FAILURE;
+        return Err(anyhow::anyhow!("compile requires -e '<code>' or a file path"));
     };
 
     // 旗标面经自定义编译器透传（无缺省臂，漏传即旗标失效）。
@@ -777,12 +749,11 @@ fn compile(engine: &Engine, expr: Option<String>, file: Option<String>, no_dce: 
     match engine.compile_with(&source, &compiler) {
         Ok(module) => {
             print!("{module}");
-            ExitCode::SUCCESS
+            Ok(ExitCode::SUCCESS)
         }
         Err(err) => {
-            compiler_error!("compile error: {}", err);
-            eprintln!("{}", Red.paint(err));
-            ExitCode::FAILURE
+            compiler_error!("compile error: {err}");
+            Err(anyhow::anyhow!("{err}"))
         }
     }
 }
@@ -799,16 +770,15 @@ fn bracket_balance(line: &str) -> i32 {
     count
 }
 
-fn repl() -> ExitCode {
+fn repl() -> anyhow::Result<ExitCode> {
     use rustyline::error::ReadlineError;
     use rustyline::DefaultEditor;
 
     let mut rl = match DefaultEditor::new() {
         Ok(editor) => editor,
         Err(err) => {
-            kernel_error!("failed to start REPL: {}", err);
-            eprintln!("{}", Red.paint(format!("Failed to start REPL: {err}")));
-            return ExitCode::FAILURE;
+            kernel_error!("failed to start REPL: {err}");
+            return Err(anyhow::anyhow!("Failed to start REPL: {err}"));
         }
     };
 
@@ -827,7 +797,7 @@ fn repl() -> ExitCode {
                 }
                 if trimmed == ".exit" || trimmed == ".quit" {
                     println!("exit");
-                    return ExitCode::SUCCESS;
+                    return Ok(ExitCode::SUCCESS);
                 }
                 rl.add_history_entry(&trimmed).ok();
 
@@ -844,36 +814,35 @@ fn repl() -> ExitCode {
                 let result = eval_repl(&input_buf, &engine, &mut vm);
                 input_buf.clear();
 
-                if result == ExitCode::FAILURE {
-                    // eval_repl 已打印错误，此处仅保持缓冲区已清空，避免重复输出。
+                if let Err(err) = result {
+                    // eval_repl 已记录错误，此处红色打印并继续循环，避免 REPL 因单次求值失败退出。
+                    eprintln!("{}", Red.paint(err.to_string()));
                 }
             }
             Err(ReadlineError::Interrupted) => {
                 println!("^C");
-                return ExitCode::SUCCESS;
+                return Ok(ExitCode::SUCCESS);
             }
             Err(ReadlineError::Eof) => {
                 println!("exit");
-                return ExitCode::SUCCESS;
+                return Ok(ExitCode::SUCCESS);
             }
             Err(err) => {
-                vm_error!("REPL error: {}", err);
-                eprintln!("{}", Red.paint(format!("REPL error: {err}")));
-                return ExitCode::FAILURE;
+                vm_error!("REPL error: {err}");
+                return Err(anyhow::anyhow!("REPL error: {err}"));
             }
         }
     }
 }
 
-fn eval_repl(code: &str, engine: &Engine, vm: &mut Vm) -> ExitCode {
+fn eval_repl(code: &str, engine: &Engine, vm: &mut Vm) -> anyhow::Result<ExitCode> {
     // REPL 持久模式：顶层 let/const 也写全局对象属性，经缓存编译。
     let compiler = Compiler::new().with_repl_persist(true);
     let module = match engine.compile_with(code, &compiler) {
         Ok(m) => m,
         Err(err) => {
-            compiler_error!("compile error: {}", err);
-            eprintln!("{}", Red.paint(err));
-            return ExitCode::FAILURE;
+            compiler_error!("compile error: {err}");
+            return Err(anyhow::anyhow!("{err}"));
         }
     };
 
@@ -881,12 +850,11 @@ fn eval_repl(code: &str, engine: &Engine, vm: &mut Vm) -> ExitCode {
         Ok(result) => {
             let kernel = engine.kernel();
             format_result(vm, kernel.perm_interner().as_ref(), kernel.shape_forge().as_ref(), result);
-            ExitCode::SUCCESS
+            Ok(ExitCode::SUCCESS)
         }
         Err(err) => {
-            vm_error!("runtime error: {}", err);
-            eprintln!("{}", Red.paint(err.to_string()));
-            ExitCode::FAILURE
+            vm_error!("runtime error: {err}");
+            Err(anyhow::anyhow!("{err}"))
         }
     }
 }

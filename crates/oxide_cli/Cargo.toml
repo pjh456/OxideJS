@@ -23,6 +23,7 @@ oxide_runtime_api = { path = "../oxide_runtime_api" }
 oxide_server = { path = "../oxide_server" }
 oxide_vm = { path = "../oxide_vm" }
 ansi_term.workspace = true
+anyhow.workspace = true
 clap.workspace = true
 rustyline.workspace = true
 
