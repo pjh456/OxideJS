@@ -153,7 +153,7 @@ fn parse_dtf_options<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<ResolvedDtf, 
         }
     };
 
-    // timeZone：偏移串归一 ±HH:MM；IANA 区名解规范名（大小写不敏感），UTC 特判。
+    // timeZone：偏移串归一 ±HH:MM；IANA 区名取 Intl 主标识（保留链接名，大小写不敏感），UTC 特判。
     let tz_opt = get_option(vm, options, "timeZone")?;
     let time_zone = if tz_opt.is_undefined() {
         "UTC".to_string()
@@ -497,7 +497,7 @@ fn default_hour_cycle(locale: &str) -> &'static str {
     }
 }
 
-/// timeZone 选项解析：偏移串归一 ±HH:MM；UTC 特判；IANA 区名解规范名。
+/// timeZone 选项解析：偏移串归一 ±HH:MM；UTC 特判；IANA 区名取 Intl 主标识（保留链接名）。
 fn resolve_time_zone<H: VmHost>(vm: &mut H, tz: &str) -> Result<String, JsValue> {
     let trimmed = tz.trim();
     if trimmed.eq_ignore_ascii_case("UTC") {

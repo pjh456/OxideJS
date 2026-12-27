@@ -55,7 +55,7 @@ fn wall_iso_date_time(wall_ns: i128) -> IsoDateTime {
 }
 
 /// 快照缺名或未折的链接，兜底到全量 tzdata 的规范名。Etc/Ignored 快照未收录；
-/// Europe/Bratislava 快照保留原名，Intl 与全量 tzdata 折 Prague。
+/// Europe/Bratislava 快照保留原名，Temporal 折 Prague，Intl 主标识保留原名。
 const SNAPSHOT_MISSING_LINKS: &[(&str, &str)] = &[("Etc/Ignored", "Etc/UTC"), ("Europe/Bratislava", "Europe/Prague")];
 
 /// 快照缺失链接的兜底规范名（ASCII 大小写不敏感）。
@@ -87,10 +87,19 @@ pub(crate) fn tz_canonical_name(name: &str) -> Option<&'static str> {
     None
 }
 
-/// ASCII 大小写不敏感的规范区名（Intl timeZone 选项的接受面）：与 tz_canonical_name
-/// 同源（normalizer 索引本身大小写不敏感），保留此名以对齐调用点。
+/// ASCII 大小写不敏感的 Intl timeZone 选项主标识（ECMA-402 AvailableNamedTimeZoneIdentifiers）：
+/// 保留链接名，大小写修正后返回标识本身，不折到链接目标。Europe/Bratislava 快照未收录，
+/// 返原名。Temporal 面另走 tz_canonical_name 折 Prague。
 pub fn tz_canonical_name_ci(name: &str) -> Option<&'static str> {
-    tz_canonical_name(name)
+    if name.eq_ignore_ascii_case("Europe/Bratislava") {
+        return Some("Europe/Bratislava");
+    }
+    if let Ok(id) = CompiledNormalizer.normalized(name.as_bytes()) {
+        if let Ok(ident) = CompiledNormalizer.identifier(id) {
+            return Some(ident);
+        }
+    }
+    fallback_canonical(name)
 }
 
 /// 查某区在 `epoch_s`（纪元秒）生效的 UTC 偏移（秒）。
@@ -272,8 +281,16 @@ mod tests {
 
     #[test]
     fn canonical_name_case_insensitive() {
-        // 大小写不敏感：索引折叠后折规范名。
+        // 大小写不敏感：Temporal 折规范名，Intl 保留链接主标识。
         assert_eq!(tz_canonical_name_ci("euROpe/DUBLIn"), Some("Europe/Dublin"));
         assert_eq!(tz_canonical_name("AMERICA/New_York"), Some("America/New_York"));
+        // Intl 主标识保留链接名，不折目标。
+        assert_eq!(tz_canonical_name_ci("Europe/Bratislava"), Some("Europe/Bratislava"));
+        assert_eq!(tz_canonical_name_ci("euROpe/BRATISLAVA"), Some("Europe/Bratislava"));
+        assert_eq!(tz_canonical_name_ci("australia/canberra"), Some("Australia/Canberra"));
+        assert_eq!(tz_canonical_name_ci("Etc/UCT"), Some("Etc/UCT"));
+        assert_eq!(tz_canonical_name_ci("Etc/GMT0"), Some("Etc/GMT0"));
+        // 同一输入 Temporal 面折 Prague。
+        assert_eq!(tz_canonical_name("Europe/Bratislava"), Some("Europe/Prague"));
     }
 }

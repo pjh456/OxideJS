@@ -167,8 +167,9 @@ fn dtf_calendar_uli() {
     assert_eq!(ok("iso8601"), "iso8601");
 }
 
-/// Intl timeZone 折规范名：链接名（Bratislava/Canberra/Truk/UCT/GMT0）折到规范
-/// 目标，规范名原样保留。
+/// Intl timeZone 主标识（ECMA-402）：链接名保留原标识（大小写修正），不折到链接目标。
+/// Europe/Bratislava、Australia/Canberra、Pacific/Truk、Etc/UCT、Etc/GMT0 均保留。
+/// 只有 Temporal 面把 Europe/Bratislava 折 Prague。
 #[test]
 fn dtf_time_zone_folds_link_names() {
     let tz = |z: &str| {
@@ -176,12 +177,12 @@ fn dtf_time_zone_folds_link_names() {
             "new Intl.DateTimeFormat(\"en\", {{timeZone:\"{z}\"}}).resolvedOptions().timeZone"
         ))
     };
-    assert_eq!(tz("Europe/Bratislava"), "Europe/Prague");
+    assert_eq!(tz("Europe/Bratislava"), "Europe/Bratislava");
     assert_eq!(tz("Europe/Prague"), "Europe/Prague");
-    assert_eq!(tz("Australia/Canberra"), "Australia/Sydney");
-    assert_eq!(tz("Pacific/Truk"), "Pacific/Chuuk");
-    assert_eq!(tz("Etc/UCT"), "UTC");
-    assert_eq!(tz("Etc/GMT0"), "UTC");
+    assert_eq!(tz("Australia/Canberra"), "Australia/Canberra");
+    assert_eq!(tz("Pacific/Truk"), "Pacific/Truk");
+    assert_eq!(tz("Etc/UCT"), "Etc/UCT");
+    assert_eq!(tz("Etc/GMT0"), "Etc/GMT0");
 }
 
 /// timeZoneName short 用 CLDR metazone 简称，按时刻偏移判别标准时与夏令时。
