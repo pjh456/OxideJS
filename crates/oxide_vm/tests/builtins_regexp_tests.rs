@@ -924,14 +924,14 @@ fn regexp_exec_groups_null_prototype() {
 
 #[test]
 fn regexp_constructor_undefined_pattern_is_empty() {
-    // undefined 模式按空串编译（非 "undefined"）：串头空命中，index 0。
+    // undefined 模式按空串编译（非 "undefined"）：source 返 "(?:)"，串头空命中，index 0。
     let mut vm = support::new_vm();
     let result = eval(
         &mut vm,
         "(() => { var m = new RegExp(undefined).exec('xyz'); return new RegExp(undefined).source + ':' + m[0] + ':' + m.index; })()",
     )
     .unwrap();
-    assert_eq!(to_str(&vm, result), "::0");
+    assert_eq!(to_str(&vm, result), "(?:)::0");
 }
 
 #[test]

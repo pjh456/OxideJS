@@ -648,6 +648,68 @@ pub fn array_to_string<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     array_join(vm, &[args[0]])
 }
 
+/// `Array.prototype.toLocaleString(separator)`：逐元素调用 toLocaleString 后用
+/// 分隔符连接；空数组返回空串，null/undefined 元素视为空串。
+///
+/// # 边界与前提
+/// - 接收者经 get_this_arraylike（null/undefined 抛 TypeError）。
+/// - 元素为对象时取其 toLocaleString 方法调用；方法不可调用抛 TypeError。
+pub fn array_to_locale_string<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+    let this_val = vm.reg(args[0]);
+    let (arr_ptr, n, _is_array) = match get_this_arraylike(vm, this_val) {
+        Ok(v) => v,
+        Err(e) => return NativeResult::Err(e),
+    };
+    if n == 0 {
+        return NativeResult::Ok(vm.new_string(""));
+    }
+    let sep = if args.len() > 1 && !vm.reg(args[1]).is_undefined() {
+        oxide_runtime_api::to_string(vm.reg(args[1]))
+    } else {
+        ",".to_string()
+    };
+    let si_to_locale = vm.perm_intern("toLocaleString");
+    let mut parts: Vec<String> = Vec::with_capacity(n);
+    for i in 0..n {
+        let v = match arraylike_get(vm, arr_ptr, i) {
+            Ok(v) => v,
+            Err(e) => return NativeResult::Err(e),
+        };
+        if v.is_undefined() || v.is_null() {
+            parts.push(String::new());
+            continue;
+        }
+        let obj_val = match oxide_runtime_api::to_object(v, vm) {
+            Ok(o) => o,
+            Err(msg) => {
+                return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &msg.to_string()));
+            }
+        };
+        let method = match vm.ordinary_get(unsafe { &*obj_val.as_js_object_ptr() }, si_to_locale, v) {
+            Ok(m) => m,
+            Err(e) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &e.to_string())),
+        };
+        if !oxide_runtime_api::is_callable(method) {
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+                vm,
+                "Array.prototype.toLocaleString: toLocaleString is not callable",
+            ));
+        }
+        let result = match vm.call_function_sync(method, v, &[]) {
+            Ok(r) => r,
+            Err(e) => {
+                let exc = vm
+                    .take_uncaught_value()
+                    .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &e.to_string()));
+                return NativeResult::Err(exc);
+            }
+        };
+        parts.push(oxide_runtime_api::to_string(result));
+    }
+    let joined = parts.join(&sep);
+    NativeResult::Ok(vm.new_string(&joined))
+}
+
 /// `Array.prototype.indexOf(searchElement, fromIndex)`：用严格相等查找首个匹配索引，找不到返回 -1。
 pub fn array_index_of<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     builtins_debug!("Array.prototype.indexOf called with {} args", args.len());

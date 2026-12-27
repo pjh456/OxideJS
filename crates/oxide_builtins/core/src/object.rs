@@ -2527,6 +2527,57 @@ pub fn object_set_prototype_of<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResu
     }
 }
 
+/// `Object.prototype.__proto__` getter：返回接收者经 ToObject 后的原型。
+///
+/// # 边界与前提
+/// - 接收者 null/undefined 抛 TypeError（ToObject）。
+/// - 代理接收者走 getPrototypeOf trap，trap 异常原值传播。
+pub fn object_proto_dunder_proto_get<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+    let this_val = args.first().map(|reg| vm.reg(*reg)).unwrap_or_else(JsValue::undefined);
+    let obj_val = match oxide_runtime_api::to_object(this_val, vm) {
+        Ok(v) => v,
+        Err(err) => {
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &err.to_string()));
+        }
+    };
+    let obj_ptr = obj_val.as_js_object_ptr();
+    match vm.get_prototype_of(unsafe { &*obj_ptr }) {
+        Ok(proto) => NativeResult::Ok(proto),
+        // 代理 trap 异常原值传播（ReturnIfAbrupt）。
+        Err(err) => NativeResult::Err(oxide_runtime_api::from_engine_error(vm, &err.to_string())),
+    }
+}
+
+/// `Object.prototype.__proto__` setter：设置接收者原型，恒返回 undefined。
+///
+/// # 边界与前提
+/// - 接收者 null/undefined 抛 TypeError（ToObject）。
+/// - 值既非对象也非 null 时静默忽略（不改原型）。
+/// - 不可扩展且新旧不同、或成环时抛 TypeError；代理走 setPrototypeOf trap。
+pub fn object_proto_dunder_proto_set<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+    let this_val = args.first().map(|reg| vm.reg(*reg)).unwrap_or_else(JsValue::undefined);
+    let obj_val = match oxide_runtime_api::to_object(this_val, vm) {
+        Ok(v) => v,
+        Err(err) => {
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &err.to_string()));
+        }
+    };
+    let proto = args.get(1).map(|reg| vm.reg(*reg)).unwrap_or_else(JsValue::undefined);
+    if !proto.is_object() && !proto.is_null() {
+        return NativeResult::Ok(JsValue::undefined());
+    }
+    let obj_ptr = obj_val.as_js_object_ptr();
+    match vm.set_prototype_of(unsafe { &mut *obj_ptr }, proto) {
+        Ok(true) => NativeResult::Ok(JsValue::undefined()),
+        Ok(false) => NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "Object.prototype.__proto__ setter: cannot set prototype of non-extensible object",
+        )),
+        // 代理 trap 异常原值传播（ReturnIfAbrupt）。
+        Err(err) => NativeResult::Err(oxide_runtime_api::from_engine_error(vm, &err.to_string())),
+    }
+}
+
 /// `Object.hasOwn(obj, key)`：对象是否有指定自身属性。
 ///
 /// # 边界与前提

@@ -1,7 +1,7 @@
 //! 可选链（`?.`）emit：短路守卫、链式成员访问/调用与逻辑赋值短路测试。
 //! 函数：`emit_chainable_expression`、`emit_optional_guard`、`emit_chain_call` 等。
 
-use crate::expr::call::pack_arg_regs;
+use crate::expr::call::{pack_arg_regs, strip_parentheses};
 use crate::expr::member::is_array_index_str;
 use crate::{CompileCtx, Emitter};
 use oxide_bytecode::module::Constant;
@@ -74,7 +74,8 @@ impl Emitter {
     fn emit_chain_call(
         &self, call: &oxide_parser::CallExpression, short_label: Option<LabelId>, ctx: &mut CompileCtx,
     ) -> Result<u32, CompileError> {
-        let (callee_reg, this_reg) = match &call.callee {
+        let callee_stripped = strip_parentheses(&call.callee);
+        let (callee_reg, this_reg) = match callee_stripped {
             Expression::StaticMemberExpression(member) => {
                 self.emit_static_member_get_preserve_base(member, short_label, ctx)?
             }
@@ -101,8 +102,14 @@ impl Emitter {
                 ));
                 (callee_reg, obj_reg)
             }
+            Expression::ChainExpression(chain) => {
+                // 括号链 callee（`(a?.b)?.()`）：值取链结果，this 取链最内基址。
+                let callee_reg = self.emit_chain_element(&chain.expression, short_label, ctx)?;
+                let this_reg = self.emit_chain_base_this(chain, ctx)?;
+                (callee_reg, this_reg)
+            }
             _ => {
-                let callee_reg = self.emit_chainable_expression(&call.callee, short_label, ctx)?;
+                let callee_reg = self.emit_chainable_expression(callee_stripped, short_label, ctx)?;
                 if call.optional {
                     if let Some(label) = short_label {
                         self.emit_optional_guard(callee_reg, label, ctx)?;
@@ -116,7 +123,7 @@ impl Emitter {
         };
         if call.optional
             && matches!(
-                &call.callee,
+                callee_stripped,
                 Expression::StaticMemberExpression(_)
                     | Expression::ComputedMemberExpression(_)
                     | Expression::PrivateFieldExpression(_)

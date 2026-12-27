@@ -1405,6 +1405,10 @@ pub fn regexp_get_source<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 /// `EscapeRegExpPattern(pattern, flags)`：按规范转义 `\`、`/`（非 u/v 旗时）
 /// 与行终止符，使结果可安全嵌入 `/pattern/flags` 字面量。
 fn escape_regexp_pattern(pattern: &str, flags: &str) -> Vec<u16> {
+    // 规范 EscapeRegExpPattern：空模式返回 "(?:)"，保证可原样嵌入字面量。
+    if pattern.is_empty() {
+        return vec!['(' as u16, '?' as u16, ':' as u16, ')' as u16];
+    }
     let has_uv = flags.contains('u') || flags.contains('v');
     let mut out: Vec<u16> = Vec::with_capacity(pattern.len() + 4);
     for ch in pattern.chars() {

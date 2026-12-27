@@ -1116,10 +1116,10 @@ pub fn install_array(env: BindEnv<'_>, global: &mut JsObject) {
     let methods = array_methods_from_specs();
     oxide_kernel::builtin::BuiltinWorld::bind_array_methods(kernel_env(env), &methods, env.realm_id);
 
-    // toString/toSource 补装（kernel 表外）。
+    // toString/toSource/toLocaleString 补装（kernel 表外）。
     let mut bindings: Vec<(&'static str, *const (), u8)> = Vec::new();
     for spec in vm_builtin_registry().by_target(BuiltinTarget::ArrayProtoMethod) {
-        if matches!(spec.name, "toString" | "toSource") {
+        if matches!(spec.name, "toString" | "toSource" | "toLocaleString") {
             bindings.push((spec.name, spec.fn_ptr, spec.nargs));
         }
     }

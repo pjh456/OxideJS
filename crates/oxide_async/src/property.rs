@@ -563,21 +563,27 @@ impl Vm {
         self.regs[a] = val;
         Ok(())
     }
-    /// __proto__ 慢路径守卫：命中时拦截赋值。接收者为 Object.prototype 且值
-    /// 非 null 抛 TypeError，其余换原型。已处理返回 true，调用方直接返回。
+    /// __proto__ 慢路径守卫：命中时拦截赋值。值非对象且非 null 静默忽略；否则
+    /// 走 [[SetPrototypeOf]]（不可扩展且新旧不同、成环抛 TypeError，代理走 trap）。
+    /// 已处理返回 true，调用方直接返回。
     fn proto_assign_guard(
         &mut self, obj_ptr: *mut JsObject, prop_name_si: u32, proto_value: JsValue,
     ) -> Result<bool, VmError> {
         if self.kernel_core.perm_interner().lookup(prop_name_si) != Some("__proto__") {
             return Ok(false);
         }
-        if self.is_object_prototype(obj_ptr) && !proto_value.is_null() {
-            self.raise_type_error("Object.prototype.__proto__ is immutable")?;
+        if !proto_value.is_object() && !proto_value.is_null() {
             return Ok(true);
         }
         let obj = unsafe { &mut *obj_ptr };
-        obj.set_proto(proto_value).map_err(|e| e.to_string())?;
-        Ok(true)
+        match self.set_prototype_of(obj, proto_value) {
+            Ok(true) => Ok(true),
+            Ok(false) => {
+                self.raise_type_error("Object.prototype.__proto__: cannot set prototype of non-extensible object")?;
+                Ok(true)
+            }
+            Err(err) => Err(err),
+        }
     }
 
     pub fn dispatch_set_prop(&mut self, rd: usize, a: usize, b: usize) -> Result<(), VmError> {

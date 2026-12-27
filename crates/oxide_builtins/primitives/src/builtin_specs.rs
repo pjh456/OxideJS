@@ -78,6 +78,13 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
         1,
         oxide_builtins_core::object::object_proto_property_is_enumerable::<V> as *const (),
     ));
+    // Object.prototype `__proto__` 访问器（getter/setter，表序安装）。
+    specs.push(BuiltinSpec::proto_accessor_getset(
+        "__proto__",
+        BuiltinCtorSlot::ObjectConstructor,
+        oxide_builtins_core::object::object_proto_dunder_proto_get::<V> as *const (),
+        oxide_builtins_core::object::object_proto_dunder_proto_set::<V> as *const (),
+    ));
     // Object 静态方法（kernel ObjectMethods 表按名读指针）。
     define_specs!(specs,
         BuiltinSpec::ctor_method("keys", BuiltinCtorSlot::ObjectConstructor, 1, oxide_builtins_core::object::object_keys::<V> as *const ());
@@ -566,6 +573,7 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
         BuiltinSpec::array_proto_method("toSpliced", 2, oxide_builtins_array::array::array_to_spliced::<V> as *const ());
         BuiltinSpec::array_proto_method("with", 2, oxide_builtins_array::array::array_with::<V> as *const ());
         BuiltinSpec::array_proto_method("toString", 0, oxide_builtins_array::array::array_to_string::<V> as *const ());
+        BuiltinSpec::array_proto_method("toLocaleString", 0, oxide_builtins_array::array::array_to_locale_string::<V> as *const ());
         BuiltinSpec::array_proto_method("toSource", 0, oxide_builtins_module::to_source::to_source_array::<V> as *const ());
     );
     // Array[Symbol.species] 访问器：getter 返回 receiver。

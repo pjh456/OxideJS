@@ -3,7 +3,9 @@ use oxide_kernel::builtin::ObjectMethods;
 use oxide_runtime_api::{BuiltinCtorSlot, BuiltinTarget};
 use oxide_types::object::JsObject;
 
-use crate::bindings::builtin_registry::{install_core_ctor_slot, install_object_proto_specs, spec_fn_ptr};
+use crate::bindings::builtin_registry::{
+    install_core_ctor_slot, install_object_proto_specs, install_proto_accessors, spec_fn_ptr,
+};
 use crate::bindings::{kernel_env, BindEnv};
 
 /// 把 Object 构造器与原型方法绑定到 global：原型方法表与构造器经进程级
@@ -74,5 +76,6 @@ pub fn bind_object(env: BindEnv<'_>, global: &mut JsObject) {
     let object_proto_ptr = env.world().object_proto.as_ptr() as *mut JsObject;
     let object_proto = unsafe { &mut *object_proto_ptr };
     install_object_proto_specs(env, object_proto);
+    install_proto_accessors(env, object_proto, BuiltinCtorSlot::ObjectConstructor);
     install_core_ctor_slot(env, global, BuiltinCtorSlot::ObjectConstructor);
 }

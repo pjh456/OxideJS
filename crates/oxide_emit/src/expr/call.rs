@@ -8,7 +8,7 @@ use oxide_bytecode::opcode::OpCode;
 use oxide_diag::CompileError;
 use oxide_ir::inst::Inst;
 use oxide_ir::operand::Operand;
-use oxide_parser::Expression;
+use oxide_parser::{ChainElement, ChainExpression, Expression};
 
 /// 直接 eval 写回名单条目：（键常量下标，绑定寄存器，cell 索引，属性所在对象寄存器，
 /// upvalue 下标）。cell 索引为 Some 的条目读回进 cell；upvalue 下标为 Some 的条目
@@ -79,7 +79,8 @@ impl Emitter {
             }
             return Ok(result_reg);
         }
-        let (callee_reg, this_reg) = match &call.callee {
+        let callee_stripped = strip_parentheses(&call.callee);
+        let (callee_reg, this_reg) = match callee_stripped {
             Expression::PrivateFieldExpression(member) => {
                 let obj_reg = self.emit_expression(&member.object, ctx)?;
                 let name = member.field.name.as_str();
@@ -156,8 +157,14 @@ impl Emitter {
                     }
                 }
             }
+            Expression::ChainExpression(chain) => {
+                // 括号链 callee（`(a?.b)()`）：值取链结果，this 取链最内基址。
+                let callee_reg = self.emit_chain_element(&chain.expression, None, ctx)?;
+                let this_reg = self.emit_chain_base_this(chain, ctx)?;
+                (callee_reg, this_reg)
+            }
             _ => {
-                let callee_reg = self.emit_expression(&call.callee, ctx)?;
+                let callee_reg = self.emit_expression(callee_stripped, ctx)?;
                 let this_idx = ctx.add_constant(Constant::Undefined);
                 let this_reg = ctx.alloc_reg();
                 ctx.inst(Inst::load_const(Operand::Reg(this_reg), this_idx));
@@ -350,6 +357,46 @@ impl Emitter {
             _ => self.emit_unsupported_expression(expr, ctx),
         }
     }
+
+    /// 括号链 callee 的 this 绑定：取链最内基址寄存器，判不出给 undefined。
+    pub(crate) fn emit_chain_base_this(
+        &self, chain: &ChainExpression, ctx: &mut CompileCtx,
+    ) -> Result<u32, CompileError> {
+        match self.chain_base_reg(&chain.expression, ctx)? {
+            Some(reg) => Ok(reg),
+            None => {
+                let idx = ctx.add_constant(Constant::Undefined);
+                let reg = ctx.alloc_reg();
+                ctx.inst(Inst::load_const(Operand::Reg(reg), idx));
+                Ok(reg)
+            }
+        }
+    }
+
+    /// 沿链元素下钻到最内基址表达式并发射；调用结尾的链无成员基址，返回 None。
+    pub(crate) fn chain_base_reg(
+        &self, element: &ChainElement, ctx: &mut CompileCtx,
+    ) -> Result<Option<u32>, CompileError> {
+        match element {
+            ChainElement::StaticMemberExpression(member) => self.chain_object_base(&member.object, ctx),
+            ChainElement::ComputedMemberExpression(member) => self.chain_object_base(&member.object, ctx),
+            ChainElement::PrivateFieldExpression(member) => self.chain_object_base(&member.object, ctx),
+            ChainElement::CallExpression(_) | ChainElement::TSNonNullExpression(_) => Ok(None),
+        }
+    }
+
+    /// 链成员 object 的基址：嵌套链继续下钻，其余直接发射。
+    pub(crate) fn chain_object_base(
+        &self, object: &Expression, ctx: &mut CompileCtx,
+    ) -> Result<Option<u32>, CompileError> {
+        match object {
+            Expression::ChainExpression(chain) => self.chain_base_reg(&chain.expression, ctx),
+            Expression::StaticMemberExpression(member) => Ok(Some(self.emit_expression(&member.object, ctx)?)),
+            Expression::ComputedMemberExpression(member) => Ok(Some(self.emit_expression(&member.object, ctx)?)),
+            Expression::PrivateFieldExpression(member) => Ok(Some(self.emit_expression(&member.object, ctx)?)),
+            _ => Ok(Some(self.emit_expression(object, ctx)?)),
+        }
+    }
 }
 
 /// 把调用参数打包到连续寄存器块（VM 按 `regs[first_arg + i]` 连续读参数）。
@@ -375,7 +422,7 @@ pub(crate) fn pack_arg_regs(arg_regs: &mut [u32], ctx: &mut CompileCtx) -> u32 {
 /// 剥除表达式外层的括号节点返回内核表达式：oxc 的 AST 保留括号节点，调用点的
 /// 直接 eval 判定与内置名匹配须先剥壳再判裸标识符（`(eval)(...)` 与 `eval(...)`
 /// 同走直接调用协议）。
-fn strip_parentheses<'a, 'b>(expr: &'b Expression<'a>) -> &'b Expression<'a> {
+pub(crate) fn strip_parentheses<'a, 'b>(expr: &'b Expression<'a>) -> &'b Expression<'a> {
     let mut current = expr;
     while let Expression::ParenthesizedExpression(p) = current {
         current = &p.expression;
