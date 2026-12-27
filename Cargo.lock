@@ -1698,7 +1698,6 @@ dependencies = [
  "oxide_vm",
  "parking_lot",
  "proptest",
- "regex",
  "regress",
  "rustc-hash",
  "ryu",
