@@ -16,7 +16,9 @@ fn forge(capacity: usize) -> CodeForge {
 fn cache_returns_same_arc_for_same_hash() {
     let forge = forge(16);
     let first = forge.insert(1, CompiledModule::new());
-    let second = forge.get_or_insert_with(1, || Ok(CompiledModule::new())).expect("cache hit");
+    let second = forge
+        .get_or_insert_with::<_, String>(1, || Ok(CompiledModule::new()))
+        .expect("cache hit");
 
     assert!(Arc::ptr_eq(&first, &second));
 }
@@ -77,7 +79,7 @@ fn cache_hit_debug_verifies_bytecode() {
     m1.bytecode = Arc::from(vec![1, 2, 3]);
     forge.insert(42, m1);
     let _ = forge
-        .get_or_insert_with(42, || {
+        .get_or_insert_with::<_, String>(42, || {
             let mut m = CompiledModule::new();
             m.bytecode = Arc::from(vec![4, 5, 6]);
             Ok(m)
@@ -100,7 +102,7 @@ fn cache_hit_debug_verifies_nested_submodules_identical() {
     m1.sub_modules = vec![Arc::new(submodule(vec![4, 5, 6]))];
     let cached = forge.insert(7, m1);
     let result = forge
-        .get_or_insert_with(7, || {
+        .get_or_insert_with::<_, String>(7, || {
             let mut m = CompiledModule::new();
             m.bytecode = Arc::from(vec![1, 2, 3]);
             m.sub_modules = vec![Arc::new(submodule(vec![4, 5, 6]))];
@@ -119,7 +121,7 @@ fn cache_hit_debug_verifies_nested_submodule_differs() {
     m1.sub_modules = vec![Arc::new(submodule(vec![4, 5, 6]))];
     forge.insert(8, m1);
     let _ = forge
-        .get_or_insert_with(8, || {
+        .get_or_insert_with::<_, String>(8, || {
             let mut m = CompiledModule::new();
             m.bytecode = Arc::from(vec![1, 2, 3]);
             m.sub_modules = vec![Arc::new(submodule(vec![7, 8, 9]))];
@@ -137,7 +139,7 @@ fn cache_hit_debug_verifies_top_level_differs_keeps_prefix() {
     m1.sub_modules = vec![Arc::new(submodule(vec![4, 5, 6]))];
     forge.insert(9, m1);
     let _ = forge
-        .get_or_insert_with(9, || {
+        .get_or_insert_with::<_, String>(9, || {
             let mut m = CompiledModule::new();
             m.bytecode = Arc::from(vec![9, 8, 7]);
             m.sub_modules = vec![Arc::new(submodule(vec![4, 5, 6]))];
@@ -153,7 +155,7 @@ fn cache_hit_returns_cached_not_recompiled() {
     m.bytecode = Arc::from(vec![1, 2, 3]);
     let cached = forge.insert(99, m);
     let result = forge
-        .get_or_insert_with(99, || {
+        .get_or_insert_with::<_, String>(99, || {
             let mut m = CompiledModule::new();
             m.bytecode = Arc::from(vec![1, 2, 3]);
             Ok(m)

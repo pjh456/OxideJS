@@ -9,6 +9,7 @@
 //! - 断开语义与 `std::sync::mpsc` 一致；本模块只提供命名类型与统一入口。
 
 use crossbeam_channel::{self as cc, Receiver as CbReceiver, Sender as CbSender};
+use thiserror::Error;
 
 /// 创建一对消息队列发送端与接收端。
 ///
@@ -126,33 +127,30 @@ impl<T> Receiver<T> {
 }
 
 /// 发送失败：接收端已 drop，值归还调用方。
+#[derive(Debug, Error)]
+#[error("发送失败：接收端已 drop")]
 pub struct SendError<T>(pub T);
 
 /// 接收失败：队列已断开（全部发送端已 drop）且无值可取。
+#[derive(Debug, Error)]
+#[error("接收失败：消息队列已断开")]
 pub struct RecvError;
 
 /// 非阻塞接收失败：队列为空或队列已断开。
+#[derive(Error)]
 pub enum TryRecvError {
     /// 队列为空（发送端仍存活，其后可有值）。
+    #[error("队列为空")]
     Empty,
     /// 队列已断开（全部发送端已 drop，其后无值）。
+    #[error("消息队列已断开")]
     Disconnected,
 }
 
 /// 带超时接收失败：指定时间内无值到达且队列未断开（或已断开且无值可取）。
+#[derive(Debug, Error)]
+#[error("接收超时")]
 pub struct Timeout;
-
-impl<T: std::fmt::Debug> std::fmt::Debug for SendError<T> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_tuple("SendError").field(&self.0).finish()
-    }
-}
-
-impl std::fmt::Debug for RecvError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "RecvError")
-    }
-}
 
 impl std::fmt::Debug for TryRecvError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -162,44 +160,6 @@ impl std::fmt::Debug for TryRecvError {
         }
     }
 }
-
-impl std::fmt::Debug for Timeout {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Timeout")
-    }
-}
-
-impl<T> std::fmt::Display for SendError<T> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "发送失败：接收端已 drop")
-    }
-}
-
-impl std::fmt::Display for RecvError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "接收失败：消息队列已断开")
-    }
-}
-
-impl std::fmt::Display for TryRecvError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            TryRecvError::Empty => write!(f, "队列为空"),
-            TryRecvError::Disconnected => write!(f, "消息队列已断开"),
-        }
-    }
-}
-
-impl std::fmt::Display for Timeout {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "接收超时")
-    }
-}
-
-impl<T> std::error::Error for SendError<T> where T: std::fmt::Debug {}
-impl std::error::Error for RecvError {}
-impl std::error::Error for TryRecvError {}
-impl std::error::Error for Timeout {}
 
 #[cfg(test)]
 mod tests {
@@ -313,6 +273,19 @@ mod tests {
         drop(tx);
         assert!(rx.recv_timeout(std::time::Duration::from_millis(50)).is_err());
         assert!(rx.is_disconnected());
+    }
+
+    #[test]
+    fn error_display_strings() {
+        let (tx, rx) = channel::<i32>();
+        drop(rx);
+        assert_eq!(tx.send(1).unwrap_err().to_string(), "发送失败：接收端已 drop");
+        let (tx2, rx2) = channel::<i32>();
+        drop(tx2);
+        assert_eq!(rx2.recv().unwrap_err().to_string(), "接收失败：消息队列已断开");
+        assert_eq!(TryRecvError::Empty.to_string(), "队列为空");
+        assert_eq!(TryRecvError::Disconnected.to_string(), "消息队列已断开");
+        assert_eq!(Timeout.to_string(), "接收超时");
     }
 
     #[test]

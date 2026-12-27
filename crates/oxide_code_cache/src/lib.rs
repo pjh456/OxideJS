@@ -62,9 +62,9 @@ impl CodeForge {
 
     /// 命中返回缓存模块，未命中则调用 `compile` 编译后缓存并返回。
     /// debug 构建下命中时会重编译校验整模块（含子模块树），检测结构哈希碰撞。
-    pub fn get_or_insert_with<F>(&self, hash: u64, compile: F) -> Result<Arc<CompiledModule>, String>
+    pub fn get_or_insert_with<F, E>(&self, hash: u64, compile: F) -> Result<Arc<CompiledModule>, E>
     where
-        F: Fn() -> Result<CompiledModule, String>,
+        F: Fn() -> Result<CompiledModule, E>,
     {
         {
             let mut cache = self.map.lock();

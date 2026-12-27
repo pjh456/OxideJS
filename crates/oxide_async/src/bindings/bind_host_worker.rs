@@ -122,7 +122,7 @@ pub fn worker_constructor(vm: &mut Vm, args: &[u8]) -> NativeResult {
     // 派生 worker（建 WorkerHandle 并 spawn OS 线程），传 name 与 url（location）。
     let id = match HostWorkerDelivery::spawn_worker(vm, &source, &name, &url) {
         Ok(id) => id,
-        Err(e) => return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &e)),
+        Err(e) => return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &e.to_string())),
     };
 
     // 建 Worker 对象：PLAIN 对象（[[Prototype]] → Worker.prototype）。
@@ -235,7 +235,7 @@ pub fn worker_post_message(vm: &mut Vm, args: &[u8]) -> NativeResult {
     };
     match HostWorkerDelivery::worker_post_message(vm, id, mv) {
         Ok(()) => NativeResult::Ok(JsValue::undefined()),
-        Err(e) => NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &e)),
+        Err(e) => NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &e.to_string())),
     }
 }
 
@@ -251,7 +251,7 @@ pub fn worker_terminate(vm: &mut Vm, args: &[u8]) -> NativeResult {
     };
     match HostWorkerDelivery::worker_terminate(vm, id) {
         Ok(()) => NativeResult::Ok(JsValue::undefined()),
-        Err(e) => NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &e)),
+        Err(e) => NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &e.to_string())),
     }
 }
 

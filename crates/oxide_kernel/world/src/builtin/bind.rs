@@ -141,7 +141,7 @@ impl BuiltinWorld {
         let raw = methods.values;
         // SAFETY: methods.values 是 VM 绑定层传入的 NativeFn 函数项。
         let func_ptr = unsafe { NativeFnPtr::from_raw(raw) };
-        let _ = Self::bind_method_key_static(env, proto, iterator_key, "@@iterator", func_ptr, 0);
+        Self::bind_method_key_static(env, proto, iterator_key, "@@iterator", func_ptr, 0);
         debug_assert!(shape_forge.lookup_position(proto.shape_id(), iterator_key).is_some());
     }
 
@@ -320,7 +320,7 @@ impl BuiltinWorld {
         );
         // @@hasInstance 走 well-known symbol 键（id 6）：instanceof 运算符经
         // dispatch_instanceof 读该属性调用，绑定后属性存在性测试与全局改写生效。
-        let _ = Self::bind_method_key_static(
+        Self::bind_method_key_static(
             env,
             proto,
             encode_symbol_key(realm_id, 6),
@@ -333,7 +333,7 @@ impl BuiltinWorld {
     /// 在指定原型上安装一个 native 方法，wrapper 函数以本 world 的 Function 原型为原型。
     pub fn bind_method(
         env: BindEnv<'_>, proto: &mut JsObject, method_name: &str, native_fn_ptr: NativeFnPtr, arg_count: u8,
-    ) -> Result<(), String> {
+    ) {
         let si = env.string_forge.intern(method_name).0;
         Self::bind_method_key_static(env, proto, si, method_name, native_fn_ptr, arg_count)
     }
@@ -345,7 +345,7 @@ impl BuiltinWorld {
     /// [`Self::bind_method_key_labeled_static`] 传站点标签。
     pub fn bind_method_key_static(
         env: BindEnv<'_>, proto: &mut JsObject, key: u32, method_name: &str, native_fn_ptr: NativeFnPtr, arg_count: u8,
-    ) -> Result<(), String> {
+    ) {
         Self::bind_method_key_labeled_static(env, proto, key, method_name, native_fn_ptr, arg_count, 0)
     }
 
@@ -354,7 +354,7 @@ impl BuiltinWorld {
     pub fn bind_method_labeled_static(
         env: BindEnv<'_>, proto: &mut JsObject, method_name: &str, native_fn_ptr: NativeFnPtr, arg_count: u8,
         label: u32,
-    ) -> Result<(), String> {
+    ) {
         let si = env.string_forge.intern(method_name).0;
         Self::bind_method_key_labeled_static(env, proto, si, method_name, native_fn_ptr, arg_count, label)
     }
@@ -367,7 +367,7 @@ impl BuiltinWorld {
     pub fn bind_method_key_labeled_static(
         env: BindEnv<'_>, proto: &mut JsObject, key: u32, method_name: &str, native_fn_ptr: NativeFnPtr, arg_count: u8,
         label: u32,
-    ) -> Result<(), String> {
+    ) {
         let world = env.world;
         let shape_forge = env.shape_forge;
         let string_forge = env.string_forge;
@@ -426,6 +426,5 @@ impl BuiltinWorld {
         let method_pos = proto.hash_props_vec().map_or(0, |v| v.len() as u32).saturating_sub(1);
         proto.set_data_meta(method_pos, oxide_types::object::PropAttributes::new(true, false, true));
         proto.bump_generation();
-        Ok(())
     }
 }

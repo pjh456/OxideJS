@@ -9,6 +9,7 @@ description = "OxideJS - Cross-thread concurrency primitives: message queue and 
 [dependencies]
 crossbeam-channel.workspace = true
 parking_lot.workspace = true
+thiserror.workspace = true
 
 [lints]
 workspace = true

@@ -1676,7 +1676,7 @@ pub fn init_async_generator_intrinsics(vm: &mut Vm) {
     ag_proto.set_data_meta(tag_pos, PropAttributes::new(false, false, true));
     // @@asyncIterator：返回自身（异步生成器是异步可迭代对象，供 for-await-of 消费）。
     let aiter_key = oxide_types::private_key::encode_symbol_key(vm.realm_id(), 8);
-    let _ = oxide_kernel::builtin::BuiltinWorld::bind_method_key_labeled_static(
+    oxide_kernel::builtin::BuiltinWorld::bind_method_key_labeled_static(
         kenv,
         &mut ag_proto,
         aiter_key,

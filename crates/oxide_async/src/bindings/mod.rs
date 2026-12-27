@@ -238,13 +238,13 @@ fn configure_existing_ctor(ctor: &P<JsObject>, native_fn: *const (), arg_count: 
 /// # 注意事项
 /// - 表中所有函数项指针须为合法的 `NativeFn`（转成 `*const ()`），此处经
 ///   `NativeFnPtr::from_raw` 转换。
-/// - `bind_method` 的返回值被丢弃：单条绑定失败不中断后续条目。
+/// - `bind_method` 恒成功：单条绑定不中断后续条目。
 pub fn apply_binding_table(env: BindEnv<'_>, target: &mut JsObject, bindings: &[(&'static str, *const (), u8)]) {
     let kenv = kernel_env(env);
     for (name, func, nargs) in bindings {
         // SAFETY: 绑定表中所有条目都是转成 *const () 的 NativeFn 函数项指针。
         let fn_ptr = unsafe { oxide_types::object::NativeFnPtr::from_raw(*func) };
-        let _ = BuiltinWorld::bind_method(kenv, target, name, fn_ptr, *nargs);
+        BuiltinWorld::bind_method(kenv, target, name, fn_ptr, *nargs);
     }
 }
 
@@ -454,7 +454,7 @@ pub(crate) fn bind_well_known_method(
     // SAFETY: func 是转成 *const () 的 NativeFn 函数项指针。
     let fn_ptr = unsafe { oxide_types::object::NativeFnPtr::from_raw(func) };
     let key = oxide_types::private_key::encode_symbol_key(env.realm_id, well_known_id);
-    let _ = BuiltinWorld::bind_method_key_static(kenv, target, key, method_name, fn_ptr, nargs);
+    BuiltinWorld::bind_method_key_static(kenv, target, key, method_name, fn_ptr, nargs);
 }
 
 /// 把原型上 `source` 属性已绑定的函数值复制到 well-known symbol 键名下（共享同一函数对象）。

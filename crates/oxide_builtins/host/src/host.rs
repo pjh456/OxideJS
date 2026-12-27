@@ -3,6 +3,7 @@
 
 use oxide_types::object::JsObject;
 use oxide_types::value::JsValue;
+use thiserror::Error;
 
 use crate::event_target::ListenerEntry;
 use crate::message_value::MessageValue;
@@ -64,6 +65,23 @@ pub struct WorkerPoll {
     pub message_errors: Vec<String>,
 }
 
+/// worker 交付错误面：派生、投递与终止的错误串，与旧 String 结果逐字节一致。
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum HostError {
+    /// worker 编号不在注册表。
+    #[error("worker {id} 不存在")]
+    WorkerMissing { id: u64 },
+    /// 主线程 → worker 通道已断开（worker 线程退出）。
+    #[error("worker {id} 通道已断开")]
+    ChannelDisconnected { id: u64 },
+    /// worker 的 OS 线程异常退出（join 返回错误）。
+    #[error("worker {id} 线程异常退出")]
+    ThreadExited { id: u64 },
+    /// 宿主 worker 实现表未注入（VM 关闭 host 特性时的兜底）。
+    #[error("worker host not injected")]
+    HostNotInjected,
+}
+
 /// worker 事件交付面（宿主侧）：派生 worker、投递与终止消息、轮询与交付邮件、
 /// 清理断开 worker、列出活跃 worker 与反查 Worker 对象。
 pub trait HostWorkerDelivery {
@@ -71,12 +89,12 @@ pub trait HostWorkerDelivery {
     ///
     /// `script` 是 worker 程序源码（编译在 worker 线程内完成）；`name` 与 `location`
     /// 物化进 worker 线程 thread-local，供 `self.name` / `self.location` 读取。
-    fn spawn_worker(&mut self, script: &str, name: &str, location: &str) -> Result<u64, String>;
+    fn spawn_worker(&mut self, script: &str, name: &str, location: &str) -> Result<u64, HostError>;
     /// 向 worker 投递一条消息（入站通道数据面）；`id` 不存在或通道断开返回 `Err`。
-    fn worker_post_message(&mut self, id: u64, msg: MessageValue) -> Result<(), String>;
+    fn worker_post_message(&mut self, id: u64, msg: MessageValue) -> Result<(), HostError>;
     /// 终止 worker：发关停信号、join 线程、移除注册表条目与 Worker 对象条目；
     /// `id` 不存在或线程 panic 返回 `Err`。
-    fn worker_terminate(&mut self, id: u64) -> Result<(), String>;
+    fn worker_terminate(&mut self, id: u64) -> Result<(), HostError>;
     /// 置位 worker 自关停请求位（worker 的 `self.close()`，事件循环每轮检查后退出）。
     fn worker_request_close(&mut self);
     /// 轮询 worker 消息：非阻塞排空 worker → 主线程通道，数据面 rehydrate 进主 realm。

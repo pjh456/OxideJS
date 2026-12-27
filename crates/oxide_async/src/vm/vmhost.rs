@@ -4,6 +4,7 @@ use std::ffi::c_void;
 use std::sync::Arc;
 
 use oxide_builtins_host::event_target::ListenerEntry;
+use oxide_builtins_host::host::HostError;
 use oxide_builtins_host::message_value::MessageValue;
 use oxide_kernel::KernelCore;
 use oxide_runtime_api::{EvalCallForm, HostKernel, HostProperties, ModuleEvalState, ProtoKind, ShapeNode};
@@ -715,13 +716,13 @@ impl oxide_runtime_api::HostAtomics for Vm {
 }
 
 impl oxide_builtins_host::host::HostWorkerDelivery for Vm {
-    fn spawn_worker(&mut self, script: &str, name: &str, location: &str) -> Result<u64, String> {
+    fn spawn_worker(&mut self, script: &str, name: &str, location: &str) -> Result<u64, HostError> {
         self.spawn_worker(script, name, location)
     }
-    fn worker_post_message(&mut self, id: u64, msg: MessageValue) -> Result<(), String> {
+    fn worker_post_message(&mut self, id: u64, msg: MessageValue) -> Result<(), HostError> {
         self.worker_post_message(id, msg)
     }
-    fn worker_terminate(&mut self, id: u64) -> Result<(), String> {
+    fn worker_terminate(&mut self, id: u64) -> Result<(), HostError> {
         self.worker_terminate(id)
     }
     fn worker_request_close(&mut self) {

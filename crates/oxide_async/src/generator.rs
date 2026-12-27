@@ -798,7 +798,7 @@ pub fn init_generator_intrinsics(vm: &mut Vm) {
     gen_proto.set_data_meta(tag_pos, oxide_types::object::PropAttributes::new(false, false, true));
     // @@iterator：返回自身（生成器是可迭代对象）。
     let iter_key = oxide_types::private_key::encode_symbol_key(vm.realm_id(), 0);
-    let _ = oxide_kernel::builtin::BuiltinWorld::bind_method_key_labeled_static(
+    oxide_kernel::builtin::BuiltinWorld::bind_method_key_labeled_static(
         kenv,
         &mut gen_proto,
         iter_key,

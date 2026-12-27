@@ -8,11 +8,13 @@
 use std::mem::size_of;
 use std::sync::atomic::{AtomicU16, AtomicU32, AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use std::sync::Arc;
+use thiserror::Error;
 
 /// 共享字节缓冲操作的越界错误。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum SharedBufferError {
     /// 写范围超出活长（offset + data 长度 > len）。
+    #[error("共享缓冲越界")]
     OutOfRange,
 }
 
@@ -488,5 +490,10 @@ mod tests {
         assert_eq!(buf.load_u16(2), 7);
         assert_eq!(buf.load_u32(4), 9);
         assert_eq!(buf.load_u64(8), 11);
+    }
+
+    #[test]
+    fn error_display_string() {
+        assert_eq!(SharedBufferError::OutOfRange.to_string(), "共享缓冲越界");
     }
 }

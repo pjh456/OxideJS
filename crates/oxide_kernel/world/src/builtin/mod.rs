@@ -24,7 +24,7 @@ macro_rules! bind_methods {
             let _raw: *const () = $func as *const ();
             // SAFETY: $func 是 NativeFn 函数项；强转并包装合法。
             let _func_ptr = unsafe { oxide_types::object::NativeFnPtr::from_raw(_raw) };
-            let _ = $crate::builtin::BuiltinWorld::bind_method($env, $target, $name, _func_ptr, $nargs);
+            $crate::builtin::BuiltinWorld::bind_method($env, $target, $name, _func_ptr, $nargs);
         })*
     };
     ($env:expr, $target:expr, $label:expr,
@@ -33,7 +33,7 @@ macro_rules! bind_methods {
             let _raw: *const () = $func as *const ();
             // SAFETY: $func 是 NativeFn 函数项；强转并包装合法。
             let _func_ptr = unsafe { oxide_types::object::NativeFnPtr::from_raw(_raw) };
-            let _ = $crate::builtin::BuiltinWorld::bind_method_labeled_static($env, $target, $name, _func_ptr, $nargs, $label);
+            $crate::builtin::BuiltinWorld::bind_method_labeled_static($env, $target, $name, _func_ptr, $nargs, $label);
         })*
     };
 }

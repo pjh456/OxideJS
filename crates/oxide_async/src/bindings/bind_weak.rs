@@ -32,7 +32,7 @@ fn bind_labeled_method(
     let string_forge = core.perm_interner().as_ref();
     // SAFETY: func 是转成 *const () 的 NativeFn 函数项指针。
     let fn_ptr = unsafe { oxide_types::object::NativeFnPtr::from_raw(func) };
-    let _ = BuiltinWorld::bind_method_labeled_static(
+    BuiltinWorld::bind_method_labeled_static(
         oxide_kernel::builtin::BindEnv {
             world,
             shape_forge,

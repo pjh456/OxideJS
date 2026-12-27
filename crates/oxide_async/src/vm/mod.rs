@@ -9,6 +9,7 @@ use std::sync::Arc;
 #[cfg(test)]
 use std::sync::OnceLock;
 
+use oxide_builtins_host::host::HostError;
 use oxide_bytecode::module::CompiledModule;
 use oxide_bytecode::opcode;
 use smallvec::SmallVec;
@@ -511,38 +512,38 @@ impl Vm {
     }
 
     /// 派生一个 worker（委托宿主实现表；未注入时返回错误）。
-    pub fn spawn_worker(&mut self, script: &str, name: &str, location: &str) -> Result<u64, String> {
+    pub fn spawn_worker(&mut self, script: &str, name: &str, location: &str) -> Result<u64, HostError> {
         #[cfg(feature = "host")]
         if let Some(slot) = self.host_worker {
             return (slot.spawn_worker)(self, script, name, location);
         }
         #[cfg(not(feature = "host"))]
         let _ = (script, name, location);
-        Err("worker host not injected".to_string())
+        Err(HostError::HostNotInjected)
     }
 
     /// 向 worker 投递一条消息（委托宿主实现表）。
     pub fn worker_post_message(
         &mut self, id: u64, msg: oxide_builtins_host::message_value::MessageValue,
-    ) -> Result<(), String> {
+    ) -> Result<(), HostError> {
         #[cfg(feature = "host")]
         if let Some(slot) = self.host_worker {
             return (slot.worker_post_message)(self, id, msg);
         }
         #[cfg(not(feature = "host"))]
         let _ = (id, msg);
-        Err(format!("worker {id} 不存在"))
+        Err(HostError::WorkerMissing { id })
     }
 
     /// 终止 worker（委托宿主实现表）。
-    pub fn worker_terminate(&mut self, id: u64) -> Result<(), String> {
+    pub fn worker_terminate(&mut self, id: u64) -> Result<(), HostError> {
         #[cfg(feature = "host")]
         if let Some(slot) = self.host_worker {
             return (slot.worker_terminate)(self, id);
         }
         #[cfg(not(feature = "host"))]
         let _ = id;
-        Err(format!("worker {id} 不存在"))
+        Err(HostError::WorkerMissing { id })
     }
 
     /// 置位 worker 自关停请求位（委托宿主实现表）。

@@ -1813,6 +1813,7 @@ dependencies = [
  "oxide_runtime_api",
  "oxide_types",
  "regress",
+ "thiserror",
 ]
 
 [[package]]
@@ -2013,6 +2014,7 @@ version = "0.21.86"
 dependencies = [
  "crossbeam-channel",
  "parking_lot",
+ "thiserror",
 ]
 
 [[package]]

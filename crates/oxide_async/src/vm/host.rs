@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::thread::JoinHandle;
 
 use oxide_builtins_host::event_target::{EventTargetState, ListenerEntry};
-use oxide_builtins_host::host::{WorkerMail, WorkerOutMail, WorkerPoll};
+use oxide_builtins_host::host::{HostError, WorkerMail, WorkerOutMail, WorkerPoll};
 use oxide_builtins_host::message_value::MessageValue;
 use oxide_kernel::message_queue::{Receiver, Sender};
 use oxide_types::object::JsObject;
@@ -42,11 +42,11 @@ pub struct WorkerHandle {
 #[derive(Clone, Copy)]
 pub struct HostWorkerSlot {
     /// 派生 worker：建通道并 spawn OS 线程，登记注册表，返回新编号。
-    pub spawn_worker: fn(&mut Vm, &str, &str, &str) -> Result<u64, String>,
+    pub spawn_worker: fn(&mut Vm, &str, &str, &str) -> Result<u64, HostError>,
     /// 向 worker 投递一条消息（入站通道数据面）。
-    pub worker_post_message: fn(&mut Vm, u64, MessageValue) -> Result<(), String>,
+    pub worker_post_message: fn(&mut Vm, u64, MessageValue) -> Result<(), HostError>,
     /// 终止 worker：发关停信号、join 线程、移除注册表条目。
-    pub worker_terminate: fn(&mut Vm, u64) -> Result<(), String>,
+    pub worker_terminate: fn(&mut Vm, u64) -> Result<(), HostError>,
     /// 置位 worker 自关停请求位（worker 的 `self.close()`）。
     pub worker_request_close: fn(&mut Vm),
     /// 轮询 worker 消息：排空 worker → 主线程通道，数据面 rehydrate 进主 realm。

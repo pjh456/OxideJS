@@ -16,6 +16,7 @@ oxide_kernel = { path = "../../oxide_kernel" }
 oxide_log = { path = "../../oxide_log" }
 regress.workspace = true
 num-bigint = "0.4"
+thiserror.workspace = true
 
 [lints]
 workspace = true

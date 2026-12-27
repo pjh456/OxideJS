@@ -26,7 +26,7 @@ use oxide_vm::vm::{Vm, WorkerHandle};
 use oxide_vm::{vm_debug, vm_warn};
 
 /// worker 入站邮件（主线程 → worker 线程）：数据 / 错误 / 关停三面。
-pub use oxide_builtins_host::host::{WorkerMail, WorkerOutMail, WorkerPoll};
+pub use oxide_builtins_host::host::{HostError, WorkerMail, WorkerOutMail, WorkerPoll};
 
 /// worker 事件循环：在 worker 线程内运行。
 ///
@@ -131,7 +131,7 @@ fn worker_event_loop(
 ///
 /// # 副作用
 /// - 派生一个 OS 线程；登记一个 `WorkerHandle`。
-pub fn spawn_worker(vm: &mut Vm, script: &str, name: &str, location: &str) -> Result<u64, String> {
+pub fn spawn_worker(vm: &mut Vm, script: &str, name: &str, location: &str) -> Result<u64, HostError> {
     let id = vm.worker_next_id;
     vm.worker_next_id += 1;
 
@@ -161,12 +161,12 @@ pub fn spawn_worker(vm: &mut Vm, script: &str, name: &str, location: &str) -> Re
 ///
 /// # 返回值
 /// 投递成功 `Ok(())`，失败 `Err`（含错误描述）。
-pub fn worker_post_message(vm: &mut Vm, id: u64, msg: MessageValue) -> Result<(), String> {
-    let worker = vm.worker_registry.get_mut(&id).ok_or_else(|| format!("worker {id} 不存在"))?;
+pub fn worker_post_message(vm: &mut Vm, id: u64, msg: MessageValue) -> Result<(), HostError> {
+    let worker = vm.worker_registry.get_mut(&id).ok_or(HostError::WorkerMissing { id })?;
     worker
         .tx
         .send(WorkerMail::Message(msg))
-        .map_err(|_| format!("worker {id} 通道已断开"))
+        .map_err(|_| HostError::ChannelDisconnected { id })
 }
 
 /// 终止 worker：发 `Terminate` 并 join 线程。
@@ -183,14 +183,14 @@ pub fn worker_post_message(vm: &mut Vm, id: u64, msg: MessageValue) -> Result<()
 ///
 /// # 副作用
 /// - 移除一个 `WorkerHandle` 与一条 Worker 对象注册表条目；join 一个 OS 线程。
-pub fn worker_terminate(vm: &mut Vm, id: u64) -> Result<(), String> {
+pub fn worker_terminate(vm: &mut Vm, id: u64) -> Result<(), HostError> {
     // 发关停信号（worker 收到即退出事件循环）。
     if let Some(worker) = vm.worker_registry.get_mut(&id) {
         let _ = worker.tx.send(WorkerMail::Terminate);
     }
     // 从注册表移除并 join 线程（句柄 drop 前必须 join）。
-    let worker = vm.worker_registry.remove(&id).ok_or_else(|| format!("worker {id} 不存在"))?;
-    worker.handle.join().map_err(|_| format!("worker {id} 线程异常退出"))?;
+    let worker = vm.worker_registry.remove(&id).ok_or(HostError::WorkerMissing { id })?;
+    worker.handle.join().map_err(|_| HostError::ThreadExited { id })?;
     // 解除 Worker 对象注册表条目（GC 根解除，对象可被回收）。
     vm.worker_objects.remove(&id);
     Ok(())
@@ -1073,5 +1073,13 @@ mod tests {
 
         vm.shutdown_workers();
         let _ = std::fs::remove_file(&worker_path);
+    }
+
+    #[test]
+    fn host_error_display_strings() {
+        assert_eq!(HostError::WorkerMissing { id: 3 }.to_string(), "worker 3 不存在");
+        assert_eq!(HostError::ChannelDisconnected { id: 3 }.to_string(), "worker 3 通道已断开");
+        assert_eq!(HostError::ThreadExited { id: 3 }.to_string(), "worker 3 线程异常退出");
+        assert_eq!(HostError::HostNotInjected.to_string(), "worker host not injected");
     }
 }
