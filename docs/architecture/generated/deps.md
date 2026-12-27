@@ -2,7 +2,7 @@
 
 Derived from the workspace manifests.
 
-Sources: `Cargo.toml`, `crates/*/Cargo.toml`, and the nested `crates/oxide_builtins/*/Cargo.toml` files.
+Sources: the root `Cargo.toml` workspace manifest plus every member manifest: `crates/*/Cargo.toml`, `crates/oxide_kernel/*/Cargo.toml`, and `crates/oxide_builtins/*/Cargo.toml`.
 
 Regenerate this page whenever workspace dependencies change.
 
