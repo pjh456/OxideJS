@@ -24,6 +24,15 @@ pub use oxide_types::promise::{
     promise_state_ref, Microtask, PromiseReaction, PromiseState, PromiseStateKind,
 };
 
+/// 是否原生 Promise 对象（纯值判定，不依赖 VM 状态；登记门与 `Vm::is_promise_value` 共用）。
+pub(crate) fn is_native_promise(v: JsValue) -> bool {
+    v.is_object() && {
+        let ptr = v.as_js_object_ptr();
+        // SAFETY: `is_object` 与 `ptr` 非空双守卫保证可解引用；只读 type_tag 判定，立即消费。
+        !ptr.is_null() && unsafe { &*ptr }.is_promise_obj()
+    }
+}
+
 /// 单次 drain 的微任务处理上限，防止无终止的自我产生链导致活锁。
 const MAX_DRAIN_JOBS: usize = 1_000_000;
 

@@ -20,6 +20,7 @@ use oxide_types::object::JsObject;
 use oxide_types::value::JsValue;
 
 use super::Vm;
+use crate::promise::is_native_promise;
 
 /// worker 句柄：主线程对单个 worker 的持有。
 ///
@@ -61,12 +62,13 @@ pub struct HostWorkerSlot {
     pub shutdown_workers: fn(&mut Vm),
 }
 
-/// waitAsync 表条目：promise（属单 realm 线程）+ 登记 kernel 身份 + 登记 realm
-/// 编号 + 共享缓冲强引用 + 已唤醒标记。强引用持住缓冲（条目在表期间地址不被
-/// 复用，防误醒）；标记区分本表内已被 notify 计数、待 worker 结算的远端条目
-/// （连续 notify 只计未标记者）。kernel 身份是登记时刻 `KernelCore` 的 Arc 地址：
-/// realm 编号按 kernel 各自从 0 起，进程全局表跨 kernel 会撞号，清理与过期须按
-/// (kernel, realm) 复合身份过滤，否则一个 kernel 的收尾会清掉另一 kernel 同号条目。
+/// waitAsync 表条目：promise（原生 Promise，属单 realm 线程，登记门已校验）+ 登记
+/// kernel 身份 + 登记 realm 编号 + 共享缓冲强引用 + 已唤醒标记。强引用持住缓冲
+/// （条目在表期间地址不被复用，防误醒）；标记区分本表内已被 notify 计数、待 worker
+/// 结算的远端条目（连续 notify 只计未标记者）。kernel 身份是登记时刻 `KernelCore`
+/// 的 Arc 地址：realm 编号按 kernel 各自从 0 起，进程全局表跨 kernel 会撞号，清理
+/// 与过期须按 (kernel, realm) 复合身份过滤，否则一个 kernel 的收尾会清掉另一
+/// kernel 同号条目。
 pub(crate) struct WaiterEntry {
     pub(crate) promise: SendPromise,
     pub(crate) core: usize,
@@ -95,12 +97,18 @@ pub struct HostWaiterStore;
 
 impl HostWaiterStore {
     /// 登记 waitAsync waiter：同键 FIFO 追加，条目带 kernel 身份、realm 编号与
-    /// 缓冲强引用。`timeout_ms` 为归一后的超时毫秒（`<= 0` 或 `+Inf` 不设截止）；
+    /// 缓冲强引用。`promise` 必须是原生 Promise，非 Promise 值在登记门静默丢弃。
+    /// `timeout_ms` 为归一后的超时毫秒（`<= 0` 或 `+Inf` 不设截止）；
     /// 超过 1e9 秒同样不设截止（饱和到无限期，与同步路径同阈值）；有截止的条目
     /// 到期由 drain 的过期扫描以 "timed-out" 结算，无截止的只能被 notify 唤醒。
     pub fn register(
         &self, buffer: &Arc<SharedBuffer>, offset: usize, promise: JsValue, core: usize, realm: u32, timeout_ms: f64,
     ) {
+        // 条目契约：promise 槽存原生 Promise。非 Promise 值在登记门丢弃，否则整数
+        // 位模式进本 realm 结算，promise_state_ptr 解引用空对象 panic。
+        if !is_native_promise(promise) {
+            return;
+        }
         let deadline = if timeout_ms.is_finite() && timeout_ms > 0.0 {
             // 毫秒转秒；超长超时饱和到无限期（Duration 表示上界防御，同同步路径阈值）。
             let secs = timeout_ms / 1000.0;

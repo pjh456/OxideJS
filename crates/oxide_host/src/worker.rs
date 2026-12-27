@@ -1382,20 +1382,59 @@ mod tests {
     #[test]
     fn wake_consecutive_notify_counts_remote_once() {
         let mut vm = vm_with_compiler();
+        vm.run(&Arc::new(compile_script(
+            "globalThis.p1 = new Promise(function(r) { globalThis.r1 = r; }); globalThis.p2 = new Promise(function(r) { globalThis.r2 = r; });",
+        )))
+        .expect("主脚本应运行");
         let buf = Arc::new(oxide_kernel::SharedBuffer::new(
             Arc::new(oxide_kernel::SharedBufferLedger::new()),
             vec![0u8; 64],
         ));
         let off = 32;
         let core = Arc::as_ptr(&vm.kernel_core) as usize;
-        vm.host_waiters.register(&buf, off, JsValue::int(1), core, 99, 0.0);
-        vm.host_waiters.register(&buf, off, JsValue::int(2), core, 99, 0.0);
+        let p1 = global_value_opt(&vm, "p1").expect("p1 应存在");
+        let p2 = global_value_opt(&vm, "p2").expect("p2 应存在");
+        vm.host_waiters.register(&buf, off, p1, core, 99, 0.0);
+        vm.host_waiters.register(&buf, off, p2, core, 99, 0.0);
         let this: *mut Vm = &mut vm;
         let n1 = unsafe { (*this).host_waiters.wake(&mut *this, &buf, off, 1.0) };
         let n2 = unsafe { (*this).host_waiters.wake(&mut *this, &buf, off, 1.0) };
         let n3 = unsafe { (*this).host_waiters.wake(&mut *this, &buf, off, 1.0) };
         assert_eq!((n1, n2, n3), (1, 1, 0), "连续 notify 只计未标记条目");
         vm.host_waiters.clear(core, 99);
+    }
+
+    /// 非 Promise 值在登记门丢弃：整数登记不入表，wake 返 0 且不 panic；
+    /// 同键再登记真实 Promise 仍可唤醒并以 "ok" 结算。
+    #[test]
+    fn register_non_promise_dropped_wake_returns_zero() {
+        let mut vm = vm_with_compiler();
+        vm.run(&Arc::new(compile_script(
+            "globalThis.p = new Promise(function(r) { globalThis.r = r; }); globalThis.p.then(function(v) { globalThis.settled = v; });",
+        )))
+        .expect("主脚本应运行");
+        let buf = Arc::new(oxide_kernel::SharedBuffer::new(
+            Arc::new(oxide_kernel::SharedBufferLedger::new()),
+            vec![0u8; 64],
+        ));
+        let off = 32;
+        let core = Arc::as_ptr(&vm.kernel_core) as usize;
+        let realm = vm.realm_id();
+        vm.host_waiters.register(&buf, off, JsValue::int(7), core, realm, 0.0);
+        let this: *mut Vm = &mut vm;
+        let n0 = unsafe { (*this).host_waiters.wake(&mut *this, &buf, off, 1.0) };
+        assert_eq!(n0, 0, "整数登记不入表，wake 应返 0");
+        let p = global_value_opt(&vm, "p").expect("p 应存在");
+        vm.host_waiters.register(&buf, off, p, core, realm, 0.0);
+        let n1 = unsafe { (*this).host_waiters.wake(&mut *this, &buf, off, 1.0) };
+        assert_eq!(n1, 1, "Promise 登记应可唤醒");
+        vm.drain_microtasks();
+        assert_eq!(
+            vm.lookup_str(global_value_opt(&vm, "settled").expect("settled 应被结算"))
+                .expect("settled 应可读"),
+            "ok"
+        );
+        vm.host_waiters.clear(core, realm);
     }
 
     /// 多 agent 的 Wake 按 realm 分流：主线程 notify 结算本 realm 并标记远端，

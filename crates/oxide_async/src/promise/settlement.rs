@@ -147,11 +147,7 @@ impl Vm {
 
     /// 是否原生 Promise 对象。
     pub fn is_promise_value(&self, v: JsValue) -> bool {
-        v.is_object() && {
-            let ptr = v.as_js_object_ptr();
-            // SAFETY: `is_object` 与 `ptr` 非空双守卫保证可解引用；只读 type_tag 判定，立即消费。
-            !ptr.is_null() && unsafe { &*ptr }.is_promise_obj()
-        }
+        super::is_native_promise(v)
     }
 
     /// 入队一条微任务（追加到队尾，保证 FIFO）。
