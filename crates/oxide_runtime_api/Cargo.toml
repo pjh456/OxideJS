@@ -18,7 +18,6 @@ num-integer = "0.1"
 oxide_log = { path = "../oxide_log" }
 ryu.workspace = true
 indexmap.workspace = true
-regex.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
