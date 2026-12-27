@@ -15,8 +15,9 @@ Keep the repository hooks installed by the setup script enabled; do not bypass t
 
 - **pre-commit**: rejects staged assistant/editor state files and profile artifacts. For
   Rust changes it runs `cargo fmt --all -- --check` and checks comments for banned markers
-  and internal numbering. For manifest changes it checks dependency direction, bans
-  `thiserror` and `anyhow`, and requires workspace lint inheritance.
+  and internal numbering. For manifest changes it checks dependency direction, restricts
+  `anyhow` to the process boundaries (oxide_cli, oxide_engine, oxide_test262), and requires
+  workspace lint inheritance.
 - **commit-msg**: enforces the subject and body rules in
   [docs/commit-style.md](docs/commit-style.md).
 - **pre-push**: rejects tracked assistant files, runs `cargo fmt --all -- --check` and

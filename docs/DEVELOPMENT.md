@@ -32,8 +32,9 @@ Pull requests run the fast checks only. The weekly slow-gate workflow described 
 pull request path.
 
 Use `cargo fmt --all` to apply formatting. Workspace lints deny rustc warnings and
-`clippy::all`, and all workspace crates inherit `[lints] workspace = true`. Do not introduce
-`thiserror` or `anyhow`; the pre-commit hook rejects them.
+`clippy::all`, and all workspace crates inherit `[lints] workspace = true`. Error enums use
+`thiserror` derive at crate boundaries; `anyhow` stays at the process boundaries
+(oxide_cli, oxide_engine, oxide_test262). The pre-commit hook enforces that split.
 
 Build parallelism is intentionally bounded:
 

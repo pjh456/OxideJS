@@ -62,6 +62,10 @@ oxc_ast_visit = "0.134.0"
 oxc_span = "0.134.0"
 oxc_diagnostics = "0.134.0"
 oxc_syntax = "0.134.0"
+# 错误处理分层：thiserror derive 生成 crate 边界的类型化错误 enum；
+# anyhow 只进进程边界（oxide_cli、oxide_engine、oxide_test262）。
+thiserror = "2"
+anyhow = "1"
 oxide_ir = { path = "crates/oxide_ir" }
 oxide_emit = { path = "crates/oxide_emit" }
 oxide_fold = { path = "crates/oxide_fold" }

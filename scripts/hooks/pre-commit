@@ -90,9 +90,8 @@ for path in sorted(glob.glob("crates/*/Cargo.toml")):
     bad = forbidden.get(name)
     if bad and bad in deps:
         errs.append(f"{path}: {name} 的 [dependencies] 禁止依赖 {bad}")
-    for k in ("thiserror", "anyhow"):
-        if k in deps:
-            errs.append(f"{path}: 禁止引入 {k}")
+    if "anyhow" in deps and name not in ("oxide_cli", "oxide_engine", "oxide_test262"):
+        errs.append(f"{path}: {name} 在非进程边界引入 anyhow")
     if not data.get("lints", {}).get("workspace", False):
         errs.append(f"{path}: 必须设置 [lints] workspace = true")
 if errs:

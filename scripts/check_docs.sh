@@ -16,7 +16,8 @@
 #      oxide_vm，oxide_vm 与 oxide_async 常规依赖不含 oxide_builtins 伞 crate
 #      （dev-dependency 除外）；
 #   8. STRUCTURE 覆盖全部 crate，CONVENTIONS 不含已证伪的错误处理说法；
-#   9. 工作区不引入 thiserror / anyhow。
+#   9. thiserror 全 crate 可用；anyhow 只允许进程边界（oxide_cli、
+#      oxide_engine、oxide_test262）。
 #
 # 退出码: 0 全部通过；1 有漂移；2 环境缺失（python3 或必要文件）。
 
@@ -220,8 +221,8 @@ for path in sorted(glob.glob("crates/*/Cargo.toml") + glob.glob("crates/*/*/Carg
     if name.startswith("oxide_builtins") and "oxide_vm" in deps:
         fail(f"{name} 的 [dependencies] 含 oxide_vm（只允许 dev-dependency）")
     for k in deps:
-        if k in ("thiserror", "anyhow"):
-            fail(f"{name} 引入禁用依赖 {k}")
+        if k == "anyhow" and name not in ("oxide_cli", "oxide_engine", "oxide_test262"):
+            fail(f"{name} 在非进程边界引入 anyhow")
 
 if fails == 0:
     print(f"ok   dependency{'':<21} {edges} 条 workspace 依赖边，无禁止边")
