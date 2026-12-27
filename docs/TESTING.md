@@ -173,11 +173,11 @@ Run it for changes to:
 
 [ci.yml](../.github/workflows/ci.yml) classifies changed files and runs jobs.
 
-- Docs: `README.md`, `CONTRIBUTING.md`, `docs/**`, other `**/*.md` files, `LICENSE`, and `scripts/check_public_docs.py`.
+- Docs: `README.md`, `CONTRIBUTING.md`, `Cargo.toml`, `crates/*/Cargo.toml`, `docs/**`, other `**/*.md` files, `LICENSE`, and `scripts/check_public_docs.py`.
 - Docs run `scripts/check_public_docs.py`.
 - Format: Rust source changes (`**/*.rs`, `rustfmt.toml`) run `cargo fmt --all -- --check`.
 - Deny: dependency changes (`Cargo.toml`, `Cargo.lock`, `crates/*/Cargo.toml`, and `deny.toml`).
-- Deny runs `cargo deny --locked check licenses bans sources` on a pinned cargo-deny 0.22.3.
+- Deny runs `scripts/check_deny_policy.py` for static workspace license coverage, then `cargo deny --locked check licenses bans sources` on a pinned cargo-deny 0.22.3.
 - The blocking job checks licenses, bans, and sources only.
 - `cargo deny check advisories` still reports known dependency advisory debt outside that gate.
 - Run the full `cargo deny check` locally to inspect all checks.
@@ -215,6 +215,10 @@ The affected path runs the same clippy and nextest flags with `-p` arguments.
 It uploads a JUnit artifact named `junit-ubuntu-latest-affected`.
 
 A manual `workflow_dispatch` run executes all of these jobs.
+
+Run `python3 scripts/local_ci_gate.py --full` locally to mirror the full push-to-main path
+with `--locked` cargo commands. Use `--base <rev>` to limit the cargo checks to crates
+affected since a revision.
 
 ### CI test profile
 

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # OxideJS pre-commit 守门：
 #   1. 禁止提交 AI 辅助文件（.w1mer/、AGENTS.md、.opencode/ 等）；
-#   2. 若含 .rs 改动：强制 cargo fmt --all -- --check，并拦截禁止的注释写法；
-#   3. 若含 Cargo.toml 改动：强制分层依赖方向与 workspace lints 继承。
+#   2. 快速仓库一致性检查：public docs、test matrix、deny 许可、Cargo.lock、codebase 文档；
+#   3. 若含 .rs 改动：强制 cargo fmt --all -- --check，并拦截禁止的注释写法；
+#   4. 若含 Cargo.toml 改动：强制分层依赖方向与 workspace lints 继承。
 set -euo pipefail
 
 export PATH="$HOME/.cargo/bin:$HOME/.local/bin:$HOME/.opencode/bin:$PATH"
@@ -19,7 +20,43 @@ if [ -n "$forbidden_files" ]; then
   exit 1
 fi
 
-# 2. Rust 格式与代码注释静态检查
+# 2. 快速仓库一致性检查
+if ! out="$(python3 scripts/check_public_docs.py 2>&1)"; then
+  printf 'pre-commit 拒绝：public docs 检查未通过：\n%s\n\n请补齐 docs/architecture 文档与 README 链接后重试。\n' "$out" >&2
+  exit 1
+fi
+
+if printf '%s\n' "$staged_all" | grep -qE '\.rs$|(^|/)Cargo\.toml$'; then
+  if ! out="$(python3 scripts/gen_ci_test_jobs.py --validate 2>&1)"; then
+    printf 'pre-commit 拒绝：CI 测试矩阵校验未通过：\n%s\n' "$out" >&2
+    exit 1
+  fi
+fi
+
+if printf '%s\n' "$staged_all" | grep -qE '(^|/)Cargo\.toml$|^Cargo\.lock$|^deny\.toml$'; then
+  if ! out="$(python3 scripts/check_deny_policy.py 2>&1)"; then
+    printf 'pre-commit 拒绝：cargo-deny 许可策略检查未通过：\n%s\n' "$out" >&2
+    exit 1
+  fi
+fi
+
+if printf '%s\n' "$staged_all" | grep -qE '(^|/)Cargo\.toml$|^Cargo\.lock$'; then
+  if ! cargo metadata --locked --offline --format-version 1 >/dev/null 2>&1; then
+    if ! cargo metadata --locked --format-version 1 >/dev/null; then
+      printf 'pre-commit 拒绝：Cargo.lock 与 Cargo.toml 不同步；请更新并暂存 Cargo.lock 后重试。\n' >&2
+      exit 1
+    fi
+  fi
+fi
+
+if printf '%s\n' "$staged_all" | grep -qE '(^|/)Cargo\.toml$' && [ -f .w1mer/codebase/STACK.md ]; then
+  if ! out="$(bash scripts/check_docs.sh 2>&1)"; then
+    printf 'pre-commit 拒绝：.w1mer/codebase 文档与 Cargo 配置不一致：\n%s\n' "$out" >&2
+    exit 1
+  fi
+fi
+
+# 3. Rust 格式与代码注释静态检查
 staged_rs="$(git diff --cached --name-only --diff-filter=ACMR -- '*.rs')"
 if [ -n "$staged_rs" ]; then
   if ! cargo fmt --all -- --check >/dev/null 2>&1; then
@@ -70,7 +107,7 @@ if errs:
 '
 fi
 
-# 3. Cargo.toml 分层依赖与 lints 继承检查
+# 4. Cargo.toml 分层依赖与 lints 继承检查
 staged_toml="$(git diff --cached --name-only --diff-filter=ACMR -- 'Cargo.toml' 'crates/*/Cargo.toml')"
 if [ -n "$staged_toml" ]; then
   python3 -c '
@@ -83,7 +120,8 @@ forbidden = {
     "oxide_regalloc": "oxide_vm",
 }
 errs = []
-for path in sorted(glob.glob("crates/*/Cargo.toml")):
+manifests = sorted(set(glob.glob("crates/*/Cargo.toml") + glob.glob("crates/*/*/Cargo.toml")))
+for path in manifests:
     data = tomllib.load(open(path, "rb"))
     name = data["package"]["name"]
     deps = data.get("dependencies", {})

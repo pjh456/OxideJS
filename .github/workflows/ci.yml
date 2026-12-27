@@ -110,7 +110,7 @@ jobs:
               while IFS= read -r path; do
                 [ -n "$path" ] || continue
                 case "$path" in
-                  README.md|CONTRIBUTING.md|docs/*|LICENSE|*.md|scripts/check_public_docs.py)
+                  README.md|CONTRIBUTING.md|Cargo.toml|crates/*/Cargo.toml|docs/*|LICENSE|*.md|scripts/check_public_docs.py)
                     docs=true
                     ;;
                 esac
@@ -177,6 +177,8 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-deny@0.22.3
+      - name: Check workspace license policy
+        run: python3 scripts/check_deny_policy.py
       - name: Check dependency policy
         env:
           # .cargo/config.toml 全局设置 rustc-wrapper=sccache，该 job 未安装 sccache；

@@ -51,6 +51,11 @@ check_cmd cargo "安装 Rust toolchain（rustup）"
 check_cmd python3 "安装 Python 3.11+"
 check_cmd sccache ".cargo/config.toml 启用了 rustc-wrapper=sccache，缺省将无法编译"
 check_cmd cargo-nextest "日常单测要求：cargo install cargo-nextest --locked"
+if command -v cargo-deny >/dev/null 2>&1; then
+  printf 'ok   %-16s %s\n' "cargo-deny" "$(command -v cargo-deny)"
+else
+  printf 'WARN %-16s 未找到（可选：cargo install cargo-deny --locked；本地静态脚本 check_deny_policy.py 已覆盖工作区许可条目）\n' "cargo-deny"
+fi
 
 if [ "$(uname -s)" = "Linux" ] && [ "$(uname -m)" = "x86_64" ]; then
   check_cmd mold ".cargo/config.toml 配置了 -fuse-ld=mold，缺失将链接失败"
@@ -70,6 +75,10 @@ fi
 
 if command -v w1mer >/dev/null 2>&1; then
   printf 'ok   %-16s %s\n' "w1mer" "$(command -v w1mer)"
+  if ! w1mer require --min 0.6.0 >/dev/null 2>&1; then
+    echo "WARN w1mer            版本低于 0.6.0，请升级（role_done 门禁依赖该版本）"
+    missing=$((missing + 1))
+  fi
 else
   echo "WARN w1mer            未在 PATH（安装二进制后运行 w1mer install --link；说明见 ~/.agents/skills/w1mer/SKILL.md）"
 fi

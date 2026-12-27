@@ -13,16 +13,19 @@ After cloning, run `bash scripts/setup_dev.sh` once to configure hooks and check
 
 Keep the repository hooks installed by the setup script enabled; do not bypass them:
 
-- **pre-commit**: rejects staged assistant/editor state files and profile artifacts. For
-  Rust changes it runs `cargo fmt --all -- --check` and checks comments for banned markers
+- **pre-commit**: rejects staged assistant/editor state files and profile artifacts; runs
+  `scripts/check_public_docs.py`, validates the generated test matrix on Rust/manifest
+  changes, checks `deny.toml` license coverage, verifies `Cargo.lock` with `cargo metadata
+  --locked`, and runs `scripts/check_docs.sh` when codebase docs are present. For Rust
+  changes it also runs `cargo fmt --all -- --check` and checks comments for banned markers
   and internal numbering. For manifest changes it checks dependency direction, restricts
   `anyhow` to the process boundaries (oxide_cli, oxide_engine, oxide_test262), and requires
   workspace lint inheritance.
 - **commit-msg**: enforces the subject and body rules in
   [docs/commit-style.md](docs/commit-style.md).
-- **pre-push**: rejects tracked assistant files, runs `cargo fmt --all -- --check` and
-  `cargo clippy --all-targets -- -D warnings`, and runs optional local documentation and
-  roadmap checks when present.
+- **pre-push**: rejects tracked assistant files, runs `python3 scripts/local_ci_gate.py
+  --full` (the local counterpart of the CI build, clippy, test, docs, meta, and denial
+  checks), and runs local roadmap checks when present.
 
 ## Focused changes and local checks
 
@@ -37,7 +40,11 @@ Before sending a change, run:
 cargo fmt --all -- --check
 cargo clippy --all-targets -- -D warnings
 cargo nextest run -p <affected crate>
+python3 scripts/local_ci_gate.py --full
 ```
+
+The local CI gate mirrors the CI jobs with `--locked` cargo commands; use `--base <rev>` to
+limit the build, clippy, and test steps to the crates affected since that revision.
 
 Run `scripts/asan_gate.sh` for changes touching session GC, allocation, native payload
 boxes, unsafe pointer handling, or runtime reset paths. For test262 changes, run a narrow
@@ -51,9 +58,8 @@ test target exists and the groups cover all tests.
 English is the primary documentation language; the only maintained Chinese document is
 [docs/README-zh.md](docs/README-zh.md). Keep examples current, cite code by crate, file,
 and symbol, and remove stale claims instead of keeping historical notes. CI runs
-`python3 scripts/check_public_docs.py` for changes to `README.md`, `CONTRIBUTING.md`,
-`docs/**`, other `**/*.md` files, and `LICENSE`, and skips the Rust build and test matrix
-for documentation-only changes.
+`python3 scripts/check_public_docs.py` for documentation changes and crate-manifest changes,
+and skips the Rust build and test matrix when only documentation changes.
 
 ## Commit messages
 

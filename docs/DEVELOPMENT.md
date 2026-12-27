@@ -45,8 +45,12 @@ Build parallelism is intentionally bounded:
   restore the committed values.
 
 The pre-commit hook checks staged Rust changes for formatting, forbidden comment markers and
-internal numbering, dependency direction rules, workspace lint inheritance, and test-matrix
-freshness. The commit-msg hook checks the commit style; see [commit-style.md](commit-style.md).
+internal numbering, dependency direction rules, workspace lint inheritance, public docs
+coverage, test-matrix freshness, license-policy entries, and lockfile consistency. The
+commit-msg hook checks the commit style; see [commit-style.md](commit-style.md). Use
+`python3 scripts/local_ci_gate.py --full` before pushing to run the full local CI mirror
+with `--locked` build, clippy, and nextest commands; `--base <rev>` limits the cargo steps
+to the affected crates.
 
 ## Change map
 
