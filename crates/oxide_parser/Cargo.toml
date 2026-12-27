@@ -16,6 +16,7 @@ oxc_diagnostics.workspace = true
 oxc_syntax.workspace = true
 oxc_semantic = "0.134.0"
 oxide_log = { path = "../oxide_log" }
+thiserror.workspace = true
 
 [lints]
 workspace = true

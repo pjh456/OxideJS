@@ -2199,6 +2199,7 @@ dependencies = [
  "oxc_span",
  "oxc_syntax",
  "oxide_log",
+ "thiserror",
 ]
 
 [[package]]
@@ -2309,6 +2310,7 @@ dependencies = [
  "parking_lot",
  "proptest",
  "rustc-hash",
+ "thiserror",
 ]
 
 [[package]]

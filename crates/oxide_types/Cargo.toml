@@ -13,6 +13,7 @@ hashbrown.workspace = true
 oxide_log = { path = "../oxide_log" }
 parking_lot.workspace = true
 rustc-hash.workspace = true
+thiserror.workspace = true
 num-bigint = "0.4"
 
 [dev-dependencies]

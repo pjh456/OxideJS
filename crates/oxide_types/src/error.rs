@@ -3,42 +3,35 @@
 //! [`JsErrorKind`] 对应 ECMAScript 内置错误类型；[`JsError`] 携带 kind 与消息，
 //! 在引擎内作为错误值在栈间传播，可通过 `From<JsError> for String` 转成消息文本。
 
-use std::fmt;
+use thiserror::Error;
 
 /// ECMAScript 内置错误类型。
 ///
 /// 对应全局构造函数 `TypeError`、`RangeError`、`ReferenceError` 等，
 /// `Display` 输出即为错误名字符串。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Error)]
 pub enum JsErrorKind {
+    #[error("TypeError")]
     TypeError,
+    #[error("RangeError")]
     RangeError,
+    #[error("ReferenceError")]
     ReferenceError,
+    #[error("SyntaxError")]
     SyntaxError,
+    #[error("Error")]
     Error,
+    #[error("URIError")]
     URIError,
+    #[error("EvalError")]
     EvalError,
-}
-
-impl fmt::Display for JsErrorKind {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let name = match self {
-            Self::TypeError => "TypeError",
-            Self::RangeError => "RangeError",
-            Self::ReferenceError => "ReferenceError",
-            Self::SyntaxError => "SyntaxError",
-            Self::Error => "Error",
-            Self::URIError => "URIError",
-            Self::EvalError => "EvalError",
-        };
-        f.write_str(name)
-    }
 }
 
 /// 一个引擎运行时错误：错误类型 [`kind`](JsError::kind) + 消息文本。
 ///
 /// `Display` 输出为 `"{kind}: {message}"` 形式，与 JS `Error#toString()` 一致。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[error("{kind}: {message}")]
 pub struct JsError {
     pub kind: JsErrorKind,
     pub message: String,
@@ -76,14 +69,26 @@ impl JsError {
     }
 }
 
-impl fmt::Display for JsError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}: {}", self.kind, self.message)
-    }
-}
-
 impl From<JsError> for String {
     fn from(value: JsError) -> Self {
         value.to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kind_display_is_error_name() {
+        assert_eq!(JsErrorKind::TypeError.to_string(), "TypeError");
+        assert_eq!(JsErrorKind::EvalError.to_string(), "EvalError");
+    }
+
+    #[test]
+    fn js_error_display_is_kind_colon_message() {
+        let err = JsError::type_error("not a function");
+        assert_eq!(err.to_string(), "TypeError: not a function");
+        assert_eq!(String::from(JsError::generic("boom")), "Error: boom");
     }
 }
