@@ -20,10 +20,14 @@
 //! 计数器随重建归零。
 
 use std::process;
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::AtomicU64;
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::sync::Barrier;
 use std::thread;
 use std::time::Duration;
+use std::time::Instant;
 
 use oxide_bytecode::module::CompiledModule;
 use oxide_compiler::compiler::{compiled_module_cache_key, Compiler};
@@ -446,26 +450,50 @@ fn test_shared_kernel_concurrent_panic_discard_isolation() {
 /// intern 慢路径持 entries 写锁等同一分片写锁，形成 AB-BA 环。修复前紧
 /// 循环下数秒内卡 futex；修复后 lookup_id 先拷候选 id 放分片引用再取
 /// entries 读锁，两路并发不死锁。负载取检出死锁的下限：200k lookup ×
-/// 2×50k intern，2×2 线程，单轮数秒。整套探针加 120 秒墙钟看门狗，
-/// 超时直接退出测试进程判失败，不挂死。join 后断言 lookup 恒返回
+/// 2×50k intern，2×2 线程，单轮数秒。整套探针加 120 秒无进展看门狗：工作
+/// 线程每轮推进共享进度计数，看门线程每 5 秒采样，连续 120 秒无进展判死锁
+/// 并退出测试进程；探针正常结束即置完成标志，看门线程安静退出，不拖垮套件
+/// 其余用例。join 后断言 lookup 恒返回
 /// probe id，各唯一串 id 互异且与 lookup 查询一致。
 #[test]
 fn test_shared_kernel_concurrent_lookup_id_vs_intern_slow() {
     const PROBE_KEY: &str = "probe_lookup_key";
     const LOOKUP_ROUNDS: u64 = 200_000;
     const SLOW_ROUNDS: u64 = 50_000;
-    const WALL_CLOCK: Duration = Duration::from_secs(120);
-    thread::spawn(move || {
-        thread::sleep(WALL_CLOCK);
-        eprintln!("探针超过 120 秒墙钟上限，疑似死锁，强制结束测试进程");
-        process::exit(1);
-    });
+    const STALL_LIMIT: Duration = Duration::from_secs(120);
+    const POLL_INTERVAL: Duration = Duration::from_secs(5);
+
+    let progress = Arc::new(AtomicU64::new(0));
+    let probe_done = Arc::new(AtomicBool::new(false));
+    {
+        let progress = Arc::clone(&progress);
+        let probe_done = Arc::clone(&probe_done);
+        thread::spawn(move || {
+            let mut last_count = u64::MAX;
+            let mut stalled_since = Instant::now();
+            loop {
+                thread::sleep(POLL_INTERVAL);
+                if probe_done.load(Ordering::Relaxed) {
+                    return;
+                }
+                let count = progress.load(Ordering::Relaxed);
+                if count != last_count {
+                    last_count = count;
+                    stalled_since = Instant::now();
+                } else if stalled_since.elapsed() >= STALL_LIMIT {
+                    eprintln!("探针连续 120 秒无进展，疑似死锁，强制结束测试进程");
+                    process::exit(1);
+                }
+            }
+        });
+    }
     let kernel = KernelCore::new(KernelConfig::minimal());
     let probe_id = kernel.perm_interner().intern(PROBE_KEY).0;
 
     let mut lookup_handles = Vec::new();
     for _ in 0..2 {
         let kernel = Arc::clone(&kernel);
+        let progress = Arc::clone(&progress);
         lookup_handles.push(thread::spawn(move || {
             let interner = kernel.perm_interner();
             let mut hits = 0u64;
@@ -473,6 +501,7 @@ fn test_shared_kernel_concurrent_lookup_id_vs_intern_slow() {
                 if interner.lookup_id(PROBE_KEY) == Some(probe_id) {
                     hits += 1;
                 }
+                progress.fetch_add(1, Ordering::Relaxed);
             }
             hits
         }));
@@ -480,11 +509,13 @@ fn test_shared_kernel_concurrent_lookup_id_vs_intern_slow() {
     let mut slow_handles = Vec::new();
     for lane in 0..2 {
         let kernel = Arc::clone(&kernel);
+        let progress = Arc::clone(&progress);
         slow_handles.push(thread::spawn(move || {
             let interner = kernel.perm_interner();
             let mut ids = Vec::with_capacity(SLOW_ROUNDS as usize);
             for i in 0..SLOW_ROUNDS {
                 ids.push(interner.intern(&format!("probe_slow_{lane}_{i}")).0);
+                progress.fetch_add(1, Ordering::Relaxed);
             }
             ids
         }));
@@ -495,6 +526,7 @@ fn test_shared_kernel_concurrent_lookup_id_vs_intern_slow() {
         .map(|h| h.join().expect("lookup 线程 panic"))
         .collect();
     let slow_ids: Vec<Vec<u32>> = slow_handles.into_iter().map(|h| h.join().expect("intern 线程 panic")).collect();
+    probe_done.store(true, Ordering::Relaxed);
 
     for hits in &lookup_hits {
         assert_eq!(*hits, LOOKUP_ROUNDS, "lookup_id 每轮都应命中预 intern 的 id");
