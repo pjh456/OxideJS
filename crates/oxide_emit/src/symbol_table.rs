@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 
+use oxide_diag::CompileError;
 use oxide_parser::VariableDeclarationKind;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -128,16 +129,16 @@ impl SymbolTable {
     }
 
     /// 从内到外查找已初始化绑定；命中未初始化绑定报 TDZ 错误，未找到报未定义。
-    pub fn lookup(&self, name: &str) -> Result<u32, String> {
+    pub fn lookup(&self, name: &str) -> Result<u32, CompileError> {
         for scope in self.scopes.iter().rev() {
             if let Some(b) = scope.bindings.get(name) {
                 if b.initialized {
                     return Ok(b.reg);
                 }
-                return Err(format!("Cannot access '{name}' before initialization"));
+                return Err(CompileError::BeforeInitialization { name: name.to_string() });
             }
         }
-        Err(format!("Identifier '{name}' is not defined"))
+        Err(CompileError::NotDefined { name: name.to_string() })
     }
 
     /// 按「最近可见绑定」收集全部绑定名，返回名、绑定与作用域下标。
@@ -436,7 +437,7 @@ mod tests {
     fn tdz_error() {
         let mut st = SymbolTable::new();
         st.declare("x", 0, l()).unwrap();
-        assert!(st.lookup("x").unwrap_err().contains("before initialization"));
+        assert!(st.lookup("x").unwrap_err().to_string().contains("before initialization"));
     }
 
     #[test]
@@ -535,7 +536,7 @@ mod tests {
         assert_eq!(st.lookup_any("y"), Some(3));
         assert!(st.lookup_any_binding("y").unwrap().0.is_const);
         // 源未初始化时别名读同样报 TDZ。
-        assert!(st.lookup("y").unwrap_err().contains("before initialization"));
+        assert!(st.lookup("y").unwrap_err().to_string().contains("before initialization"));
     }
 
     #[test]

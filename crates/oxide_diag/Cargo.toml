@@ -1,0 +1,13 @@
+[package]
+name = "oxide_diag"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+rust-version.workspace = true
+description = "OxideJS - Compile-time diagnostics (typed compile errors)"
+
+[dependencies]
+thiserror.workspace = true
+
+[lints]
+workspace = true

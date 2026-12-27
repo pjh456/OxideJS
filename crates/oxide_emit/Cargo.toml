@@ -13,6 +13,7 @@ oxc_allocator.workspace = true
 oxide_bytecode = { path = "../oxide_bytecode" }
 oxide_ir = { path = "../oxide_ir" }
 oxide_log = { path = "../oxide_log" }
+oxide_diag = { path = "../oxide_diag" }
 oxide_ecma_ops = { path = "../oxide_ecma_ops" }
 regress.workspace = true
 num-bigint = "0.4"

@@ -2030,6 +2030,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxide_diag"
+version = "0.21.86"
+dependencies = [
+ "thiserror",
+]
+
+[[package]]
 name = "oxide_ecma_ops"
 version = "0.21.86"
 dependencies = [
@@ -2046,6 +2053,7 @@ dependencies = [
  "num-bigint",
  "oxc_allocator",
  "oxide_bytecode",
+ "oxide_diag",
  "oxide_ecma_ops",
  "oxide_ir",
  "oxide_log",

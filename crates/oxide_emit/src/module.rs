@@ -1673,7 +1673,7 @@ impl Emitter {
         let undef_reg = ctx.alloc_reg();
         ctx.inst(Inst::load_const(Operand::Reg(undef_reg), undef_idx));
         self.emit_bind_target(local, undef_reg, VariableDeclarationKind::Const, false, ctx)?;
-        ctx.lookup(local)
+        ctx.lookup(local).map_err(Into::into)
     }
 
     fn emit_module_set(&self, ctx: &mut CompileCtx, name: &str, value_reg: u32) -> Result<(), String> {

@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use oxide_bytecode::module::{Constant, UpvalueCapture};
 use oxide_bytecode::opcode::OpCode;
+use oxide_diag::CompileError;
 use oxide_ir::inst::Inst;
 use oxide_ir::operand::{LabelId, Operand};
 use oxide_ir::IRFunction;
@@ -395,17 +396,17 @@ impl CompileCtx {
         self.scopes.symbols.push_scope_with_kind(kind);
     }
 
-    pub(crate) fn lookup(&self, name: &str) -> Result<u32, String> {
+    pub(crate) fn lookup(&self, name: &str) -> Result<u32, CompileError> {
         self.scopes.symbols.lookup(name)
     }
 
-    pub(crate) fn lookup_or_builtin(&mut self, name: &str) -> Result<u32, String> {
+    pub(crate) fn lookup_or_builtin(&mut self, name: &str) -> Result<u32, CompileError> {
         match self.scopes.symbols.lookup(name) {
             Ok(reg) => Ok(reg),
             // 未声明标识符按隐式全局登记：读取语义（读未声明应抛 ReferenceError）由
             // 发射端按 implicit_global_reads 择 LOAD_GLOBAL 实现；`typeof X` 守卫等
             // 合法 JS 在运行期判定未定义（typeof 特判走 LOAD_GLOBAL_TYPEOF）。
-            Err(err) if err.contains("is not defined") => {
+            Err(CompileError::NotDefined { .. }) => {
                 let reg = self.alloc_reg();
                 self.scopes.symbols.pre_register_global(name, reg);
                 self.scopes.builtin_reg_map.push((name.to_string(), reg));

@@ -7,6 +7,7 @@ use crate::compile_ctx::WithSrc;
 use crate::{CompileCtx, Emitter};
 use oxide_bytecode::module::Constant;
 use oxide_bytecode::opcode::OpCode;
+use oxide_diag::CompileError;
 use oxide_ir::inst::Inst;
 use oxide_ir::operand::Operand;
 
@@ -58,11 +59,11 @@ impl Emitter {
 
         let var_reg = match ctx.lookup_or_builtin(name) {
             Ok(reg) => reg,
-            Err(err) if err.contains("before initialization") => {
+            Err(err @ CompileError::BeforeInitialization { .. }) => {
                 // TDZ：块级预声明占位后，声明点前读取编译为运行时抛 ReferenceError。
-                return self.emit_tdz_throw(&err, ctx);
+                return self.emit_tdz_throw(&err.to_string(), ctx);
             }
-            Err(err) => return Err(err),
+            Err(err) => return Err(err.into()),
         };
         let r = ctx.alloc_reg();
         // 顶层已声明 var 裸读与未声明标识符读同形：读全局对象属性（顶层 var 的唯一
