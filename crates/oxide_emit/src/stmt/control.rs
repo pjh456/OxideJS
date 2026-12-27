@@ -3,12 +3,13 @@
 use crate::{CompileCtx, Emitter};
 use oxide_bytecode::module::Constant;
 use oxide_bytecode::opcode::OpCode;
+use oxide_diag::CompileError;
 use oxide_ir::inst::Inst;
 use oxide_ir::operand::Operand;
 use oxide_parser::Statement;
 
 impl Emitter {
-    fn emit_if_statement(&self, stmt: &Statement, ctx: &mut CompileCtx) -> Result<Option<u32>, String> {
+    fn emit_if_statement(&self, stmt: &Statement, ctx: &mut CompileCtx) -> Result<Option<u32>, CompileError> {
         let Statement::IfStatement(ifs) = stmt else {
             return Ok(None);
         };
@@ -58,7 +59,9 @@ impl Emitter {
         Ok(Some(result_reg))
     }
 
-    pub(crate) fn emit_control_domain(&self, stmt: &Statement, ctx: &mut CompileCtx) -> Result<Option<u32>, String> {
+    pub(crate) fn emit_control_domain(
+        &self, stmt: &Statement, ctx: &mut CompileCtx,
+    ) -> Result<Option<u32>, CompileError> {
         match stmt {
             Statement::IfStatement(_) => self.emit_if_statement(stmt, ctx),
             _ => Ok(None),

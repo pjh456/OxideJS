@@ -18,11 +18,13 @@ use std::path::Path;
 use crate::capture::{
     collect_captured_bindings, collect_eval_prescan, collect_fn_scope_names, merge_injected_capture_names,
 };
+use crate::compile_ctx::StringMap;
 use crate::expr::call::pack_arg_regs;
 use crate::{CompileCtx, Emitter};
 use oxc_allocator::Box;
 use oxide_bytecode::module::Constant;
 use oxide_bytecode::opcode::OpCode;
+use oxide_diag::CompileError;
 use oxide_ir::inst::Inst;
 use oxide_ir::operand::Operand;
 use oxide_ir::{IRFunction, ParamLayout};
@@ -137,7 +139,7 @@ pub trait ModuleSourceLoader {
     /// with 子句的导入属性键值对。
     fn resolve(
         &mut self, base_dir: &str, specifier: &str, attributes: &[(&str, &str)],
-    ) -> Result<ResolvedModule, String>;
+    ) -> Result<ResolvedModule, CompileError>;
 }
 
 /// `export default` 的默认导出名，也是匿名默认导出函数/类的隐式 `name`。
@@ -347,7 +349,7 @@ fn module_var_scoped_export_names(body: &[Statement]) -> HashSet<String> {
 /// # 注意事项
 /// - 保守超集：`export default 42` 之类不可重赋值也判真，仅使该依赖多一次预注册，
 ///   导入方读值等价。
-fn module_has_reassignable_export(body: &[Statement], export_name_map: &HashMap<String, String>) -> bool {
+fn module_has_reassignable_export(body: &[Statement], export_name_map: &StringMap) -> bool {
     let mut const_names = HashSet::new();
     let mut import_names = HashSet::new();
     for stmt in body {
@@ -703,7 +705,7 @@ pub(crate) const SYNTHETIC_DEFAULT_BINDING: &str = "*default*";
 ///
 /// # 注意事项
 /// - 须在依赖收集循环之后构建（self 再导出判定读 `module_self_import_specs`）。
-fn module_export_name_map(body: &[Statement], self_specs: &HashSet<String>) -> HashMap<String, String> {
+fn module_export_name_map(body: &[Statement], self_specs: &HashSet<String>) -> StringMap {
     let mut map = HashMap::new();
     for stmt in body {
         match stmt {
@@ -772,7 +774,7 @@ impl Emitter {
     /// 其父目录），与加载器 resolve 的绝对规范口径对齐，使自导入身份比较稳定。
     pub fn emit_program_module(
         &self, program: &oxide_parser::Program, module_path: &str, loader: &mut dyn ModuleSourceLoader,
-    ) -> Result<IRFunction, String> {
+    ) -> Result<IRFunction, CompileError> {
         emit_debug!("emit_program_module: {} stmts", program.body.len());
         // 顶层模块路径归一为规范绝对路径：自导入身份比较（resolved.path ==
         // module_path）与 base_dir 需与加载器 resolve 的 canonicalize 绝对口径
@@ -801,7 +803,7 @@ impl Emitter {
     fn emit_module_into_ctx(
         &self, program: &oxide_parser::Program, module_path: &str, loader: &mut dyn ModuleSourceLoader,
         path_stack: &mut Vec<String>, ctx: &mut CompileCtx, top_level: bool, graph: &mut ModuleDepGraph,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         let body = &program.body;
 
         // 模块作用域六个名字面单趟收集（模块顶层无形参，param_names 传空）：
@@ -930,7 +932,9 @@ impl Emitter {
                 (None, false, own_export_names.clone(), var_scoped_export_names.clone())
             } else {
                 if path_stack.contains(&resolved.path) {
-                    return Err(format!("circular module import not supported: {}", resolved.path));
+                    return Err(CompileError::Unsupported {
+                        detail: format!("circular module import not supported: {}", resolved.path),
+                    });
                 }
                 path_stack.push(resolved.path.clone());
                 let (dep_ir, dep_reassignable, dep_own_names, dep_var_scoped, dep_eval_async) = match resolved.kind {
@@ -949,7 +953,11 @@ impl Emitter {
                         HashSet::from([DEFAULT_EXPORT_NAME.to_string()]),
                         false,
                     ),
-                    ModuleKind::Bytes => return Err("bytes module not supported".into()),
+                    ModuleKind::Bytes => {
+                        return Err(CompileError::Unsupported {
+                            detail: "bytes module not supported".into(),
+                        })
+                    }
                 };
                 path_stack.pop();
                 ctx.nested.push(dep_ir);
@@ -1015,7 +1023,11 @@ impl Emitter {
                         HashSet::from([DEFAULT_EXPORT_NAME.to_string()]),
                         false,
                     ),
-                    ModuleKind::Bytes => return Err("bytes module not supported".into()),
+                    ModuleKind::Bytes => {
+                        return Err(CompileError::Unsupported {
+                            detail: "bytes module not supported".into(),
+                        })
+                    }
                 };
                 path_stack.pop();
                 ctx.nested.push(dep_ir);
@@ -1207,10 +1219,9 @@ impl Emitter {
         for stmt in body {
             if let Statement::ImportDeclaration(imp) = stmt {
                 let dep_spec = imp.source.value.to_string();
-                let dep_ns_reg = *ctx
-                    .module_dep_ns_regs
-                    .get(&dep_spec)
-                    .ok_or_else(|| format!("module dependency missing: {dep_spec}"))?;
+                let dep_ns_reg = *ctx.module_dep_ns_regs.get(&dep_spec).ok_or_else(|| CompileError::Unsupported {
+                    detail: format!("module dependency missing: {dep_spec}"),
+                })?;
                 let is_self = ctx.module_self_import_specs.contains(&dep_spec);
                 // 再导出重分类依据：非自导入局部名 → (依赖路径, 导入名)。
                 let dep_path = ctx.module_dep_paths.get(&dep_spec).cloned().unwrap_or_default();
@@ -1225,7 +1236,9 @@ impl Emitter {
                                 }
                                 let alias_source = is_self.then(|| export_name_map.get(&imported)).flatten();
                                 if is_self && !own_export_names.contains(&imported) && !has_unnamed_star {
-                                    return Err(format!("requested module export is not exported: {imported}"));
+                                    return Err(CompileError::Unsupported {
+                                        detail: format!("requested module export is not exported: {imported}"),
+                                    });
                                 }
                                 if let Some(source) = alias_source {
                                     // 导出名可静态解析到本模块源绑定：局部名注册为
@@ -1286,7 +1299,9 @@ impl Emitter {
                                 let alias_source =
                                     is_self.then(|| export_name_map.get(DEFAULT_EXPORT_NAME)).flatten().cloned();
                                 if is_self && !own_export_names.contains(DEFAULT_EXPORT_NAME) {
-                                    return Err("requested module export is not exported: default".into());
+                                    return Err(CompileError::Unsupported {
+                                        detail: "requested module export is not exported: default".into(),
+                                    });
                                 }
                                 if let Some(source) = alias_source {
                                     // 匿名 default 函数/类与 default 表达式无本地声明名，
@@ -1345,9 +1360,11 @@ impl Emitter {
                                     );
                                 }
                                 let bind_reg = if is_defer {
-                                    *ctx.module_defer_ns_regs
-                                        .get(&dep_spec)
-                                        .ok_or_else(|| format!("module dependency missing: {dep_spec}"))?
+                                    *ctx.module_defer_ns_regs.get(&dep_spec).ok_or_else(|| {
+                                        CompileError::Unsupported {
+                                            detail: format!("module dependency missing: {dep_spec}"),
+                                        }
+                                    })?
                                 } else {
                                     dep_ns_reg
                                 };
@@ -1536,16 +1553,17 @@ impl Emitter {
     fn compile_js_dep(
         &self, resolved: &ResolvedModule, loader: &mut dyn ModuleSourceLoader, path_stack: &mut Vec<String>,
         graph: &mut ModuleDepGraph,
-    ) -> Result<(IRFunction, bool, HashSet<String>, HashSet<String>, bool), String> {
+    ) -> Result<(IRFunction, bool, HashSet<String>, HashSet<String>, bool), CompileError> {
         // 线程本地分配器：依赖模块递归解析共享同一分配器，
         // 重入深度守卫防止嵌套 reset 销毁外层 AST。
         oxide_parser::with_parse_allocator(|alloc| {
-            let program = oxide_parser::parse_module(alloc, &resolved.source).map_err(|errs| {
-                format!(
-                    "module parse error: {}",
-                    errs.first().map(|e| e.message.as_str()).unwrap_or("parse failed")
-                )
-            })?;
+            let program =
+                oxide_parser::parse_module(alloc, &resolved.source).map_err(|errs| CompileError::Unsupported {
+                    detail: format!(
+                        "module parse error: {}",
+                        errs.first().map(|e| e.message.as_str()).unwrap_or("parse failed")
+                    ),
+                })?;
             let mut ctx = CompileCtx::new();
             ctx.is_global_scope = false;
             // 依赖模块经 parse_module 解析，顶层恒严格模式。
@@ -1570,7 +1588,7 @@ impl Emitter {
     /// 预注册为已初始化（undefined），lexical/class 保持未初始化（TDZ）。
     fn emit_defer_pre_register(
         &self, ctx: &mut CompileCtx, defer_ns_reg: u32, export_names: &HashSet<String>, var_scoped: &HashSet<String>,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         let mut names: Vec<&String> = export_names.iter().collect();
         names.sort();
         for name in names {
@@ -1582,7 +1600,7 @@ impl Emitter {
     }
 
     /// 编译数据模块（json/text）：body 仅为 __moduleData 调用 + RETURN。
-    fn compile_data_dep(&self, kind: &str, content: &str) -> Result<IRFunction, String> {
+    fn compile_data_dep(&self, kind: &str, content: &str) -> Result<IRFunction, CompileError> {
         let mut ctx = CompileCtx::new();
         let kind_reg = self.load_string_const(kind, &mut ctx);
         let content_reg = self.load_string_const(content, &mut ctx);
@@ -1592,7 +1610,9 @@ impl Emitter {
     }
 
     /// 内部辅助调用：CALL_NATIVE 到全局 native（__module*），返回结果寄存器。
-    pub(crate) fn emit_module_call(&self, ctx: &mut CompileCtx, name: &str, arg_regs: &[u32]) -> Result<u32, String> {
+    pub(crate) fn emit_module_call(
+        &self, ctx: &mut CompileCtx, name: &str, arg_regs: &[u32],
+    ) -> Result<u32, CompileError> {
         let callee_reg = ctx.lookup_or_builtin(name)?;
         let this_reg = ctx.alloc_reg();
         let undef_idx = ctx.add_constant(Constant::Undefined);
@@ -1645,7 +1665,7 @@ impl Emitter {
     /// 占位槽（命名空间无该名时保留占位值，不抛错）。star 转发的自导入名在
     /// 导出语句处静态不可知，故每次 star 复制后与 body 收尾各刷新一次；
     /// 名集按字典序排序后发射，保证发射序确定性。
-    fn emit_self_alias_refresh(&self, ctx: &mut CompileCtx, ns_reg: u32) -> Result<(), String> {
+    fn emit_self_alias_refresh(&self, ctx: &mut CompileCtx, ns_reg: u32) -> Result<(), CompileError> {
         if ctx.module_self_aliases.is_empty() {
             return Ok(());
         }
@@ -1668,15 +1688,15 @@ impl Emitter {
     /// prelude 把局部名绑成已初始化的 undefined 常量槽并登记回写，由 export
     /// 语句执行时就地刷新，body 收尾再统一从命名空间回读兜底。
     /// 返回该本地绑定槽寄存器。
-    fn emit_self_alias_placeholder(&self, local: &str, ctx: &mut CompileCtx) -> Result<u32, String> {
+    fn emit_self_alias_placeholder(&self, local: &str, ctx: &mut CompileCtx) -> Result<u32, CompileError> {
         let undef_idx = ctx.add_constant(Constant::Undefined);
         let undef_reg = ctx.alloc_reg();
         ctx.inst(Inst::load_const(Operand::Reg(undef_reg), undef_idx));
         self.emit_bind_target(local, undef_reg, VariableDeclarationKind::Const, false, ctx)?;
-        ctx.lookup(local).map_err(Into::into)
+        ctx.lookup(local)
     }
 
-    fn emit_module_set(&self, ctx: &mut CompileCtx, name: &str, value_reg: u32) -> Result<(), String> {
+    fn emit_module_set(&self, ctx: &mut CompileCtx, name: &str, value_reg: u32) -> Result<(), CompileError> {
         // 非模块上下文无命名空间对象，静默返回（防御守卫）。
         let Some(ns_reg) = ctx.module_ns_reg else {
             return Ok(());
@@ -1695,7 +1715,7 @@ impl Emitter {
     /// # 副作用
     /// - 依赖运行期 `module_frame_cell(cell_idx)` 取当前字节码帧 cell，改命名空间
     ///   条目状态为共享 cell。
-    fn emit_module_set_cell(&self, ctx: &mut CompileCtx, export_name: &str, cell_idx: u8) -> Result<(), String> {
+    fn emit_module_set_cell(&self, ctx: &mut CompileCtx, export_name: &str, cell_idx: u8) -> Result<(), CompileError> {
         // 非模块上下文无命名空间对象，静默返回（防御守卫）。
         let Some(ns_reg) = ctx.module_ns_reg else {
             return Ok(());
@@ -1723,7 +1743,7 @@ impl Emitter {
     /// - 命中时发 `__moduleSetCell`（条目状态改 Cell）；否则发 `__moduleSet`。
     fn emit_export_registration(
         &self, ctx: &mut CompileCtx, exported_name: &str, source_name: &str, value_reg: u32,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         if ctx.module_live_ns_active
             && !ctx.module_live_imports.contains_key(source_name)
             && ctx.visible_binding_reg(source_name).is_some()
@@ -1738,7 +1758,7 @@ impl Emitter {
     /// 发 `__moduleSetReexport`：注册带 `(dep_path, imported)` 来源身份的再导出。
     fn emit_module_set_reexport(
         &self, ctx: &mut CompileCtx, export_name: &str, value_reg: u32, dep_path: &str, imported: &str,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         // 非模块上下文无命名空间对象，静默返回（防御守卫）。
         let Some(ns_reg) = ctx.module_ns_reg else {
             return Ok(());
@@ -1763,7 +1783,7 @@ impl Emitter {
     /// - 每个命中导出名发射一次 `__moduleSet` 调用，更新命名空间条目与真实槽值。
     pub(crate) fn emit_module_write_through(
         &self, name: &str, value_reg: u32, ctx: &mut CompileCtx,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         if ctx.module_ns_reg.is_none() {
             return Ok(());
         }
@@ -1822,7 +1842,7 @@ impl Emitter {
         );
     }
 
-    fn load_var_reg(&self, name: &str, ctx: &mut CompileCtx) -> Result<u32, String> {
+    fn load_var_reg(&self, name: &str, ctx: &mut CompileCtx) -> Result<u32, CompileError> {
         let var_reg = ctx.lookup(name)?;
         let val_reg = ctx.alloc_reg();
         // 被捕获绑定只更新 cell，寄存器停留在捕获前的旧值；导出注册须经 cell
@@ -1845,8 +1865,10 @@ impl Emitter {
     /// export 语句 emit：声明照常 + 导出值就地注册到命名空间。
     pub(crate) fn emit_module_export_domain(
         &self, stmt: &Statement, ctx: &mut CompileCtx,
-    ) -> Result<Option<u32>, String> {
-        let ns_reg = ctx.module_ns_reg.ok_or_else(|| "export outside module context".to_string())?;
+    ) -> Result<Option<u32>, CompileError> {
+        let ns_reg = ctx.module_ns_reg.ok_or_else(|| CompileError::Unsupported {
+            detail: "export outside module context".to_string(),
+        })?;
         match stmt {
             Statement::ExportNamedDeclaration(exp) => {
                 if let Some(decl) = &exp.declaration {
@@ -1880,7 +1902,11 @@ impl Emitter {
                                 self.emit_self_alias_write(ctx, name, val_reg);
                             }
                         }
-                        _ => return Err("unsupported export declaration".into()),
+                        _ => {
+                            return Err(CompileError::Unsupported {
+                                detail: "unsupported export declaration".into(),
+                            })
+                        }
                     }
                 } else {
                     let dep_source = exp.source.as_ref().map(|src| src.value.to_string());
@@ -1889,16 +1915,16 @@ impl Emitter {
                         let exported_name = module_export_name_str(&spec.exported);
                         // 有 source：来源身份为 (依赖模块路径, 导入名)。
                         if let Some(source) = &dep_source {
-                            let dep_ns_reg = ctx
-                                .module_dep_ns_regs
-                                .get(source.as_str())
-                                .copied()
-                                .ok_or_else(|| format!("export from unknown module: {source}"))?;
-                            let dep_path = ctx
-                                .module_dep_paths
-                                .get(source.as_str())
-                                .cloned()
-                                .ok_or_else(|| format!("export from unknown module: {source}"))?;
+                            let dep_ns_reg = ctx.module_dep_ns_regs.get(source.as_str()).copied().ok_or_else(|| {
+                                CompileError::Unsupported {
+                                    detail: format!("export from unknown module: {source}"),
+                                }
+                            })?;
+                            let dep_path = ctx.module_dep_paths.get(source.as_str()).cloned().ok_or_else(|| {
+                                CompileError::Unsupported {
+                                    detail: format!("export from unknown module: {source}"),
+                                }
+                            })?;
                             let name_reg = self.load_string_const(&local_name, ctx);
                             let val_reg = self.emit_module_call(ctx, "__moduleLinkGet", &[dep_ns_reg, name_reg])?;
                             self.emit_module_set_reexport(ctx, &exported_name, val_reg, &dep_path, &local_name)?;
@@ -1971,9 +1997,9 @@ impl Emitter {
                         }
                     }
                     other => {
-                        let expr = other
-                            .as_expression()
-                            .ok_or_else(|| "unsupported export default declaration".to_string())?;
+                        let expr = other.as_expression().ok_or_else(|| CompileError::Unsupported {
+                            detail: "unsupported export default declaration".to_string(),
+                        })?;
                         let reg = if crate::is_anonymous_function_definition(expr) {
                             match strip_parens(expr) {
                                 // 匿名类：构造器落名后还会 push 方法子模块，必须经
@@ -2011,15 +2037,16 @@ impl Emitter {
             }
             Statement::ExportAllDeclaration(exp) => {
                 let source = exp.source.value.as_str();
-                let dep_ns_reg = *ctx
-                    .module_dep_ns_regs
-                    .get(source)
-                    .ok_or_else(|| format!("export * from unknown module: {source}"))?;
+                let dep_ns_reg = *ctx.module_dep_ns_regs.get(source).ok_or_else(|| CompileError::Unsupported {
+                    detail: format!("export * from unknown module: {source}"),
+                })?;
                 let dep_path = ctx
                     .module_dep_paths
                     .get(source)
                     .cloned()
-                    .ok_or_else(|| format!("export * from unknown module: {source}"))?;
+                    .ok_or_else(|| CompileError::Unsupported {
+                        detail: format!("export * from unknown module: {source}"),
+                    })?;
                 if let Some(exported) = &exp.exported {
                     // export * as ns from '...'：命名空间再导出，绑定身份用共享哨兵。
                     let exported_name = module_export_name_str(exported);
@@ -2041,7 +2068,11 @@ impl Emitter {
                     self.emit_self_alias_refresh(ctx, ns_reg)?;
                 }
             }
-            _ => return Err("unsupported module export statement".into()),
+            _ => {
+                return Err(CompileError::Unsupported {
+                    detail: "unsupported module export statement".into(),
+                })
+            }
         }
         Ok(None)
     }

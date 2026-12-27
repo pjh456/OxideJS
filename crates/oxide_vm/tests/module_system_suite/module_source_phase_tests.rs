@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use oxide_compiler::compiler::Compiler;
+use oxide_diag::CompileError;
 use oxide_emit::module::{ModuleKind, ModuleSourceLoader, ResolvedModule};
 use oxide_vm::vm::Vm;
 
@@ -27,7 +28,7 @@ impl MemSourceLoader {
 impl ModuleSourceLoader for MemSourceLoader {
     fn resolve(
         &mut self, _base_dir: &str, specifier: &str, _attributes: &[(&str, &str)],
-    ) -> Result<ResolvedModule, String> {
+    ) -> Result<ResolvedModule, CompileError> {
         if specifier == "<module source>" {
             return Ok(ResolvedModule {
                 source: String::new(),
@@ -42,7 +43,9 @@ impl ModuleSourceLoader for MemSourceLoader {
                 path: specifier.to_string(),
                 kind: ModuleKind::Js,
             })
-            .ok_or_else(|| format!("MemSourceLoader 无 {specifier}"))
+            .ok_or_else(|| CompileError::Unsupported {
+                detail: format!("MemSourceLoader 无 {specifier}"),
+            })
     }
 }
 

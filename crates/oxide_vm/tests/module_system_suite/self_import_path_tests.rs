@@ -10,6 +10,7 @@ use oxide_types::value::JsValue;
 use oxide_vm::vm::Vm;
 
 use crate::support;
+use oxide_diag::CompileError;
 
 /// 自导入模块源：`import * as self from './selfm.js'` 导入自身，每次求值给
 /// global 计数加一，导出 self 命名空间引用以实化自导入绑定。
@@ -24,10 +25,14 @@ struct AbsLoader;
 impl ModuleSourceLoader for AbsLoader {
     fn resolve(
         &mut self, base_dir: &str, specifier: &str, _attributes: &[(&str, &str)],
-    ) -> Result<ResolvedModule, String> {
+    ) -> Result<ResolvedModule, CompileError> {
         let full = std::path::Path::new(base_dir).join(specifier);
-        let canonical = full.canonicalize().map_err(|e| format!("cannot resolve {specifier}: {e}"))?;
-        let source = std::fs::read_to_string(&canonical).map_err(|e| format!("cannot read {specifier}: {e}"))?;
+        let canonical = full.canonicalize().map_err(|e| CompileError::Unsupported {
+            detail: format!("cannot resolve {specifier}: {e}"),
+        })?;
+        let source = std::fs::read_to_string(&canonical).map_err(|e| CompileError::Unsupported {
+            detail: format!("cannot read {specifier}: {e}"),
+        })?;
         Ok(ResolvedModule {
             source,
             path: canonical.to_string_lossy().into_owned(),

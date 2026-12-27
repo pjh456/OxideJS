@@ -306,6 +306,7 @@ mod tests {
     use oxide_bytecode::module::CompiledModule;
     use oxide_compiler::compiler::Compiler;
     use oxide_compiler::DefaultCompilerService;
+    use oxide_diag::CompileError;
     use oxide_kernel::kernel::KernelConfig;
 
     fn test_kernel() -> Arc<KernelCore> {
@@ -587,8 +588,10 @@ mod tests {
     impl oxide_emit::module::ModuleSourceLoader for NoopLoader {
         fn resolve(
             &mut self, _base_dir: &str, specifier: &str, _attributes: &[(&str, &str)],
-        ) -> Result<oxide_emit::module::ResolvedModule, String> {
-            Err(format!("NoopLoader 无 {specifier}"))
+        ) -> Result<oxide_emit::module::ResolvedModule, oxide_diag::CompileError> {
+            Err(CompileError::Unsupported {
+                detail: format!("NoopLoader 无 {specifier}"),
+            })
         }
     }
 

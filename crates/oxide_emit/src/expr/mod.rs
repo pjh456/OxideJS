@@ -4,6 +4,7 @@
 //! 序列表达式（逐项求值取末值）与不支持表达式的报错。
 
 use crate::{CompileCtx, Emitter};
+use oxide_diag::CompileError;
 use oxide_parser::Expression;
 
 pub mod assignment;
@@ -22,7 +23,7 @@ pub mod this;
 pub mod yield_expr;
 
 impl Emitter {
-    pub(crate) fn emit_expression(&self, expr: &Expression, ctx: &mut CompileCtx) -> Result<u32, String> {
+    pub(crate) fn emit_expression(&self, expr: &Expression, ctx: &mut CompileCtx) -> Result<u32, CompileError> {
         match expr {
             Expression::NumericLiteral(_)
             | Expression::BigIntLiteral(_)
@@ -61,14 +62,18 @@ impl Emitter {
         }
     }
 
-    pub(crate) fn emit_unsupported_expression(&self, expr: &Expression, ctx: &mut CompileCtx) -> Result<u32, String> {
+    pub(crate) fn emit_unsupported_expression(
+        &self, expr: &Expression, ctx: &mut CompileCtx,
+    ) -> Result<u32, CompileError> {
         let _ = ctx;
-        Err(format!("unsupported expression type: {:?}", expr))
+        Err(CompileError::Unsupported {
+            detail: format!("unsupported expression type: {:?}", expr),
+        })
     }
 
     pub(crate) fn emit_sequence_expression(
         &self, seq: &oxide_parser::SequenceExpression, ctx: &mut CompileCtx,
-    ) -> Result<u32, String> {
+    ) -> Result<u32, CompileError> {
         let mut last = 0u32;
         for e in &seq.expressions {
             last = self.emit_expression(e, ctx)?;

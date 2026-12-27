@@ -6,12 +6,13 @@ use std::collections::HashMap;
 
 use crate::{CompileCtx, Emitter};
 use oxide_bytecode::opcode::OpCode;
+use oxide_diag::CompileError;
 use oxide_ir::inst::Inst;
 use oxide_ir::operand::Operand;
 use oxide_parser::Statement;
 
 impl Emitter {
-    fn emit_switch_statement(&self, stmt: &Statement, ctx: &mut CompileCtx) -> Result<Option<u32>, String> {
+    fn emit_switch_statement(&self, stmt: &Statement, ctx: &mut CompileCtx) -> Result<Option<u32>, CompileError> {
         let Statement::SwitchStatement(sw) = stmt else {
             return Ok(None);
         };
@@ -100,7 +101,9 @@ impl Emitter {
         Ok(Some(result_reg))
     }
 
-    pub(crate) fn emit_switch_domain(&self, stmt: &Statement, ctx: &mut CompileCtx) -> Result<Option<u32>, String> {
+    pub(crate) fn emit_switch_domain(
+        &self, stmt: &Statement, ctx: &mut CompileCtx,
+    ) -> Result<Option<u32>, CompileError> {
         match stmt {
             Statement::SwitchStatement(_) => self.emit_switch_statement(stmt, ctx),
             _ => Ok(None),

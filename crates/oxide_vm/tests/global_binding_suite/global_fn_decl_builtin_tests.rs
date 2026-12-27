@@ -13,6 +13,7 @@ use oxide_types::value::JsValue;
 use oxide_vm::vm::Vm;
 
 use crate::support;
+use oxide_diag::CompileError;
 
 fn eval(source: &str) -> Result<JsValue, String> {
     let mut vm = support::new_vm_with_default_service();
@@ -73,8 +74,10 @@ struct NoopLoader;
 impl ModuleSourceLoader for NoopLoader {
     fn resolve(
         &mut self, _base_dir: &str, _specifier: &str, _attributes: &[(&str, &str)],
-    ) -> Result<ResolvedModule, String> {
-        Err("test module has no imports".into())
+    ) -> Result<ResolvedModule, CompileError> {
+        Err(CompileError::Unsupported {
+            detail: "test module has no imports".into(),
+        })
     }
 }
 

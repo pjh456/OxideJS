@@ -6,6 +6,7 @@ use crate::compile_ctx::CompileCtx;
 use crate::Emitter;
 use oxide_bytecode::module::Constant;
 use oxide_bytecode::opcode::OpCode;
+use oxide_diag::CompileError;
 use oxide_ir::inst::Inst;
 use oxide_ir::operand::Operand;
 
@@ -20,7 +21,7 @@ impl Emitter {
     ///
     /// # 边界与前提
     /// - `kind` 必须是已注册的全局构造器名（如 "ReferenceError"/"TypeError"）。
-    pub(crate) fn emit_throw_error(&self, kind: &str, msg: &str, ctx: &mut CompileCtx) -> Result<u32, String> {
+    pub(crate) fn emit_throw_error(&self, kind: &str, msg: &str, ctx: &mut CompileCtx) -> Result<u32, CompileError> {
         // 构造器读 A 侧全局对象属性（冷路径，与已知 builtin 名读路由同形）：
         // delete 构造器后缺失抛 ReferenceError，与 V8 同形。仅留登记副作用。
         let _ = ctx.lookup_or_builtin(kind)?;
@@ -40,7 +41,7 @@ impl Emitter {
     }
 
     /// 生成运行时抛 ReferenceError 的指令序列（TDZ 访问专用，语义见 [`emit_throw_error`]）。
-    pub(crate) fn emit_tdz_throw(&self, msg: &str, ctx: &mut CompileCtx) -> Result<u32, String> {
+    pub(crate) fn emit_tdz_throw(&self, msg: &str, ctx: &mut CompileCtx) -> Result<u32, CompileError> {
         self.emit_throw_error("ReferenceError", msg, ctx)
     }
 
@@ -53,7 +54,7 @@ impl Emitter {
     ///
     /// # 副作用
     /// - TDZ 命中时发射 THROW 指令序列，其后指令不可达但保持寄存器良定义。
-    pub(crate) fn emit_identifier_tdz_guard(&self, name: &str, ctx: &mut CompileCtx) -> Result<(), String> {
+    pub(crate) fn emit_identifier_tdz_guard(&self, name: &str, ctx: &mut CompileCtx) -> Result<(), CompileError> {
         // 被捕获绑定经运行时 cell 的初始化标志统一判定（cell 读写与 upvalue
         // 读写同面）：嵌套函数 ctx 继承的父作用域 initialized 快照是陈旧的
         // （函数声明编译早于 let/const 声明的初始化点），静态 throw 会误报，
@@ -78,7 +79,7 @@ impl Emitter {
     ///
     /// # 副作用
     /// - const 或 strict 函数名不可写命中时发射 THROW 指令序列，其后写指令不可达但保持寄存器良定义。
-    pub(crate) fn emit_const_write_guard(&self, name: &str, ctx: &mut CompileCtx) -> Result<(), String> {
+    pub(crate) fn emit_const_write_guard(&self, name: &str, ctx: &mut CompileCtx) -> Result<(), CompileError> {
         // const 与 strict 函数名不可写同形抛 TypeError（值无关）；sloppy 函数名不可写不抛，
         // 由调用点跳过写指令。
         if ctx.lookup_const_flag(name) || (ctx.lookup_non_writable_flag(name) && ctx.is_strict) {

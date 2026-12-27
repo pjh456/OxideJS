@@ -5,12 +5,13 @@
 
 use crate::{CompileCtx, Emitter};
 use oxide_bytecode::opcode::OpCode;
+use oxide_diag::CompileError;
 use oxide_ir::inst::Inst;
 use oxide_ir::operand::Operand;
 use oxide_parser::Statement;
 
 impl Emitter {
-    fn emit_with_statement(&self, stmt: &Statement, ctx: &mut CompileCtx) -> Result<Option<u32>, String> {
+    fn emit_with_statement(&self, stmt: &Statement, ctx: &mut CompileCtx) -> Result<Option<u32>, CompileError> {
         let Statement::WithStatement(with) = stmt else {
             return Ok(None);
         };
@@ -47,7 +48,7 @@ impl Emitter {
         Ok(Some(result))
     }
 
-    pub(crate) fn emit_with_domain(&self, stmt: &Statement, ctx: &mut CompileCtx) -> Result<Option<u32>, String> {
+    pub(crate) fn emit_with_domain(&self, stmt: &Statement, ctx: &mut CompileCtx) -> Result<Option<u32>, CompileError> {
         match stmt {
             Statement::WithStatement(_) => self.emit_with_statement(stmt, ctx),
             _ => Ok(None),

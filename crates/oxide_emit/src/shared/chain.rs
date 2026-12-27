@@ -6,13 +6,14 @@ use crate::expr::member::is_array_index_str;
 use crate::{CompileCtx, Emitter};
 use oxide_bytecode::module::Constant;
 use oxide_bytecode::opcode::OpCode;
+use oxide_diag::CompileError;
 use oxide_ir::inst::Inst;
 use oxide_ir::operand::{LabelId, Operand};
 use oxide_parser::{ChainElement, Expression, LogicalOperator, PropertyKey};
 
 impl Emitter {
     /// 可选链短路守卫：`reg` 为 null 或 undefined 时跳转到短路标签 `short_label`。
-    fn emit_optional_guard(&self, reg: u32, short_label: LabelId, ctx: &mut CompileCtx) -> Result<(), String> {
+    fn emit_optional_guard(&self, reg: u32, short_label: LabelId, ctx: &mut CompileCtx) -> Result<(), CompileError> {
         let dup_reg = ctx.alloc_reg();
         ctx.inst(Inst::new(OpCode::LOAD_VAR, Operand::Reg(dup_reg), Operand::Reg(reg), Operand::None));
         ctx.inst(Inst::jmp_if_nullish(dup_reg, short_label));
@@ -22,7 +23,7 @@ impl Emitter {
     /// 静态成员读取并保留 base 寄存器，返回 `(值寄存器, base 寄存器)` 供链上后续调用取 this。
     fn emit_static_member_get_preserve_base(
         &self, member: &oxide_parser::StaticMemberExpression, short_label: Option<LabelId>, ctx: &mut CompileCtx,
-    ) -> Result<(u32, u32), String> {
+    ) -> Result<(u32, u32), CompileError> {
         let obj_reg = self.emit_chainable_expression(&member.object, short_label, ctx)?;
         if member.optional {
             if let Some(label) = short_label {
@@ -41,7 +42,7 @@ impl Emitter {
     /// 计算成员读取并保留 base 寄存器；常量字符串键折叠为 IC 静态路径，其余走动态属性读，返回 `(值寄存器, base 寄存器)`。
     fn emit_computed_member_get_preserve_base(
         &self, member: &oxide_parser::ComputedMemberExpression, short_label: Option<LabelId>, ctx: &mut CompileCtx,
-    ) -> Result<(u32, u32), String> {
+    ) -> Result<(u32, u32), CompileError> {
         let obj_reg = self.emit_chainable_expression(&member.object, short_label, ctx)?;
         if member.optional {
             if let Some(label) = short_label {
@@ -72,7 +73,7 @@ impl Emitter {
     /// 链上调用：成员 / 私有字段调用的 this 取链 base，其余调用为 undefined；实参打包与内置调用分派在此完成。
     fn emit_chain_call(
         &self, call: &oxide_parser::CallExpression, short_label: Option<LabelId>, ctx: &mut CompileCtx,
-    ) -> Result<u32, String> {
+    ) -> Result<u32, CompileError> {
         let (callee_reg, this_reg) = match &call.callee {
             Expression::StaticMemberExpression(member) => {
                 self.emit_static_member_get_preserve_base(member, short_label, ctx)?
@@ -179,7 +180,7 @@ impl Emitter {
     /// 递归发射链元素并返回结果寄存器；可短路点由 `short_label` 标记。
     fn emit_chainable_expression(
         &self, expr: &Expression, short_label: Option<LabelId>, ctx: &mut CompileCtx,
-    ) -> Result<u32, String> {
+    ) -> Result<u32, CompileError> {
         match expr {
             Expression::StaticMemberExpression(member) => {
                 let (value_reg, _) = self.emit_static_member_get_preserve_base(member, short_label, ctx)?;
@@ -218,7 +219,7 @@ impl Emitter {
     /// 发射单个 `ChainElement`，按变体分派成员读取 / 私有字段 / 调用；TS 非空断言不支持，直接报错。
     pub(crate) fn emit_chain_element(
         &self, element: &ChainElement, short_label: Option<LabelId>, ctx: &mut CompileCtx,
-    ) -> Result<u32, String> {
+    ) -> Result<u32, CompileError> {
         match element {
             ChainElement::StaticMemberExpression(member) => {
                 let (value_reg, _) = self.emit_static_member_get_preserve_base(member, short_label, ctx)?;
@@ -249,14 +250,16 @@ impl Emitter {
                 Ok(value_reg)
             }
             ChainElement::CallExpression(call) => self.emit_chain_call(call, short_label, ctx),
-            ChainElement::TSNonNullExpression(_) => Err("TS non-null expressions are not supported in JS mode".into()),
+            ChainElement::TSNonNullExpression(_) => Err(CompileError::Unsupported {
+                detail: "TS non-null expressions are not supported in JS mode".into(),
+            }),
         }
     }
 
     /// 逻辑赋值短路测试：按 And / Or / Coalesce 选择跳转条件，未短路则落入赋值路径。
     pub(crate) fn emit_logical_assign_test(
         &self, op: LogicalOperator, test_reg: u32, store_label: LabelId, end_label: LabelId, ctx: &mut CompileCtx,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         match op {
             LogicalOperator::And => ctx.inst(Inst::jmp_if_false(test_reg, end_label)),
             LogicalOperator::Or => ctx.inst(Inst::jmp_if_true(test_reg, end_label)),
@@ -280,7 +283,7 @@ impl Emitter {
     }
 
     /// 将属性键求值为寄存器：字面量键直接取常量，其余形态走通用表达式分发。
-    fn emit_property_key_expression(&self, key: &PropertyKey, ctx: &mut CompileCtx) -> Result<u32, String> {
+    fn emit_property_key_expression(&self, key: &PropertyKey, ctx: &mut CompileCtx) -> Result<u32, CompileError> {
         match key {
             // 标识符计算键（`{[k]: a}`）走通用表达式分发：经 emit_static_identifier_read
             // 正确解析 upvalue/被捕获 cell/with 动态与未声明标识符读（LOAD_GLOBAL 抛
@@ -318,7 +321,7 @@ impl Emitter {
     /// 返回 `(结果寄存器, 常量键名, 键寄存器)`，后两者互补为 None（计算键路径无论 IC 折叠还是动态求值均以寄存器返回键）。
     pub(crate) fn emit_object_property_read_key(
         &self, src_reg: u32, key: &PropertyKey, ctx: &mut CompileCtx,
-    ) -> Result<(u32, Option<String>, Option<u32>), String> {
+    ) -> Result<(u32, Option<String>, Option<u32>), CompileError> {
         // 计算键即表达式形态键（oxc 计算键恒为 Expression 继承变体），静态/私有名键非计算。
         let computed = key.is_expression();
         if !computed {

@@ -8,6 +8,7 @@
 //!   须逃逸编码防裸 FFFD 与 surrogate marker 碰撞；
 //! - 普通文本（标识符 / 数字 / 源文本）：非 FFFD 恒等，真实 FFFD 逃逸为 FFFD+"fffd"。
 
+use oxide_diag::CompileError;
 use oxide_parser::PropertyKey;
 use oxide_types::string_forge::encode_key;
 
@@ -27,13 +28,17 @@ pub(crate) fn pool_key_marker(text: &str, lone_surrogates: bool) -> String {
 }
 
 /// 属性键 → 池键：字符串字面量键经 marker 解码，标识符 / 数字键走普通编码。
-pub(crate) fn pool_key_property(key: &PropertyKey) -> Result<String, String> {
+pub(crate) fn pool_key_property(key: &PropertyKey) -> Result<String, CompileError> {
     match key {
         PropertyKey::StaticIdentifier(ident) => Ok(pool_key_plain(ident.name.as_str())),
         PropertyKey::Identifier(ident) => Ok(pool_key_plain(ident.name.as_str())),
         PropertyKey::StringLiteral(s) => Ok(pool_key_marker(&s.value, s.lone_surrogates)),
         PropertyKey::NumericLiteral(n) => Ok(pool_key_plain(&n.value.to_string())),
-        PropertyKey::PrivateIdentifier(_) => Err("private class elements not yet supported".into()),
-        _ => Err("unsupported class property key type".into()),
+        PropertyKey::PrivateIdentifier(_) => Err(CompileError::Unsupported {
+            detail: "private class elements not yet supported".into(),
+        }),
+        _ => Err(CompileError::Unsupported {
+            detail: "unsupported class property key type".into(),
+        }),
     }
 }

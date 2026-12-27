@@ -10,6 +10,7 @@ use super::for_in::ForHeadEnv;
 use crate::{CompileCtx, Emitter};
 use oxide_bytecode::module::Constant;
 use oxide_bytecode::opcode::OpCode;
+use oxide_diag::CompileError;
 use oxide_ir::inst::Inst;
 use oxide_ir::operand::Operand;
 use oxide_parser::{BindingPattern, ForStatementInit, Statement, VariableDeclarationKind};
@@ -39,7 +40,9 @@ impl Emitter {
         }
     }
 
-    pub(crate) fn emit_for_statement(&self, stmt: &Statement, ctx: &mut CompileCtx) -> Result<Option<u32>, String> {
+    pub(crate) fn emit_for_statement(
+        &self, stmt: &Statement, ctx: &mut CompileCtx,
+    ) -> Result<Option<u32>, CompileError> {
         let Statement::ForStatement(fr) = stmt else {
             return Ok(None);
         };

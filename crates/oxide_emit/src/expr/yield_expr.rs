@@ -3,16 +3,21 @@
 use crate::{CompileCtx, Emitter};
 use oxide_bytecode::module::Constant;
 use oxide_bytecode::opcode::OpCode;
+use oxide_diag::CompileError;
 use oxide_ir::inst::Inst;
 use oxide_ir::operand::Operand;
 use oxide_parser::YieldExpression;
 
 impl Emitter {
-    pub(crate) fn emit_yield_expression(&self, ye: &YieldExpression, ctx: &mut CompileCtx) -> Result<u32, String> {
+    pub(crate) fn emit_yield_expression(
+        &self, ye: &YieldExpression, ctx: &mut CompileCtx,
+    ) -> Result<u32, CompileError> {
         // `yield*` 委托：求值内层可迭代对象后发 YIELD_STAR，运行时转发 next/return/throw。
         // 委托完成值（内层 done 的 value）经 reg 0 交付，与普通 `yield` 同协议。
         if ye.delegate {
-            let arg = ye.argument.as_ref().ok_or_else(|| "yield* requires an argument".to_string())?;
+            let arg = ye.argument.as_ref().ok_or_else(|| CompileError::Unsupported {
+                detail: "yield* requires an argument".to_string(),
+            })?;
             let inner_reg = self.emit_expression(arg, ctx)?;
             ctx.inst(Inst::yield_star(Operand::Reg(inner_reg)));
             let result_reg = ctx.alloc_reg();

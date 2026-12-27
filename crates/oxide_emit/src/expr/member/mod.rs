@@ -5,6 +5,7 @@
 use crate::{CompileCtx, Emitter};
 use oxide_bytecode::module::Constant;
 use oxide_bytecode::opcode::OpCode;
+use oxide_diag::CompileError;
 use oxide_ir::inst::Inst;
 use oxide_ir::operand::Operand;
 use oxide_parser::Expression;
@@ -14,9 +15,11 @@ impl Emitter {
     /// 运行期抛 ReferenceError（VM 侧）。返回 this 寄存器。
     ///
     /// 键装载须在本方法之后（规范序：GetThisBinding 先于键表达式求值）。
-    pub(crate) fn emit_super_this(&self, ctx: &mut CompileCtx) -> Result<u32, String> {
+    pub(crate) fn emit_super_this(&self, ctx: &mut CompileCtx) -> Result<u32, CompileError> {
         if !ctx.in_instance_method && !ctx.in_static_method && !ctx.in_derived_constructor {
-            return Err("super property only supported in class methods".into());
+            return Err(CompileError::Unsupported {
+                detail: "super property only supported in class methods".into(),
+            });
         }
         let this_reg = ctx.alloc_reg();
         ctx.inst(Inst::new(OpCode::LOAD_VAR, Operand::Reg(this_reg), Operand::This, Operand::None));
@@ -51,7 +54,7 @@ impl Emitter {
 
     fn emit_static_member_expression(
         &self, member: &oxide_parser::StaticMemberExpression, ctx: &mut CompileCtx,
-    ) -> Result<u32, String> {
+    ) -> Result<u32, CompileError> {
         if matches!(&member.object, Expression::Super(_)) {
             let this_reg = self.emit_super_this(ctx)?;
             let prop_name = member.property.name.as_str();
@@ -71,7 +74,7 @@ impl Emitter {
 
     fn emit_computed_member_expression(
         &self, member: &oxide_parser::ComputedMemberExpression, ctx: &mut CompileCtx,
-    ) -> Result<u32, String> {
+    ) -> Result<u32, CompileError> {
         // super['x']：this 先装载（GetThisBinding），键表达式后求值（规范序），
         // 后走 super 读。
         if matches!(&member.object, Expression::Super(_)) {
@@ -102,7 +105,7 @@ impl Emitter {
 
     fn emit_private_field_expression(
         &self, member: &oxide_parser::PrivateFieldExpression, ctx: &mut CompileCtx,
-    ) -> Result<u32, String> {
+    ) -> Result<u32, CompileError> {
         let obj_reg = self.emit_expression(&member.object, ctx)?;
         let name = member.field.name.as_str();
         let (brand_reg, brand_id) = self.private_access_brand(obj_reg, name, ctx)?;
@@ -120,7 +123,7 @@ impl Emitter {
 
     fn emit_chain_expression(
         &self, chain: &oxide_parser::ChainExpression, ctx: &mut CompileCtx,
-    ) -> Result<u32, String> {
+    ) -> Result<u32, CompileError> {
         let short_label = ctx.next_label_id();
         let end_label = ctx.next_label_id();
         let value_reg = self.emit_chain_element(&chain.expression, Some(short_label), ctx)?;
@@ -139,7 +142,7 @@ impl Emitter {
         Ok(result_reg)
     }
 
-    pub(crate) fn emit_member_domain(&self, expr: &Expression, ctx: &mut CompileCtx) -> Result<u32, String> {
+    pub(crate) fn emit_member_domain(&self, expr: &Expression, ctx: &mut CompileCtx) -> Result<u32, CompileError> {
         match expr {
             Expression::StaticMemberExpression(member) => self.emit_static_member_expression(member, ctx),
             Expression::ComputedMemberExpression(member) => self.emit_computed_member_expression(member, ctx),

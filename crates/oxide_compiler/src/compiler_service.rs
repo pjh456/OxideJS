@@ -74,8 +74,11 @@ struct EmitLoaderAdapter<'a> {
 impl oxide_emit::module::ModuleSourceLoader for EmitLoaderAdapter<'_> {
     fn resolve(
         &mut self, base_dir: &str, specifier: &str, _attributes: &[(&str, &str)],
-    ) -> Result<oxide_emit::module::ResolvedModule, String> {
-        let (source, path) = self.inner.resolve(base_dir, specifier)?;
+    ) -> Result<oxide_emit::module::ResolvedModule, oxide_diag::CompileError> {
+        let (source, path) = self
+            .inner
+            .resolve(base_dir, specifier)
+            .map_err(|err| oxide_diag::CompileError::Unsupported { detail: err })?;
         Ok(oxide_emit::module::ResolvedModule {
             source,
             path,

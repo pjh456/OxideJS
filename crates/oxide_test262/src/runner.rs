@@ -75,7 +75,7 @@ struct Test262ModuleLoader;
 impl oxide_engine::ModuleSourceLoader for Test262ModuleLoader {
     fn resolve(
         &mut self, base_dir: &str, specifier: &str, attributes: &[(&str, &str)],
-    ) -> Result<oxide_engine::ResolvedModule, String> {
+    ) -> Result<oxide_engine::ResolvedModule, oxide_diag::CompileError> {
         use oxide_engine::{ModuleKind, ResolvedModule};
         // `<module source>` 是 test262 宿主哨兵说明符（INTERPRETING 约定）：解析为
         // 合成空模块，ModuleSource 对象由宿主在 `import source` 绑定时提供，不读磁盘。
@@ -103,11 +103,12 @@ impl oxide_engine::ModuleSourceLoader for Test262ModuleLoader {
         } else {
             base.join(specifier)
         };
-        let canonical = full
-            .canonicalize()
-            .map_err(|e| format!("cannot resolve module {specifier}: {e}"))?;
-        let content =
-            std::fs::read_to_string(&canonical).map_err(|e| format!("cannot read module {specifier}: {e}"))?;
+        let canonical = full.canonicalize().map_err(|e| oxide_diag::CompileError::Unsupported {
+            detail: format!("cannot resolve module {specifier}: {e}"),
+        })?;
+        let content = std::fs::read_to_string(&canonical).map_err(|e| oxide_diag::CompileError::Unsupported {
+            detail: format!("cannot read module {specifier}: {e}"),
+        })?;
         Ok(ResolvedModule {
             source: content,
             path: canonical.to_string_lossy().to_string(),

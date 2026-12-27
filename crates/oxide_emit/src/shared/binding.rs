@@ -5,6 +5,7 @@
 use crate::{CompileCtx, Emitter};
 use oxide_bytecode::module::Constant;
 use oxide_bytecode::opcode::OpCode;
+use oxide_diag::CompileError;
 use oxide_ir::inst::Inst;
 use oxide_ir::operand::Operand;
 use oxide_parser::{
@@ -15,7 +16,7 @@ use oxide_parser::{
 impl Emitter {
     pub(crate) fn emit_default_if_undefined(
         &self, val_reg: u32, default_expr: &Expression, name: Option<&str>, ctx: &mut CompileCtx,
-    ) -> Result<u32, String> {
+    ) -> Result<u32, CompileError> {
         let undef_reg = self.emit_undefined(ctx);
         let eq_reg = ctx.alloc_reg();
         ctx.inst(Inst::new(
@@ -56,7 +57,7 @@ impl Emitter {
     ///   入口预载原值），strict 抛 TypeError；局部遮蔽绑定不受影响。
     pub(crate) fn emit_bind_target(
         &self, name: &str, src_reg: u32, kind: VariableDeclarationKind, fresh_cell: bool, ctx: &mut CompileCtx,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         let target_reg = if matches!(kind, VariableDeclarationKind::Var) {
             // `var` 名已预声明（hoisting），复用预登记槽位而非新分配，使 n_registers 与 let/const 一致。
             if let Some(reg) = ctx.scopes.symbols.lookup_any(name) {
@@ -195,7 +196,7 @@ impl Emitter {
 
     pub(crate) fn emit_assign_target(
         &self, target: &AssignmentTarget, src_reg: u32, ctx: &mut CompileCtx,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         match target {
             AssignmentTarget::AssignmentTargetIdentifier(id) => {
                 let name = id.name.as_str();
@@ -283,14 +284,16 @@ impl Emitter {
             }
             AssignmentTarget::ArrayAssignmentTarget(ap) => self.emit_array_assignment(ap, src_reg, ctx),
             AssignmentTarget::ObjectAssignmentTarget(op) => self.emit_object_assignment(op, src_reg, ctx),
-            _ => Err("assignment target not supported".into()),
+            _ => Err(CompileError::Unsupported {
+                detail: "assignment target not supported".into(),
+            }),
         }
     }
 
     pub(crate) fn emit_binding_pattern(
         &self, pattern: &BindingPattern, src_reg: u32, kind: VariableDeclarationKind, fresh_cell: bool,
         ctx: &mut CompileCtx,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         match pattern {
             BindingPattern::BindingIdentifier(bi) => {
                 self.emit_bind_target(bi.name.as_str(), src_reg, kind, fresh_cell, ctx)
@@ -311,7 +314,7 @@ impl Emitter {
 
     fn emit_array_binding(
         &self, ap: &ArrayPattern, src_reg: u32, kind: VariableDeclarationKind, fresh_cell: bool, ctx: &mut CompileCtx,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         ctx.inst(Inst::new(OpCode::FOR_OF_INIT, Operand::None, Operand::Reg(src_reg), Operand::None));
         for elem in &ap.elements {
             let has_reg = ctx.alloc_reg();
@@ -330,7 +333,7 @@ impl Emitter {
         Ok(())
     }
 
-    fn emit_collect_rest_array(&self, ctx: &mut CompileCtx) -> Result<u32, String> {
+    fn emit_collect_rest_array(&self, ctx: &mut CompileCtx) -> Result<u32, CompileError> {
         let rest_reg = ctx.alloc_reg();
         ctx.inst(Inst::new(OpCode::NEW_ARRAY, Operand::Reg(rest_reg), Operand::None, Operand::None));
         let idx_reg = ctx.alloc_reg();
@@ -359,7 +362,7 @@ impl Emitter {
 
     fn emit_object_binding(
         &self, op: &ObjectPattern, src_reg: u32, kind: VariableDeclarationKind, fresh_cell: bool, ctx: &mut CompileCtx,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         // 对象解构先 ToObject(rhs)：null/undefined 抛 TypeError（含空 pattern），
         // 原始值包装为对应对象，保证属性读取与 rest 都以对象为源。
         // 写到临时寄存器，保留 src_reg 原值（声明初始化路径的返回值语义）。
@@ -432,7 +435,7 @@ impl Emitter {
 
     fn emit_assignment_maybe_default(
         &self, target: &AssignmentTargetMaybeDefault, src_reg: u32, ctx: &mut CompileCtx,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         match target {
             AssignmentTargetMaybeDefault::AssignmentTargetWithDefault(default) => {
                 let name = match &default.binding {
@@ -528,13 +531,15 @@ impl Emitter {
                 self.emit_module_write_through(name, src_reg, ctx)?;
                 Ok(())
             }
-            _ => Err("assignment target not supported".into()),
+            _ => Err(CompileError::Unsupported {
+                detail: "assignment target not supported".into(),
+            }),
         }
     }
 
     pub(crate) fn emit_array_assignment(
         &self, ap: &ArrayAssignmentTarget, src_reg: u32, ctx: &mut CompileCtx,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         ctx.inst(Inst::new(OpCode::FOR_OF_INIT, Operand::None, Operand::Reg(src_reg), Operand::None));
         for elem in &ap.elements {
             let has_reg = ctx.alloc_reg();
@@ -555,7 +560,7 @@ impl Emitter {
 
     pub(crate) fn emit_object_assignment(
         &self, op: &ObjectAssignmentTarget, src_reg: u32, ctx: &mut CompileCtx,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         // 对象解构先 ToObject(rhs)：null/undefined 抛 TypeError（含空 pattern），
         // 原始值包装为对应对象，保证属性读取与 rest 都以对象为源。
         // 写到临时寄存器，保留 src_reg 原值（解构赋值表达式返回值 = rhs）。

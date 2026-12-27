@@ -3,13 +3,14 @@
 use crate::{CompileCtx, Emitter};
 use oxide_bytecode::module::Constant;
 use oxide_bytecode::opcode::OpCode;
+use oxide_diag::CompileError;
 use oxide_ir::inst::Inst;
 use oxide_ir::operand::Operand;
 
 impl Emitter {
     pub(crate) fn emit_class_prototype(
         &self, ctor_reg: u32, proto_reg: u32, super_reg: Option<u32>, sub_idx: u16, ctx: &mut CompileCtx,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         ctx.inst(Inst::create_closure(Operand::Reg(ctor_reg), sub_idx));
         // 类原型对象直接分配在 session 层：实例 [[Prototype]] 与 Class.prototype 属性
         // 两个引用须指向同一对象。若分配在 epoch 层，首次逃逸写会将其晋升克隆为

@@ -9,6 +9,7 @@ use std::collections::HashSet;
 use crate::capture::collect_binding_pattern_names;
 use crate::{CompileCtx, Emitter};
 use oxide_bytecode::opcode::OpCode;
+use oxide_diag::CompileError;
 use oxide_ir::inst::Inst;
 use oxide_ir::operand::Operand;
 use oxide_parser::{ForStatementInit, ForStatementLeft, Statement, VariableDeclarationKind};
@@ -77,7 +78,9 @@ impl Emitter {
     /// - 捕获映射与头名集（`for_head_env_names`）被改动；须经
     ///   `switch_for_head_env_to_body` 与 `restore_for_head_env` 成对收尾，
     ///   防头名泄漏进兄弟语句的捕获判定。
-    pub(crate) fn begin_for_head_env(&self, names: Vec<String>, ctx: &mut CompileCtx) -> Result<ForHeadEnv, String> {
+    pub(crate) fn begin_for_head_env(
+        &self, names: Vec<String>, ctx: &mut CompileCtx,
+    ) -> Result<ForHeadEnv, CompileError> {
         // 头名回填门控按作用域深度判定：本环境生效期间，仅 for 语句自身作用域
         // （`push_scope` 后最内层）的声明点是头绑定声明点；体内嵌套作用域的同名
         // 遮蔽声明不在此深度，不触发回填。
@@ -155,7 +158,9 @@ impl Emitter {
         ctx.decl.for_head_depth = env.prev_depth;
     }
 
-    pub(crate) fn emit_for_in_statement(&self, stmt: &Statement, ctx: &mut CompileCtx) -> Result<Option<u32>, String> {
+    pub(crate) fn emit_for_in_statement(
+        &self, stmt: &Statement, ctx: &mut CompileCtx,
+    ) -> Result<Option<u32>, CompileError> {
         let Statement::ForInStatement(fi) = stmt else {
             return Ok(None);
         };
@@ -287,7 +292,11 @@ impl Emitter {
                     self.emit_for_in_assignment_target_write(name, key_reg, ctx)?;
                 }
             }
-            _ => return Err("unsupported for-in left-hand side".into()),
+            _ => {
+                return Err(CompileError::Unsupported {
+                    detail: "unsupported for-in left-hand side".into(),
+                })
+            }
         }
         let body_result = self.emit_statement(&fi.body, ctx)?;
         // 本迭代正常完成回写（回写点在 `jmp start` 前：体内 continue 绕过本点
@@ -320,7 +329,7 @@ impl Emitter {
     /// - 发射写指令；strict 未声明写抛 ReferenceError，readonly 内置 strict 抛 TypeError。
     fn emit_for_in_assignment_target_write(
         &self, name: &str, key_reg: u32, ctx: &mut CompileCtx,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         let var_reg = ctx.lookup_or_global(name);
         if ctx.targets_readonly_builtin(name, var_reg) {
             // 全局不可写内置：sloppy 静默跳过写（槽保留入口预载原值）；

@@ -22,6 +22,7 @@ use crate::capture::{
 use crate::compile_ctx::{collect_unsuppressed_block_fn_positions, CompileCtx, FieldBuffer, WithSrc};
 use crate::symbol_table::{Binding, ScopeKind};
 use crate::Emitter;
+use oxide_diag::CompileError;
 
 /// 函数体编译上下文：决定 `this`/`super` 绑定与参数前导（prologue）形态。
 #[derive(Clone, Copy)]
@@ -82,7 +83,7 @@ pub struct FunctionFlags<'a> {
 /// 类元素钩子：类元素函数（构造器/方法/字段）的额外绑定、字段发射与捕获组，
 /// 非类元素函数传 `ClassElementHooks::none()`。
 ///
-/// `E` 为字段发射闭包类型（`FnMut(&Emitter, &mut CompileCtx) -> Result<(), String>`），
+/// `E` 为字段发射闭包类型（`FnMut(&Emitter, &mut CompileCtx) -> Result<(), CompileError>`），
 /// 非类元素函数用 `NoFieldsHook` 占位（`emit_fields` 恒为 `None`，永不被调用）。
 #[derive(Clone, Copy)]
 pub struct ClassElementHooks<'a, E> {
@@ -100,7 +101,7 @@ pub struct ClassElementHooks<'a, E> {
 
 /// 无字段发射钩子的占位类型：仅用于 `ClassElementHooks::none()`，`emit_fields`
 /// 恒为 `None`，永不被调用。
-type NoFieldsHook = Box<dyn FnMut(&Emitter, &mut CompileCtx) -> Result<(), String>>;
+type NoFieldsHook = Box<dyn FnMut(&Emitter, &mut CompileCtx) -> Result<(), CompileError>>;
 
 impl<'a> ClassElementHooks<'a, NoFieldsHook> {
     /// 非类元素函数的空钩子。
@@ -154,12 +155,16 @@ impl Emitter {
     /// 把 rest 形参的绑定模式追加为 `ParamSpec::Rest`：仅支持标识符形态（解构 rest 未支持）。
     pub(crate) fn push_rest_param<'a>(
         &self, argument: &'a oxide_parser::BindingPattern<'a>, out: &mut Vec<ParamSpec<'a>>,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         match argument {
             oxide_parser::BindingPattern::BindingIdentifier(bi) => {
                 out.push(ParamSpec::Rest { name: bi.name.to_string() });
             }
-            _ => return Err("rest parameters with destructuring patterns not yet supported".into()),
+            _ => {
+                return Err(CompileError::Unsupported {
+                    detail: "rest parameters with destructuring patterns not yet supported".into(),
+                })
+            }
         }
         Ok(())
     }
@@ -167,7 +172,7 @@ impl Emitter {
     /// 收集函数参数的绑定名（BindingIdentifier 形态）。
     pub(crate) fn extract_function_parts<'a>(
         &self, function: &'a oxide_parser::Function<'a>,
-    ) -> Result<(Vec<ParamSpec<'a>>, &'a [Statement<'a>]), String> {
+    ) -> Result<(Vec<ParamSpec<'a>>, &'a [Statement<'a>]), CompileError> {
         let mut param_specs = Vec::new();
         for (idx, param) in function.params.items.iter().enumerate() {
             match &param.pattern {
@@ -208,9 +213,9 @@ impl Emitter {
     pub(crate) fn compile_function_body<'a, E>(
         &self, param_specs: &[ParamSpec<'a>], body_stmts: &[Statement<'a>], parent_ctx: &CompileCtx,
         body_context: FunctionBodyContext, flags: FunctionFlags<'a>, hooks: ClassElementHooks<'a, E>,
-    ) -> Result<IRFunction, String>
+    ) -> Result<IRFunction, CompileError>
     where
-        E: FnMut(&Emitter, &mut CompileCtx) -> Result<(), String>,
+        E: FnMut(&Emitter, &mut CompileCtx) -> Result<(), CompileError>,
     {
         let mut ctx = CompileCtx::new();
         ctx.is_generator = flags.is_generator;
@@ -591,7 +596,7 @@ impl Emitter {
     pub(crate) fn compile_simple_function_body<'a>(
         &self, param_specs: &[ParamSpec<'a>], body_stmts: &[Statement<'a>], parent_ctx: &CompileCtx,
         body_context: FunctionBodyContext, flags: FunctionFlags<'a>,
-    ) -> Result<IRFunction, String> {
+    ) -> Result<IRFunction, CompileError> {
         self.compile_function_body(param_specs, body_stmts, parent_ctx, body_context, flags, ClassElementHooks::none())
     }
 
@@ -665,7 +670,7 @@ impl Emitter {
         &self, param_specs: &[ParamSpec<'a>], body_stmts: &[Statement<'a>], parent_ctx: &CompileCtx,
         ctx: &mut CompileCtx, body_context: FunctionBodyContext, extra_capture_exprs: &[&'a Expression<'a>],
         extra_upvalue_names: &[(String, u8)], name: Option<&str>, scope_names: &FnScopeNames, is_block_function: bool,
-    ) -> Result<u32, String> {
+    ) -> Result<u32, CompileError> {
         ctx.push_scope_with_kind(ScopeKind::FunctionScope);
         let param_base = ctx.next_reg;
         // 本帧自声明下标下界：函数作用域下标。继承拷贝与内置镜像槽恒在作用域 0，
@@ -1353,7 +1358,7 @@ impl Emitter {
     ///
     /// 首 sub-pass 覆盖直接子函数声明与标签链直接包裹的函数声明：二者均在函数
     /// 入口物化闭包，次 sub-pass 跳过声明语句本身，声明点不重编以保函数对象同一性。
-    fn emit_body_stmts(&self, body_stmts: &[Statement], ctx: &mut CompileCtx) -> Result<Option<u32>, String> {
+    fn emit_body_stmts(&self, body_stmts: &[Statement], ctx: &mut CompileCtx) -> Result<Option<u32>, CompileError> {
         let mut last_result_reg = None;
         // 函数体语句列表帧：每条非空语句记最后非空值寄存器，嵌套标签出口寄存器
         // 初值与 break 携值解析据此取函数体累积值（与程序体同口径）。

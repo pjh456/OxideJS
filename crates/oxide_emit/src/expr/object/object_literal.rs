@@ -3,6 +3,7 @@
 use crate::{CompileCtx, Emitter};
 use oxide_bytecode::module::Constant;
 use oxide_bytecode::opcode::OpCode;
+use oxide_diag::CompileError;
 use oxide_ir::inst::Inst;
 use oxide_ir::operand::Operand;
 use oxide_parser::{ObjectPropertyKind, PropertyKind};
@@ -16,7 +17,7 @@ impl Emitter {
     /// home object，外层对象不作 home）；非函数值只作普通值发射。
     fn emit_object_method_value(
         &self, value: &oxide_parser::Expression, obj_reg: u32, ctx: &mut CompileCtx,
-    ) -> Result<u32, String> {
+    ) -> Result<u32, CompileError> {
         let saved_instance = ctx.in_instance_method;
         let saved_static = ctx.in_static_method;
         let saved_derived = ctx.in_derived_constructor;
@@ -44,7 +45,7 @@ impl Emitter {
 
     pub(crate) fn emit_object_expression(
         &self, obj: &oxide_parser::ObjectExpression, ctx: &mut CompileCtx,
-    ) -> Result<u32, String> {
+    ) -> Result<u32, CompileError> {
         let obj_reg = ctx.alloc_reg();
         // 预扫可批前缀：前导连续段内全部为纯静态数据键（Init、非计算键、非 __proto__、
         // 无重复键、≤255 个）。命中则 NEW_OBJECT 携带键常量表一次链式预建 shape，
@@ -99,7 +100,7 @@ impl Emitter {
     /// - 段内出现重复键或超 255 个时整字面量回退（返回 0）：批量会为重复键建第二个槽，
     ///   破坏 `Object.keys` 的单键语义；超限则 b 槽无法编码。
     /// - computed/accessor/spread/`__proto__` 键仅终止批段，后续属性仍走现路径。
-    fn batchable_prefix_len(&self, obj: &oxide_parser::ObjectExpression) -> Result<usize, String> {
+    fn batchable_prefix_len(&self, obj: &oxide_parser::ObjectExpression) -> Result<usize, CompileError> {
         let mut n = 0usize;
         let mut seen: Vec<String> = Vec::new();
         for prop in &obj.properties {
@@ -127,9 +128,11 @@ impl Emitter {
 
     fn emit_object_property(
         &self, obj_reg: u32, prop: &oxide_parser::ObjectPropertyKind, ctx: &mut CompileCtx,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         let ObjectPropertyKind::ObjectProperty(p) = prop else {
-            return Err("unsupported object property kind".into());
+            return Err(CompileError::Unsupported {
+                detail: "unsupported object property kind".into(),
+            });
         };
         let computed = p.computed;
         let prop_name = if computed {

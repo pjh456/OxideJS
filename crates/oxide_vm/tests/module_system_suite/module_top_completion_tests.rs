@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use oxide_compiler::compiler::Compiler;
+use oxide_diag::CompileError;
 use oxide_emit::module::{ModuleKind, ModuleSourceLoader, ResolvedModule};
 use oxide_types::value::JsValue;
 use oxide_vm::vm::Vm;
@@ -14,9 +15,11 @@ struct FileLoader;
 impl ModuleSourceLoader for FileLoader {
     fn resolve(
         &mut self, base_dir: &str, specifier: &str, _attributes: &[(&str, &str)],
-    ) -> Result<ResolvedModule, String> {
+    ) -> Result<ResolvedModule, CompileError> {
         let full = std::path::Path::new(base_dir).join(specifier);
-        let source = std::fs::read_to_string(&full).map_err(|e| format!("cannot read {specifier}: {e}"))?;
+        let source = std::fs::read_to_string(&full).map_err(|e| CompileError::Unsupported {
+            detail: format!("cannot read {specifier}: {e}"),
+        })?;
         Ok(ResolvedModule {
             source,
             path: full.to_string_lossy().into_owned(),

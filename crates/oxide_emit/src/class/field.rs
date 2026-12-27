@@ -1,6 +1,7 @@
 //! 类静态字段/元素 emit：`emit_class_static_elements`。
 
 use crate::{CompileCtx, Emitter};
+use oxide_diag::CompileError;
 use oxide_ir::inst::Inst;
 use oxide_ir::operand::Operand;
 use oxide_parser::{ClassElement, PropertyKey};
@@ -12,7 +13,7 @@ impl Emitter {
     /// `z` 会在 `y` 赋值前读到它。
     pub(crate) fn emit_class_static_elements(
         &self, elements: &[ClassElement], ctor_reg: u32, key_slots: &[Option<u8>], ctx: &mut CompileCtx,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         let saved_static_this = ctx.static_block_this_reg;
         // ctor_reg 是 vreg 号（RegAlloc 期压缩到物理域），直接存 u32，不截断。
         ctx.static_block_this_reg = Some(ctor_reg);

@@ -3,6 +3,7 @@
 use crate::{CompileCtx, Emitter};
 use oxide_bytecode::module::Constant;
 use oxide_bytecode::opcode::OpCode;
+use oxide_diag::CompileError;
 use oxide_ir::inst::Inst;
 use oxide_ir::operand::Operand;
 use oxide_parser::{Expression, MethodDefinitionKind, PropertyKey};
@@ -15,7 +16,7 @@ impl Emitter {
     pub(crate) fn emit_public_field_init(
         &self, target: Operand, key: &PropertyKey, computed: bool, value: Option<&Expression>, key_slot: Option<u8>,
         ctx: &mut CompileCtx,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         let key_reg = if computed {
             self.emit_instance_field_key(key_slot, ctx)?
         } else {
@@ -27,7 +28,7 @@ impl Emitter {
     }
 
     /// 类定义期求值一次后存入 upvalue 数组的计算键读取：`arr[slot]`。
-    fn emit_instance_field_key(&self, key_slot: Option<u8>, ctx: &mut CompileCtx) -> Result<u32, String> {
+    fn emit_instance_field_key(&self, key_slot: Option<u8>, ctx: &mut CompileCtx) -> Result<u32, CompileError> {
         let uv = ctx.field_keys_uv.expect("computed instance field without field keys upvalue");
         let arr_reg = ctx.alloc_reg();
         ctx.inst(Inst::new(
@@ -50,7 +51,9 @@ impl Emitter {
     }
 
     /// 字段值求值：有值求表达式，无值 define undefined。
-    pub(crate) fn emit_field_value(&self, value: Option<&Expression>, ctx: &mut CompileCtx) -> Result<u32, String> {
+    pub(crate) fn emit_field_value(
+        &self, value: Option<&Expression>, ctx: &mut CompileCtx,
+    ) -> Result<u32, CompileError> {
         if let Some(expr) = value {
             self.emit_expression(expr, ctx)
         } else {
@@ -61,7 +64,7 @@ impl Emitter {
     /// 私有字段初始化：以私有名 id 做 `init_private` 写目标对象的私有槽（实例字段 target = this，静态字段 target = 构造器）。
     pub(crate) fn emit_private_field_init(
         &self, target: Operand, name: &str, value: Option<&Expression>, ctx: &mut CompileCtx,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         let key_reg = self.emit_private_id_reg(name, ctx)?;
         let value_reg = self.emit_field_value(value, ctx)?;
         ctx.inst(Inst::init_private(target, Operand::Reg(value_reg), Operand::Reg(key_reg), false));
@@ -72,9 +75,11 @@ impl Emitter {
     pub(crate) fn emit_private_method_init(
         &self, target: Operand, method: &oxide_parser::MethodDefinition, home_reg: Operand,
         self_binding: &[(&str, u32)], class_self_cell: Option<u8>, ctx: &mut CompileCtx,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         let PropertyKey::PrivateIdentifier(private) = &method.key else {
-            return Err("expected private method key".into());
+            return Err(CompileError::Unsupported {
+                detail: "expected private method key".into(),
+            });
         };
         let name = private.name.as_str();
         // 私有方法/访问器的函数名带 `#` 前缀（SetFunctionName 语义：私有键的
@@ -102,7 +107,11 @@ impl Emitter {
                     key_idx as u32,
                 ));
             }
-            MethodDefinitionKind::Constructor => return Err("constructor cannot be private".into()),
+            MethodDefinitionKind::Constructor => {
+                return Err(CompileError::Unsupported {
+                    detail: "constructor cannot be private".into(),
+                })
+            }
         }
         Ok(())
     }

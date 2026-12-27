@@ -21,6 +21,7 @@ use crate::capture::{
 };
 use crate::compile_ctx::{collect_unsuppressed_block_fn_positions, CompileCtx};
 use crate::Emitter;
+use oxide_diag::CompileError;
 
 pub(crate) const BUILTIN_GLOBALS: &[&str] = &[
     "NaN",
@@ -123,7 +124,7 @@ impl Emitter {
     /// - 发射一条 `DEFINE_GLOBAL_PROP_C_STRICT`（ext=键常量下标、a=值寄存器）。
     pub(crate) fn emit_strict_undeclared_write(
         &self, name: &str, val_reg: u32, ctx: &mut CompileCtx,
-    ) -> Result<u32, String> {
+    ) -> Result<u32, CompileError> {
         let idx = ctx.add_constant(Constant::String(name.to_string()));
         ctx.inst(Inst::define_global_prop_c_strict(Operand::Reg(val_reg), idx));
         Ok(val_reg)
@@ -361,7 +362,7 @@ impl Emitter {
     /// 保持赋值语义——声明语句出现之前的读取（typeof/反射/自引用）即见绑定。
     pub fn emit_program(
         &self, program: &oxide_parser::Program, repl_persist: bool, is_eval_script: bool, has_env: bool,
-    ) -> Result<IRFunction, String> {
+    ) -> Result<IRFunction, CompileError> {
         emit_debug!("emit_program: {} stmts", program.body.len());
         let mut ctx = CompileCtx::new();
         // 脚本顶层：var/function 声明需落到全局对象，let/const/class 不进全局。
@@ -928,7 +929,7 @@ impl Emitter {
     ///
     /// # 副作用
     /// - 符号表多一条绑定；不发射指令。
-    fn declare_eval_env_param(&self, ctx: &mut CompileCtx) -> Result<(), String> {
+    fn declare_eval_env_param(&self, ctx: &mut CompileCtx) -> Result<(), CompileError> {
         let name = ctx.eval_env_param.as_deref().expect("合成形参名已置位");
         ctx.scopes.symbols.declare_initialized(name, 0, VariableDeclarationKind::Var)?;
         Ok(())
@@ -936,7 +937,7 @@ impl Emitter {
 
     /// 声明接收调用方 with 链的合成形参：恒 1 号寄存器（压帧实参拷贝按位置
     /// 写入，0 号是环境形参槽）。预置循环经 `eval_with_chain_reg` 取回该寄存器。
-    fn declare_eval_with_chain_param(&self, ctx: &mut CompileCtx) -> Result<(), String> {
+    fn declare_eval_with_chain_param(&self, ctx: &mut CompileCtx) -> Result<(), CompileError> {
         let name = ctx.eval_with_chain_param.as_deref().expect("合成形参名已置位");
         ctx.scopes.symbols.declare_initialized(name, 1, VariableDeclarationKind::Var)?;
         Ok(())

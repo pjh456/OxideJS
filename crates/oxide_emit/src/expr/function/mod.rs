@@ -4,6 +4,7 @@
 
 use crate::expr::call::pack_arg_regs;
 use crate::{CompileCtx, Emitter, FunctionBodyContext, FunctionFlags, ParamSpec};
+use oxide_diag::CompileError;
 use oxide_ir::inst::Inst;
 use oxide_ir::operand::Operand;
 use oxide_parser::{Class, Expression, Statement};
@@ -11,7 +12,7 @@ use oxide_parser::{Class, Expression, Statement};
 impl Emitter {
     fn emit_arrow_function_expression(
         &self, arrow: &oxide_parser::ArrowFunctionExpression, ctx: &mut CompileCtx,
-    ) -> Result<u32, String> {
+    ) -> Result<u32, CompileError> {
         // 提取形参名（与函数表达式相同的形态）
         let mut param_names = Vec::new();
         for (idx, param) in arrow.params.items.iter().enumerate() {
@@ -67,7 +68,7 @@ impl Emitter {
 
     pub(crate) fn emit_function_expression(
         &self, fe: &oxide_parser::Function, ctx: &mut CompileCtx,
-    ) -> Result<u32, String> {
+    ) -> Result<u32, CompileError> {
         // 函数表达式：编译函数体为子模块，create_closure 实例化闭包
         let mut param_names = Vec::new();
         for (idx, param) in fe.params.items.iter().enumerate() {
@@ -117,11 +118,11 @@ impl Emitter {
         Ok(r)
     }
 
-    pub(crate) fn emit_class_expression(&self, class: &Class, ctx: &mut CompileCtx) -> Result<u32, String> {
+    pub(crate) fn emit_class_expression(&self, class: &Class, ctx: &mut CompileCtx) -> Result<u32, CompileError> {
         self.emit_class(class, ctx)
     }
 
-    fn emit_new_expression(&self, ne: &oxide_parser::NewExpression, ctx: &mut CompileCtx) -> Result<u32, String> {
+    fn emit_new_expression(&self, ne: &oxide_parser::NewExpression, ctx: &mut CompileCtx) -> Result<u32, CompileError> {
         let constructor_reg = self.emit_expression(&ne.callee, ctx)?;
         let words = self.emit_call_args(&ne.arguments, ctx)?;
         let r = ctx.alloc_reg();
@@ -140,7 +141,7 @@ impl Emitter {
         Ok(r)
     }
 
-    pub(crate) fn emit_function_domain(&self, expr: &Expression, ctx: &mut CompileCtx) -> Result<u32, String> {
+    pub(crate) fn emit_function_domain(&self, expr: &Expression, ctx: &mut CompileCtx) -> Result<u32, CompileError> {
         match expr {
             Expression::ArrowFunctionExpression(arrow) => self.emit_arrow_function_expression(arrow, ctx),
             Expression::FunctionExpression(fe) => self.emit_function_expression(fe, ctx),

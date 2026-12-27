@@ -4,20 +4,23 @@
 use crate::{CompileCtx, Emitter};
 use oxide_bytecode::module::Constant;
 use oxide_bytecode::opcode::OpCode;
+use oxide_diag::CompileError;
 use oxide_ir::inst::Inst;
 use oxide_ir::operand::Operand;
 use oxide_parser::PropertyKey;
 
 impl Emitter {
-    pub(crate) fn private_name_id(&self, name: &str, ctx: &CompileCtx) -> Result<u32, String> {
+    pub(crate) fn private_name_id(&self, name: &str, ctx: &CompileCtx) -> Result<u32, CompileError> {
         ctx.scopes
             .private_name_map
             .get(name)
             .copied()
-            .ok_or_else(|| format!("private name #{name} is not defined"))
+            .ok_or_else(|| CompileError::Unsupported {
+                detail: format!("private name #{name} is not defined"),
+            })
     }
 
-    pub(crate) fn emit_private_id_reg(&self, name: &str, ctx: &mut CompileCtx) -> Result<u32, String> {
+    pub(crate) fn emit_private_id_reg(&self, name: &str, ctx: &mut CompileCtx) -> Result<u32, CompileError> {
         let id = self.private_name_id(name, ctx)?;
         let idx = ctx.add_constant(Constant::Int(id as i32));
         let reg = ctx.alloc_reg();
@@ -35,7 +38,7 @@ impl Emitter {
     /// upvalue 时跳过检查（保持语法合法，brand 语义受限）。
     pub(crate) fn private_access_brand(
         &self, _obj_reg: u32, name: &str, ctx: &mut CompileCtx,
-    ) -> Result<(u32, u32), String> {
+    ) -> Result<(u32, u32), CompileError> {
         let Some((kind, is_static, brand_id)) = ctx.scopes.private_element_kinds.get(name) else {
             return Ok((0, 0));
         };
@@ -59,7 +62,7 @@ impl Emitter {
 
     /// 非计算类属性键的寄存器：全部调用点均为非计算键（计算键经
     /// `emit_class_array_key_reg` 从类定义期数组取），直接取池键字符串常量。
-    pub(crate) fn emit_class_key_reg(&self, key: &PropertyKey, ctx: &mut CompileCtx) -> Result<u32, String> {
+    pub(crate) fn emit_class_key_reg(&self, key: &PropertyKey, ctx: &mut CompileCtx) -> Result<u32, CompileError> {
         let name = crate::shared::string_pool::pool_key_property(key)?;
         let idx = ctx.add_constant(Constant::String(name));
         let reg = ctx.alloc_reg();
@@ -68,7 +71,7 @@ impl Emitter {
     }
 
     /// 从类定义期 computed key 数组按 slot 取键（方法/静态字段在类定义期使用）。
-    pub(crate) fn emit_class_array_key_reg(&self, slot: u8, ctx: &mut CompileCtx) -> Result<u32, String> {
+    pub(crate) fn emit_class_array_key_reg(&self, slot: u8, ctx: &mut CompileCtx) -> Result<u32, CompileError> {
         let arr_reg = ctx.class_keys_reg.expect("class computed keys array missing");
         let idx_reg = ctx.alloc_reg();
         let idx = ctx.add_constant(Constant::Int(slot as i32));
@@ -83,14 +86,18 @@ impl Emitter {
         Ok(key_reg)
     }
 
-    pub(crate) fn class_property_name(&self, key: &PropertyKey) -> Result<String, String> {
+    pub(crate) fn class_property_name(&self, key: &PropertyKey) -> Result<String, CompileError> {
         match key {
             PropertyKey::StaticIdentifier(ident) => Ok(ident.name.as_str().to_string()),
             PropertyKey::Identifier(ident) => Ok(ident.name.as_str().to_string()),
             PropertyKey::StringLiteral(s) => Ok(s.value.to_string()),
             PropertyKey::NumericLiteral(n) => Ok(n.value.to_string()),
-            PropertyKey::PrivateIdentifier(_) => Err("private class elements not yet supported".into()),
-            _ => Err("unsupported class property key type".into()),
+            PropertyKey::PrivateIdentifier(_) => Err(CompileError::Unsupported {
+                detail: "private class elements not yet supported".into(),
+            }),
+            _ => Err(CompileError::Unsupported {
+                detail: "unsupported class property key type".into(),
+            }),
         }
     }
 

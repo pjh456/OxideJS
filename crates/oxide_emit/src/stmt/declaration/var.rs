@@ -3,6 +3,7 @@
 use crate::{CompileCtx, Emitter};
 use oxide_bytecode::module::Constant;
 use oxide_bytecode::opcode::OpCode;
+use oxide_diag::CompileError;
 use oxide_ir::inst::Inst;
 use oxide_ir::operand::Operand;
 use oxide_parser::{
@@ -12,7 +13,7 @@ use oxide_parser::{
 impl Emitter {
     pub(crate) fn emit_variable_declaration_statement(
         &self, stmt: &Statement, ctx: &mut CompileCtx,
-    ) -> Result<Option<u32>, String> {
+    ) -> Result<Option<u32>, CompileError> {
         let Statement::VariableDeclaration(decl) = stmt else {
             return Ok(None);
         };
@@ -23,7 +24,7 @@ impl Emitter {
     /// 变量声明语句完成值按规范为空记录（对外 undefined），不回填结果寄存器。
     pub(crate) fn emit_variable_declaration(
         &self, decl: &VariableDeclaration, ctx: &mut CompileCtx,
-    ) -> Result<Option<u32>, String> {
+    ) -> Result<Option<u32>, CompileError> {
         // 循环体内的块级 let/const 声明每迭代重执行：被捕获绑定每迭代实例化新
         // cell，本迭代闭包捕获新 cell、旧闭包保留旧值。var 是规范单绑定，
         // 保持原位更新；函数体/嵌套块经子 ctx 进入时循环栈为空，不命中。
@@ -31,7 +32,9 @@ impl Emitter {
         for d in &decl.declarations {
             let is_const = matches!(decl.kind, VariableDeclarationKind::Const);
             if is_const && d.init.is_none() {
-                return Err("const declaration must have an initializer".into());
+                return Err(CompileError::Unsupported {
+                    detail: "const declaration must have an initializer".into(),
+                });
             }
             if let Some(init) = &d.init {
                 let val_reg = self.emit_expression(init, ctx)?;
@@ -50,7 +53,9 @@ impl Emitter {
                 self.emit_dispose_register(val_reg, decl.kind, ctx);
             } else {
                 let BindingPattern::BindingIdentifier(bi) = &d.id else {
-                    return Err("destructuring declaration requires an initializer".into());
+                    return Err(CompileError::Unsupported {
+                        detail: "destructuring declaration requires an initializer".into(),
+                    });
                 };
                 let idx = ctx.add_constant(Constant::Undefined);
                 let tmp = ctx.alloc_reg();

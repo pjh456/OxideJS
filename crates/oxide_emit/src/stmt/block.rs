@@ -3,10 +3,11 @@
 use std::collections::HashMap;
 
 use crate::{CompileCtx, Emitter};
+use oxide_diag::CompileError;
 use oxide_parser::Statement;
 
 impl Emitter {
-    fn emit_block_statement(&self, stmt: &Statement, ctx: &mut CompileCtx) -> Result<Option<u32>, String> {
+    fn emit_block_statement(&self, stmt: &Statement, ctx: &mut CompileCtx) -> Result<Option<u32>, CompileError> {
         let Statement::BlockStatement(block) = stmt else {
             return Ok(None);
         };
@@ -70,7 +71,9 @@ impl Emitter {
     ///   （取其当前值），而非重编本节点闭包——块绑定入口值按源序末次物化，
     ///   复用槽才与外层 var 写回后的块槽值一致（仅登记末次会让较早声明点把
     ///   本节点闭包写回外层 var，与规范的块绑定写回口径不符）。
-    pub(crate) fn emit_block_fn_entry_init_stmt(&self, stmt: &Statement, ctx: &mut CompileCtx) -> Result<(), String> {
+    pub(crate) fn emit_block_fn_entry_init_stmt(
+        &self, stmt: &Statement, ctx: &mut CompileCtx,
+    ) -> Result<(), CompileError> {
         match stmt {
             Statement::FunctionDeclaration(fd) => {
                 let Some(id) = &fd.id else {
@@ -93,7 +96,9 @@ impl Emitter {
         }
     }
 
-    pub(crate) fn emit_block_domain(&self, stmt: &Statement, ctx: &mut CompileCtx) -> Result<Option<u32>, String> {
+    pub(crate) fn emit_block_domain(
+        &self, stmt: &Statement, ctx: &mut CompileCtx,
+    ) -> Result<Option<u32>, CompileError> {
         match stmt {
             Statement::BlockStatement(_) => self.emit_block_statement(stmt, ctx),
             _ => Ok(None),

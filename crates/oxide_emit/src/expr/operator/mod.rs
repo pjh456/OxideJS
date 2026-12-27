@@ -7,6 +7,7 @@ pub(crate) mod fold;
 use crate::{is_side_effect_free, BinaryOperator, CompileCtx, Emitter};
 use oxide_bytecode::module::Constant;
 use oxide_bytecode::opcode::OpCode;
+use oxide_diag::CompileError;
 use oxide_ir::inst::Inst;
 use oxide_ir::operand::Operand;
 use oxide_parser::{ChainElement, Expression, LogicalOperator, SimpleAssignmentTarget, UnaryOperator, UpdateOperator};
@@ -14,7 +15,7 @@ use oxide_parser::{ChainElement, Expression, LogicalOperator, SimpleAssignmentTa
 impl Emitter {
     fn emit_private_in_expression(
         &self, pin: &oxide_parser::PrivateInExpression, ctx: &mut CompileCtx,
-    ) -> Result<u32, String> {
+    ) -> Result<u32, CompileError> {
         let obj_reg = self.emit_expression(&pin.right, ctx)?;
         let key_reg = self.emit_private_id_reg(pin.left.name.as_str(), ctx)?;
         let (brand_reg, brand_id) = self.private_access_brand(obj_reg, pin.left.name.as_str(), ctx)?;
@@ -31,7 +32,7 @@ impl Emitter {
 
     fn emit_binary_expression(
         &self, bin: &oxide_parser::BinaryExpression, ctx: &mut CompileCtx,
-    ) -> Result<u32, String> {
+    ) -> Result<u32, CompileError> {
         // 运算符到指令的单表映射：折叠分派与指令发射共用同一操作码。
         let op = match bin.operator {
             BinaryOperator::Addition => OpCode::ADD,
@@ -101,7 +102,9 @@ impl Emitter {
         Ok(left)
     }
 
-    fn emit_unary_expression(&self, un: &oxide_parser::UnaryExpression, ctx: &mut CompileCtx) -> Result<u32, String> {
+    fn emit_unary_expression(
+        &self, un: &oxide_parser::UnaryExpression, ctx: &mut CompileCtx,
+    ) -> Result<u32, CompileError> {
         if matches!(un.operator, UnaryOperator::Delete) {
             // 括号的引用性透传内层操作数：先逐层剥括号，再按内层形态分派。
             let mut operand = &un.argument;
@@ -150,7 +153,9 @@ impl Emitter {
                 ctx.inst(Inst::new(OpCode::UNARY_PLUS, Operand::Reg(arg), Operand::Reg(arg), Operand::None));
                 Ok(arg)
             }
-            UnaryOperator::Delete => Err("invalid delete target".into()),
+            UnaryOperator::Delete => Err(CompileError::Unsupported {
+                detail: "invalid delete target".into(),
+            }),
         }
     }
 
@@ -166,7 +171,7 @@ impl Emitter {
     /// 2. 静态/计算成员与链式成员：从对象真删属性，结果为删除返回值。
     /// 3. 其余形态（字面量/调用/new/this/一元形/序列/嵌套 delete 等）：先求值
     ///    操作数（副作用与操作数求值期错误不被吞），再发常量 true。
-    fn emit_delete_operand(&self, operand: &Expression, ctx: &mut CompileCtx) -> Result<u32, String> {
+    fn emit_delete_operand(&self, operand: &Expression, ctx: &mut CompileCtx) -> Result<u32, CompileError> {
         match operand {
             Expression::Identifier(ident) => {
                 let name = ident.name.as_str();
@@ -299,7 +304,11 @@ impl Emitter {
                         ));
                         obj_reg
                     }
-                    _ => return Err("invalid delete target".into()),
+                    _ => {
+                        return Err(CompileError::Unsupported {
+                            detail: "invalid delete target".into(),
+                        })
+                    }
                 };
                 let end_label = ctx.next_label_id();
                 ctx.inst(Inst::jmp(end_label));
@@ -337,7 +346,7 @@ impl Emitter {
     /// # 副作用
     /// - 探针臂真删隐式全局槽后登记 `implicit_global_reads`（同程序后续裸读该名
     ///   走全局对象属性，缺失抛 ReferenceError）
-    fn emit_delete_binding_result(&self, name: &str, ctx: &mut CompileCtx) -> Result<u32, String> {
+    fn emit_delete_binding_result(&self, name: &str, ctx: &mut CompileCtx) -> Result<u32, CompileError> {
         // 可删全局内置（可写全局名除宿主名 $262）：运行期真删全局对象属性
         // （c:true 数据描述符）并返 true；删除成功时清镜像槽，裸读与
         // globalThis 反射不失步。
@@ -448,7 +457,7 @@ impl Emitter {
     /// - 未声明标识符不能走 LOAD_GLOBAL（读未声明抛 ReferenceError），故必须在此特判；
     /// - `typeof x; var x;` / `typeof x; let x;` 分别由 var 预声明（已初始化→undefined）
     ///   与 TDZ 占位（未初始化→抛）覆盖，不落本分支。
-    fn emit_typeof_operand(&self, argument: &Expression, ctx: &mut CompileCtx) -> Result<u32, String> {
+    fn emit_typeof_operand(&self, argument: &Expression, ctx: &mut CompileCtx) -> Result<u32, CompileError> {
         let mut arg_expr = argument;
         while let Expression::ParenthesizedExpression(p) = arg_expr {
             arg_expr = &p.expression;
@@ -495,7 +504,7 @@ impl Emitter {
 
     fn emit_conditional_expression(
         &self, cond: &oxide_parser::ConditionalExpression, ctx: &mut CompileCtx,
-    ) -> Result<u32, String> {
+    ) -> Result<u32, CompileError> {
         // 条件常量折叠：test 与两臂均为字面量时折单常量，发射单条 LOAD_CONST。
         if let (Some(t), Some(c), Some(a)) = (
             fold::literal_constant_wide(&cond.test),
@@ -541,7 +550,7 @@ impl Emitter {
 
     fn emit_logical_expression(
         &self, log: &oxide_parser::LogicalExpression, ctx: &mut CompileCtx,
-    ) -> Result<u32, String> {
+    ) -> Result<u32, CompileError> {
         // 逻辑常量折叠：两侧均为字面量时折单常量，发射单条 LOAD_CONST。
         if let (Some(l), Some(r)) = (fold::literal_constant_wide(&log.left), fold::literal_constant_wide(&log.right)) {
             if let Some(folded) = fold::fold_logical(log.operator, &l, &r) {
@@ -582,7 +591,11 @@ impl Emitter {
         let skip_label = match log.operator {
             LogicalOperator::And => ctx.next_label_id(),
             LogicalOperator::Or => ctx.next_label_id(),
-            LogicalOperator::Coalesce => return Err("invalid logical operator dispatch".into()),
+            LogicalOperator::Coalesce => {
+                return Err(CompileError::Unsupported {
+                    detail: "invalid logical operator dispatch".into(),
+                })
+            }
         };
         let dup_reg = ctx.alloc_reg();
         ctx.inst(Inst::new(OpCode::LOAD_VAR, Operand::Reg(dup_reg), Operand::Reg(left_reg), Operand::None));
@@ -590,7 +603,11 @@ impl Emitter {
         match log.operator {
             LogicalOperator::And => ctx.inst(Inst::jmp_if_false(dup_reg, skip_label)),
             LogicalOperator::Or => ctx.inst(Inst::jmp_if_true(dup_reg, skip_label)),
-            LogicalOperator::Coalesce => return Err("invalid logical operator dispatch".into()),
+            LogicalOperator::Coalesce => {
+                return Err(CompileError::Unsupported {
+                    detail: "invalid logical operator dispatch".into(),
+                })
+            }
         }
 
         let right_reg = self.emit_expression(&log.right, ctx)?;
@@ -602,7 +619,7 @@ impl Emitter {
 
     fn emit_update_expression(
         &self, update: &oxide_parser::UpdateExpression, ctx: &mut CompileCtx,
-    ) -> Result<u32, String> {
+    ) -> Result<u32, CompileError> {
         match &update.argument {
             SimpleAssignmentTarget::AssignmentTargetIdentifier(id) => {
                 let name = id.name.as_str();
@@ -791,7 +808,9 @@ impl Emitter {
                 ctx.inst(Inst::new(op, Operand::Reg(obj_reg), Operand::Reg(key_reg), Operand::Reg(val_reg)));
                 Ok(val_reg)
             }
-            _ => Err("member update not yet supported".into()),
+            _ => Err(CompileError::Unsupported {
+                detail: "member update not yet supported".into(),
+            }),
         }
     }
 
@@ -803,7 +822,7 @@ impl Emitter {
     ///   strict 抛 TypeError。局部遮蔽绑定不受影响。
     fn emit_identifier_update_static(
         &self, name: &str, update: &oxide_parser::UpdateExpression, ctx: &mut CompileCtx,
-    ) -> Result<u32, String> {
+    ) -> Result<u32, CompileError> {
         // 自增/自减先解析赋值引用：TDZ 绑定抛 ReferenceError；const 抛 TypeError（编译期拦截）。
         // 循环 update 段的 let/const 循环变量是 per-iteration 可变绑定（CreateMutableBinding），
         // 规范允许写，故豁免 const 检查（register_update_names 覆盖全部循环头声明名）。
@@ -1113,7 +1132,7 @@ impl Emitter {
         }
     }
 
-    pub(crate) fn emit_operator(&self, expr: &Expression, ctx: &mut CompileCtx) -> Result<u32, String> {
+    pub(crate) fn emit_operator(&self, expr: &Expression, ctx: &mut CompileCtx) -> Result<u32, CompileError> {
         match expr {
             Expression::BinaryExpression(bin) => self.emit_binary_expression(bin, ctx),
             Expression::PrivateInExpression(pin) => self.emit_private_in_expression(pin, ctx),

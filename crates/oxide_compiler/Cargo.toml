@@ -8,6 +8,7 @@ description = "OxideJS - AST to bytecode compiler"
 
 [dependencies]
 oxide_bytecode = { path = "../oxide_bytecode" }
+oxide_diag = { path = "../oxide_diag" }
 oxide_parser = { path = "../oxide_parser" }
 oxide_compiler_api = { path = "../oxide_compiler_api" }
 oxide_log = { path = "../oxide_log" }

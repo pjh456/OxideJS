@@ -10,6 +10,7 @@ use oxide_emit::module::{ModuleSourceLoader, ResolvedModule};
 use oxide_vm::vm::Vm;
 
 use crate::support;
+use oxide_diag::CompileError;
 
 /// 无依赖加载器：探针模块不带 import，resolve 不应被调用。
 struct InlineLoader;
@@ -17,8 +18,10 @@ struct InlineLoader;
 impl ModuleSourceLoader for InlineLoader {
     fn resolve(
         &mut self, _base_dir: &str, specifier: &str, _attributes: &[(&str, &str)],
-    ) -> Result<ResolvedModule, String> {
-        Err(format!("探针模块不应有依赖: {specifier}"))
+    ) -> Result<ResolvedModule, CompileError> {
+        Err(CompileError::Unsupported {
+            detail: format!("探针模块不应有依赖: {specifier}"),
+        })
     }
 }
 
@@ -162,10 +165,14 @@ struct FileLoader;
 impl ModuleSourceLoader for FileLoader {
     fn resolve(
         &mut self, base_dir: &str, specifier: &str, _attributes: &[(&str, &str)],
-    ) -> Result<ResolvedModule, String> {
+    ) -> Result<ResolvedModule, CompileError> {
         let joined = std::path::Path::new(base_dir).join(specifier);
-        let full = std::fs::canonicalize(&joined).map_err(|e| format!("cannot read {specifier}: {e}"))?;
-        let src = std::fs::read_to_string(&full).map_err(|e| format!("cannot read {specifier}: {e}"))?;
+        let full = std::fs::canonicalize(&joined).map_err(|e| CompileError::Unsupported {
+            detail: format!("cannot read {specifier}: {e}"),
+        })?;
+        let src = std::fs::read_to_string(&full).map_err(|e| CompileError::Unsupported {
+            detail: format!("cannot read {specifier}: {e}"),
+        })?;
         Ok(ResolvedModule {
             source: src,
             path: full.to_string_lossy().into_owned(),

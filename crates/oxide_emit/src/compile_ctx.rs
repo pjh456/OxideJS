@@ -23,6 +23,8 @@ use crate::program::{BUILTIN_GLOBALS, NON_WRITABLE_GLOBAL_BUILTINS};
 use crate::symbol_table::{ScopeKind, SymbolTable};
 use oxide_parser::{Statement, VariableDeclarationKind};
 
+pub(crate) type StringMap = HashMap<String, String>;
+
 pub(crate) struct FieldBuffer {
     pub(crate) insts: Vec<Inst>,
     pub(crate) labels: Vec<(LabelId, usize)>,
@@ -177,7 +179,7 @@ pub struct CompileCtx {
     /// 绑定仍走 `module_dep_ns_regs`。仅含 defer 导入的 spec 登记。
     pub(crate) module_defer_ns_regs: HashMap<String, u32>,
     /// 依赖模块规范路径（按 import/export source 字符串索引）：再导出来源身份用。
-    pub(crate) module_dep_paths: HashMap<String, String>,
+    pub(crate) module_dep_paths: StringMap,
     /// 非自导入的导入局部名 → (依赖模块规范路径, 导入名)。命名空间导入的导入名为
     /// `oxide_types::MODULE_NAMESPACE_BINDING`；再导出据此重分类为间接导出。
     pub(crate) module_import_origins: HashMap<String, (String, String)>,
@@ -376,19 +378,19 @@ impl CompileCtx {
         self.scopes.symbols.pop_scope();
     }
 
-    pub(crate) fn declare(&mut self, name: &str, reg: u32, kind: VariableDeclarationKind) -> Result<(), String> {
+    pub(crate) fn declare(&mut self, name: &str, reg: u32, kind: VariableDeclarationKind) -> Result<(), CompileError> {
         self.scopes.symbols.declare(name, reg, kind)
     }
 
     pub(crate) fn declare_initialized(
         &mut self, name: &str, reg: u32, kind: VariableDeclarationKind,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         self.scopes.symbols.declare_initialized(name, reg, kind)
     }
 
     pub(crate) fn declare_predeclared(
         &mut self, name: &str, reg: u32, kind: VariableDeclarationKind,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         self.scopes.symbols.declare_predeclared(name, reg, kind)
     }
 
@@ -575,7 +577,7 @@ impl CompileCtx {
 
     /// 声明本地名为源绑定活引用的别名（模块自导入）：槽位复用源寄存器，
     /// TDZ/提升/活值/不可变全部委托源绑定。
-    pub(crate) fn add_alias(&mut self, local: &str, source: &str) -> Result<(), String> {
+    pub(crate) fn add_alias(&mut self, local: &str, source: &str) -> Result<(), CompileError> {
         self.scopes.symbols.add_alias(local, source)
     }
 
@@ -798,9 +800,11 @@ impl CompileCtx {
 
     pub(crate) fn push_label_scope(
         &mut self, name: &str, break_label: LabelId, continue_label: Option<LabelId>, completion_reg: Option<u32>,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         if self.labels.label_scopes.iter().any(|s| s.name == name) {
-            return Err(format!("SyntaxError: Label '{name}' has already been declared"));
+            return Err(CompileError::Unsupported {
+                detail: format!("SyntaxError: Label '{name}' has already been declared"),
+            });
         }
         let fd = self.labels.finally_depth;
         let fod = self.labels.for_of_depth;
@@ -829,11 +833,13 @@ impl CompileCtx {
 
     /// 登记一个待绑定标签名：该标签将作为下一个 emit 的循环（标签语句体）的
     /// continue 目标。活动集合与待绑定集合中出现重名报错。
-    pub(crate) fn queue_loop_label(&mut self, name: &str) -> Result<(), String> {
+    pub(crate) fn queue_loop_label(&mut self, name: &str) -> Result<(), CompileError> {
         if self.labels.label_scopes.iter().any(|s| s.name == name)
             || self.labels.pending_loop_labels.iter().any(|n| n == name)
         {
-            return Err(format!("SyntaxError: Label '{name}' has already been declared"));
+            return Err(CompileError::Unsupported {
+                detail: format!("SyntaxError: Label '{name}' has already been declared"),
+            });
         }
         self.labels.pending_loop_labels.push(name.to_string());
         Ok(())

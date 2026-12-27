@@ -14,6 +14,7 @@ use oxide_emit::module::{ModuleSourceLoader, ResolvedModule};
 use oxide_types::value::JsValue;
 
 use crate::support;
+use oxide_diag::CompileError;
 
 /// 求值返回完成值。JsValue 的堆对象随 VM 析构消亡，调用方只用 as_int / as_bool /
 /// is_undefined 等立即值访问器；要字符串内容走 eval_str。
@@ -49,8 +50,8 @@ struct Loader;
 impl ModuleSourceLoader for Loader {
     fn resolve(
         &mut self, _base_dir: &str, _specifier: &str, _attributes: &[(&str, &str)],
-    ) -> Result<ResolvedModule, String> {
-        Err("no deps".into())
+    ) -> Result<ResolvedModule, CompileError> {
+        Err(CompileError::Unsupported { detail: "no deps".into() })
     }
 }
 

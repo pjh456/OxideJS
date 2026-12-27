@@ -1,14 +1,17 @@
 //! 类声明语句 emit：`emit_class_declaration_statement` 声明类名并初始化类对象。
 
 use crate::{CompileCtx, Emitter};
+use oxide_diag::CompileError;
 use oxide_parser::{Statement, VariableDeclarationKind};
 
 impl Emitter {
     pub(crate) fn emit_class_declaration_statement(
         &self, stmt: &Statement, ctx: &mut CompileCtx,
-    ) -> Result<Option<u32>, String> {
+    ) -> Result<Option<u32>, CompileError> {
         let Statement::ClassDeclaration(class) = stmt else {
-            return Err("ClassDeclaration without name".into());
+            return Err(CompileError::Unsupported {
+                detail: "ClassDeclaration without name".into(),
+            });
         };
         self.emit_class_declaration(class, ctx)
     }
@@ -16,12 +19,14 @@ impl Emitter {
     /// 类声明本体：供 export 声明复用（导出声明先按普通声明 emit，再就地注册导出值）。
     pub(crate) fn emit_class_declaration(
         &self, class: &oxide_parser::Class, ctx: &mut CompileCtx,
-    ) -> Result<Option<u32>, String> {
+    ) -> Result<Option<u32>, CompileError> {
         let name = class
             .id
             .as_ref()
             .map(|id| id.name.to_string())
-            .ok_or_else(|| "ClassDeclaration without name".to_string())?;
+            .ok_or_else(|| CompileError::Unsupported {
+                detail: "ClassDeclaration without name".to_string(),
+            })?;
         let var_reg = match ctx.scopes.symbols.consume_predeclared_slot(&name) {
             Some(reg) => reg,
             None => {

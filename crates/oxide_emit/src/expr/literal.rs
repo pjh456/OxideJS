@@ -4,12 +4,13 @@
 use crate::{is_int_literal, CompileCtx, Emitter};
 use oxide_bytecode::module::Constant;
 use oxide_bytecode::opcode::OpCode;
+use oxide_diag::CompileError;
 use oxide_ir::inst::Inst;
 use oxide_ir::operand::Operand;
 use oxide_parser::Expression;
 
 impl Emitter {
-    pub(crate) fn emit_literal(&self, expr: &Expression, ctx: &mut CompileCtx) -> Result<u32, String> {
+    pub(crate) fn emit_literal(&self, expr: &Expression, ctx: &mut CompileCtx) -> Result<u32, CompileError> {
         match expr {
             Expression::NumericLiteral(n) => self.emit_numeric_literal_expression(n, ctx),
             Expression::BigIntLiteral(b) => self.emit_bigint_literal_expression(b, ctx),
@@ -23,7 +24,7 @@ impl Emitter {
 
     fn emit_numeric_literal_expression(
         &self, n: &oxide_parser::NumericLiteral, ctx: &mut CompileCtx,
-    ) -> Result<u32, String> {
+    ) -> Result<u32, CompileError> {
         let idx = if is_int_literal(n.value) {
             ctx.add_constant(Constant::Int(n.value as i32))
         } else {
@@ -36,12 +37,13 @@ impl Emitter {
 
     fn emit_bigint_literal_expression(
         &self, b: &oxide_parser::BigIntLiteral, ctx: &mut CompileCtx,
-    ) -> Result<u32, String> {
+    ) -> Result<u32, CompileError> {
         let value = if let Ok(v) = b.value.parse::<i128>() {
             num_bigint::BigInt::from(v)
         } else {
-            num_bigint::BigInt::parse_bytes(b.value.as_bytes(), 10)
-                .ok_or_else(|| format!("BigInt literal out of range: {}", b.value))?
+            num_bigint::BigInt::parse_bytes(b.value.as_bytes(), 10).ok_or_else(|| CompileError::Unsupported {
+                detail: format!("BigInt literal out of range: {}", b.value),
+            })?
         };
         let idx = ctx.add_constant(Constant::BigInt(value));
         let r = ctx.alloc_reg();
@@ -51,7 +53,7 @@ impl Emitter {
 
     pub(crate) fn emit_string_literal_expression(
         &self, s: &oxide_parser::StringLiteral, ctx: &mut CompileCtx,
-    ) -> Result<u32, String> {
+    ) -> Result<u32, CompileError> {
         let idx = ctx
             .add_constant(Constant::String(crate::shared::string_pool::pool_key_marker(&s.value, s.lone_surrogates)));
         let r = ctx.alloc_reg();
@@ -61,14 +63,14 @@ impl Emitter {
 
     fn emit_boolean_literal_expression(
         &self, b: &oxide_parser::BooleanLiteral, ctx: &mut CompileCtx,
-    ) -> Result<u32, String> {
+    ) -> Result<u32, CompileError> {
         let idx = ctx.add_constant(Constant::Boolean(b.value));
         let r = ctx.alloc_reg();
         ctx.inst(Inst::load_const(Operand::Reg(r), idx));
         Ok(r)
     }
 
-    fn emit_null_literal_expression(&self, ctx: &mut CompileCtx) -> Result<u32, String> {
+    fn emit_null_literal_expression(&self, ctx: &mut CompileCtx) -> Result<u32, CompileError> {
         let idx = ctx.add_constant(Constant::Null);
         let r = ctx.alloc_reg();
         ctx.inst(Inst::load_const(Operand::Reg(r), idx));
@@ -77,7 +79,7 @@ impl Emitter {
 
     fn emit_reg_exp_literal_expression(
         &self, lit: &oxide_parser::RegExpLiteral, ctx: &mut CompileCtx,
-    ) -> Result<u32, String> {
+    ) -> Result<u32, CompileError> {
         if let Some(raw) = &lit.raw {
             let raw_str = raw.to_string();
             if raw_str.len() >= 2 && raw_str.starts_with('/') {
@@ -87,7 +89,9 @@ impl Emitter {
                 // 非法正则字面量须在编译期报 SyntaxError（负面测试期望编译失败）。
                 // 用 regress（ECMAScript 语法）校验，避免误报 backreference/lookaround 等合法模式。
                 if regress::Regex::with_flags(&pattern, flags.as_str()).is_err() {
-                    return Err(format!("SyntaxError: Invalid regular expression: /{pattern}/{flags}"));
+                    return Err(CompileError::Unsupported {
+                        detail: format!("SyntaxError: Invalid regular expression: /{pattern}/{flags}"),
+                    });
                 }
                 // 源文本池键：静态源切片经 `pool_key_plain` 逃逸真实 FFFD（防
                 // 物化侧把裸 FFFD+hex4 误读为 surrogate marker），转义文本
@@ -116,10 +120,14 @@ impl Emitter {
                 ));
                 Ok(r)
             } else {
-                Err(format!("unsupported regexp literal: {:?}", lit))
+                Err(CompileError::Unsupported {
+                    detail: format!("unsupported regexp literal: {:?}", lit),
+                })
             }
         } else {
-            Err(format!("unsupported regexp literal: {:?}", lit))
+            Err(CompileError::Unsupported {
+                detail: format!("unsupported regexp literal: {:?}", lit),
+            })
         }
     }
 }

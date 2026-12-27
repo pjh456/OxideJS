@@ -3,6 +3,7 @@
 use crate::{CompileCtx, Emitter, FunctionBodyContext, FunctionFlags, ParamSpec};
 use oxide_bytecode::module::Constant;
 use oxide_bytecode::opcode::OpCode;
+use oxide_diag::CompileError;
 use oxide_ir::inst::Inst;
 use oxide_ir::operand::Operand;
 use oxide_parser::Statement;
@@ -10,9 +11,11 @@ use oxide_parser::Statement;
 impl Emitter {
     pub(crate) fn emit_function_declaration_statement(
         &self, stmt: &Statement, ctx: &mut CompileCtx,
-    ) -> Result<Option<u32>, String> {
+    ) -> Result<Option<u32>, CompileError> {
         let Statement::FunctionDeclaration(fd) = stmt else {
-            return Err("FunctionDeclaration without name".into());
+            return Err(CompileError::Unsupported {
+                detail: "FunctionDeclaration without name".into(),
+            });
         };
         self.emit_function_declaration(fd, ctx)
     }
@@ -20,11 +23,13 @@ impl Emitter {
     /// 函数声明本体：供 export 声明复用（导出声明先按普通声明 emit，再就地注册导出值）。
     pub(crate) fn emit_function_declaration(
         &self, fd: &oxide_parser::Function, ctx: &mut CompileCtx,
-    ) -> Result<Option<u32>, String> {
+    ) -> Result<Option<u32>, CompileError> {
         let name = if let Some(id) = &fd.id {
             id.name.to_string()
         } else {
-            return Err("FunctionDeclaration without name".into());
+            return Err(CompileError::Unsupported {
+                detail: "FunctionDeclaration without name".into(),
+            });
         };
         // 块级函数声明按入口物化状态三分（块槽预声明 Let 绑定）：
         // - 本声明已入口物化（块直接子/标签直接子体）：块槽持有本声明闭包，
@@ -269,7 +274,7 @@ impl Emitter {
     ///   只决定 CREATE_CLOSURE 在指令流中的落点。
     pub(crate) fn materialize_function_declaration(
         &self, fd: &oxide_parser::Function, name: &str, ctx: &mut CompileCtx, is_block_function: bool,
-    ) -> Result<u32, String> {
+    ) -> Result<u32, CompileError> {
         let var_reg = ctx.lookup(name)?;
         ctx.reserve_reg(var_reg);
         self.materialize_function_closure(fd, name, var_reg, ctx, true, is_block_function)?;
@@ -281,7 +286,7 @@ impl Emitter {
     /// 寄存器把闭包写回外层 var 绑定。
     pub(crate) fn materialize_function_declaration_var_only(
         &self, fd: &oxide_parser::Function, name: &str, ctx: &mut CompileCtx, is_block_function: bool,
-    ) -> Result<u32, String> {
+    ) -> Result<u32, CompileError> {
         let reg = ctx.alloc_reg();
         self.materialize_function_closure(fd, name, reg, ctx, false, is_block_function)?;
         Ok(reg)
@@ -290,7 +295,7 @@ impl Emitter {
     fn materialize_function_closure(
         &self, fd: &oxide_parser::Function, name: &str, reg: u32, ctx: &mut CompileCtx, write_slot: bool,
         is_block_function: bool,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         let mut param_names = Vec::new();
         for (idx, param) in fd.params.items.iter().enumerate() {
             match &param.pattern {

@@ -2,6 +2,7 @@
 
 use crate::{CompileCtx, Emitter};
 use oxide_bytecode::opcode::OpCode;
+use oxide_diag::CompileError;
 use oxide_ir::inst::Inst;
 use oxide_ir::operand::Operand;
 use oxide_parser::Statement;
@@ -9,7 +10,7 @@ use oxide_parser::Statement;
 impl Emitter {
     pub(crate) fn emit_do_while_statement(
         &self, stmt: &Statement, ctx: &mut CompileCtx,
-    ) -> Result<Option<u32>, String> {
+    ) -> Result<Option<u32>, CompileError> {
         let Statement::DoWhileStatement(dw) = stmt else {
             return Ok(None);
         };

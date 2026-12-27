@@ -8,6 +8,7 @@ use crate::symbol_table::ScopeKind;
 use crate::{CompileCtx, Emitter};
 use oxide_bytecode::module::Constant;
 use oxide_bytecode::opcode::OpCode;
+use oxide_diag::CompileError;
 use oxide_ir::inst::Inst;
 use oxide_ir::operand::Operand;
 use oxide_parser::{BindingPattern, Declaration, ExportDefaultDeclarationKind, Statement, VariableDeclarationKind};
@@ -397,7 +398,7 @@ impl Emitter {
     /// - 跳过 for 头声明（循环作用域由 for 分支内联 declare）。
     pub(crate) fn predeclare_lexical_declarations(
         &self, statements: &[Statement], ctx: &mut CompileCtx,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         for statement in statements {
             match statement {
                 Statement::VariableDeclaration(decl) => {
@@ -492,7 +493,7 @@ impl Emitter {
     /// 递归预声明绑定 pattern 内的全部标识符（含数组/对象/默认值解构）。
     fn predeclare_lexical_pattern(
         &self, pattern: &BindingPattern, is_const: bool, ctx: &mut CompileCtx,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         match pattern {
             BindingPattern::BindingIdentifier(bi) => {
                 let reg = ctx.alloc_reg();

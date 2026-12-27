@@ -5,12 +5,13 @@
 use crate::{symbol_table::ScopeKind, ClassElementHooks, CompileCtx, Emitter, FunctionBodyContext, FunctionFlags};
 use oxide_bytecode::module::Constant;
 use oxide_bytecode::opcode::OpCode;
+use oxide_diag::CompileError;
 use oxide_ir::inst::Inst;
 use oxide_ir::operand::Operand;
 use oxide_parser::{Class, ClassElement, Expression, MethodDefinitionKind, PropertyKey, VariableDeclarationKind};
 
 impl Emitter {
-    pub(crate) fn emit_class(&self, class: &Class, ctx: &mut CompileCtx) -> Result<u32, String> {
+    pub(crate) fn emit_class(&self, class: &Class, ctx: &mut CompileCtx) -> Result<u32, CompileError> {
         // 类表达式：类名在类体内为 const 绑定；不向调用方复用寄存器时，
         // 由 emit_class_with_binding 新建块作用域声明（TDZ），类构建完成后
         // STORE_VAR 初始化再弹出作用域，类名不泄漏到外层。
@@ -28,7 +29,7 @@ impl Emitter {
     /// 以它为构造器 `name`；具名类由 `ctor_name` 优先，不受影响。
     pub(crate) fn emit_class_with_binding(
         &self, class: &Class, ctx: &mut CompileCtx, binding_reg: Option<u32>, implicit_name: Option<&str>,
-    ) -> Result<u32, String> {
+    ) -> Result<u32, CompileError> {
         // 类定义体是严格模式代码：字段初始化/静态块/extends 表达式内嵌套函数以
         // 本 ctx 为父 ctx，类编译期间强制 strict（函数末尾恢复外层标志）。
         let saved_strict = ctx.is_strict;
@@ -84,7 +85,11 @@ impl Emitter {
                             // 同名 getter/setter 构成访问器对，复用同一私有名。
                             Some((_, _, Some(MethodDefinitionKind::Get), _)) if kind == MethodDefinitionKind::Set => {}
                             Some((_, _, Some(MethodDefinitionKind::Set), _)) if kind == MethodDefinitionKind::Get => {}
-                            Some(_) => return Err(format!("duplicate private name #{name}")),
+                            Some(_) => {
+                                return Err(CompileError::Unsupported {
+                                    detail: format!("duplicate private name #{name}"),
+                                })
+                            }
                             None => {
                                 let id = ctx.scopes.next_private_name_id;
                                 ctx.scopes.next_private_name_id = ctx.scopes.next_private_name_id.saturating_add(1);
@@ -94,7 +99,9 @@ impl Emitter {
                     }
                     if method.kind == MethodDefinitionKind::Constructor {
                         if constructor_method.is_some() {
-                            return Err("duplicate class constructor".into());
+                            return Err(CompileError::Unsupported {
+                                detail: "duplicate class constructor".into(),
+                            });
                         }
                         constructor_method = Some(method);
                     }
@@ -104,7 +111,9 @@ impl Emitter {
                     if let PropertyKey::PrivateIdentifier(private) = &prop.key {
                         let name = private.name.as_str().to_string();
                         if private_names.iter().any(|(existing, _, _, _)| existing == &name) {
-                            return Err(format!("duplicate private name #{name}"));
+                            return Err(CompileError::Unsupported {
+                                detail: format!("duplicate private name #{name}"),
+                            });
                         }
                         let id = ctx.scopes.next_private_name_id;
                         ctx.scopes.next_private_name_id = ctx.scopes.next_private_name_id.saturating_add(1);
@@ -114,7 +123,11 @@ impl Emitter {
                         instance_field_indices.push(idx);
                     }
                 }
-                ClassElement::AccessorProperty(_) => return Err("class accessor properties not yet supported".into()),
+                ClassElement::AccessorProperty(_) => {
+                    return Err(CompileError::Unsupported {
+                        detail: "class accessor properties not yet supported".into(),
+                    })
+                }
                 ClassElement::StaticBlock(_) | ClassElement::TSIndexSignature(_) => {}
             }
         }
@@ -256,11 +269,13 @@ impl Emitter {
             extra_upvalue_names.push((name.to_string(), c));
         }
 
-        let emit_instance_fields = |compiler: &Emitter, field_ctx: &mut CompileCtx| -> Result<(), String> {
+        let emit_instance_fields = |compiler: &Emitter, field_ctx: &mut CompileCtx| -> Result<(), CompileError> {
             // 先写 brand 槽（私有方法/访问器的 brand 检查依据），再初始化字段。
             if let Some(bid) = private_brand_id {
                 if brand_cell.is_none() {
-                    return Err("class brand cell missing".into());
+                    return Err(CompileError::Unsupported {
+                        detail: "class brand cell missing".into(),
+                    });
                 }
                 let brand_reg = field_ctx.alloc_reg();
                 let brand_name = format!("@@class_brand_{bid}");
@@ -268,7 +283,9 @@ impl Emitter {
                     .current_upvalue_captures
                     .iter()
                     .position(|u| u.name == brand_name)
-                    .ok_or("class brand upvalue missing")? as u16;
+                    .ok_or(CompileError::Unsupported {
+                        detail: "class brand upvalue missing".to_string(),
+                    })? as u16;
                 field_ctx.inst(Inst::new(
                     OpCode::LOAD_UPVALUE,
                     Operand::Reg(brand_reg),

@@ -14,6 +14,7 @@ use oxide_builtins_collections::{map, set};
 use oxide_builtins_host::disposable_stack;
 use oxide_builtins_typed_arrays::array_buffer;
 use oxide_builtins_typed_arrays::{data_view, typed_array};
+use oxide_diag::CompileError;
 use oxide_emit::module::{ModuleKind, ModuleSourceLoader, ResolvedModule};
 use oxide_runtime_api::module_ns;
 use oxide_runtime_api::NativeResult;
@@ -1425,10 +1426,14 @@ struct NsFileLoader;
 impl ModuleSourceLoader for NsFileLoader {
     fn resolve(
         &mut self, base_dir: &str, specifier: &str, _attributes: &[(&str, &str)],
-    ) -> Result<ResolvedModule, String> {
+    ) -> Result<ResolvedModule, CompileError> {
         let joined = std::path::Path::new(base_dir).join(specifier);
-        let full = std::fs::canonicalize(&joined).map_err(|e| format!("cannot read {specifier}: {e}"))?;
-        let source = std::fs::read_to_string(&full).map_err(|e| format!("cannot read {specifier}: {e}"))?;
+        let full = std::fs::canonicalize(&joined).map_err(|e| CompileError::Unsupported {
+            detail: format!("cannot read {specifier}: {e}"),
+        })?;
+        let source = std::fs::read_to_string(&full).map_err(|e| CompileError::Unsupported {
+            detail: format!("cannot read {specifier}: {e}"),
+        })?;
         Ok(ResolvedModule {
             source,
             path: full.to_string_lossy().into_owned(),

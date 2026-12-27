@@ -6,6 +6,7 @@
 
 use crate::{CompileCtx, Emitter};
 use oxide_bytecode::opcode::OpCode;
+use oxide_diag::CompileError;
 use oxide_ir::inst::Inst;
 use oxide_ir::operand::Operand;
 use oxide_parser::MetaProperty;
@@ -20,7 +21,9 @@ impl Emitter {
     ///
     /// # 副作用
     /// - 分配一个结果寄存器（`ctx.alloc_reg`）。
-    pub(crate) fn emit_meta_property_expression(&self, mp: &MetaProperty, ctx: &mut CompileCtx) -> Result<u32, String> {
+    pub(crate) fn emit_meta_property_expression(
+        &self, mp: &MetaProperty, ctx: &mut CompileCtx,
+    ) -> Result<u32, CompileError> {
         if mp.meta.name == "new" && mp.property.name == "target" {
             let r = ctx.alloc_reg();
             ctx.inst(Inst::new(OpCode::LOAD_VAR, Operand::Reg(r), Operand::NewTarget, Operand::None));
@@ -28,6 +31,8 @@ impl Emitter {
         }
 
         // import.meta 需要模块命名空间对象，未支持：显式报错避免静默错误结果。
-        Err("import.meta not yet supported".into())
+        Err(CompileError::Unsupported {
+            detail: "import.meta not yet supported".into(),
+        })
     }
 }

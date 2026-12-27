@@ -233,7 +233,7 @@ struct FileModuleLoader;
 impl oxide_emit::module::ModuleSourceLoader for FileModuleLoader {
     fn resolve(
         &mut self, base_dir: &str, specifier: &str, attributes: &[(&str, &str)],
-    ) -> Result<oxide_emit::module::ResolvedModule, String> {
+    ) -> Result<oxide_emit::module::ResolvedModule, oxide_diag::CompileError> {
         use oxide_emit::module::{ModuleKind, ResolvedModule};
         use std::path::{Path, PathBuf};
         let kind = attributes
@@ -251,11 +251,12 @@ impl oxide_emit::module::ModuleSourceLoader for FileModuleLoader {
         } else {
             Path::new(base_dir).join(specifier)
         };
-        let canonical = full
-            .canonicalize()
-            .map_err(|e| format!("cannot resolve module {specifier}: {e}"))?;
-        let content =
-            std::fs::read_to_string(&canonical).map_err(|e| format!("cannot read module {specifier}: {e}"))?;
+        let canonical = full.canonicalize().map_err(|e| oxide_diag::CompileError::Unsupported {
+            detail: format!("cannot resolve module {specifier}: {e}"),
+        })?;
+        let content = std::fs::read_to_string(&canonical).map_err(|e| oxide_diag::CompileError::Unsupported {
+            detail: format!("cannot read module {specifier}: {e}"),
+        })?;
         Ok(ResolvedModule {
             source: content,
             path: canonical.to_string_lossy().into_owned(),

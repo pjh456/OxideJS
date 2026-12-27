@@ -1,6 +1,7 @@
 //! 语句编译域：`emit_statement` 分发到块/控制流/声明/异常/迭代等子模块。
 
 use crate::{CompileCtx, Emitter};
+use oxide_diag::CompileError;
 use oxide_parser::Statement;
 
 pub mod basic;
@@ -13,7 +14,7 @@ pub mod switch;
 pub mod with;
 
 impl Emitter {
-    pub(crate) fn emit_statement(&self, stmt: &Statement, ctx: &mut CompileCtx) -> Result<Option<u32>, String> {
+    pub(crate) fn emit_statement(&self, stmt: &Statement, ctx: &mut CompileCtx) -> Result<Option<u32>, CompileError> {
         match stmt {
             Statement::ExpressionStatement(_) | Statement::ReturnStatement(_) | Statement::EmptyStatement(_) => {
                 self.emit_basic_domain(stmt, ctx)

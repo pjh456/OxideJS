@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use std::collections::HashSet;
 
 use oxide_bytecode::opcode::OpCode;
+use oxide_diag::CompileError;
 use oxide_emit::module::{ModuleKind, ModuleSourceLoader, ResolvedModule};
 use oxide_emit::{Constant, Emitter};
 use oxide_ir::IRFunction;
@@ -25,7 +26,7 @@ struct MemLoader {
 impl ModuleSourceLoader for MemLoader {
     fn resolve(
         &mut self, _base_dir: &str, specifier: &str, attributes: &[(&str, &str)],
-    ) -> Result<ResolvedModule, String> {
+    ) -> Result<ResolvedModule, CompileError> {
         self.resolved.push((
             specifier.to_string(),
             attributes.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
@@ -38,15 +39,20 @@ impl ModuleSourceLoader for MemLoader {
                 path: specifier.to_string(),
                 kind,
             })
-            .ok_or_else(|| format!("MemLoader 无 {specifier}"))
+            .ok_or_else(|| CompileError::Unsupported {
+                detail: format!("MemLoader 无 {specifier}"),
+            })
     }
 }
 
 /// 夹具：parse_module + emit_program_module，返回 IR 与加载器。
-fn emit_module(src: &str, path: &str, deps: &[(&str, ModuleKind, &str)]) -> Result<(IRFunction, MemLoader), String> {
+fn emit_module(
+    src: &str, path: &str, deps: &[(&str, ModuleKind, &str)],
+) -> Result<(IRFunction, MemLoader), CompileError> {
     let alloc = oxide_parser::Allocator::default();
-    let program =
-        oxide_parser::parse_module(&alloc, src).map_err(|errs| format!("parse_module 失败 {src:?}: {errs:?}"))?;
+    let program = oxide_parser::parse_module(&alloc, src).map_err(|errs| CompileError::Unsupported {
+        detail: format!("parse_module 失败 {src:?}: {errs:?}"),
+    })?;
     let mut loader = MemLoader {
         table: deps.iter().map(|(s, k, t)| (s.to_string(), (*k, t.to_string()))).collect(),
         resolved: Vec::new(),
@@ -139,7 +145,7 @@ fn circular_import_compile_error() {
         ],
     );
     assert_eq!(
-        result.err().as_deref(),
+        result.err().map(|err| err.to_string()).as_deref(),
         Some("circular module import not supported: ./a.js"),
         "Err 应来自循环检测点（自导入身份比较命中）"
     );

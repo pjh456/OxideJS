@@ -1051,6 +1051,7 @@ impl Vm {
 mod tests {
     use super::*;
     use crate::vm::Completion;
+    use oxide_diag::CompileError;
     use oxide_types::value::JsValue;
 
     fn compile(source: &str) -> oxide_bytecode::module::CompiledModule {
@@ -1402,8 +1403,10 @@ mod tests {
     impl oxide_emit::module::ModuleSourceLoader for NoopLoader {
         fn resolve(
             &mut self, _base_dir: &str, specifier: &str, _attributes: &[(&str, &str)],
-        ) -> Result<oxide_emit::module::ResolvedModule, String> {
-            Err(format!("NoopLoader 无 {specifier}"))
+        ) -> Result<oxide_emit::module::ResolvedModule, oxide_diag::CompileError> {
+            Err(CompileError::Unsupported {
+                detail: format!("NoopLoader 无 {specifier}"),
+            })
         }
     }
 

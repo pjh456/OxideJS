@@ -5,6 +5,7 @@ use crate::compile_ctx::WithSrc;
 use crate::{CompileCtx, Emitter};
 use oxide_bytecode::module::Constant;
 use oxide_bytecode::opcode::OpCode;
+use oxide_diag::CompileError;
 use oxide_ir::inst::Inst;
 use oxide_ir::operand::Operand;
 use oxide_parser::Expression;
@@ -40,15 +41,21 @@ struct EvalEnvMaterialized {
 }
 
 impl Emitter {
-    fn emit_call_expression(&self, call: &oxide_parser::CallExpression, ctx: &mut CompileCtx) -> Result<u32, String> {
+    fn emit_call_expression(
+        &self, call: &oxide_parser::CallExpression, ctx: &mut CompileCtx,
+    ) -> Result<u32, CompileError> {
         if matches!(&call.callee, Expression::Super(_)) {
             // super() 仅在构造器体词法位置合法；直接 eval 体（含其中嵌套函数）非构造器
             // StatementList，super() 为早期 SyntaxError（字段初始化器内 eval 的 super 调用）。
             if ctx.is_eval_origin {
-                return Err("super() can only be referenced in the constructor body of a derived class".into());
+                return Err(CompileError::Unsupported {
+                    detail: "super() can only be referenced in the constructor body of a derived class".into(),
+                });
             }
             if !ctx.in_derived_constructor {
-                return Err("super() only supported in derived constructors".into());
+                return Err(CompileError::Unsupported {
+                    detail: "super() only supported in derived constructors".into(),
+                });
             }
             let words = self.emit_call_args(&call.arguments, ctx)?;
             let result_reg = ctx.alloc_reg();
@@ -337,7 +344,7 @@ impl Emitter {
         Ok(result_reg)
     }
 
-    pub(crate) fn emit_call_domain(&self, expr: &Expression, ctx: &mut CompileCtx) -> Result<u32, String> {
+    pub(crate) fn emit_call_domain(&self, expr: &Expression, ctx: &mut CompileCtx) -> Result<u32, CompileError> {
         match expr {
             Expression::CallExpression(call) => self.emit_call_expression(call, ctx),
             _ => self.emit_unsupported_expression(expr, ctx),
@@ -415,7 +422,7 @@ impl Emitter {
     /// # 副作用
     /// - 消耗 dst_reg 与若干临时寄存器、常量槽；指令流追加物化序列；
     ///   写回名单返回调用方发射，本函数不发读回指令。
-    fn emit_direct_eval_env(&self, dst_reg: u32, ctx: &mut CompileCtx) -> Result<EvalEnvMaterialized, String> {
+    fn emit_direct_eval_env(&self, dst_reg: u32, ctx: &mut CompileCtx) -> Result<EvalEnvMaterialized, CompileError> {
         // 嵌套分支：调用点处于带环境的 eval 帧内时，内层 eval 的调用方环境就是
         // 外层环境对象本身（合成形参寄存器），不新建物化对象，见 emit_nested_eval_env。
         if let Some(e1_reg) = ctx.eval_env_reg() {
@@ -986,7 +993,7 @@ impl Emitter {
     ///   写回名单返回调用方发射，本函数不发读回指令。
     fn emit_nested_eval_env(
         &self, dst_reg: u32, e1_reg: u32, ctx: &mut CompileCtx,
-    ) -> Result<EvalEnvMaterialized, String> {
+    ) -> Result<EvalEnvMaterialized, CompileError> {
         let bindings = ctx.scopes.symbols.collect_visible_bindings();
         // 本帧词法名与 E1 既有名集的并集素材：内层 eval 的撞词法检查须同时看到调用方
         // 绑定（E1 既有属性）与外层 eval 代码自身的 let/const。eval 帧无继承条目，
@@ -1345,7 +1352,7 @@ impl Emitter {
     /// spread 源 = `0x8000_0000 | 寄存器号`（高位标记区分）。
     pub(crate) fn emit_call_args(
         &self, args: &[oxide_parser::Argument], ctx: &mut CompileCtx,
-    ) -> Result<Vec<u32>, String> {
+    ) -> Result<Vec<u32>, CompileError> {
         let mut words = Vec::new();
         for arg in args {
             if let Some(expr) = arg.as_expression() {

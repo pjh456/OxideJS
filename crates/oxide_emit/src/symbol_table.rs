@@ -9,6 +9,8 @@ use std::collections::HashMap;
 use oxide_diag::CompileError;
 use oxide_parser::VariableDeclarationKind;
 
+use crate::compile_ctx::StringMap;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ScopeKind {
     FunctionScope,
@@ -49,7 +51,7 @@ pub(crate) struct Binding {
 pub struct SymbolTable {
     pub(crate) scopes: Vec<Scope>,
     /// 别名本地名 → 基源绑定名（沿 re-export 链解析到最终源名）。
-    aliases: HashMap<String, String>,
+    aliases: StringMap,
 }
 
 impl Default for SymbolTable {
@@ -102,7 +104,7 @@ impl SymbolTable {
 
     /// 声明绑定：`var` 提升到函数作用域，`let`/`const` 落在当前块。
     /// 初始为未初始化态（TDZ）；重复声明报错。
-    pub fn declare(&mut self, name: &str, reg: u32, kind: VariableDeclarationKind) -> Result<(), String> {
+    pub fn declare(&mut self, name: &str, reg: u32, kind: VariableDeclarationKind) -> Result<(), CompileError> {
         let target_idx = if matches!(kind, VariableDeclarationKind::Var) {
             self.find_var_target_scope()
         } else {
@@ -111,7 +113,9 @@ impl SymbolTable {
 
         let target = &mut self.scopes[target_idx];
         if target.bindings.contains_key(name) {
-            return Err(format!("Identifier '{name}' has already been declared"));
+            return Err(CompileError::Unsupported {
+                detail: format!("Identifier '{name}' has already been declared"),
+            });
         }
         target.bindings.insert(
             name.to_string(),
@@ -252,7 +256,9 @@ impl SymbolTable {
     }
 
     /// 声明并直接标记为已初始化；绑定已存在时仅补初始化标志（供预声明路径）。
-    pub fn declare_initialized(&mut self, name: &str, reg: u32, kind: VariableDeclarationKind) -> Result<(), String> {
+    pub fn declare_initialized(
+        &mut self, name: &str, reg: u32, kind: VariableDeclarationKind,
+    ) -> Result<(), CompileError> {
         let target_idx = if matches!(kind, VariableDeclarationKind::Var) {
             self.find_var_target_scope()
         } else {
@@ -296,7 +302,7 @@ impl SymbolTable {
     /// 与 `declare` 同作用域规则，仅 `predeclared` 标志不同。
     pub(crate) fn declare_predeclared(
         &mut self, name: &str, reg: u32, kind: VariableDeclarationKind,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         let target_idx = if matches!(kind, VariableDeclarationKind::Var) {
             self.find_var_target_scope()
         } else {
@@ -304,7 +310,9 @@ impl SymbolTable {
         };
         let target = &mut self.scopes[target_idx];
         if target.bindings.contains_key(name) {
-            return Err(format!("Identifier '{name}' has already been declared"));
+            return Err(CompileError::Unsupported {
+                detail: format!("Identifier '{name}' has already been declared"),
+            });
         }
         target.bindings.insert(
             name.to_string(),
@@ -352,7 +360,7 @@ impl SymbolTable {
     ///
     /// # 副作用
     /// - 在当前最内层作用域插入别名 Binding，并登记 `aliases` 侧表。
-    pub(crate) fn add_alias(&mut self, local: &str, source: &str) -> Result<(), String> {
+    pub(crate) fn add_alias(&mut self, local: &str, source: &str) -> Result<(), CompileError> {
         let base = self.resolve_alias_base(source).to_string();
         let Some((reg, initialized)) = self
             .scopes
@@ -360,12 +368,16 @@ impl SymbolTable {
             .rev()
             .find_map(|scope| scope.bindings.get(&base).map(|binding| (binding.reg, binding.initialized)))
         else {
-            return Err(format!("alias source '{base}' is not declared"));
+            return Err(CompileError::Unsupported {
+                detail: format!("alias source '{base}' is not declared"),
+            });
         };
 
         let target = self.scopes.last_mut().expect("symbol table always has a scope");
         if target.bindings.contains_key(local) {
-            return Err(format!("Identifier '{local}' has already been declared"));
+            return Err(CompileError::Unsupported {
+                detail: format!("Identifier '{local}' has already been declared"),
+            });
         }
         target.bindings.insert(
             local.to_string(),

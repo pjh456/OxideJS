@@ -4,6 +4,7 @@
 use crate::{CompileCtx, Emitter};
 use oxide_bytecode::module::Constant;
 use oxide_bytecode::opcode::OpCode;
+use oxide_diag::CompileError;
 use oxide_ir::inst::Inst;
 use oxide_ir::operand::Operand;
 use oxide_parser::{AssignmentOperator, Expression};
@@ -21,7 +22,7 @@ impl Emitter {
     ///   求值右侧表达式），RHS 副作用改写同一绑定不影响被运算的旧值。
     fn emit_compound_identifier_static(
         &self, name: &str, op: OpCode, rhs: &Expression, ctx: &mut CompileCtx,
-    ) -> Result<u32, String> {
+    ) -> Result<u32, CompileError> {
         // const 复合赋值恒抛 TypeError（编译期拦截，值无关）；检查在读旧值之前。
         // 循环 update 段的 let/const 循环变量是 per-iteration 可变绑定，复合写同样合法，豁免。
         if !ctx.bindings.register_update_names.iter().any(|n| n == name) {
@@ -208,7 +209,7 @@ impl Emitter {
     }
 
     /// 复合赋值运算符映射到二元运算指令（super 属性写与计算成员动态路径共用）。
-    fn super_compound_op(&self, op: AssignmentOperator) -> Result<OpCode, String> {
+    fn super_compound_op(&self, op: AssignmentOperator) -> Result<OpCode, CompileError> {
         Ok(match op {
             AssignmentOperator::Addition => OpCode::ADD,
             AssignmentOperator::Subtraction => OpCode::SUB,
@@ -227,19 +228,23 @@ impl Emitter {
     }
 
     /// 复合赋值不支持运算符的错误文案（全部复合路径共用）。
-    fn compound_assign_unsupported(op: AssignmentOperator) -> String {
-        format!("compound assignment operator {:?} not supported", op)
+    fn compound_assign_unsupported(op: AssignmentOperator) -> CompileError {
+        CompileError::Unsupported {
+            detail: format!("compound assignment operator {:?} not supported", op),
+        }
     }
 
     pub(crate) fn emit_assignment_expression(
         &self, assign: &oxide_parser::AssignmentExpression, ctx: &mut CompileCtx,
-    ) -> Result<u32, String> {
+    ) -> Result<u32, CompileError> {
         if let oxide_parser::AssignmentTarget::StaticMemberExpression(member) = &assign.left {
             // super 属性写：this 先装载（GetThisBinding），键常量装载，后发 SUPER_PUT_PROP
             // （运行期 GetSuperBase 先于 ToPropertyKey，步序与 super 读对齐）。
             if matches!(&member.object, Expression::Super(_)) {
                 if assign.operator.to_logical_operator().is_some() {
-                    return Err("logical assignment to super property not supported".into());
+                    return Err(CompileError::Unsupported {
+                        detail: "logical assignment to super property not supported".into(),
+                    });
                 }
                 let this_reg = self.emit_super_this(ctx)?;
                 let prop_name = member.property.name.as_str();
@@ -330,7 +335,9 @@ impl Emitter {
             // 后发 SUPER_PUT_PROP（运行期 GetSuperBase 先于 ToPropertyKey）。
             if matches!(&member.object, Expression::Super(_)) {
                 if assign.operator.to_logical_operator().is_some() {
-                    return Err("logical assignment to super property not supported".into());
+                    return Err(CompileError::Unsupported {
+                        detail: "logical assignment to super property not supported".into(),
+                    });
                 }
                 let this_reg = self.emit_super_this(ctx)?;
                 let key_reg = self.emit_expression(&member.expression, ctx)?;
@@ -826,13 +833,17 @@ impl Emitter {
                 | oxide_parser::AssignmentTarget::ObjectAssignmentTarget(_)
         ) {
             if assign.operator != AssignmentOperator::Assign {
-                return Err("compound destructuring assignment not supported".into());
+                return Err(CompileError::Unsupported {
+                    detail: "compound destructuring assignment not supported".into(),
+                });
             }
             let val_reg = self.emit_expression(&assign.right, ctx)?;
             self.emit_assign_target(&assign.left, val_reg, ctx)?;
             Ok(val_reg)
         } else {
-            Err("assignment target not supported".into())
+            Err(CompileError::Unsupported {
+                detail: "assignment target not supported".into(),
+            })
         }
     }
 
@@ -848,7 +859,7 @@ impl Emitter {
     fn emit_computed_member_dynamic(
         &self, assign: &oxide_parser::AssignmentExpression, member: &oxide_parser::ComputedMemberExpression,
         ctx: &mut CompileCtx,
-    ) -> Result<u32, String> {
+    ) -> Result<u32, CompileError> {
         if let Some(logical_op) = assign.operator.to_logical_operator() {
             let store_label = ctx.next_label_id();
             let end_label = ctx.next_label_id();

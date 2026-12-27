@@ -7,12 +7,15 @@
 
 use crate::{CompileCtx, Emitter};
 use oxide_bytecode::opcode::OpCode;
+use oxide_diag::CompileError;
 use oxide_ir::inst::Inst;
 use oxide_ir::operand::Operand;
 use oxide_parser::{ForOfStatement, ForStatementLeft, Statement, VariableDeclarationKind};
 
 impl Emitter {
-    pub(crate) fn emit_for_of_statement(&self, stmt: &Statement, ctx: &mut CompileCtx) -> Result<Option<u32>, String> {
+    pub(crate) fn emit_for_of_statement(
+        &self, stmt: &Statement, ctx: &mut CompileCtx,
+    ) -> Result<Option<u32>, CompileError> {
         let Statement::ForOfStatement(fo) = stmt else {
             return Ok(None);
         };
@@ -22,7 +25,9 @@ impl Emitter {
         self.emit_sync_for_of_statement(fo, ctx)
     }
 
-    fn emit_sync_for_of_statement(&self, fo: &ForOfStatement, ctx: &mut CompileCtx) -> Result<Option<u32>, String> {
+    fn emit_sync_for_of_statement(
+        &self, fo: &ForOfStatement, ctx: &mut CompileCtx,
+    ) -> Result<Option<u32>, CompileError> {
         ctx.push_scope();
         let start_label = ctx.next_label_id();
         let end_label = ctx.next_label_id();
@@ -87,7 +92,9 @@ impl Emitter {
     /// 指令序列：INIT 取异步迭代器 → 循环顶 NEXT 调 next() 写 promise → `AWAIT`
     /// 挂起（恢复值经 reg 0 交付）→ LOAD_VAR 拷贝为结果对象 → DONE 检查 done →
     /// FOR_OF_NEXT 读 value → 绑定左侧 → 循环体 → CLOSE 异步收尾。
-    fn emit_for_await_of_statement(&self, fo: &ForOfStatement, ctx: &mut CompileCtx) -> Result<Option<u32>, String> {
+    fn emit_for_await_of_statement(
+        &self, fo: &ForOfStatement, ctx: &mut CompileCtx,
+    ) -> Result<Option<u32>, CompileError> {
         ctx.push_scope();
         let start_label = ctx.next_label_id();
         let end_label = ctx.next_label_id();
@@ -166,7 +173,7 @@ impl Emitter {
     /// var 保持单绑定。
     fn emit_for_of_left_assignment(
         &self, left: &ForStatementLeft, val_reg: u32, ctx: &mut CompileCtx,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         match left {
             ForStatementLeft::VariableDeclaration(decl) => {
                 let fresh_cell = !matches!(decl.kind, VariableDeclarationKind::Var);
@@ -242,7 +249,11 @@ impl Emitter {
             ForStatementLeft::ObjectAssignmentTarget(op) => {
                 self.emit_object_assignment(op, val_reg, ctx)?;
             }
-            _ => return Err("unsupported for-of left-hand side".into()),
+            _ => {
+                return Err(CompileError::Unsupported {
+                    detail: "unsupported for-of left-hand side".into(),
+                })
+            }
         }
         Ok(())
     }

@@ -33,6 +33,7 @@ oxide_types = { path = "../oxide_types" }
 oxide_runtime_api = { path = "../oxide_runtime_api" }
 oxide_kernel = { path = "../oxide_kernel" }
 oxide_bytecode = { path = "../oxide_bytecode" }
+oxide_diag = { path = "../oxide_diag" }
 num-bigint = "0.4"
 criterion = { version = "0.5", features = ["html_reports"] }
 

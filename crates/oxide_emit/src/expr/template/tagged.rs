@@ -4,13 +4,14 @@
 use crate::{CompileCtx, Emitter};
 use oxide_bytecode::module::Constant;
 use oxide_bytecode::opcode::OpCode;
+use oxide_diag::CompileError;
 use oxide_ir::inst::Inst;
 use oxide_ir::operand::Operand;
 use oxide_parser::Expression;
 impl Emitter {
     pub(crate) fn emit_tagged_template_expression(
         &self, tt: &oxide_parser::TaggedTemplateExpression, ctx: &mut CompileCtx,
-    ) -> Result<u32, String> {
+    ) -> Result<u32, CompileError> {
         // 标签求值 + receiver 绑定：成员表达式标签保留对象作 this（与 call.rs 同款
         // 约定），其余标签 this = undefined。
         let (tag_reg, this_reg) = self.emit_tagged_tag(&tt.tag, ctx)?;
@@ -78,7 +79,7 @@ impl Emitter {
     /// 标签表达式的 `(callee, this)` 对：成员表达式（静态/计算/私有字段）保留
     /// 对象作 receiver（GetThisValue(tagRef)），其余标签 this = undefined。
     /// 与 call.rs 的 `emit_call_expression` 同款求值模式。
-    fn emit_tagged_tag(&self, tag: &Expression, ctx: &mut CompileCtx) -> Result<(u32, u32), String> {
+    fn emit_tagged_tag(&self, tag: &Expression, ctx: &mut CompileCtx) -> Result<(u32, u32), CompileError> {
         let undefined_reg = {
             let idx = ctx.add_constant(Constant::Undefined);
             let r = ctx.alloc_reg();

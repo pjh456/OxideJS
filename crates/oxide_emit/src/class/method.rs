@@ -4,6 +4,7 @@
 use crate::{ClassElementHooks, CompileCtx, Emitter, FunctionBodyContext, FunctionFlags};
 use oxide_bytecode::module::Constant;
 use oxide_bytecode::opcode::OpCode;
+use oxide_diag::CompileError;
 use oxide_ir::inst::Inst;
 use oxide_ir::operand::Operand;
 use oxide_parser::{ClassElement, MethodDefinitionKind, PropertyKey};
@@ -16,7 +17,7 @@ impl Emitter {
     pub(crate) fn emit_class_methods(
         &self, elements: &[ClassElement], ctor_reg: u32, proto_reg: u32, self_binding: &[(&str, u32)],
         class_self_cell: Option<u8>, key_slots: &[Option<u8>], ctx: &mut CompileCtx,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         for (element, &key_slot) in elements.iter().zip(key_slots) {
             if let ClassElement::MethodDefinition(method) = element {
                 let method = method.as_ref();
@@ -103,7 +104,7 @@ impl Emitter {
     pub(crate) fn emit_class_method_function(
         &self, method: &oxide_parser::MethodDefinition, method_name: &str, home_reg: Operand, ctx: &mut CompileCtx,
         self_binding: &[(&str, u32)], class_self_cell: Option<u8>,
-    ) -> Result<u32, String> {
+    ) -> Result<u32, CompileError> {
         let (param_names, body_stmts) = self.extract_function_parts(method.value.as_ref())?;
         let saved_instance = ctx.in_instance_method;
         let saved_static = ctx.in_static_method;

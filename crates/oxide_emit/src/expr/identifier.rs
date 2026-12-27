@@ -17,7 +17,7 @@ impl Emitter {
     /// # 注意事项
     /// - 活读映射仅模块顶层 ctx 填充：嵌套函数内读 import 名仍走链接期快照
     ///   （`current_upvalue_captures` 不在此列，闭包内不继承映射）。
-    fn emit_static_identifier_read(&self, name: &str, ctx: &mut CompileCtx) -> Result<u32, String> {
+    fn emit_static_identifier_read(&self, name: &str, ctx: &mut CompileCtx) -> Result<u32, CompileError> {
         // 形参名 TDZ：默认值表达式内引用当前形参与其后形参是形参环境未初始化
         // 绑定，运行期抛 ReferenceError（重名形参无 TDZ，编译期集为空）。判定置于
         // 读入口最前：被捕获参数在默认值发射期经 visible_cell 回退命中 CELL_GET，
@@ -63,7 +63,7 @@ impl Emitter {
                 // TDZ：块级预声明占位后，声明点前读取编译为运行时抛 ReferenceError。
                 return self.emit_tdz_throw(&err.to_string(), ctx);
             }
-            Err(err) => return Err(err.into()),
+            Err(err) => return Err(err),
         };
         let r = ctx.alloc_reg();
         // 顶层已声明 var 裸读与未声明标识符读同形：读全局对象属性（顶层 var 的唯一
@@ -176,7 +176,7 @@ impl Emitter {
     ///   所以只有 `typeof` 的操作数求值传真。
     pub(crate) fn emit_with_dynamic_read(
         &self, name: &str, ctx: &mut CompileCtx, typeof_guard: bool,
-    ) -> Result<u32, String> {
+    ) -> Result<u32, CompileError> {
         let (key_reg, has_reg, obj_reg) = self.emit_with_has(name, ctx);
 
         let fallback_label = ctx.next_label_id();
@@ -364,7 +364,9 @@ impl Emitter {
     ///
     /// # 副作用
     /// - live 模块顶层对导出源绑定的写入追加 `__moduleSet`，同步命名空间条目。
-    pub(crate) fn emit_identifier_store(&self, name: &str, val_reg: u32, ctx: &mut CompileCtx) -> Result<(), String> {
+    pub(crate) fn emit_identifier_store(
+        &self, name: &str, val_reg: u32, ctx: &mut CompileCtx,
+    ) -> Result<(), CompileError> {
         // const 标志从符号表与 upvalue 快照派生：赋值路径对 const 再赋值统一编译期拦截。
         let const_flag: u16 = if ctx.lookup_const_flag(name) { 1 } else { 0 };
         // 循环 update 段的 let/const 循环变量是 per-iteration 可变绑定（CreateMutableBinding），
@@ -562,7 +564,7 @@ impl Emitter {
     ///   strict 抛 ReferenceError），与静态写路径同形。
     pub(crate) fn emit_with_dynamic_write(
         &self, name: &str, key_reg: u32, has_reg: u32, obj_reg: u32, val_reg: u32, ctx: &mut CompileCtx,
-    ) -> Result<(), String> {
+    ) -> Result<(), CompileError> {
         let fallback_label = ctx.next_label_id();
         let end_label = ctx.next_label_id();
         ctx.inst(Inst::jmp_if_false(has_reg, fallback_label));
@@ -636,7 +638,7 @@ impl Emitter {
 
     pub(crate) fn emit_identifier_expression(
         &self, ident: &oxide_parser::IdentifierReference, ctx: &mut CompileCtx,
-    ) -> Result<u32, String> {
+    ) -> Result<u32, CompileError> {
         let name = ident.name.as_str();
 
         // with 体内的自由标识符走动态解析（对象属性优先，回退外层）。
