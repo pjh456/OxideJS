@@ -780,10 +780,14 @@ fn zone_name_part(time_zone: &str, style: &str, ms: i64) -> String {
         "short" | "shortGeneric" => {
             if is_offset_zone {
                 format!("GMT{sign}{hh:02}")
-            } else if let Some(name) = metazone_short_en(time_zone, off) {
-                name
             } else {
-                time_zone.rsplit('/').next().unwrap_or(time_zone).to_string()
+                // 链接名先折规范区再查 metazone 表（US/Pacific 命中 America/Los_Angeles）；
+                // 表也收原始链接名（Etc/GMT0 → GMT、Etc/UCT → UTC）；都不命中取原名末段。
+                let canonical =
+                    oxide_builtins_temporal::temporal::time_zone::tz_canonical_name(time_zone).unwrap_or(time_zone);
+                metazone_short_en(canonical, off)
+                    .or_else(|| metazone_short_en(time_zone, off))
+                    .unwrap_or_else(|| time_zone.rsplit('/').next().unwrap_or(time_zone).to_string())
             }
         }
         _ => {
@@ -849,6 +853,8 @@ const METAZONE_EN: &[(&str, &str, &str, i64)] = &[
     ("Pacific/Honolulu", "HST", "HST", -36000),
     ("Africa/Cairo", "EET", "EEST", 7200),
     ("Africa/Johannesburg", "SAST", "SAST", 7200),
+    ("Etc/GMT0", "GMT", "GMT", 0),
+    ("Etc/UCT", "UTC", "UTC", 0),
 ];
 
 /// 查 IANA 区在偏移 `off` 时刻的 en metazone 简称；区不在表内返 None。

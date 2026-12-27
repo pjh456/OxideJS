@@ -171,7 +171,7 @@ fn dtf_calendar_uli() {
 /// Europe/Bratislava、Australia/Canberra、Pacific/Truk、Etc/UCT、Etc/GMT0 均保留。
 /// 只有 Temporal 面把 Europe/Bratislava 折 Prague。
 #[test]
-fn dtf_time_zone_folds_link_names() {
+fn dtf_time_zone_preserves_link_names() {
     let tz = |z: &str| {
         eval_js(&format!(
             "new Intl.DateTimeFormat(\"en\", {{timeZone:\"{z}\"}}).resolvedOptions().timeZone"

@@ -55,7 +55,7 @@ fn wall_iso_date_time(wall_ns: i128) -> IsoDateTime {
 }
 
 /// 快照缺名或未折的链接，兜底到全量 tzdata 的规范名。Etc/Ignored 快照未收录；
-/// Europe/Bratislava 快照保留原名，Temporal 折 Prague，Intl 主标识保留原名。
+/// Europe/Bratislava 快照收录但链接表不折，Temporal 折 Prague，Intl 主标识保留原名。
 const SNAPSHOT_MISSING_LINKS: &[(&str, &str)] = &[("Etc/Ignored", "Etc/UTC"), ("Europe/Bratislava", "Europe/Prague")];
 
 /// 快照缺失链接的兜底规范名（ASCII 大小写不敏感）。
@@ -73,7 +73,7 @@ fn fallback_canonical(name: &str) -> Option<&'static str> {
 /// 2. CompiledNormalizer 大小写不敏感索引取 normalized id。
 /// 3. 链接表折规范名（只折一层）。
 /// 4. 取规范名（&'static str，来自内嵌只读表）。
-pub(crate) fn tz_canonical_name(name: &str) -> Option<&'static str> {
+pub fn tz_canonical_name(name: &str) -> Option<&'static str> {
     if let Some(canonical) = fallback_canonical(name) {
         return Some(canonical);
     }
@@ -88,8 +88,8 @@ pub(crate) fn tz_canonical_name(name: &str) -> Option<&'static str> {
 }
 
 /// ASCII 大小写不敏感的 Intl timeZone 选项主标识（ECMA-402 AvailableNamedTimeZoneIdentifiers）：
-/// 保留链接名，大小写修正后返回标识本身，不折到链接目标。Europe/Bratislava 快照未收录，
-/// 返原名。Temporal 面另走 tz_canonical_name 折 Prague。
+/// 保留链接名，大小写修正后返回标识本身，不折到链接目标。Europe/Bratislava 快照收录但
+/// 链接表不折，硬编码返原名。Temporal 面另走 tz_canonical_name 折 Prague。
 pub fn tz_canonical_name_ci(name: &str) -> Option<&'static str> {
     if name.eq_ignore_ascii_case("Europe/Bratislava") {
         return Some("Europe/Bratislava");
