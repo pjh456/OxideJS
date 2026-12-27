@@ -738,7 +738,7 @@ pub fn atomics_wait_async<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         return NativeResult::Ok(wait_async_result_object(vm, false, str));
     };
     let promise = vm.atomics_new_waiter_promise();
-    vm.atomics_register_waiter(&buf, offset, promise);
+    vm.atomics_register_waiter(&buf, offset, promise, normalized);
     NativeResult::Ok(wait_async_result_object(vm, true, promise))
 }
 

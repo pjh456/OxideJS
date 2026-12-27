@@ -32,12 +32,14 @@ impl Vm {
     /// # 注意事项
     /// 调用方须传登记时刻视图的 `buffer` 共享缓冲；run 边界清本 realm 条目
     /// （`clear_execution_state`），清位后 promise 无强根自然回收。
-    pub fn atomics_register_waiter(&mut self, buffer: &Arc<SharedBuffer>, offset: usize, promise: JsValue) {
+    pub fn atomics_register_waiter(
+        &mut self, buffer: &Arc<SharedBuffer>, offset: usize, promise: JsValue, timeout_ms: f64,
+    ) {
         if let Some(slot) = self.host_atomics {
-            (slot.register_waiter)(self, buffer, offset, promise);
+            (slot.register_waiter)(self, buffer, offset, promise, timeout_ms);
             return;
         }
-        self.host_waiters.register(buffer, offset, promise, self.realm_id());
+        self.host_waiters.register(buffer, offset, promise, self.realm_id(), timeout_ms);
     }
 
     /// 唤醒 (共享缓冲, 偏移) 处登记的前 `count` 个 waiter（`<= 0` 不唤醒、`+Inf`

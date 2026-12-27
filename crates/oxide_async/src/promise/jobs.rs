@@ -17,7 +17,15 @@ impl Vm {
     /// - 单任务抛错不中断 drain（未处理拒绝按规范不可见）。
     pub fn drain_microtasks(&mut self) {
         let mut count = 0usize;
-        while let Some(job) = self.job_queue.pop_front() {
+        loop {
+            // 每轮先结算已到期的 waitAsync waiter（"timed-out"），其反应入队后随本轮处理。
+            #[cfg(feature = "host")]
+            {
+                let this: *mut Vm = self;
+                // SAFETY: self 独占借用，expire 期间 Vm 不移动。
+                unsafe { (*this).host_waiters.expire(&mut *this) };
+            }
+            let Some(job) = self.job_queue.pop_front() else { break };
             count += 1;
             if count > MAX_DRAIN_JOBS {
                 vm_warn!("drain_microtasks: exceeded {MAX_DRAIN_JOBS} microtasks, aborting");

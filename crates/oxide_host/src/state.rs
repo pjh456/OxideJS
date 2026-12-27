@@ -24,9 +24,9 @@ pub fn host_atomics_slot() -> HostAtomicsSlot {
     }
 }
 
-fn register_waiter(vm: &mut Vm, buffer: &Arc<SharedBuffer>, offset: usize, promise: JsValue) {
+fn register_waiter(vm: &mut Vm, buffer: &Arc<SharedBuffer>, offset: usize, promise: JsValue, timeout_ms: f64) {
     let realm = vm.realm_id();
-    vm.host_waiters.register(buffer, offset, promise, realm);
+    vm.host_waiters.register(buffer, offset, promise, realm, timeout_ms);
 }
 
 fn wake_waiters(vm: &mut Vm, buffer: &Arc<SharedBuffer>, offset: usize, count: f64) -> usize {
@@ -112,8 +112,10 @@ impl HostAtomics for HostWaiterHost {
         // 服务宿主侧不经 Vm 的登记路径，返回 undefined 占位。
         JsValue::undefined()
     }
-    fn atomics_register_waiter(&mut self, buffer: &Arc<SharedBuffer>, offset: usize, promise: JsValue) {
-        self.waiters.register(buffer, offset, promise, self.realm);
+    fn atomics_register_waiter(
+        &mut self, buffer: &Arc<SharedBuffer>, offset: usize, promise: JsValue, timeout_ms: f64,
+    ) {
+        self.waiters.register(buffer, offset, promise, self.realm, timeout_ms);
     }
     fn atomics_wake_waiters(&mut self, buffer: &Arc<SharedBuffer>, offset: usize, count: f64) -> usize {
         // 存储层无 Vm：只出队计数不结算；真实唤醒经 Vm 槽路径结算 "ok"。

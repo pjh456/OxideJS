@@ -12,7 +12,7 @@ pub trait HostAtomics {
     fn atomics_new_waiter_promise(&mut self) -> JsValue;
     /// 登记 waitAsync waiter：键 = (共享缓冲地址, 元素字节偏移)，同键 FIFO 追加，
     /// 条目带登记 realm。
-    fn atomics_register_waiter(&mut self, buffer: &Arc<SharedBuffer>, offset: usize, promise: JsValue);
+    fn atomics_register_waiter(&mut self, buffer: &Arc<SharedBuffer>, offset: usize, promise: JsValue, timeout_ms: f64);
     /// 唤醒 (共享缓冲, 偏移) 处登记的前 `count` 个 waiter（`<= 0` 不唤醒、`+Inf`
     /// 全唤醒）：本 realm 逐个以 "ok" 结算（反应入队随 run 收尾 drain），远端
     /// realm 计数并发 Wake 邮件；返回唤醒数。

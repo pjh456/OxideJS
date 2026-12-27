@@ -70,6 +70,7 @@ pub(crate) struct WaiterEntry {
     pub(crate) realm: u32,
     pub(crate) buffer: Arc<SharedBuffer>,
     pub(crate) woken: bool,
+    pub(crate) deadline: Option<std::time::Instant>,
 }
 
 /// 跨线程包装：promise 是 session 堆指针，只属登记它的那一个 realm 线程；
@@ -91,7 +92,15 @@ pub struct HostWaiterStore;
 
 impl HostWaiterStore {
     /// 登记 waitAsync waiter：同键 FIFO 追加，条目带 realm 编号与缓冲强引用。
-    pub fn register(&self, buffer: &Arc<SharedBuffer>, offset: usize, promise: JsValue, realm: u32) {
+    /// `timeout_ms` 为归一后的超时毫秒（`<= 0` 或 `+Inf` 不设截止）；到期由
+    /// drain 的过期扫描以 "timed-out" 结算。
+    pub fn register(&self, buffer: &Arc<SharedBuffer>, offset: usize, promise: JsValue, realm: u32, timeout_ms: f64) {
+        let deadline = if timeout_ms.is_finite() && timeout_ms > 0.0 {
+            let secs = timeout_ms / 1000.0;
+            Some(std::time::Instant::now() + std::time::Duration::from_secs_f64(secs))
+        } else {
+            None
+        };
         let mut table = GLOBAL_WAITERS.lock();
         table
             .entry((Arc::as_ptr(buffer) as usize, offset))
@@ -101,6 +110,7 @@ impl HostWaiterStore {
                 realm,
                 buffer: Arc::clone(buffer),
                 woken: false,
+                deadline,
             });
     }
 
@@ -212,6 +222,38 @@ impl HostWaiterStore {
         table.retain(|_, entries| !entries.is_empty());
     }
 
+    /// 结算 `realm` 已到期的 waitAsync waiter 为 "timed-out"（未被 notify 标记
+    /// 且 `deadline` 已过）。drain 每轮调用；返回结算数。
+    pub fn expire(&self, vm: &mut Vm) -> usize {
+        let realm = vm.realm_id();
+        let mut woken: Vec<JsValue> = Vec::new();
+        let now = std::time::Instant::now();
+        let mut table = GLOBAL_WAITERS.lock();
+        for entries in table.values_mut() {
+            let mut i = 0;
+            while i < entries.len() {
+                let take =
+                    entries[i].realm == realm && !entries[i].woken && entries[i].deadline.is_some_and(|d| d <= now);
+                if take {
+                    woken.push(entries.remove(i).promise.0);
+                } else {
+                    i += 1;
+                }
+            }
+        }
+        table.retain(|_, entries| !entries.is_empty());
+        drop(table);
+        let n = woken.len();
+        if n == 0 {
+            return 0;
+        }
+        let ok = vm.new_string("timed-out");
+        for promise in woken {
+            let _ = vm.fulfill_promise(promise, ok);
+        }
+        n
+    }
+
     /// 顺序枚举 `realm` 登记的 promise（GC 根标根，调用方包
     /// `RootGroup::AtomicsWaiters`）。
     pub fn mark(&self, realm: u32, mut f: impl FnMut(JsValue)) {
@@ -298,8 +340,8 @@ impl HostListenerStore {
 /// 方法直读直写 Vm 持有的存储（同一语义）。
 #[derive(Clone, Copy)]
 pub struct HostAtomicsSlot {
-    /// 登记 waitAsync waiter（同键 FIFO 追加，条目带登记 realm）。
-    pub register_waiter: fn(&mut Vm, &Arc<SharedBuffer>, usize, JsValue),
+    /// 登记 waitAsync waiter（同键 FIFO 追加，条目带登记 realm 与超时截止）。
+    pub register_waiter: fn(&mut Vm, &Arc<SharedBuffer>, usize, JsValue, f64),
     /// 唤醒 (共享缓冲, 偏移) 处前 count 个 waiter：本 realm 逐个以 "ok" 结算，
     /// 远端计数并发 Wake 邮件，返回唤醒数。
     pub wake_waiters: fn(&mut Vm, &Arc<SharedBuffer>, usize, f64) -> usize,

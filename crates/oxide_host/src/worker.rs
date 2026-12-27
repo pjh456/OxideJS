@@ -1315,4 +1315,83 @@ mod tests {
         vm.shutdown_workers();
         let _ = std::fs::remove_file(&worker_path);
     }
+
+    /// 连续 notify 不重复计远端条目：第一次计 1 条并标记，第二次计下一条，
+    /// 第三次返 0（全部已标记）。
+    #[test]
+    fn wake_consecutive_notify_counts_remote_once() {
+        let mut vm = vm_with_compiler();
+        let buf = Arc::new(oxide_kernel::SharedBuffer::new(
+            Arc::new(oxide_kernel::SharedBufferLedger::new()),
+            vec![0u8; 64],
+        ));
+        let off = 32;
+        vm.host_waiters.register(&buf, off, JsValue::int(1), 99, 0.0);
+        vm.host_waiters.register(&buf, off, JsValue::int(2), 99, 0.0);
+        let this: *mut Vm = &mut vm;
+        let n1 = unsafe { (*this).host_waiters.wake(&mut *this, &buf, off, 1.0) };
+        let n2 = unsafe { (*this).host_waiters.wake(&mut *this, &buf, off, 1.0) };
+        let n3 = unsafe { (*this).host_waiters.wake(&mut *this, &buf, off, 1.0) };
+        assert_eq!((n1, n2, n3), (1, 1, 0), "连续 notify 只计未标记条目");
+        vm.host_waiters.clear(99);
+    }
+
+    /// 多 agent 的 Wake 按 realm 分流：主线程 notify 结算本 realm 并标记远端，
+    /// agent 只结算本 realm 已标记条目，未标记条目留表不计。
+    #[test]
+    fn wake_split_by_realm_across_agents() {
+        crate::register_specs_once();
+        crate::register_host_hooks();
+        let core = KernelCore::new(KernelConfig::minimal());
+        let mut vm_main = Vm::with_kernel_core(Arc::clone(&core));
+        let mut vm_agent = Vm::with_kernel_core(core);
+        let buf = Arc::new(oxide_kernel::SharedBuffer::new(
+            Arc::new(oxide_kernel::SharedBufferLedger::new()),
+            vec![0u8; 64],
+        ));
+        let off = 24;
+        vm_main
+            .run(&Arc::new(compile_script(
+                "globalThis.pMain = new Promise(function(r) { globalThis.rMain = r; }); globalThis.pMain.then(function(v) { globalThis.mainSettled = v; });",
+            )))
+            .expect("主脚本应运行");
+        vm_agent
+            .run(&Arc::new(compile_script(
+                "globalThis.pAgent = new Promise(function(r) { globalThis.rAgent = r; }); globalThis.pAgent.then(function(v) { globalThis.agentSettled = v; }); globalThis.pAgent2 = new Promise(function(r) { globalThis.rAgent2 = r; }); globalThis.pAgent2.then(function(v) { globalThis.agentSettled2 = v; });",
+            )))
+            .expect("agent 脚本应运行");
+        let p_main = global_value_opt(&vm_main, "pMain").expect("pMain 应存在");
+        let p_agent = global_value_opt(&vm_agent, "pAgent").expect("pAgent 应存在");
+        let p_agent2 = global_value_opt(&vm_agent, "pAgent2").expect("pAgent2 应存在");
+        vm_main.host_waiters.register(&buf, off, p_main, vm_main.realm_id(), 0.0);
+        vm_agent.host_waiters.register(&buf, off, p_agent, vm_agent.realm_id(), 0.0);
+        // 主线程 notify 计 2：本 realm 结算，远端标记留表。存储借用与 Vm 借用经裸指针拆开。
+        let this: *mut Vm = &mut vm_main;
+        let n = unsafe { (*this).host_waiters.wake(&mut *this, &buf, off, 2.0) };
+        assert_eq!(n, 2, "notify 应计本 realm + 远端各 1");
+        // run() 开头清 job_queue，本 realm 反应用 drain_microtasks 直接排空。
+        vm_main.drain_microtasks();
+        assert_eq!(
+            vm_main
+                .lookup_str(global_value_opt(&vm_main, "mainSettled").expect("mainSettled 应被结算"))
+                .expect("mainSettled 应可读"),
+            "ok",
+            "本 realm 条目应以 ok 结算"
+        );
+        // agent 结算本 realm 已标记条目（atomics_wake_realm_waiters 内部 drain）。
+        vm_agent.atomics_wake_realm_waiters(Arc::as_ptr(&buf) as usize, off, 2.0);
+        assert_eq!(
+            vm_agent
+                .lookup_str(global_value_opt(&vm_agent, "agentSettled").expect("agentSettled 应被结算"))
+                .expect("agentSettled 应可读"),
+            "ok",
+            "远端已标记条目应由 agent 结算"
+        );
+        // 未标记条目不计：agent 新登记一条后 wake_realm 不结算它。
+        vm_agent.host_waiters.register(&buf, off, p_agent2, vm_agent.realm_id(), 0.0);
+        vm_agent.atomics_wake_realm_waiters(Arc::as_ptr(&buf) as usize, off, 1.0);
+        assert!(global_value_opt(&vm_agent, "agentSettled2").is_none(), "未标记条目不应被 wake_realm 结算");
+        vm_main.host_waiters.clear(vm_main.realm_id());
+        vm_agent.host_waiters.clear(vm_agent.realm_id());
+    }
 }
