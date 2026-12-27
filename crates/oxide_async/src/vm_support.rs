@@ -847,7 +847,7 @@ impl Vm {
         let right_ptr = right.as_string_ptr_mut();
         // SAFETY: new_cons 的调用方（本函数）负责保证子节点随节点存活。
         let ptr = Box::into_raw(Box::new(unsafe { JsString::new_cons(left_ptr, right_ptr) }));
-        // SAFETY: ptr 指向刚创建的存活节点，账目口径 = 单元数 × 2。
+        // SAFETY: ptr 指向刚创建的存活节点，账目口径 = 节点尺寸 + 右子账目（增量）。
         let bytes = unsafe { (*ptr).payload_bytes() };
         self.register_session_string(ptr, bytes)
     }

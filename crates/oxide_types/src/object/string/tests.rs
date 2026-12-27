@@ -49,7 +49,8 @@ fn js_string_layout_anchor_and_tags() {
     assert!(cons.is_cons());
     assert_eq!(cons.tag, TAG_CONS);
     assert_eq!(cons.utf16_len(), 4, "Cons 单元长构造期 eager 归纳");
-    assert_eq!(cons.payload_bytes(), 8);
+    // 增量账目：节点尺寸 + 右子账目（"cd" Flat 2 字节），不含左子。
+    assert_eq!(cons.payload_bytes(), std::mem::size_of::<ConsNode>() + 2);
     assert!(!cons.has_lone_surrogate());
     // Cons 扁平化产物恒 FlatU16：units 零拷贝借用来自缓存。
     let u16_node = cons.units().into_owned();

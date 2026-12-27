@@ -1,5 +1,5 @@
 // 拼接 rope 链留存：对 200 字节字面量重复二元拼接，形成深 Cons 链
-// 每链节点账目按拼接逻辑长度计，报告值高于实际字节足迹；
+// 每链节点账目按增量计（节点尺寸 + 右子账目），链总账随节点数线性增长；
 // 链自顶层 var 驻留，节点地址稳定不搬移
 var piece =
   "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx";

@@ -14,7 +14,7 @@ const MEMORY_BENCH_NOTES: &str = "\nMemory benchmark cases (mem_*):\n
   mem_cross_call_retain   Cross-call retention: global store accumulates 30000 records over 30000 calls
   mem_map_retain          Native-box edges: Map holds 20000 string keys and object values
   mem_set_retain          Native-box edges: Set holds 20000 objects, each with a payload string
-  mem_string_rope         Rope chain retention: repeated binary concatenation builds a deep Cons chain (logical length accounting)
+  mem_string_rope         Rope chain retention: repeated binary concatenation builds a deep Cons chain (incremental accounting)
 
 Accounting: Peak B and Ret B are session-heap accounts (object headers, heap data, live strings). BigInt is excluded
 from this account and reported separately by the single-run allocation formula. Epoch-arena temporary retention is

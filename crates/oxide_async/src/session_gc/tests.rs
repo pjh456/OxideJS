@@ -2,7 +2,7 @@
 use oxide_compiler::compiler::Compiler;
 use oxide_kernel::kernel::{KernelConfig, KernelCore};
 use oxide_parser::Allocator;
-use oxide_types::object::JsObject;
+use oxide_types::object::{ConsNode, JsObject};
 use oxide_types::value::JsValue;
 
 use std::sync::Arc;
@@ -1663,6 +1663,46 @@ fn strings_only_collection_byte_accounting_matches_survivors() {
     let expected = size_of::<JsObject>() + (size_of::<JsString>() + unsafe { (*live_ptr).payload_bytes() });
     assert_eq!(vm.realm.gc.borrow().session_bytes_allocated, expected);
     assert!(!vm.realm.gc.borrow().session_string_ptrs.contains(&dead.as_string_ptr_mut()));
+}
+
+#[test]
+fn cons_chain_accounting_is_incremental_and_linear() {
+    // 100 节点拼接链：每节点账目 = JsString 头 + ConsNode 尺寸 + 右子账目，
+    // 不重复计左子与祖先，总账随节点数线性增长。
+    let mut vm = vm_with_threshold(usize::MAX);
+    let piece = vm.new_string_owned("x".repeat(64));
+    let mut chain = vm.new_string_owned("seed_seed_seed".to_string());
+    let before = vm.realm.gc.borrow().session_bytes_allocated;
+    for _ in 0..100 {
+        chain = vm.new_cons_string(chain, piece);
+    }
+    let total = vm.realm.gc.borrow().session_bytes_allocated - before;
+    let per_node = size_of::<JsString>() + size_of::<ConsNode>() + 64;
+    assert_eq!(total, 100 * per_node);
+    assert_eq!(unsafe { (*chain.as_string_ptr_mut()).as_lossy_str() }.len(), 14 + 6400);
+}
+
+#[test]
+fn cons_chain_survives_gc_with_incremental_accounting() {
+    // GC 后按存活重算账目：串清扫与分配走同一增量公式，链存活且内容完整。
+    let mut vm = vm_with_threshold(1);
+    let piece = vm.new_string_owned("x".repeat(64));
+    vm.regs[0] = piece;
+    let mut chain = vm.new_string_owned("seed_seed_seed".to_string());
+    vm.regs[1] = chain;
+    for _ in 0..10 {
+        chain = vm.new_cons_string(chain, piece);
+    }
+    vm.regs[1] = chain;
+    vm.maybe_collect_session_strings();
+
+    // 存活 = seed + piece + 10 个 Cons 节点；账目 = 12 个头 + 右子字节 × 11
+    // （piece 一次 + 每节点右子一次）+ 10 个节点尺寸。
+    let expected = size_of::<JsString>() * 12 + 14 + 64 * 11 + size_of::<ConsNode>() * 10;
+    assert_eq!(vm.realm.gc.borrow().session_bytes_allocated, expected);
+    let chain_ptr = chain.as_string_ptr_mut();
+    assert!(vm.realm.gc.borrow().session_string_ptrs.contains(&chain_ptr));
+    assert_eq!(unsafe { (*chain_ptr).as_lossy_str() }.len(), 14 + 640);
 }
 
 #[test]

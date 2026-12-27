@@ -17,7 +17,7 @@ use std::sync::OnceLock;
 ///   CONCAT_N 产物保持此形态；内容无孤立 surrogate（UTF-8 合法性天然保证）；
 /// - `TAG_FLAT_U16`：UTF-16 单元载荷（`Vec<u16>`，ptr/len/cap 与 String 同形），
 ///   承载含孤立 surrogate 的任意单元序列——`String` 在结构上不可表示该内容；
-/// - `TAG_CONS`（rope）：指向 [`ConsNode`] 载荷（左右子裸指针 + O(1) 单元长 +
+/// - `TAG_CONS`（rope）：指向 [`ConsNode`] 载荷（左右子裸指针 + O(1) 增量账目 +
 ///   惰性扁平化缓存）。二元 `+`/`+=` 拼接 O(1) 链接不拷贝文本，单元序列在
 ///   首次消费时扁平化并原子发布。
 ///
@@ -92,7 +92,7 @@ impl Drop for JsString {
     }
 }
 
-/// Cons（rope）节点的载荷：左右子节点指针 + O(1) 拼接单元长 + 扁平化产物缓存。
+/// Cons（rope）节点的载荷：左右子节点指针 + O(1) 增量账目 + 扁平化产物缓存。
 ///
 /// 独立于 `JsString` 分配，使 Flat 路径的 `JsString` 保持 32B 结构（tag 并入
 /// 尾部填充位，见其尺寸断言）；仅超过阈值的拼接（`Vm::new_cons_string`）才
@@ -103,9 +103,9 @@ impl Drop for JsString {
 pub struct ConsNode {
     left: *const JsString,
     right: *const JsString,
-    /// 拼接 UTF-16 单元长：构造时 = left.utf16_len() + right.utf16_len()（各 O(1)），
-    /// 免递归求长、不触发扁平化。
-    unit_len: u32,
+    /// GC 增量账目：构造时 = 本节点尺寸 + 右子 `payload_bytes`（右子账目已含
+    /// 其子树，故链总账 = 各节点开销 + 最右叶子，O(n) 不随链深平方增长）。
+    accounted: usize,
     /// 扁平化产物缓存：首次单元消费时分配整块 FlatU16 产物并原子发布（OnceLock）。
     /// 产物不进 session 主表，生命周期挂本节点——GC 传播保证其随父存活，
     /// 释放节点时连带释放。
@@ -208,10 +208,12 @@ impl JsString {
         // 子节点单元长各 O(1)（Flat 懒扫描首取后缓存 / FlatU16 直读 / Cons 归纳）：
         // 链接成本 = 子节点首取扫描，非本链 O(n)。
         let unit_len = (*left).utf16_len() + (*right).utf16_len();
+        // 增量账目 O(1)：右子账目构造期已缓存，链上不再重复计左子与祖先。
+        let accounted = std::mem::size_of::<ConsNode>() + (*right).payload_bytes();
         let node = Box::into_raw(Box::new(ConsNode {
             left,
             right,
-            unit_len,
+            accounted,
             flat_cache: OnceLock::new(),
         }));
         let mut payload = [0u64; 3];
@@ -367,12 +369,13 @@ impl JsString {
     }
 
     /// 载荷的记账字节数（GC 记账使用的字节数）：Flat = UTF-8 内容字节；
-    /// FlatU16 / Cons = 单元数 × 2。
+    /// FlatU16 = 单元数 × 2；Cons = 构造期缓存的增量账目（节点尺寸 + 右子
+    /// 账目），链总账随节点数线性增长。
     pub fn payload_bytes(&self) -> usize {
         match self.tag {
             TAG_FLAT => self.flat_ref().len(),
             TAG_FLAT_U16 => self.flat_u16_ref().len() * 2,
-            TAG_CONS => (unsafe { (*self.cons_ptr()).unit_len as usize }) * 2,
+            TAG_CONS => unsafe { (*self.cons_ptr()).accounted },
             _ => unreachable!(),
         }
     }
