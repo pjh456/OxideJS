@@ -25,8 +25,9 @@ pub fn host_atomics_slot() -> HostAtomicsSlot {
 }
 
 fn register_waiter(vm: &mut Vm, buffer: &Arc<SharedBuffer>, offset: usize, promise: JsValue, timeout_ms: f64) {
+    let core = Arc::as_ptr(&vm.kernel_core) as usize;
     let realm = vm.realm_id();
-    vm.host_waiters.register(buffer, offset, promise, realm, timeout_ms);
+    vm.host_waiters.register(buffer, offset, promise, core, realm, timeout_ms);
 }
 
 fn wake_waiters(vm: &mut Vm, buffer: &Arc<SharedBuffer>, offset: usize, count: f64) -> usize {
@@ -37,12 +38,14 @@ fn wake_waiters(vm: &mut Vm, buffer: &Arc<SharedBuffer>, offset: usize, count: f
 }
 
 fn clear_waiters(vm: &mut Vm, realm: u32) {
-    vm.host_waiters.clear(realm);
+    let core = Arc::as_ptr(&vm.kernel_core) as usize;
+    vm.host_waiters.clear(core, realm);
 }
 
 fn mark_waiters(vm: &Vm, f: &mut dyn FnMut(JsValue)) {
+    let core = Arc::as_ptr(&vm.kernel_core) as usize;
     let realm = vm.realm_id();
-    vm.host_waiters.mark(realm, f);
+    vm.host_waiters.mark(core, realm, f);
 }
 
 /// 建 `HostEventSlot`：指向本 crate 的监听器存储入口。
@@ -87,6 +90,8 @@ fn mark_callbacks(vm: &Vm, f: &mut dyn FnMut(JsValue)) {
 pub struct HostWaiterHost {
     /// 等待者存储实例。
     pub waiters: HostWaiterStore,
+    /// 登记 kernel 身份（宿主侧无 Vm，构造时给定；缺省 0）。
+    pub core: usize,
     /// 登记 realm 编号（宿主侧无 Vm，构造时给定；缺省 0 即主 realm）。
     pub realm: u32,
 }
@@ -97,10 +102,11 @@ impl HostWaiterHost {
         Self::default()
     }
 
-    /// 建空包装并指定登记 realm 编号。
-    pub fn with_realm(realm: u32) -> Self {
+    /// 建空包装并指定登记 kernel 身份与 realm 编号。
+    pub fn with_realm(core: usize, realm: u32) -> Self {
         Self {
             waiters: HostWaiterStore,
+            core,
             realm,
         }
     }
@@ -115,11 +121,18 @@ impl HostAtomics for HostWaiterHost {
     fn atomics_register_waiter(
         &mut self, buffer: &Arc<SharedBuffer>, offset: usize, promise: JsValue, timeout_ms: f64,
     ) {
-        self.waiters.register(buffer, offset, promise, self.realm, timeout_ms);
+        self.waiters
+            .register(buffer, offset, promise, self.core, self.realm, timeout_ms);
     }
     fn atomics_wake_waiters(&mut self, buffer: &Arc<SharedBuffer>, offset: usize, count: f64) -> usize {
         // 存储层无 Vm：只出队计数不结算；真实唤醒经 Vm 槽路径结算 "ok"。
-        oxide_async::atomics::host_waiters_drain_realm(Arc::as_ptr(buffer) as usize, offset, count, self.realm)
+        oxide_async::atomics::host_waiters_drain_realm(
+            Arc::as_ptr(buffer) as usize,
+            offset,
+            count,
+            self.core,
+            self.realm,
+        )
     }
     fn agent_can_block(&self) -> bool {
         // 存储层无 realm 旗标：恒可挂起（CanBlockIsFalse 经 Vm 字段生效）。

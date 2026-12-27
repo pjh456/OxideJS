@@ -111,7 +111,7 @@ fn worker_event_loop(
     }
 
     // 退出前清本 realm 的 waitAsync 条目：全局表进程级，残留条目悬垂。
-    vm.host_waiters.clear(vm.realm_id());
+    vm.host_waiters.clear(Arc::as_ptr(&vm.kernel_core) as usize, vm.realm_id());
     // 退出：drop(vm) 触发 Drop for Vm → Drop for Realm（per-realm 收尾）。
     drop(vm);
     vm_debug!("worker: event loop exited");
@@ -1326,14 +1326,15 @@ mod tests {
             vec![0u8; 64],
         ));
         let off = 32;
-        vm.host_waiters.register(&buf, off, JsValue::int(1), 99, 0.0);
-        vm.host_waiters.register(&buf, off, JsValue::int(2), 99, 0.0);
+        let core = Arc::as_ptr(&vm.kernel_core) as usize;
+        vm.host_waiters.register(&buf, off, JsValue::int(1), core, 99, 0.0);
+        vm.host_waiters.register(&buf, off, JsValue::int(2), core, 99, 0.0);
         let this: *mut Vm = &mut vm;
         let n1 = unsafe { (*this).host_waiters.wake(&mut *this, &buf, off, 1.0) };
         let n2 = unsafe { (*this).host_waiters.wake(&mut *this, &buf, off, 1.0) };
         let n3 = unsafe { (*this).host_waiters.wake(&mut *this, &buf, off, 1.0) };
         assert_eq!((n1, n2, n3), (1, 1, 0), "连续 notify 只计未标记条目");
-        vm.host_waiters.clear(99);
+        vm.host_waiters.clear(core, 99);
     }
 
     /// 多 agent 的 Wake 按 realm 分流：主线程 notify 结算本 realm 并标记远端，
@@ -1363,8 +1364,22 @@ mod tests {
         let p_main = global_value_opt(&vm_main, "pMain").expect("pMain 应存在");
         let p_agent = global_value_opt(&vm_agent, "pAgent").expect("pAgent 应存在");
         let p_agent2 = global_value_opt(&vm_agent, "pAgent2").expect("pAgent2 应存在");
-        vm_main.host_waiters.register(&buf, off, p_main, vm_main.realm_id(), 0.0);
-        vm_agent.host_waiters.register(&buf, off, p_agent, vm_agent.realm_id(), 0.0);
+        vm_main.host_waiters.register(
+            &buf,
+            off,
+            p_main,
+            Arc::as_ptr(&vm_main.kernel_core) as usize,
+            vm_main.realm_id(),
+            0.0,
+        );
+        vm_agent.host_waiters.register(
+            &buf,
+            off,
+            p_agent,
+            Arc::as_ptr(&vm_agent.kernel_core) as usize,
+            vm_agent.realm_id(),
+            0.0,
+        );
         // 主线程 notify 计 2：本 realm 结算，远端标记留表。存储借用与 Vm 借用经裸指针拆开。
         let this: *mut Vm = &mut vm_main;
         let n = unsafe { (*this).host_waiters.wake(&mut *this, &buf, off, 2.0) };
@@ -1388,10 +1403,21 @@ mod tests {
             "远端已标记条目应由 agent 结算"
         );
         // 未标记条目不计：agent 新登记一条后 wake_realm 不结算它。
-        vm_agent.host_waiters.register(&buf, off, p_agent2, vm_agent.realm_id(), 0.0);
+        vm_agent.host_waiters.register(
+            &buf,
+            off,
+            p_agent2,
+            Arc::as_ptr(&vm_agent.kernel_core) as usize,
+            vm_agent.realm_id(),
+            0.0,
+        );
         vm_agent.atomics_wake_realm_waiters(Arc::as_ptr(&buf) as usize, off, 1.0);
         assert!(global_value_opt(&vm_agent, "agentSettled2").is_none(), "未标记条目不应被 wake_realm 结算");
-        vm_main.host_waiters.clear(vm_main.realm_id());
-        vm_agent.host_waiters.clear(vm_agent.realm_id());
+        vm_main
+            .host_waiters
+            .clear(Arc::as_ptr(&vm_main.kernel_core) as usize, vm_main.realm_id());
+        vm_agent
+            .host_waiters
+            .clear(Arc::as_ptr(&vm_agent.kernel_core) as usize, vm_agent.realm_id());
     }
 }

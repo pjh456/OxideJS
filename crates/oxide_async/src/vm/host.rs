@@ -61,12 +61,15 @@ pub struct HostWorkerSlot {
     pub shutdown_workers: fn(&mut Vm),
 }
 
-/// waitAsync 表条目：promise（属单 realm 线程）+ 登记 realm 编号 + 共享缓冲
-/// 强引用 + 已唤醒标记。强引用持住缓冲（条目在表期间地址不被复用，防误醒）；
-/// 标记区分本表内已被 notify 计数、待 worker 结算的远端条目（连续 notify
-/// 只计未标记者）。
+/// waitAsync 表条目：promise（属单 realm 线程）+ 登记 kernel 身份 + 登记 realm
+/// 编号 + 共享缓冲强引用 + 已唤醒标记。强引用持住缓冲（条目在表期间地址不被
+/// 复用，防误醒）；标记区分本表内已被 notify 计数、待 worker 结算的远端条目
+/// （连续 notify 只计未标记者）。kernel 身份是登记时刻 `KernelCore` 的 Arc 地址：
+/// realm 编号按 kernel 各自从 0 起，进程全局表跨 kernel 会撞号，清理与过期须按
+/// (kernel, realm) 复合身份过滤，否则一个 kernel 的收尾会清掉另一 kernel 同号条目。
 pub(crate) struct WaiterEntry {
     pub(crate) promise: SendPromise,
+    pub(crate) core: usize,
     pub(crate) realm: u32,
     pub(crate) buffer: Arc<SharedBuffer>,
     pub(crate) woken: bool,
@@ -91,10 +94,12 @@ pub(crate) static GLOBAL_WAITERS: std::sync::LazyLock<parking_lot::Mutex<WaiterT
 pub struct HostWaiterStore;
 
 impl HostWaiterStore {
-    /// 登记 waitAsync waiter：同键 FIFO 追加，条目带 realm 编号与缓冲强引用。
-    /// `timeout_ms` 为归一后的超时毫秒（`<= 0` 或 `+Inf` 不设截止）；到期由
-    /// drain 的过期扫描以 "timed-out" 结算。
-    pub fn register(&self, buffer: &Arc<SharedBuffer>, offset: usize, promise: JsValue, realm: u32, timeout_ms: f64) {
+    /// 登记 waitAsync waiter：同键 FIFO 追加，条目带 kernel 身份、realm 编号与
+    /// 缓冲强引用。`timeout_ms` 为归一后的超时毫秒（`<= 0` 或 `+Inf` 不设截止）；
+    /// 到期由 drain 的过期扫描以 "timed-out" 结算。
+    pub fn register(
+        &self, buffer: &Arc<SharedBuffer>, offset: usize, promise: JsValue, core: usize, realm: u32, timeout_ms: f64,
+    ) {
         let deadline = if timeout_ms.is_finite() && timeout_ms > 0.0 {
             let secs = timeout_ms / 1000.0;
             Some(std::time::Instant::now() + std::time::Duration::from_secs_f64(secs))
@@ -107,6 +112,7 @@ impl HostWaiterStore {
             .or_default()
             .push(WaiterEntry {
                 promise: SendPromise(promise),
+                core,
                 realm,
                 buffer: Arc::clone(buffer),
                 woken: false,
@@ -122,6 +128,7 @@ impl HostWaiterStore {
     /// 唤醒、`+Inf` 全唤醒。
     pub fn wake(&self, vm: &mut Vm, buffer: &Arc<SharedBuffer>, offset: usize, count: f64) -> usize {
         let key = (Arc::as_ptr(buffer) as usize, offset);
+        let core = Arc::as_ptr(&vm.kernel_core) as usize;
         let realm = vm.realm_id();
         let ok = vm.new_string("ok");
         let mut table = GLOBAL_WAITERS.lock();
@@ -129,7 +136,13 @@ impl HostWaiterStore {
         // 同键条目同缓冲（键即登记时 Arc 地址）；强引用持住缓冲防地址复用。
         debug_assert!(entries.iter().all(|e| Arc::as_ptr(&e.buffer) as usize == key.0));
         // 未标记条目下标（登记序）：连续 notify 不重复计已标记的远端条目。
-        let pool: Vec<usize> = entries.iter().enumerate().filter(|(_, e)| !e.woken).map(|(i, _)| i).collect();
+        // 只计本 kernel 条目：跨 kernel 同 buffer 偏移不共享等待者。
+        let pool: Vec<usize> = entries
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| e.core == core && !e.woken)
+            .map(|(i, _)| i)
+            .collect();
         let n = {
             if count <= 0.0 {
                 0
@@ -182,12 +195,13 @@ impl HostWaiterStore {
     /// `count` 个 waiter（逐个 "ok"），返回结算数。
     pub fn wake_realm(&self, buffer_addr: usize, offset: usize, count: f64, vm: &mut Vm) {
         let key = (buffer_addr, offset);
+        let core = Arc::as_ptr(&vm.kernel_core) as usize;
         let realm = vm.realm_id();
         let ok = vm.new_string("ok");
         let mut table = GLOBAL_WAITERS.lock();
         let Some(entries) = table.get_mut(&key) else { return };
-        // 本 realm 已标记条目数：连续 notify 留表的标记条目各算一个。
-        let marked = entries.iter().filter(|e| e.realm == realm && e.woken).count();
+        // 本 kernel 本 realm 已标记条目数：连续 notify 留表的标记条目各算一个。
+        let marked = entries.iter().filter(|e| e.core == core && e.realm == realm && e.woken).count();
         let n = if count <= 0.0 {
             0
         } else if count.is_infinite() {
@@ -199,7 +213,7 @@ impl HostWaiterStore {
             let mut out = Vec::new();
             let mut i = 0;
             while out.len() < n && i < entries.len() {
-                if entries[i].realm == realm && entries[i].woken {
+                if entries[i].core == core && entries[i].realm == realm && entries[i].woken {
                     out.push(entries.remove(i).promise.0);
                 } else {
                     i += 1;
@@ -212,12 +226,13 @@ impl HostWaiterStore {
         }
     }
 
-    /// 清空 `realm` 的等待者条目（run 边界 `clear_execution_state` 与 worker
-    /// 退出路径）；清位后 promise 无强根自然回收。
-    pub fn clear(&self, realm: u32) {
+    /// 清空 (kernel, realm) 的等待者条目（run 边界 `clear_execution_state` 与
+    /// worker 退出路径）；清位后 promise 无强根自然回收。只清本 kernel 条目，
+    /// 跨 kernel 同号 realm 互不影响。
+    pub fn clear(&self, core: usize, realm: u32) {
         let mut table = GLOBAL_WAITERS.lock();
         for entries in table.values_mut() {
-            entries.retain(|e| e.realm != realm);
+            entries.retain(|e| !(e.core == core && e.realm == realm));
         }
         table.retain(|_, entries| !entries.is_empty());
     }
@@ -225,6 +240,7 @@ impl HostWaiterStore {
     /// 结算 `realm` 已到期的 waitAsync waiter 为 "timed-out"（未被 notify 标记
     /// 且 `deadline` 已过）。drain 每轮调用；返回结算数。
     pub fn expire(&self, vm: &mut Vm) -> usize {
+        let core = Arc::as_ptr(&vm.kernel_core) as usize;
         let realm = vm.realm_id();
         let mut woken: Vec<JsValue> = Vec::new();
         let now = std::time::Instant::now();
@@ -232,8 +248,10 @@ impl HostWaiterStore {
         for entries in table.values_mut() {
             let mut i = 0;
             while i < entries.len() {
-                let take =
-                    entries[i].realm == realm && !entries[i].woken && entries[i].deadline.is_some_and(|d| d <= now);
+                let take = entries[i].core == core
+                    && entries[i].realm == realm
+                    && !entries[i].woken
+                    && entries[i].deadline.is_some_and(|d| d <= now);
                 if take {
                     woken.push(entries.remove(i).promise.0);
                 } else {
@@ -254,13 +272,13 @@ impl HostWaiterStore {
         n
     }
 
-    /// 顺序枚举 `realm` 登记的 promise（GC 根标根，调用方包
+    /// 顺序枚举 (kernel, realm) 登记的 promise（GC 根标根，调用方包
     /// `RootGroup::AtomicsWaiters`）。
-    pub fn mark(&self, realm: u32, mut f: impl FnMut(JsValue)) {
+    pub fn mark(&self, core: usize, realm: u32, mut f: impl FnMut(JsValue)) {
         let table = GLOBAL_WAITERS.lock();
         for entries in table.values() {
             for entry in entries {
-                if entry.realm == realm {
+                if entry.core == core && entry.realm == realm {
                     f(entry.promise.0);
                 }
             }

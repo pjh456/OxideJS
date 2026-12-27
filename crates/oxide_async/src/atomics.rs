@@ -39,7 +39,14 @@ impl Vm {
             (slot.register_waiter)(self, buffer, offset, promise, timeout_ms);
             return;
         }
-        self.host_waiters.register(buffer, offset, promise, self.realm_id(), timeout_ms);
+        self.host_waiters.register(
+            buffer,
+            offset,
+            promise,
+            Arc::as_ptr(&self.kernel_core) as usize,
+            self.realm_id(),
+            timeout_ms,
+        );
     }
 
     /// 唤醒 (共享缓冲, 偏移) 处登记的前 `count` 个 waiter（`<= 0` 不唤醒、`+Inf`
@@ -73,7 +80,7 @@ impl Vm {
 
 /// 宿主侧包装入口（无 Vm）：出队并计数键下 `realm` 登记的前 `count` 个条目，
 /// 不结算（真实结算经 Vm 槽路径）。
-pub fn host_waiters_drain_realm(buffer_addr: usize, offset: usize, count: f64, realm: u32) -> usize {
+pub fn host_waiters_drain_realm(buffer_addr: usize, offset: usize, count: f64, core: usize, realm: u32) -> usize {
     use crate::vm::host::GLOBAL_WAITERS;
     let key = (buffer_addr, offset);
     let mut table = GLOBAL_WAITERS.lock();
@@ -81,7 +88,7 @@ pub fn host_waiters_drain_realm(buffer_addr: usize, offset: usize, count: f64, r
     let pool: Vec<usize> = entries
         .iter()
         .enumerate()
-        .filter(|(_, e)| e.realm == realm && !e.woken)
+        .filter(|(_, e)| e.core == core && e.realm == realm && !e.woken)
         .map(|(i, _)| i)
         .collect();
     let n = if count <= 0.0 {

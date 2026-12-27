@@ -1,6 +1,8 @@
 //! GC 根遍历与执行期收集钩子：根统一枚举、执行期两档
 //! 收集入口（安全点门控）与 session GC 账目统计访问器。
 
+use std::sync::Arc;
+
 use oxide_heap::{GcDriver, GcState};
 use oxide_types::object::{Cell, JsObject};
 use oxide_types::value::JsValue;
@@ -123,7 +125,10 @@ impl Vm {
         if let Some(slot) = self.host_atomics {
             (slot.mark_waiters)(self, &mut |v| f(RootGroup::AtomicsWaiters, v));
         } else {
-            self.host_waiters.mark(self.realm_id(), |v| f(RootGroup::AtomicsWaiters, v));
+            self.host_waiters
+                .mark(Arc::as_ptr(&self.kernel_core) as usize, self.realm_id(), |v| {
+                    f(RootGroup::AtomicsWaiters, v)
+                });
         }
         for iter in &self.iters.for_in_iters {
             if iter.is_null() {
