@@ -1,0 +1,30 @@
+[package]
+name = "oxide_heap"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+rust-version.workspace = true
+description = "OxideJS - session heap: allocation interface, GC state and mark-sweep collector"
+
+[features]
+default = ["host"]
+# 宿主面根组（WorkerObjects / EventTargets）与监听器剪枝的宿主变体。
+host = []
+
+[dependencies]
+oxide_types = { path = "../oxide_types" }
+oxide_bytecode = { path = "../oxide_bytecode" }
+oxide_runtime_api = { path = "../oxide_runtime_api" }
+oxide_builtins_collections = { path = "../oxide_builtins/collections" }
+oxide_builtins_core = { path = "../oxide_builtins/core" }
+oxide_builtins_host = { path = "../oxide_builtins/host" }
+oxide_builtins_iterators = { path = "../oxide_builtins/iterators" }
+oxide_builtins_string = { path = "../oxide_builtins/string" }
+oxide_builtins_typed_arrays = { path = "../oxide_builtins/typed_arrays" }
+oxide_log = { path = "../oxide_log" }
+paste = "1"
+rustc-hash.workspace = true
+num-bigint = "0.4"
+
+[lints]
+workspace = true

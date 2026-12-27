@@ -132,7 +132,9 @@ impl Realm {
             }
             // SAFETY: ptr 来自 session 对象表登记，收尾时仍指向合法对象；
             // 表独占持有，无其他释放点。
-            SessionGc::drop_dead_session_object(ptr);
+            unsafe {
+                SessionGc::drop_dead_session_object(ptr);
+            }
         }
         for ptr in gc.session_string_ptrs.drain(..) {
             // SAFETY: 每个指针来自 new_string/new_cons_string 的 Box::into_raw，

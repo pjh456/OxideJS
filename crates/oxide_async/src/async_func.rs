@@ -11,47 +11,13 @@
 use crate::PropOps;
 use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
 use oxide_runtime_api::{to_boolean, NativeResult};
-use oxide_types::object::{Cell, JsObject, NativeFnPtr, PropAttributes};
+use oxide_types::object::{JsObject, NativeFnPtr, PropAttributes};
 use oxide_types::value::JsValue;
 
 use crate::vm::{Completion, DisposeResumeKind, InlineSyncState, Vm};
+pub use oxide_heap::state::{AsyncPhase, AsyncState};
+
 use crate::vm_dispatch_misc::DisposePhase;
-
-/// 异步函数执行阶段。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AsyncPhase {
-    /// 尚未开始执行（调用时压帧前）。
-    New,
-    /// 正在执行（body 运行在嵌套 dispatch 循环中）。
-    Running,
-    /// 已在 `await` 挂起。
-    Suspended,
-    /// 已正常返回 / 异常结束。
-    Completed,
-}
-
-/// 异步函数挂起时的完整执行上下文快照 + capability。
-///
-/// 存在异步上下文对象 `native_data`（`Box`），跨 await 微任务存活；其中所有
-/// `JsValue` 由 session GC 经上下文对象边追踪（见 `session_gc`）。
-pub struct AsyncState {
-    pub phase: AsyncPhase,
-    /// 异步函数对象（首次执行时压帧用）。
-    pub callee: JsValue,
-    /// 首次调用实参。
-    pub args: Vec<JsValue>,
-    /// 首次调用时的方法接收者（`obj.g()` 的 `obj`），压帧时作 `this` 绑定。
-    pub this_value: JsValue,
-    /// 完成后返回值。
-    pub result: JsValue,
-    /// 调用返回给调用方的 capability promise。
-    pub promise: JsValue,
-    /// capability 上的 resolve/reject 闭包（完成时结算用）。
-    pub resolve: JsValue,
-    pub reject: JsValue,
-    /// 挂起时的执行上下文（regs/pc/bytecode/各栈段/迭代器/在途异常）。
-    pub suspended: crate::suspended::SuspendedFrame,
-}
 
 /// 一次 await 恢复的注入模式。
 #[derive(Debug, Clone, Copy)]
@@ -222,7 +188,7 @@ impl Vm {
 
         {
             let state = unsafe { &mut *state_ptr };
-            let restore_res = state.suspended.restore_into(self, state.callee);
+            let restore_res = crate::suspended::restore_into(&mut state.suspended, self, state.callee);
             if restore_res.is_err() {
                 // callee 记录的表代际已被回收（跨 run 且无存活函数引用），无法恢复。
                 self.restore_async_flags(prev);
@@ -430,7 +396,7 @@ impl Vm {
     /// 异步帧弹出存 `suspended.frame`，其余栈段整段搬入（嵌套循环期间这些栈
     /// 只含异步数据）。
     fn snapshot_async(&mut self, state: &mut AsyncState) -> Result<(), String> {
-        state.suspended.save_from(self, state.callee)?;
+        crate::suspended::save_from(&mut state.suspended, self, state.callee)?;
         state.phase = AsyncPhase::Suspended;
         Ok(())
     }
@@ -481,7 +447,7 @@ impl Vm {
                 self.restore_inline_state(saved);
                 return Ok(());
             }
-            let restore_res = state.suspended.restore_into(self, state.callee);
+            let restore_res = crate::suspended::restore_into(&mut state.suspended, self, state.callee);
             if restore_res.is_err() {
                 self.restore_async_flags(prev);
                 self.native_call_depth -= 1;
@@ -667,7 +633,7 @@ impl Vm {
                 self.restore_inline_state(saved);
                 return Ok(());
             }
-            let restore_res = state.suspended.restore_into(self, state.callee);
+            let restore_res = crate::suspended::restore_into(&mut state.suspended, self, state.callee);
             if restore_res.is_err() {
                 self.restore_async_flags(prev);
                 self.native_call_depth -= 1;
@@ -947,109 +913,4 @@ pub fn init_async_intrinsics(vm: &mut Vm) {
 
     // 绑定 global：按规范 AsyncFunction 不是全局绑定（is-not-a-global 语义），
     // 仅经 `async function` 实例的 constructor 链可达。
-}
-
-// ── session GC 支撑：状态快照中的 JsValues 作为异步上下文对象边追踪 ──
-
-#[expect(clippy::mut_from_ref)]
-fn async_state_mut(obj: &JsObject) -> Option<&mut AsyncState> {
-    let ptr = obj.native_data() as *mut AsyncState;
-    if ptr.is_null() {
-        None
-    } else {
-        // SAFETY: native_data 在 create_async_context 中由 Box::into_raw 分配，
-        // 生命周期与异步上下文对象一致；GC 路径（mark 边收集）只读状态盒。
-        Some(unsafe { &mut *ptr })
-    }
-}
-
-/// 异步状态内全部引用边的扁平列表（GC mark 边）：对象/字符串/BigInt 均产出，
-/// 消费侧按值类型分发到对象栈与存活集。
-pub fn async_native_edges(obj: &JsObject) -> Vec<JsValue> {
-    let Some(state) = async_state_mut(obj) else {
-        return Vec::new();
-    };
-    let mut edges = Vec::new();
-    edges.push(state.callee);
-    edges.extend(state.args.iter().copied());
-    edges.push(state.result);
-    edges.push(state.promise);
-    edges.push(state.resolve);
-    edges.push(state.reject);
-    state.suspended.for_each_value(|v| edges.push(v));
-    edges
-}
-
-/// 异步状态内所有 session 字符串的扁平列表（GC mark 字符串边）。
-pub fn async_native_string_edges(obj: &JsObject) -> Vec<*mut oxide_types::object::JsString> {
-    let Some(state) = async_state_mut(obj) else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    let push_str = |v: JsValue, out: &mut Vec<*mut oxide_types::object::JsString>| {
-        if v.is_string() {
-            out.push(v.as_string_ptr_mut());
-        }
-    };
-    push_str(state.callee, &mut out);
-    for &v in &state.args {
-        push_str(v, &mut out);
-    }
-    push_str(state.result, &mut out);
-    push_str(state.promise, &mut out);
-    push_str(state.resolve, &mut out);
-    push_str(state.reject, &mut out);
-    state.suspended.for_each_value(|v| {
-        if v.is_string() {
-            out.push(v.as_string_ptr_mut());
-        }
-    });
-    out
-}
-
-/// 异步挂起帧 cell_stack 的 cell 指针扁平列表（GC mark cell 边）。
-/// 与 `async_native_string_edges` 经同一字段清单（`suspended.cell_stack`）
-/// 产出，cell 指针不经对象图、须独立入存活集。
-pub fn async_native_cell_edges(obj: &JsObject) -> Vec<*mut Cell> {
-    let Some(state) = async_state_mut(obj) else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for cells in &state.suspended.cell_stack {
-        for &cell_ptr in cells {
-            if !cell_ptr.is_null() {
-                out.push(cell_ptr);
-            }
-        }
-    }
-    out
-}
-
-/// 只读核算异步状态盒字节（不释放），供 GC 账目核算。
-pub fn async_native_size(obj: &JsObject) -> u64 {
-    if !obj.is_async_obj() {
-        return 0;
-    }
-    let ptr = obj.native_data() as *mut AsyncState;
-    if ptr.is_null() {
-        return 0;
-    }
-    unsafe {
-        std::mem::size_of::<AsyncState>() as u64
-            + (*ptr).suspended.heap_bytes()
-            + (*ptr).args.capacity() as u64 * std::mem::size_of::<JsValue>() as u64
-    }
-}
-
-/// 释放异步状态盒（对象被 GC 回收时），返回释放字节数。
-pub fn drop_async_native(obj: &JsObject) -> u64 {
-    let bytes = async_native_size(obj);
-    if bytes == 0 {
-        return 0;
-    }
-    let ptr = obj.native_data() as *mut AsyncState;
-    // SAFETY: ptr 非空（async_native_size 已验证），Box::from_raw 恰好释放一次。
-    let state = unsafe { Box::from_raw(ptr) };
-    drop(state);
-    bytes
 }

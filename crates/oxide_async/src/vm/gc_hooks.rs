@@ -1,60 +1,13 @@
 //! GC 根遍历与执行期收集钩子：根统一枚举、执行期两档
 //! 收集入口（安全点门控）与 session GC 账目统计访问器。
 
-use oxide_types::object::JsObject;
+use oxide_heap::{GcDriver, GcState};
+use oxide_types::object::{Cell, JsObject};
 use oxide_types::value::JsValue;
 
 use super::frames::Completion;
 use super::Vm;
-use crate::session_gc::SessionGc;
-
-/// GC 根组来源：`for_each_value` 枚举的根组，变体顺序与根清单的枚举
-/// 顺序一致。组数取自 `COUNT`，注释里不写死数字，新增根组来源时无需改这里。
-///
-/// 变体下标是逐组计数数组（`SessionGc::root_counts`）的下标；`COUNT` 与
-/// 变体数同源，新增根组须同步加变体并更新 `COUNT`，计数数组长度随之跟随。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RootGroup {
-    Regs,
-    Immutables,
-    Frames,
-    SaveStack,
-    SpillStack,
-    CellStack,
-    ExceptionValue,
-    PendingException,
-    LastUncaught,
-    PendingLengthException,
-    PendingCompletion,
-    GeneratorSuspended,
-    DelegatedIterator,
-    AsyncContext,
-    AsyncGenContext,
-    PendingAsyncEscape,
-    PendingAsyncDispose,
-    InlineCallee,
-    TemplateObjects,
-    NumberToStringCache,
-    ForOfIters,
-    JobQueue,
-    AtomicsWaiters,
-    ForInIters,
-    Global,
-    #[cfg(feature = "host")]
-    WorkerObjects,
-    ShadowRealmObjects,
-    DisposeStack,
-    #[cfg(feature = "host")]
-    EventTargets,
-    ModuleEvalStates,
-    ShadowKeepalive,
-    WrappedFunctionState,
-}
-
-impl RootGroup {
-    /// 根组总数（与变体数同源，绑定逐组计数数组的长度）。
-    pub const COUNT: usize = 32;
-}
+use crate::session_gc::{RootGroup, SessionGc};
 
 impl Vm {
     /// GC 根收集的统一遍历（对象与字符串都产出）。
@@ -379,5 +332,38 @@ impl Vm {
     /// inline cache 未命中次数。
     pub fn ic_miss_count(&self) -> u64 {
         self.profiling.ic_misses.get()
+    }
+}
+
+impl GcDriver for Vm {
+    fn gc(&self) -> &std::cell::RefCell<GcState> {
+        &self.realm.gc
+    }
+
+    fn cell_stack(&self) -> &[Vec<*mut Cell>] {
+        &self.cell_stack
+    }
+
+    fn for_each_root(&self, f: impl FnMut(RootGroup, JsValue)) {
+        self.for_each_value(f);
+    }
+
+    fn is_session_ptr(&self, obj_ptr: *mut JsObject) -> bool {
+        Vm::is_session_ptr(self, obj_ptr)
+    }
+
+    fn prune_listeners(&mut self) {
+        #[cfg(feature = "host")]
+        {
+            if let Some(slot) = self.host_events {
+                (slot.prune_targets)(self);
+                return;
+            }
+            self.host_listeners.prune();
+        }
+    }
+
+    fn gc_threshold(&self) -> usize {
+        self.kernel_core().config().session_gc_threshold
     }
 }

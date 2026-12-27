@@ -8,6 +8,7 @@
 //! （get / set / has / defineProperty）的 is_proxy 守卫路由到本助手；逐 trap
 //! 完整语义（不变量检查、receiver 语义、target 自身属性描述符）由后续卡补全。
 
+#[cfg(test)]
 use oxide_builtins_core::proxy::ProxyState;
 use oxide_runtime_api::HostKernel;
 use oxide_types::object::{JsObject, PropAttributes};
@@ -16,39 +17,7 @@ use oxide_types::value::JsValue;
 use crate::vm::Vm;
 use crate::PropOps;
 
-/// Proxy 状态盒内全部值边（GC mark 边）：target 与 handler。
-pub fn proxy_native_edges(obj: &JsObject) -> Vec<JsValue> {
-    let Some(state) = oxide_builtins_core::proxy::proxy_state_ref(obj) else {
-        return Vec::new();
-    };
-    vec![state.target, state.handler]
-}
-
-/// 只读核算 Proxy 状态盒字节（不释放），供 GC 账目核算。
-pub fn proxy_native_size(obj: &JsObject) -> u64 {
-    if !obj.is_proxy_obj() {
-        return 0;
-    }
-    let ptr = obj.native_data() as *mut ProxyState;
-    if ptr.is_null() {
-        return 0;
-    }
-    // SAFETY: 非 Proxy 与空指针已早退，ptr 非空且指向存活 Box<ProxyState>，此处只读不释放。
-    std::mem::size_of::<ProxyState>() as u64
-}
-
-/// 释放 Proxy 状态盒（对象被回收时），返回释放字节数。
-pub fn drop_proxy_native(obj: &JsObject) -> u64 {
-    let bytes = proxy_native_size(obj);
-    if bytes == 0 {
-        return 0;
-    }
-    let ptr = obj.native_data() as *mut ProxyState;
-    // SAFETY: ptr 非空（proxy_native_size 已验证），Box::from_raw 恰好释放一次。
-    let state = unsafe { Box::from_raw(ptr) };
-    drop(state);
-    bytes
-}
+pub use oxide_heap::state::{drop_proxy_native, proxy_native_edges, proxy_native_size};
 
 /// trap 调用助手：从 handler 读 trap 值并同步调用。
 ///

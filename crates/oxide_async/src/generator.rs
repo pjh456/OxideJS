@@ -11,52 +11,15 @@ use oxide_builtins_iterators::iterator::make_iter_result;
 use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
 use oxide_runtime_api::is_callable;
 use oxide_runtime_api::{to_boolean, NativeResult};
-use oxide_types::object::{Cell, JsObject, NativeFnPtr};
+use oxide_types::object::{JsObject, NativeFnPtr};
 use oxide_types::value::JsValue;
 
 use crate::vm::Vm;
 
-/// 生成器执行阶段。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum GeneratorPhase {
-    /// 尚未开始执行（首次 next 前）。
-    New,
-    /// 正在执行（body 运行在嵌套 dispatch 循环中）。
-    Running,
-    /// 已在 `yield` 挂起。
-    Suspended,
-    /// 已正常返回 / 被 `return()` 提前结束。
-    Completed,
-}
-
-/// 生成器挂起时的完整执行上下文快照。
-///
-/// 存在生成器对象 `native_data`（`Box`），跨 `next()` 调用存活；其中所有
-/// `JsValue` 由 session GC 经生成器对象边追踪（见 `session_gc`）。
-pub struct GeneratorState {
-    pub phase: GeneratorPhase,
-    /// 生成器函数对象（首次执行时压帧用）。
-    pub callee: JsValue,
-    /// 首次调用实参。
-    pub args: Vec<JsValue>,
-    /// 首次调用时的方法接收者（`obj.g()` 的 `obj`），压帧时作 `this` 绑定。
-    pub this_value: JsValue,
-    /// 完成后返回值。
-    pub result: JsValue,
-    /// 挂起时的执行上下文（regs/pc/bytecode/各栈段/迭代器/在途异常）。
-    pub suspended: crate::suspended::SuspendedFrame,
-}
-
-/// `next()/return()/throw()` 的注入模式。
-#[derive(Debug, Clone, Copy)]
-pub enum GeneratorResumeMode {
-    /// 普通恢复：`next(v)` 的 v 作为 `yield` 表达式结果（写 reg 0）。
-    Next(JsValue),
-    /// 提前结束：等价于在挂起点执行 `return v`（触发 finally）。
-    Return(JsValue),
-    /// 注入异常：等价于在挂起点抛错（可被 catch/finally 捕获）。
-    Throw(JsValue),
-}
+pub use oxide_heap::state::{
+    drop_generator_native, generator_native_cell_edges, generator_native_edges, generator_native_size,
+    generator_native_string_edges, GeneratorPhase, GeneratorResumeMode, GeneratorState,
+};
 
 /// 一次恢复的结局。
 pub enum GeneratorStep {
@@ -278,7 +241,7 @@ impl Vm {
             unsafe { (*state_ptr).phase = GeneratorPhase::Running };
         } else {
             let state = unsafe { &mut *state_ptr };
-            let restore_res = state.suspended.restore_into(self, state.callee);
+            let restore_res = crate::suspended::restore_into(&mut state.suspended, self, state.callee);
             if restore_res.is_err() {
                 // 挂起状态引用的子模块表代际已回收：无法恢复。
                 self.restore_inline_state(saved);
@@ -706,7 +669,7 @@ impl Vm {
     /// 生成器帧弹出存 `suspended.frame`，其余栈段整段搬入（嵌套循环期间这些栈
     /// 只含生成器数据）。
     fn snapshot_generator(&mut self, state: &mut GeneratorState) -> Result<(), String> {
-        state.suspended.save_from(self, state.callee)?;
+        crate::suspended::save_from(&mut state.suspended, self, state.callee)?;
         state.phase = GeneratorPhase::Suspended;
         Ok(())
     }
@@ -961,106 +924,4 @@ pub fn init_generator_intrinsics(vm: &mut Vm) {
         global.set_data_meta(pos, oxide_types::object::PropAttributes::new(true, false, true));
         global.bump_generation();
     }
-}
-
-// ── session GC 支撑：状态快照中的 JsValues 作为生成器对象边追踪 ──
-
-#[expect(clippy::mut_from_ref)]
-fn generator_state_mut(obj: &JsObject) -> Option<&mut GeneratorState> {
-    let ptr = obj.native_data() as *mut GeneratorState;
-    if ptr.is_null() {
-        None
-    } else {
-        // SAFETY: native_data 在 create_generator_object 中由 Box::into_raw 分配，
-        // 生命周期与生成器对象一致；GC 路径（mark 边收集）只读状态盒。
-        Some(unsafe { &mut *ptr })
-    }
-}
-
-/// 生成器状态内全部引用边的扁平列表（GC mark 边）：对象/字符串/BigInt 均产出，
-/// 消费侧按值类型分发到对象栈与存活集。
-pub fn generator_native_edges(obj: &JsObject) -> Vec<JsValue> {
-    let Some(state) = generator_state_mut(obj) else {
-        return Vec::new();
-    };
-    let mut edges = Vec::new();
-    edges.push(state.callee);
-    edges.extend(state.args.iter().copied());
-    edges.push(state.result);
-    state.suspended.for_each_value(|v| edges.push(v));
-    edges
-}
-
-/// 生成器状态内所有 session 字符串的扁平列表（GC mark 字符串边）。
-/// 与 `generator_native_edges` 的对象收集互补，经同一字段清单（自身字段 +
-/// `suspended.for_each_value`）产出字符串。
-pub fn generator_native_string_edges(obj: &JsObject) -> Vec<*mut oxide_types::object::JsString> {
-    let Some(state) = generator_state_mut(obj) else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    let push_str = |v: JsValue, out: &mut Vec<*mut oxide_types::object::JsString>| {
-        if v.is_string() {
-            out.push(v.as_string_ptr_mut());
-        }
-    };
-    push_str(state.callee, &mut out);
-    for &v in &state.args {
-        push_str(v, &mut out);
-    }
-    push_str(state.result, &mut out);
-    state.suspended.for_each_value(|v| {
-        if v.is_string() {
-            out.push(v.as_string_ptr_mut());
-        }
-    });
-    out
-}
-
-/// 生成器挂起帧 cell_stack 的 cell 指针扁平列表（GC mark cell 边）。
-/// 与 `generator_native_string_edges` 经同一字段清单（`suspended.cell_stack`）
-/// 产出，cell 指针不经对象图、须独立入存活集。
-pub fn generator_native_cell_edges(obj: &JsObject) -> Vec<*mut Cell> {
-    let Some(state) = generator_state_mut(obj) else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for cells in &state.suspended.cell_stack {
-        for &cell_ptr in cells {
-            if !cell_ptr.is_null() {
-                out.push(cell_ptr);
-            }
-        }
-    }
-    out
-}
-
-/// 只读核算生成器状态盒字节（不释放），供 GC 账目核算。
-pub fn generator_native_size(obj: &JsObject) -> u64 {
-    if !obj.is_generator_obj() {
-        return 0;
-    }
-    let ptr = obj.native_data() as *mut GeneratorState;
-    if ptr.is_null() {
-        return 0;
-    }
-    // SAFETY: 通过裸指针读取 capacity 字段，不解引用整个 Box（不移动/释放）。
-    unsafe {
-        std::mem::size_of::<GeneratorState>() as u64
-            + (*ptr).suspended.heap_bytes()
-            + (*ptr).args.capacity() as u64 * std::mem::size_of::<JsValue>() as u64
-    }
-}
-
-/// 释放生成器状态盒（对象被 GC 回收时），返回释放字节数。
-pub fn drop_generator_native(obj: &JsObject) -> u64 {
-    let bytes = generator_native_size(obj);
-    if bytes == 0 {
-        return 0;
-    }
-    let ptr = obj.native_data() as *mut GeneratorState;
-    // SAFETY: ptr 非空（generator_native_size 已验证），Box::from_raw 恰好释放一次。
-    let state = unsafe { Box::from_raw(ptr) };
-    drop(state);
-    bytes
 }

@@ -10,8 +10,6 @@
 //! - 注册面集中在 `ops_for` 的家族表，mark/size/drop/clone/rewrite 各链
 //!   由同一张表驱动，新增家族只在此登记。
 
-use crate::vm::Vm;
-use crate::PropOps;
 use oxide_builtins_collections::{map, set, weak_map, weak_set};
 use oxide_builtins_core::proxy;
 use oxide_builtins_host::{disposable_stack, event, message_channel};
@@ -221,9 +219,9 @@ pub fn ops_for(family: NativeBoxFamily) -> NativeBoxOps {
             cell_edges: None,
         },
         NativeBoxFamily::Generator => NativeBoxOps {
-            object_edges: Some(crate::generator::generator_native_edges),
-            string_edges: Some(crate::generator::generator_native_string_edges),
-            cell_edges: Some(crate::generator::generator_native_cell_edges),
+            object_edges: Some(crate::state::generator_native_edges),
+            string_edges: Some(crate::state::generator_native_string_edges),
+            cell_edges: Some(crate::state::generator_native_cell_edges),
         },
         NativeBoxFamily::Promise => NativeBoxOps {
             object_edges: Some(oxide_types::promise::promise_native_edges),
@@ -231,14 +229,14 @@ pub fn ops_for(family: NativeBoxFamily) -> NativeBoxOps {
             cell_edges: None,
         },
         NativeBoxFamily::Async => NativeBoxOps {
-            object_edges: Some(crate::async_func::async_native_edges),
-            string_edges: Some(crate::async_func::async_native_string_edges),
-            cell_edges: Some(crate::async_func::async_native_cell_edges),
+            object_edges: Some(crate::state::async_native_edges),
+            string_edges: Some(crate::state::async_native_string_edges),
+            cell_edges: Some(crate::state::async_native_cell_edges),
         },
         NativeBoxFamily::AsyncGenerator => NativeBoxOps {
-            object_edges: Some(crate::async_generator::async_generator_native_edges),
-            string_edges: Some(crate::async_generator::async_generator_native_string_edges),
-            cell_edges: Some(crate::async_generator::async_generator_native_cell_edges),
+            object_edges: Some(crate::state::async_generator_native_edges),
+            string_edges: Some(crate::state::async_generator_native_string_edges),
+            cell_edges: Some(crate::state::async_generator_native_cell_edges),
         },
         NativeBoxFamily::RegExp => NativeBoxOps {
             object_edges: Some(regexp_object_edges),
@@ -293,7 +291,7 @@ pub fn ops_for(family: NativeBoxFamily) -> NativeBoxOps {
         },
         // Proxy 载荷盒：target 与 handler 两条对象边（mark 期经家族表自动传播）。
         NativeBoxFamily::Proxy => NativeBoxOps {
-            object_edges: Some(<Vm as PropOps>::proxy_native_edges),
+            object_edges: Some(crate::state::proxy_native_edges),
             string_edges: None,
             cell_edges: None,
         },

@@ -10,10 +10,11 @@ description = "OxideJS - VM core, Promise runtime and microtask queue"
 default = ["host"]
 # 宿主面：worker 注册表与 Drop 关停委托、绑定钩子路径、Atomics 等待者存储与
 # EventTarget 监听器存储（实现在 oxide_host，经 Engine 的 host 特性注入）。
-host = []
+host = ["oxide_heap/host"]
 
 [dependencies]
 oxide_types = { path = "../oxide_types" }
+oxide_heap = { path = "../oxide_heap" }
 oxide_kernel = { path = "../oxide_kernel" }
 oxide_runtime_api = { path = "../oxide_runtime_api" }
 oxide_compiler_api = { path = "../oxide_compiler_api" }

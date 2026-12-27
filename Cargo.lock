@@ -1685,6 +1685,7 @@ dependencies = [
  "oxide_compiler",
  "oxide_compiler_api",
  "oxide_emit",
+ "oxide_heap",
  "oxide_host",
  "oxide_ir",
  "oxide_kernel",
@@ -2092,6 +2093,25 @@ dependencies = [
  "oxide_log",
  "oxide_types",
  "parking_lot",
+]
+
+[[package]]
+name = "oxide_heap"
+version = "0.21.86"
+dependencies = [
+ "num-bigint",
+ "oxide_builtins_collections",
+ "oxide_builtins_core",
+ "oxide_builtins_host",
+ "oxide_builtins_iterators",
+ "oxide_builtins_string",
+ "oxide_builtins_typed_arrays",
+ "oxide_bytecode",
+ "oxide_log",
+ "oxide_runtime_api",
+ "oxide_types",
+ "paste",
+ "rustc-hash",
 ]
 
 [[package]]

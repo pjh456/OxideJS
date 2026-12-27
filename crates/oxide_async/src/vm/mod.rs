@@ -42,8 +42,8 @@ pub use call::ConstructArgs;
 pub use dynamic::NoopCompilerService;
 pub(crate) use frames::FrameArgs;
 pub use frames::{CallFrame, Completion, ForInIter, FrameContinuation, TryHandler};
-pub use gc_hooks::RootGroup;
 pub use inline::InlineSyncState;
+pub use oxide_heap::session_gc::RootGroup;
 pub use tables::TableGen;
 
 /// 原型链解析深度上限：防超长或成环的原型链把属性查找拖入无界循环。
@@ -149,42 +149,7 @@ pub fn format_error_message(name: &str, msg: &str) -> String {
     }
 }
 
-/// 逃出 for-await-of 的异步关闭在途状态：return() 的 promise 挂起等待结算，
-/// 结算闭包（微任务）恢复挂起帧后继续关闭剩余条目并执行完成。
-#[derive(Debug)]
-pub struct PendingAsyncEscape {
-    /// 正在等待的 return() promise（结算闭包陈旧防御校验用）。
-    pub close_promise: JsValue,
-    /// 悬挂的完成（Break/Continue/Return），结算后执行。
-    pub completion: Completion,
-    /// 剩余待关闭的异步迭代器（LIFO 序，前元素先关）。单层路径恒空，多层路径填充。
-    pub remaining: Vec<JsValue>,
-}
-
-/// `await using` 资源释放的异步挂起在途状态：释放方法的 promise 挂起等待结算，
-/// 结算闭包（微任务）恢复挂起帧后继续释放剩余条目并执行完成。
-#[derive(Debug)]
-pub struct PendingAsyncDispose {
-    /// 正在等待的释放方法 promise（结算闭包陈旧防御校验用）。
-    pub dispose_promise: JsValue,
-    /// 作用域水位：恢复后继续释放水位以上条目（LIFO）。
-    pub mark: usize,
-    /// 在途合并错误（SuppressedError 链跨挂起累积）。
-    pub completion: Option<JsValue>,
-    /// 释放循环结束后的恢复动作类别。
-    pub kind: DisposeResumeKind,
-}
-
-/// 释放循环结束后的恢复动作类别（三穿越点）。
-#[derive(Debug, Clone, Copy)]
-pub enum DisposeResumeKind {
-    /// 作用域出口正常完成：有合并错误则展开，否则续行。
-    Pop,
-    /// 异常穿越：handler 已弹出，恢复时重压后再入 unwind。
-    Unwind(Option<TryHandler>),
-    /// return/break/continue 穿越：有合并错误则丢弃完成值并展开，否则执行完成。
-    Escape(Completion),
-}
+pub use oxide_heap::async_pend::{DisposeResumeKind, PendingAsyncDispose, PendingAsyncEscape};
 
 /// 模块级装载缓存条目：常量池与 si 侧表各存一份，BigInt 存储随条目自持。
 ///

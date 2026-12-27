@@ -19,6 +19,7 @@ members = [
     "crates/oxide_compiler_api",
     "crates/oxide_vm",
     "crates/oxide_props",
+    "crates/oxide_heap",
     "crates/oxide_async",
     "crates/oxide_host",
     "crates/oxide_kernel",

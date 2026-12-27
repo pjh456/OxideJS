@@ -330,7 +330,7 @@ fn generator_resume_reloads_builtin_mirror_slots_from_global_a_side() {
     // 无后续再挂起，快照槽保持旧值属预期。
     let callee = gen_state.callee;
     let state = unsafe { &mut *state_ptr };
-    state.suspended.restore_into(&mut vm, callee).expect("restore_into failed");
+    crate::suspended::restore_into(&mut state.suspended, &mut vm, callee).expect("restore_into failed");
     let new_slot = vm.regs[math_reg];
     assert_eq!(new_slot, expected_math, "恢复后 Math 镜像槽应重载为 A 侧新值");
 }
