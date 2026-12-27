@@ -1152,15 +1152,25 @@ mod tests {
         );
         vm.run(&Arc::new(compile_script(&main_script))).expect("主脚本应运行");
 
-        // 取主线程投递的共享缓冲 Arc，派通知线程：100ms 后唤醒 idx1（字节偏移 4）。
+        // 取主线程投递的共享缓冲 Arc，派通知线程：每 20 毫秒对 idx1（字节偏移 4）
+        // 重发 notify，唤醒 1 个阻塞槽或到截止即停。worker 未登记 r2 前 notify 返 0，
+        // 重发无害，与 woken_by_main_notify 同型。
         let sab_val = global_value_opt(&vm, "sab").expect("sab 应被设置");
         let sab_obj = unsafe { &*sab_val.as_js_object_ptr() };
         let payload_ptr = oxide_builtins_typed_arrays::array_buffer::shared_array_buffer_payload_ptr(sab_obj)
             .expect("SAB 载荷应在场");
         let sab_arc = unsafe { Arc::clone(&(*payload_ptr).buffer) };
         std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(100));
-            sab_arc.notify(4, usize::MAX);
+            let deadline = Instant::now() + Duration::from_secs(10);
+            loop {
+                if sab_arc.notify(4, usize::MAX) >= 1 {
+                    break;
+                }
+                if Instant::now() >= deadline {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
         });
 
         // 事件循环轮询至 r3 被设置（带截止，防 flaky）。
@@ -1224,23 +1234,33 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
 
-        // 主线程 Atomics.notify：远端 waiter 计数（至少 1）并发 Wake 邮件。
+        // 主线程 Atomics.notify：远端 waiter 计数（至少 1）并发 Wake 邮件。worker
+        // 登记与主侧 notify 之间有调度竞态，重发直至计入远端，与 woken_by_main_notify 同型。
         let ta = global_value_opt(&vm, "ta").expect("ta 应被设置");
-        vm.set_reg(1, ta);
-        vm.set_reg(2, JsValue::int(0));
-        vm.set_reg(3, JsValue::int(1));
-        match oxide_builtins_typed_arrays::atomics::atomics_notify(&mut vm, &[0, 1, 2, 3]) {
-            NativeResult::Ok(v) => assert!(v.is_int() && v.as_int() >= 1, "notify 应计入远端 waiter"),
-            NativeResult::Err(_) => panic!("notify 不应抛错"),
-            NativeResult::TailCall { .. } => panic!("notify 不应产生尾调用"),
+        let notify_deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            vm.set_reg(1, ta);
+            vm.set_reg(2, JsValue::int(0));
+            vm.set_reg(3, JsValue::int(1));
+            match oxide_builtins_typed_arrays::atomics::atomics_notify(&mut vm, &[0, 1, 2, 3]) {
+                NativeResult::Ok(v) if v.is_int() && v.as_int() >= 1 => break,
+                NativeResult::Ok(_) => {}
+                NativeResult::Err(_) => panic!("notify 不应抛错"),
+                NativeResult::TailCall { .. } => panic!("notify 不应产生尾调用"),
+            }
+            if Instant::now() >= notify_deadline {
+                panic!("10 秒内 notify 未计入远端 waiter");
+            }
+            std::thread::sleep(Duration::from_millis(20));
         }
 
-        // 轮询至 worker 结算 promise 并回传 "ok"。
+        // 轮询至 worker 结算 promise 并回传 "ok"。settled 可能先以非字符串形态
+        // 落位（消息竞态），以字符串形态为准再断言。
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
             vm.deliver_worker_messages();
             vm.cleanup_disconnected_workers();
-            if global_value_opt(&vm, "settled").is_some() {
+            if global_value_opt(&vm, "settled").is_some_and(|v| v.is_string()) {
                 break;
             }
             if Instant::now() >= deadline {
