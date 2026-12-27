@@ -13,6 +13,8 @@ use oxide_builtins_typed_arrays::array_buffer::{
 
 use oxide_runtime_api::{recv_reg, HostKernel, HostValues, NativeResult, ProtoKind, VmHost};
 
+use oxide_runtime_api::error::BuiltinError;
+
 pub use oxide_runtime_api::ta_view::{TaIndexGate, TypedArrayData};
 
 use oxide_runtime_api::native_try;
@@ -400,24 +402,24 @@ fn clamp_index_to_len(raw: f64, len: usize) -> usize {
 
 /// 读 TypedArray 指定整数索引的元素（供 VM 普通属性 get 的 typed 分支使用）。
 /// 越界（含 detach）一律返回 undefined（规范 [[Get]] 静默臂）；内部状态
-/// 非法返回 Err(String)（防御背板）。
+/// 非法返回防御类型化错误。
 pub fn typed_array_element_get<H: HostKernel + HostValues>(
     vm: &mut H, obj: &JsObject, index: u32,
-) -> Result<JsValue, String> {
+) -> Result<JsValue, BuiltinError> {
     let this_val = JsValue::from_js_object(obj as *const JsObject as *mut JsObject);
-    let view = get_typed_array_data(vm, this_val).map_err(|e| format!("{e}"))?;
+    let view = get_typed_array_data(vm, this_val).map_err(|e| BuiltinError::Text(format!("{e}")))?;
     // live 边界：buffer 收缩越界后界内读 undefined（detached 同口径）。
     if index as usize >= ta_live_length(view) {
         return Ok(JsValue::undefined());
     }
     let buffer_ptr = view.buffer.as_js_object_ptr();
     if buffer_ptr.is_null() {
-        return Err("TypedArray buffer internal state invalid".to_string());
+        return Err(BuiltinError::Text("TypedArray buffer internal state invalid".to_string()));
     }
     // SAFETY: buffer 对象与视图同生命周期，此处只读载荷存活位与字节切片。
     let Some(store) = buffer_store_ptr(unsafe { &*buffer_ptr }) else {
         // 防御背板：构造期 buffer 必为 ArrayBuffer/SharedArrayBuffer 之一。
-        return Err("TypedArray buffer internal state invalid".to_string());
+        return Err(BuiltinError::Text("TypedArray buffer internal state invalid".to_string()));
     };
     if store.is_detached() {
         // 载荷缺失即 detach（live 界判后不可达，防御背板）：按 [[Get]] 读 undefined。
@@ -526,12 +528,12 @@ fn ta_to_number_text(t: &str) -> f64 {
 
 /// 写 TypedArray 指定整数索引的元素（供 VM 普通属性 set 的 typed 分支使用）。
 /// 先按元素类型转换（副作用/抛错先于界判触发），越界（含 detach）静默忽略
-/// （不创建属性、不报错）；内部状态非法返回 Err(String)（防御背板）。
+/// （不创建属性、不报错）；内部状态非法返回防御类型化错误。
 pub fn typed_array_element_set<H: VmHost>(
     vm: &mut H, obj: &JsObject, index: u32, value: JsValue,
-) -> Result<(), String> {
+) -> Result<(), BuiltinError> {
     let this_val = JsValue::from_js_object(obj as *const JsObject as *mut JsObject);
-    let view = get_typed_array_data(vm, this_val).map_err(|e| format!("{e}"))?;
+    let view = get_typed_array_data(vm, this_val).map_err(|e| BuiltinError::Text(format!("{e}")))?;
     write_typed_array_element(vm, view, index, value)
 }
 
@@ -552,9 +554,9 @@ pub fn typed_array_element_set<H: VmHost>(
 ///   已 unwind、深度 >0 以 kind 前缀文本 `Err` 返回。
 pub fn typed_array_numeric_key_convert_only<H: VmHost>(
     vm: &mut H, obj: &JsObject, value: JsValue,
-) -> Result<(), String> {
+) -> Result<(), BuiltinError> {
     let this_val = JsValue::from_js_object(obj as *const JsObject as *mut JsObject);
-    let view = get_typed_array_data(vm, this_val).map_err(|e| format!("{e}"))?;
+    let view = get_typed_array_data(vm, this_val).map_err(|e| BuiltinError::Text(format!("{e}")))?;
     let pc_before = vm.pc();
     let converted = ta_element_value(vm, view.kind, value);
     // pc 守卫：深度 0 强转抛错已展开，直接返回由 dispatch 执行 catch。
@@ -564,7 +566,7 @@ pub fn typed_array_numeric_key_convert_only<H: VmHost>(
     match converted {
         Ok(_) => Ok(()),
         // 深度 >0：kind 前缀文本由原生调用边界恢复为异常对象。
-        Err(err) => vm.raise_captured(err),
+        Err(err) => vm.raise_captured(err).map_err(BuiltinError::from),
     }
 }
 
@@ -580,7 +582,7 @@ pub fn typed_array_numeric_key_convert_only<H: VmHost>(
 ///   （深度 0 抛错已 unwind 到外围 catch，深度 >0 以 `Err` 文本传播）。
 pub fn typed_array_receiver_set<H: VmHost>(
     vm: &mut H, receiver: &mut JsObject, key_si: u32, value: JsValue,
-) -> Result<(), String> {
+) -> Result<(), BuiltinError> {
     match ta_index_gate(vm, receiver, key_si) {
         TaIndexGate::NumericValid(index) => typed_array_element_set(vm, receiver, index, value),
         TaIndexGate::NumericInvalid => typed_array_numeric_key_convert_only(vm, receiver, value),
@@ -609,11 +611,11 @@ pub fn typed_array_receiver_set<H: VmHost>(
 // 无法与显式 false 区分；TA 元素天然可写，直接写入。
 pub fn typed_array_element_define<H: VmHost>(
     vm: &mut H, obj: &JsObject, index: u32, value: JsValue,
-) -> Result<(), String> {
+) -> Result<(), BuiltinError> {
     let this_val = JsValue::from_js_object(obj as *const JsObject as *mut JsObject);
-    let view = get_typed_array_data(vm, this_val).map_err(|e| format!("{e}"))?;
+    let view = get_typed_array_data(vm, this_val).map_err(|e| BuiltinError::Text(format!("{e}")))?;
     if index as usize >= ta_live_length(view) {
-        return Err("cannot define property: TypedArray index out of range".to_string());
+        return Err(BuiltinError::Text("cannot define property: TypedArray index out of range".to_string()));
     }
     // 强转前清 uncaught 槽（length 路径同纪律）：失败后槽内值必为本次强转
     // 产生的原值。
@@ -627,7 +629,7 @@ pub fn typed_array_element_define<H: VmHost>(
 
 fn write_typed_array_element<H: VmHost>(
     vm: &mut H, view: TypedArrayData, index: u32, value: JsValue,
-) -> Result<(), String> {
+) -> Result<(), BuiltinError> {
     // 先按元素类型转换（valueOf 副作用先于越界判定触发），越界再静默忽略。
     let pc_before = vm.pc();
     let converted = ta_element_value(vm, view.kind, value);
@@ -645,7 +647,7 @@ fn write_typed_array_element<H: VmHost>(
             // 原值放回 uncaught 槽：define 通道专用槽转存依赖槽内原值
             // （set 通道经文本消费，槽不改变其可观测行为）。
             vm.restore_uncaught_value(Some(err));
-            return vm.raise_captured(err);
+            return vm.raise_captured(err).map_err(BuiltinError::from);
         }
     };
     // live 边界：越界（含 detach）静默不写（规范 IntegerIndexedElementSet 的
@@ -655,7 +657,7 @@ fn write_typed_array_element<H: VmHost>(
     }
     let buffer_ptr = view.buffer.as_js_object_ptr();
     if buffer_ptr.is_null() {
-        return Err("TypedArray buffer internal state invalid".to_string());
+        return Err(BuiltinError::Text("TypedArray buffer internal state invalid".to_string()));
     }
     // SAFETY: buffer 对象与视图同生命周期，此处只写载荷字节切片。
     let obj = unsafe { &*buffer_ptr };

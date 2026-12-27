@@ -1,5 +1,6 @@
 //! Temporal.PlainYearMonth：ISO 年月解析、构造、getter、日历属性与 with/加减差值。
 
+use oxide_runtime_api::error::BuiltinError;
 use oxide_runtime_api::{to_string, NativeResult, ProtoKind, VmHost};
 use oxide_types::object::JsObject;
 use oxide_types::value::JsValue;
@@ -269,13 +270,13 @@ pub fn plain_year_month_value_of<H: VmHost>(vm: &mut H, _args: &[u8]) -> NativeR
 
 /// 年月串边界：月 1..=12；日（若有）1..=31 且过语法级月日静态检查
 /// （2 月 30/31、30 天月份 31 拒；无参考年，2 月 29 不拒）。
-fn finish_year_month_range(year: i32, month: u32, day: Option<u32>) -> Result<(i32, u32, Option<u32>), String> {
+fn finish_year_month_range(year: i32, month: u32, day: Option<u32>) -> Result<(i32, u32, Option<u32>), BuiltinError> {
     if !(1..=12).contains(&month) {
-        return Err("invalid ISO month".into());
+        return Err(BuiltinError::Syntax("invalid ISO month".into()));
     }
     if let Some(day) = day {
         if !(1..=31).contains(&day) || (month == 2 && day > 29) || (matches!(month, 4 | 6 | 9 | 11) && day == 31) {
-            return Err("invalid ISO date".into());
+            return Err(BuiltinError::Syntax("invalid ISO date".into()));
         }
     }
     Ok((year, month, day))
@@ -284,9 +285,9 @@ fn finish_year_month_range(year: i32, month: u32, day: Option<u32>) -> Result<(i
 /// PlainYearMonth 串的日期部分：扩展形（无符号 4 位年或带符号 6 位年）+ -MM[-DD]，
 /// 紧凑形（无符号 6/8 位、带符号 8/10 位纯数字）；日部分可缺（年-月形）；
 /// 负零年（-000000）拒；返回 (year, month, day)。
-fn parse_year_month_date_part(input: &str) -> Result<(i32, u32, Option<u32>), String> {
+fn parse_year_month_date_part(input: &str) -> Result<(i32, u32, Option<u32>), BuiltinError> {
     if input.is_empty() {
-        return Err("invalid ISO date".into());
+        return Err(BuiltinError::Syntax("invalid ISO date".into()));
     }
     let bytes = input.as_bytes();
     let signed = matches!(bytes[0], b'-' | b'+');
@@ -298,15 +299,17 @@ fn parse_year_month_date_part(input: &str) -> Result<(i32, u32, Option<u32>), St
     }
     let digits = &input[y_start..i];
     if negative && digits == "000000" {
-        return Err("invalid ISO negative zero year".into());
+        return Err(BuiltinError::Syntax("invalid ISO negative zero year".into()));
     }
     if i < bytes.len() && bytes[i] == b'-' {
         // 扩展形：无符号 4 位年或带符号 6 位年，随后 -MM[-DD]。
         let expected = usize::from(signed) * 6 + 4 * (1 - usize::from(signed));
         if digits.len() != expected {
-            return Err("invalid ISO year".into());
+            return Err(BuiltinError::Syntax("invalid ISO year".into()));
         }
-        let year = digits.parse::<i32>().map_err(|_| "invalid ISO year".to_string())?;
+        let year = digits
+            .parse::<i32>()
+            .map_err(|_| BuiltinError::Syntax("invalid ISO year".to_string()))?;
         let year = if negative { -year } else { year };
         i += 1;
         let month = read_iso2(input, &mut i, bytes)?;
@@ -314,36 +317,36 @@ fn parse_year_month_date_part(input: &str) -> Result<(i32, u32, Option<u32>), St
             return finish_year_month_range(year, month, None);
         }
         if bytes[i] != b'-' {
-            return Err("invalid trailing content".into());
+            return Err(BuiltinError::Syntax("invalid trailing content".into()));
         }
         i += 1;
         let day = read_iso2(input, &mut i, bytes)?;
         if i != bytes.len() {
-            return Err("invalid trailing content".into());
+            return Err(BuiltinError::Syntax("invalid trailing content".into()));
         }
         return finish_year_month_range(year, month, Some(day));
     }
     if i != bytes.len() {
-        return Err("invalid trailing content".into());
+        return Err(BuiltinError::Syntax("invalid trailing content".into()));
     }
     // 紧凑纯数字：无符号 6（年+月）/ 8（年+月+日）；带符号 8 / 10（6 位年起步）。
     let len = digits.len();
     if !(matches!(len, 6 | 8) && !signed || matches!(len, 8 | 10) && signed) {
-        return Err("invalid ISO date".into());
+        return Err(BuiltinError::Syntax("invalid ISO date".into()));
     }
     let month_start = if signed { 6 } else { 4 };
     let year = digits[..month_start]
         .parse::<i32>()
-        .map_err(|_| "invalid ISO year".to_string())?;
+        .map_err(|_| BuiltinError::Syntax("invalid ISO year".to_string()))?;
     let year = if negative { -year } else { year };
     let month = digits[month_start..month_start + 2]
         .parse::<u32>()
-        .map_err(|_| "invalid ISO month".to_string())?;
+        .map_err(|_| BuiltinError::Syntax("invalid ISO month".to_string()))?;
     let day = if digits.len() > month_start + 2 {
         Some(
             digits[month_start + 2..]
                 .parse::<u32>()
-                .map_err(|_| "invalid ISO day".to_string())?,
+                .map_err(|_| BuiltinError::Syntax("invalid ISO day".to_string()))?,
         )
     } else {
         None
@@ -353,17 +356,17 @@ fn parse_year_month_date_part(input: &str) -> Result<(i32, u32, Option<u32>), St
 
 /// 解析 PlainYearMonth ISO 串（年-月 / 年-月-日 / 完整 datetime 形态）。
 /// 返回 (year, month)：日部分仅参与语法级校验，参考日恒 1（不入结果）。
-fn parse_year_month_string(input: &str) -> Result<(i32, u32), String> {
+fn parse_year_month_string(input: &str) -> Result<(i32, u32), BuiltinError> {
     let trimmed = input.trim();
     if trimmed.contains('\u{2212}') {
-        return Err("variant minus sign is not valid for PlainYearMonth".into());
+        return Err(BuiltinError::Syntax("variant minus sign is not valid for PlainYearMonth".into()));
     }
     let text = trimmed.to_owned();
     let annotation_start = text.find('[').unwrap_or(text.len());
     validate_month_day_annotation_suffix(&text[annotation_start..])?;
     let text = &text[..annotation_start];
     if text.contains('Z') || text.contains('z') {
-        return Err("UTC designator is not valid for PlainYearMonth".into());
+        return Err(BuiltinError::Syntax("UTC designator is not valid for PlainYearMonth".into()));
     }
     let separator = text.find(['T', 't', ' ']);
     let (date_part, time_part) = match separator {

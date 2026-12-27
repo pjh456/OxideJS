@@ -2930,7 +2930,7 @@ fn step_builtin_inner<
                 match (oxide_runtime_api::ta_view::ta_vtable().element_get)(vm as *mut H as *mut (), obj, index as u32)
                 {
                     Ok(v) => v,
-                    Err(e) => return Err(oxide_runtime_api::error::create_type_error(vm, &e)),
+                    Err(e) => return Err(oxide_runtime_api::error::create_type_error(vm, e.message())),
                 };
             return Ok(Some((value, false, index + 1)));
         }

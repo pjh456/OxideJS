@@ -7,6 +7,7 @@ use oxide_types::object::{JsObject, TypedArrayKind};
 use oxide_types::value::JsValue;
 use std::sync::OnceLock;
 
+use crate::error::BuiltinError;
 use crate::NativeResult;
 
 #[derive(Clone, Copy)]
@@ -51,8 +52,8 @@ pub struct TaVtable {
     pub get_data: fn(*mut (), JsValue) -> Result<TypedArrayData, JsValue>,
     pub live_length: fn(TypedArrayData) -> usize,
     pub validate: fn(*mut (), TypedArrayData, bool) -> Result<TypedArrayData, JsValue>,
-    pub element_get: fn(*mut (), &JsObject, u32) -> Result<JsValue, String>,
-    pub element_define: fn(*mut (), &JsObject, u32, JsValue) -> Result<(), String>,
+    pub element_get: fn(*mut (), &JsObject, u32) -> Result<JsValue, BuiltinError>,
+    pub element_define: fn(*mut (), &JsObject, u32, JsValue) -> Result<(), BuiltinError>,
     pub join: fn(*mut (), &[u8]) -> NativeResult,
     pub read_element: fn(*mut (), TypedArrayKind, &[u8], usize) -> JsValue,
     pub write_element: fn(*mut (), TypedArrayKind, &mut [u8], usize, JsValue),

@@ -1,5 +1,6 @@
 //! Temporal.PlainMonthDay：ISO 月日解析、构造、getter 与 with/toPlainDate。
 
+use oxide_runtime_api::error::BuiltinError;
 use oxide_runtime_api::{to_string, NativeResult, ProtoKind, VmHost};
 use oxide_types::object::JsObject;
 use oxide_types::value::JsValue;
@@ -195,42 +196,42 @@ pub fn plain_month_day_value_of<H: VmHost>(vm: &mut H, _args: &[u8]) -> NativeRe
 
 /// PlainMonthDay 串的注解后缀校验：后缀语法与 validate_temporal_annotation_suffix
 /// 一致，但 u-ca 注解只接受 iso8601（大小写不敏感），其余内置日历 ID 一律拒绝。
-pub(crate) fn validate_month_day_annotation_suffix(mut suffix: &str) -> Result<(), String> {
+pub(crate) fn validate_month_day_annotation_suffix(mut suffix: &str) -> Result<(), BuiltinError> {
     let mut calendar_seen = false;
     let mut saw_critical_calendar = false;
     let mut time_zone_seen = false;
     while !suffix.is_empty() {
         if !suffix.starts_with('[') {
-            return Err("invalid annotation suffix".into());
+            return Err(BuiltinError::Syntax("invalid annotation suffix".into()));
         }
         let Some(end) = suffix.find(']') else {
-            return Err("unterminated annotation".into());
+            return Err(BuiltinError::Syntax("unterminated annotation".into()));
         };
         if end == 1 {
-            return Err("empty annotation".into());
+            return Err(BuiltinError::Syntax("empty annotation".into()));
         }
         let annotation = &suffix[1..end];
         let (critical, body) = annotation.strip_prefix('!').map_or((false, annotation), |body| (true, body));
         if let Some((key, value)) = body.split_once('=') {
             if key.bytes().any(|byte| byte.is_ascii_uppercase()) {
-                return Err("annotation keys must be lowercase".into());
+                return Err(BuiltinError::Syntax("annotation keys must be lowercase".into()));
             }
             if key == "u-ca" {
                 if calendar_seen {
                     if critical || saw_critical_calendar {
-                        return Err("invalid calendar annotation".into());
+                        return Err(BuiltinError::Syntax("invalid calendar annotation".into()));
                     }
                 } else if !value.eq_ignore_ascii_case("iso8601") {
-                    return Err("invalid calendar annotation".into());
+                    return Err(BuiltinError::Syntax("invalid calendar annotation".into()));
                 } else {
                     calendar_seen = true;
                     saw_critical_calendar = critical;
                 }
             } else if critical {
-                return Err("unknown critical annotation".into());
+                return Err(BuiltinError::Syntax("unknown critical annotation".into()));
             }
         } else if time_zone_seen {
-            return Err("invalid time-zone annotation".into());
+            return Err(BuiltinError::Syntax("invalid time-zone annotation".into()));
         } else {
             time_zone_seen = true;
         }
@@ -242,17 +243,17 @@ pub(crate) fn validate_month_day_annotation_suffix(mut suffix: &str) -> Result<(
 /// PlainMonthDay 串的时间部分校验（值丢弃）：偏移剥离须恰好耗尽剩余文本；
 /// 接受 T/t/空格分隔、小时可缺分钟秒、秒可 60（leap second）、小数秒 ≤9 位；
 /// 禁止小数时/分、UTC 设计符在调用侧先行拒绝。
-pub(crate) fn validate_month_day_time_suffix(input: &str) -> Result<(), String> {
+pub(crate) fn validate_month_day_time_suffix(input: &str) -> Result<(), BuiltinError> {
     let time_end = input
         .char_indices()
         .find_map(|(index, ch)| matches!(ch, '+' | '-').then_some(index))
         .unwrap_or(input.len());
     if time_end < input.len() && !strip_iso_offset(&input[time_end..])?.is_empty() {
-        return Err("invalid ISO offset".into());
+        return Err(BuiltinError::Syntax("invalid ISO offset".into()));
     }
     let time = &input[..time_end];
     if time.is_empty() {
-        return Err("missing ISO time".into());
+        return Err(BuiltinError::Syntax("missing ISO time".into()));
     }
     let (clock, fraction) = match time.find(['.', ',']) {
         Some(index) => (&time[..index], Some(&time[index + 1..])),
@@ -262,25 +263,25 @@ pub(crate) fn validate_month_day_time_suffix(input: &str) -> Result<(), String> 
         clock.split(':').collect::<Vec<_>>()
     } else {
         if clock.len() % 2 != 0 || clock.len() > 6 {
-            return Err("invalid ISO time".into());
+            return Err(BuiltinError::Syntax("invalid ISO time".into()));
         }
         clock
             .as_bytes()
             .chunks(2)
             .map(std::str::from_utf8)
             .collect::<Result<Vec<_>, _>>()
-            .map_err(|_| "invalid ISO time".to_string())?
+            .map_err(|_| BuiltinError::Syntax("invalid ISO time".to_string()))?
     };
     if fields.is_empty() || fields.len() > 3 || fields.iter().any(|field| field.len() != 2) {
-        return Err("invalid ISO time".into());
+        return Err(BuiltinError::Syntax("invalid ISO time".into()));
     }
     if fraction.is_some() && fields.len() < 3 {
-        return Err("fractional hours and minutes are not valid".into());
+        return Err(BuiltinError::Syntax("fractional hours and minutes are not valid".into()));
     }
-    let parse_field = |index: usize| -> Result<u32, String> {
-        fields
-            .get(index)
-            .map_or(Ok(0), |field| field.parse().map_err(|_| "invalid ISO time".to_string()))
+    let parse_field = |index: usize| -> Result<u32, BuiltinError> {
+        fields.get(index).map_or(Ok(0), |field| {
+            field.parse().map_err(|_| BuiltinError::Syntax("invalid ISO time".to_string()))
+        })
     };
     let hour = parse_field(0)?;
     let minute = parse_field(1)?;
@@ -292,19 +293,21 @@ pub(crate) fn validate_month_day_time_suffix(input: &str) -> Result<(), String> 
         Some(digits) if !digits.is_empty() && digits.len() <= 9 && digits.bytes().all(|byte| byte.is_ascii_digit()) => {
             let mut padded = digits.to_owned();
             padded.extend(std::iter::repeat_n('0', 9 - digits.len()));
-            padded.parse::<u32>().map_err(|_| "invalid ISO fraction".to_string())?
+            padded
+                .parse::<u32>()
+                .map_err(|_| BuiltinError::Syntax("invalid ISO fraction".to_string()))?
         }
-        Some(_) => return Err("invalid ISO fraction".into()),
+        Some(_) => return Err(BuiltinError::Syntax("invalid ISO fraction".into())),
         None => 0,
     };
     if !valid_plain_time(hour, minute, second, subsecond / 1_000_000, subsecond / 1_000 % 1_000, subsecond % 1_000) {
-        return Err("invalid ISO time".into());
+        return Err(BuiltinError::Syntax("invalid ISO time".into()));
     }
     Ok(())
 }
 
 /// "MM-DD" 或 "MMDD" 形态的月日解析。
-fn parse_month_day_md(input: &str) -> Result<(u32, u32), String> {
+fn parse_month_day_md(input: &str) -> Result<(u32, u32), BuiltinError> {
     let bytes = input.as_bytes();
     let (m_s, d_s) = if bytes.len() == 4 && bytes.iter().all(|b| b.is_ascii_digit()) {
         (&input[..2], &input[2..])
@@ -315,18 +318,18 @@ fn parse_month_day_md(input: &str) -> Result<(u32, u32), String> {
     {
         (&input[..2], &input[3..])
     } else {
-        return Err("invalid ISO month-day".into());
+        return Err(BuiltinError::Syntax("invalid ISO month-day".into()));
     };
-    let month: u32 = m_s.parse().map_err(|_| "invalid ISO month".to_string())?;
-    let day: u32 = d_s.parse().map_err(|_| "invalid ISO day".to_string())?;
+    let month: u32 = m_s.parse().map_err(|_| BuiltinError::Syntax("invalid ISO month".to_string()))?;
+    let day: u32 = d_s.parse().map_err(|_| BuiltinError::Syntax("invalid ISO day".to_string()))?;
     Ok((month, day))
 }
 
 /// PlainMonthDay 串的日期部分：MM-DD / MMDD / --MM-DD / --MMDD / 完整日期（扩展或紧凑）。
 /// 年份仅用于负零年拒绝（-000000 → 错），无范围检查；返回 (month, day)。
-fn parse_month_day_date_part(input: &str) -> Result<(u32, u32), String> {
+fn parse_month_day_date_part(input: &str) -> Result<(u32, u32), BuiltinError> {
     if input.is_empty() {
-        return Err("invalid ISO date".into());
+        return Err(BuiltinError::Syntax("invalid ISO date".into()));
     }
     if let Some(rest) = input.strip_prefix("--") {
         let (month, day) = parse_month_day_md(rest)?;
@@ -349,61 +352,61 @@ fn parse_month_day_date_part(input: &str) -> Result<(u32, u32), String> {
         }
         let expected = usize::from(signed) * 6 + 4 * (1 - usize::from(signed));
         if digits.len() != expected {
-            return Err("invalid ISO year".into());
+            return Err(BuiltinError::Syntax("invalid ISO year".into()));
         }
         i += 1;
         let month = read_iso2(input, &mut i, bytes)?;
         if i >= bytes.len() || bytes[i] != b'-' {
-            return Err("invalid ISO date".into());
+            return Err(BuiltinError::Syntax("invalid ISO date".into()));
         }
         i += 1;
         let day = read_iso2(input, &mut i, bytes)?;
         if i != bytes.len() {
-            return Err("invalid trailing content".into());
+            return Err(BuiltinError::Syntax("invalid trailing content".into()));
         }
         if negative && digits == "000000" {
-            return Err("invalid ISO negative zero year".into());
+            return Err(BuiltinError::Syntax("invalid ISO negative zero year".into()));
         }
         return finish_month_day_range(month, day);
     }
     if i != bytes.len() {
-        return Err("invalid trailing content".into());
+        return Err(BuiltinError::Syntax("invalid trailing content".into()));
     }
     // 紧凑纯数字：4 位 = MMDD（无符号）；否则 (4-6 位年) + 4 位月日。
     let len = digits.len();
     if !(len == 4 && !signed || len == 10 && signed || (!signed && (8..=10).contains(&len))) {
-        return Err("invalid ISO date".into());
+        return Err(BuiltinError::Syntax("invalid ISO date".into()));
     }
     let tail = &input[y_start..];
     let y_len = tail.len() - 4;
     let (month, day) = parse_month_day_md(&tail[y_len..])?;
     if y_len == 6 && negative && &tail[..6] == "000000" {
-        return Err("invalid ISO negative zero year".into());
+        return Err(BuiltinError::Syntax("invalid ISO negative zero year".into()));
     }
     finish_month_day_range(month, day)
 }
 
 /// 月日取值边界：月 1..=12、日 1..=31（串路径无参考年，不做月长检查）。
-fn finish_month_day_range(month: u32, day: u32) -> Result<(u32, u32), String> {
+fn finish_month_day_range(month: u32, day: u32) -> Result<(u32, u32), BuiltinError> {
     if month == 0 || month > 12 || day == 0 || day > 31 {
-        return Err("invalid ISO date".into());
+        return Err(BuiltinError::Syntax("invalid ISO date".into()));
     }
     Ok((month, day))
 }
 
 /// 解析 PlainMonthDay ISO 串（"MM-DD"/"MMDD"/"--MM-DD"/完整日期/完整 datetime）。
 /// 注解与时间部分按规则校验；参考年恒 1972（串中年份丢弃）。
-fn parse_month_day_string(input: &str) -> Result<(u32, u32), String> {
+fn parse_month_day_string(input: &str) -> Result<(u32, u32), BuiltinError> {
     let trimmed = input.trim();
     if trimmed.contains('\u{2212}') {
-        return Err("variant minus sign is not valid for PlainMonthDay".into());
+        return Err(BuiltinError::Syntax("variant minus sign is not valid for PlainMonthDay".into()));
     }
     let text = trimmed.to_owned();
     let annotation_start = text.find('[').unwrap_or(text.len());
     validate_month_day_annotation_suffix(&text[annotation_start..])?;
     let text = &text[..annotation_start];
     if text.contains('Z') || text.contains('z') {
-        return Err("UTC designator is not valid for PlainMonthDay".into());
+        return Err(BuiltinError::Syntax("UTC designator is not valid for PlainMonthDay".into()));
     }
     let separator = text.find(['T', 't', ' ']);
     let (date_part, time_part) = match separator {

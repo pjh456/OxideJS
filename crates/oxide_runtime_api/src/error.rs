@@ -2,6 +2,56 @@ use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
 use oxide_runtime_api::{HostKernel, HostValues, ProtoKind};
 use oxide_types::object::{JsObject, PropAttributes};
 use oxide_types::value::JsValue;
+use thiserror::Error;
+
+/// 内置解析 / 校验 / 防御路径的类型化错误。
+///
+/// `Display` 逐字节复刻迁移前的错误文本：[`BuiltinError::Type`] 与 [`BuiltinError::Range`]
+/// 带对应 kind 前缀，其余变体原样展示消息。文本通道消费方（[`create_from_text`]、
+/// temporal 的 `native_engine_error`）靠前缀恢复错误对象，前缀不得漂移。
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum BuiltinError {
+    /// 语法错误（JSON 与 Temporal ISO 解析）：原样展示消息。
+    #[error("{0}")]
+    Syntax(String),
+    /// 类型错误：展示为 `TypeError: {0}`。
+    #[error("TypeError: {0}")]
+    Type(String),
+    /// 范围错误：展示为 `RangeError: {0}`。
+    #[error("RangeError: {0}")]
+    Range(String),
+    /// 已带 kind 前缀的透传文本与内部防御文本：原样展示。
+    #[error("{0}")]
+    Text(String),
+}
+
+impl BuiltinError {
+    /// 原始消息（不含 [`BuiltinError::Type`] / [`BuiltinError::Range`] 附加的 kind 前缀），
+    /// 供自行重建错误对象的边界（如 JSON.parse 的 SyntaxError）取用。
+    pub fn message(&self) -> &str {
+        match self {
+            Self::Syntax(msg) | Self::Type(msg) | Self::Range(msg) | Self::Text(msg) => msg,
+        }
+    }
+}
+
+impl From<String> for BuiltinError {
+    fn from(value: String) -> Self {
+        Self::Text(value)
+    }
+}
+
+impl From<&str> for BuiltinError {
+    fn from(value: &str) -> Self {
+        Self::Text(value.to_string())
+    }
+}
+
+impl From<BuiltinError> for String {
+    fn from(value: BuiltinError) -> Self {
+        value.to_string()
+    }
+}
 
 /// 按错误类型名创建对应 Error 对象（message 非空时写为自身属性）。
 /// 这是引擎内部构造错误的统一入口，供 VM/native 层抛错使用。

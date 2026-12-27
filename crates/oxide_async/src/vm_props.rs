@@ -119,7 +119,7 @@ impl Vm {
                 match oxide_builtins_typed_arrays::typed_array::ta_index_gate(self, obj, prop_name_si) {
                     oxide_builtins_typed_arrays::typed_array::TaIndexGate::NumericValid(index) => {
                         return oxide_builtins_typed_arrays::typed_array::typed_array_element_get(self, obj, index)
-                            .map_err(|e| e.into());
+                            .map_err(|e| e.to_string().into());
                     }
                     oxide_builtins_typed_arrays::typed_array::TaIndexGate::NumericInvalid => {
                         return Ok(JsValue::undefined());
@@ -288,7 +288,7 @@ impl Vm {
                         return oxide_builtins_typed_arrays::typed_array::typed_array_element_set(
                             self, obj, index, val,
                         )
-                        .map_err(|e| e.into());
+                        .map_err(|e| e.to_string().into());
                     }
                     // 界判先于 receiver consult：越界直接返回零副作用（门
                     // 保证界内，此处为防御背板）。
@@ -308,12 +308,12 @@ impl Vm {
                             return oxide_builtins_typed_arrays::typed_array::typed_array_element_set(
                                 self, obj, index, val,
                             )
-                            .map_err(|e| e.into());
+                            .map_err(|e| e.to_string().into());
                         }
                         return oxide_builtins_typed_arrays::typed_array::typed_array_numeric_key_convert_only(
                             self, obj, val,
                         )
-                        .map_err(|e| e.into());
+                        .map_err(|e| e.to_string().into());
                     }
                     return Ok(());
                 }
@@ -387,7 +387,7 @@ impl Vm {
                         prop_name_si,
                         val,
                     )
-                    .map_err(|e| e.into());
+                    .map_err(|e| e.to_string().into());
                 }
                 let existing_meta = PropOps::get_own_property_slot(self, receiver_obj, prop_name_si)
                     .and_then(|p| receiver_obj.prop_meta_at(p));
@@ -502,7 +502,7 @@ impl Vm {
                 prop_name_si,
                 val,
             )
-            .map_err(|e| e.into());
+            .map_err(|e| e.to_string().into());
         }
         // 数组索引增长（index >= 当前 length）过 length 可写性检查：与 define 侧
         // `define_array_index_element` 同序；length 不可写时严格抛 TypeError、
@@ -920,7 +920,7 @@ impl Vm {
                 index as u32,
                 val,
             )
-            .map_err(|e| e.into());
+            .map_err(|e| e.to_string().into());
         }
         if let Some(pos) = PropOps::get_own_property_slot(self, receiver_obj, prop_name_si) {
             if let Some(meta) = receiver_obj.prop_meta_at(pos) {

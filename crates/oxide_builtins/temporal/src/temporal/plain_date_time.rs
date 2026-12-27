@@ -1,6 +1,7 @@
 //! Temporal.PlainDateTime：ISO 日期时间解析、构造、getter、日历属性与加减/差值。
 
 use chrono::{Datelike, NaiveDate};
+use oxide_runtime_api::error::BuiltinError;
 use oxide_runtime_api::{to_number, to_string, NativeResult, ProtoKind, VmHost};
 use oxide_types::object::JsObject;
 use oxide_types::value::JsValue;
@@ -131,7 +132,7 @@ pub fn plain_date_time_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> Native
     )
 }
 
-pub(crate) fn parse_plain_date_time_string(input: &str) -> Result<(i32, u32, u32, f64), String> {
+pub(crate) fn parse_plain_date_time_string(input: &str) -> Result<(i32, u32, u32, f64), BuiltinError> {
     parse_temporal_string_impl(input, true)
 }
 

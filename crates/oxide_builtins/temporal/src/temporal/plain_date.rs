@@ -1,6 +1,7 @@
 //! Temporal.PlainDate：ISO 日期解析与校验、构造、getter、日历属性与加减/差值。
 
 use chrono::{Datelike, Days, NaiveDate};
+use oxide_runtime_api::error::BuiltinError;
 use oxide_runtime_api::{to_string, NativeResult, ProtoKind, VmHost};
 use oxide_types::object::JsObject;
 use oxide_types::value::JsValue;
@@ -56,13 +57,14 @@ pub(crate) fn valid_plain_date_time_range(year: i32, month: u32, day: u32, time_
 }
 
 /// 读两位数字（basic 格式的月/日等紧凑分量）。
-pub(crate) fn read_iso2(t: &str, i: &mut usize, bytes: &[u8]) -> Result<u32, String> {
+pub(crate) fn read_iso2(t: &str, i: &mut usize, bytes: &[u8]) -> Result<u32, BuiltinError> {
     if *i + 2 > bytes.len() {
-        return Err("truncated ISO component".into());
+        return Err(BuiltinError::Syntax("truncated ISO component".into()));
     }
     let two = &t[*i..*i + 2];
     *i += 2;
-    two.parse().map_err(|_| "invalid ISO component".to_string())
+    two.parse()
+        .map_err(|_| BuiltinError::Syntax("invalid ISO component".to_string()))
 }
 
 /// 从 Temporal ISO 字符串中提取日期分量 `(year, month, day)`。
@@ -75,10 +77,10 @@ pub(crate) fn read_iso2(t: &str, i: &mut usize, bytes: &[u8]) -> Result<u32, Str
 /// # 边界
 /// - 空串、年份不足 4 位、月/日超界、零年（含 `-000000` 减零年）均拒绝。
 /// - 日期后的残余内容须以 `T`/`t`、offset、`[` 开头，否则拒绝。
-pub(crate) fn parse_iso_date(s: &str) -> Result<(i32, u32, u32), String> {
+pub(crate) fn parse_iso_date(s: &str) -> Result<(i32, u32, u32), BuiltinError> {
     let t = s.trim().replace('\u{2212}', "-");
     if t.is_empty() {
-        return Err("invalid ISO string".into());
+        return Err(BuiltinError::Syntax("invalid ISO string".into()));
     }
     let bytes = t.as_bytes();
     let mut i = 0usize;
@@ -99,11 +101,11 @@ pub(crate) fn parse_iso_date(s: &str) -> Result<(i32, u32, u32), String> {
     // 否则纯年（4-6 位），月/日由 `-MM-DD` 接续。
     let (year_digits, month_day) = if digits.len() >= 8 {
         if !(8..=10).contains(&digits.len()) {
-            return Err("invalid ISO date".into());
+            return Err(BuiltinError::Syntax("invalid ISO date".into()));
         }
         let y_len = digits.len() - 4;
         if !(4..=6).contains(&y_len) {
-            return Err("invalid ISO year".into());
+            return Err(BuiltinError::Syntax("invalid ISO year".into()));
         }
         (&digits[..y_len], Some(&digits[y_len..]))
     } else {
@@ -111,43 +113,49 @@ pub(crate) fn parse_iso_date(s: &str) -> Result<(i32, u32, u32), String> {
     };
     let expected_year_digits = if signed_year { 6 } else { 4 };
     if year_digits.len() != expected_year_digits {
-        return Err("invalid ISO year".into());
+        return Err(BuiltinError::Syntax("invalid ISO year".into()));
     }
-    let mut year: i64 = year_digits.parse().map_err(|_| "invalid ISO year".to_string())?;
+    let mut year: i64 = year_digits
+        .parse()
+        .map_err(|_| BuiltinError::Syntax("invalid ISO year".to_string()))?;
     if negative {
         year = -year;
     }
     let (month, day) = if let Some(md) = month_day {
         if md.len() != 4 {
-            return Err("invalid ISO date".into());
+            return Err(BuiltinError::Syntax("invalid ISO date".into()));
         }
-        let m: u32 = md[..2].parse().map_err(|_| "invalid ISO month".to_string())?;
-        let d: u32 = md[2..].parse().map_err(|_| "invalid ISO day".to_string())?;
+        let m: u32 = md[..2]
+            .parse()
+            .map_err(|_| BuiltinError::Syntax("invalid ISO month".to_string()))?;
+        let d: u32 = md[2..]
+            .parse()
+            .map_err(|_| BuiltinError::Syntax("invalid ISO day".to_string()))?;
         (m, d)
     } else if i < bytes.len() && bytes[i] == b'-' {
         i += 1;
         let m = read_iso2(&t, &mut i, bytes)?;
         if i >= bytes.len() || bytes[i] != b'-' {
-            return Err("invalid ISO date".into());
+            return Err(BuiltinError::Syntax("invalid ISO date".into()));
         }
         i += 1;
         let d = read_iso2(&t, &mut i, bytes)?;
         (m, d)
     } else {
-        return Err("missing month/day".into());
+        return Err(BuiltinError::Syntax("missing month/day".into()));
     };
     let rest = &t[i..];
     if !rest.is_empty() {
         let ok = rest.starts_with(['T', 't', '[']);
         if !ok {
-            return Err("invalid trailing content".into());
+            return Err(BuiltinError::Syntax("invalid trailing content".into()));
         }
     }
     if month == 0 || month > 12 || day == 0 {
-        return Err("invalid ISO date".into());
+        return Err(BuiltinError::Syntax("invalid ISO date".into()));
     }
     if negative && year == 0 {
-        return Err("invalid ISO negative zero year".into());
+        return Err(BuiltinError::Syntax("invalid ISO negative zero year".into()));
     }
     Ok((year as i32, month, day))
 }

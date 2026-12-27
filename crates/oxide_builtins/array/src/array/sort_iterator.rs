@@ -246,7 +246,7 @@ pub fn array_iterator_next<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
             index as u32,
         ) {
             Ok(v) => v,
-            Err(e) => return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &e)),
+            Err(e) => return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, e.message())),
         };
         let value = match kind {
             ARRAY_ITER_KIND_KEYS => JsValue::int(index),

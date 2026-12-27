@@ -354,7 +354,7 @@ impl oxide_runtime_api::HostProperties for Vm {
         }
         // 代理路径：isExtensible trap 路由（实参 target，结果经布尔投影，
         // 报告须与 target 实际可扩展状态一致），缺失落穿 target。
-        oxide_builtins_core::object::proxy_is_extensible(self, obj)
+        oxide_builtins_core::object::proxy_is_extensible(self, obj).map_err(|e| e.to_string())
     }
     fn prevent_extensions(&mut self, obj: &mut JsObject) -> Result<bool, String> {
         if !obj.is_proxy_obj() {

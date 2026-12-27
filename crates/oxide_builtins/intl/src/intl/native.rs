@@ -17,8 +17,6 @@ use super::cldr;
 use super::data;
 use oxide_builtins_temporal::temporal::native_try;
 
-/// 把 `Result<_, String>` 错误文本转为异常值：优先取调用期间产生的未捕获
-/// 异常（getter 抛出等），无则按文本恢复 kind 创建错误对象。
 /// "IntlLegacyConstructedSymbol" 的稳定符号键（全局注册去重，跨调用一致）。
 pub(crate) fn legacy_symbol_key<H: VmHost>(vm: &mut H) -> u32 {
     const DESC: &str = "IntlLegacyConstructedSymbol";
@@ -33,6 +31,8 @@ pub(crate) fn legacy_symbol_key<H: VmHost>(vm: &mut H) -> u32 {
     oxide_types::private_key::encode_symbol_key(vm.realm_id(), idx)
 }
 
+/// 把错误文本转为异常值：优先取调用期间产生的未捕获异常（getter 抛出等），
+/// 无则按文本恢复 kind 创建错误对象。
 pub(crate) fn engine_error<H: VmHost>(vm: &mut H, text: &str) -> JsValue {
     vm.take_uncaught_value()
         .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, text))

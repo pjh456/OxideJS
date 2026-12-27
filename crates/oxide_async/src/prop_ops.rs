@@ -494,7 +494,7 @@ impl PropOps for Vm {
             match oxide_builtins_typed_arrays::typed_array::ta_index_gate(self, obj, prop_name_si) {
                 oxide_builtins_typed_arrays::typed_array::TaIndexGate::NumericValid(index) => {
                     return oxide_builtins_typed_arrays::typed_array::typed_array_element_define(self, obj, index, val)
-                        .map_err(|e| e.into());
+                        .map_err(|e| e.to_string().into());
                 }
                 oxide_builtins_typed_arrays::typed_array::TaIndexGate::NumericInvalid => {
                     return Err("cannot define property: TypedArray index out of range".to_string().into());

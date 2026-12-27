@@ -19,6 +19,7 @@ oxide_log = { path = "../oxide_log" }
 ryu.workspace = true
 indexmap.workspace = true
 regex.workspace = true
+thiserror.workspace = true
 
 [dev-dependencies]
 oxide_engine = { path = "../oxide_engine" }

@@ -17,6 +17,7 @@ pub mod symbol;
 use std::mem::transmute;
 
 use oxide_kernel::SharedBuffer;
+use oxide_runtime_api::error::BuiltinError;
 use oxide_runtime_api::ta_view::{TaIndexGate, TaVtable, TypedArrayData};
 use oxide_runtime_api::NativeResult;
 use oxide_runtime_api::VmHost;
@@ -57,13 +58,13 @@ pub fn ta_vtable<V: VmHost>() -> TaVtable {
         ),
         element_get: cast!(
             oxide_builtins_typed_arrays::typed_array::typed_array_element_get::<V>,
-            fn(&mut V, &JsObject, u32) -> Result<JsValue, String>,
-            fn(*mut (), &JsObject, u32) -> Result<JsValue, String>
+            fn(&mut V, &JsObject, u32) -> Result<JsValue, BuiltinError>,
+            fn(*mut (), &JsObject, u32) -> Result<JsValue, BuiltinError>
         ),
         element_define: cast!(
             oxide_builtins_typed_arrays::typed_array::typed_array_element_define::<V>,
-            fn(&mut V, &JsObject, u32, JsValue) -> Result<(), String>,
-            fn(*mut (), &JsObject, u32, JsValue) -> Result<(), String>
+            fn(&mut V, &JsObject, u32, JsValue) -> Result<(), BuiltinError>,
+            fn(*mut (), &JsObject, u32, JsValue) -> Result<(), BuiltinError>
         ),
         join: cast!(
             oxide_builtins_typed_arrays::typed_array::typed_array_join::<V>,

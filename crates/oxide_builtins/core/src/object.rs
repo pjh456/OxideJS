@@ -11,6 +11,7 @@ use oxide_types::value::JsValue;
 use oxide_runtime_api::{recv_reg, NativeResult, ProtoKind, VmHost};
 
 use oxide_runtime_api::builtins_debug;
+use oxide_runtime_api::error::BuiltinError;
 
 /// 判断字符串是否为规范整数索引：非空、无前导零、全数字且值 <= 2^32-2
 /// （array index 上限，2^32-1 落字符串键组）。
@@ -346,7 +347,7 @@ pub fn own_keys_proxy_aware<'a, H: VmHost>(vm: &mut H, obj: &'a JsObject) -> Res
             ));
         }
     }
-    if !proxy_is_extensible(vm, target_obj).map_err(|msg| own_keys_trap_exc(vm, msg))? {
+    if !proxy_is_extensible(vm, target_obj).map_err(|e| own_keys_trap_exc(vm, e.to_string()))? {
         for si in &configurable {
             if !trap_keys.contains(si) {
                 return Err(oxide_runtime_api::error::create_type_error(
@@ -558,7 +559,7 @@ pub fn delete_own_property_outcome<H: VmHost>(
         if let Some(r) = trap_result {
             let ok = vm
                 .proxy_trap_bool_result(r, "deleteProperty")
-                .map_err(|msg| oxide_runtime_api::error::create_from_text(vm, &msg))?;
+                .map_err(|e| oxide_runtime_api::error::create_from_text(vm, &e.to_string()))?;
             if !ok {
                 return Ok(DeleteOutcome::NonConfigurable);
             }
@@ -1265,7 +1266,7 @@ pub(crate) fn define_from_descriptor<H: VmHost>(
                     index,
                     value,
                 )
-                .map_err(DefineDescFailure::Engine);
+                .map_err(|e| DefineDescFailure::Engine(e.to_string()));
             }
             oxide_runtime_api::ta_view::TaIndexGate::NumericInvalid => {
                 return Err(DefineDescFailure::Engine(
@@ -1509,7 +1510,7 @@ pub fn own_descriptor_of<H: VmHost>(vm: &mut H, obj: &JsObject, key_si: u32) -> 
                     }
                 }
                 if !proxy_is_extensible(vm, target_obj)
-                    .map_err(|msg| oxide_runtime_api::error::create_from_text(vm, &msg))?
+                    .map_err(|e| oxide_runtime_api::error::create_from_text(vm, &e.to_string()))?
                 {
                     return Err(oxide_runtime_api::error::create_type_error(
                         vm,
@@ -1626,7 +1627,7 @@ fn desc_field_bool<H: VmHost>(vm: &mut H, desc: JsValue, prop_si: u32) -> Result
 /// [[IsExtensible]]（代理感知）：代理经 isExtensible trap 路由（实参 target，
 /// 结果经 ToBoolean 投影，trap 报告须与 target 实际可扩展状态一致，不一致抛
 /// TypeError），trap 缺失落穿 target；普通对象读自身标志。
-pub fn proxy_is_extensible<H: VmHost>(vm: &mut H, obj: &JsObject) -> Result<bool, String> {
+pub fn proxy_is_extensible<H: VmHost>(vm: &mut H, obj: &JsObject) -> Result<bool, BuiltinError> {
     if !obj.is_proxy_obj() {
         return Ok(obj.is_extensible());
     }
@@ -1639,9 +1640,8 @@ pub fn proxy_is_extensible<H: VmHost>(vm: &mut H, obj: &JsObject) -> Result<bool
     };
     let result = oxide_runtime_api::to_boolean(r);
     if result != proxy_is_extensible(vm, target_obj)? {
-        return Err(oxide_runtime_api::format_error_message(
-            "TypeError",
-            "Proxy isExtensible trap result is inconsistent with target",
+        return Err(BuiltinError::Type(
+            "Proxy isExtensible trap result is inconsistent with target".to_string(),
         ));
     }
     Ok(result)
@@ -1665,7 +1665,7 @@ fn proxy_gopd_invariant_check<H: VmHost>(
     let writable_si = vm.perm_intern("writable");
     let value_si = vm.perm_intern("value");
     let extensible =
-        proxy_is_extensible(vm, target).map_err(|msg| oxide_runtime_api::error::create_from_text(vm, &msg))?;
+        proxy_is_extensible(vm, target).map_err(|e| oxide_runtime_api::error::create_from_text(vm, &e.to_string()))?;
     let target_desc = own_descriptor_of(vm, target, key_si)?;
     // IsCompatiblePropertyDescriptor（三参形态）：targetDesc 缺失仅在 target
     // 不可扩展时抛；targetDesc 不可配置时执行全量交叉检查（与可扩展性无关）；
@@ -2011,8 +2011,8 @@ pub fn proxy_prevent_extensions<H: VmHost>(vm: &mut H, obj: &JsObject) -> Result
     };
     let result = oxide_runtime_api::to_boolean(r);
     if result {
-        let target_extensible =
-            proxy_is_extensible(vm, target_obj).map_err(|msg| oxide_runtime_api::error::create_from_text(vm, &msg))?;
+        let target_extensible = proxy_is_extensible(vm, target_obj)
+            .map_err(|e| oxide_runtime_api::error::create_from_text(vm, &e.to_string()))?;
         if target_extensible {
             return Err(oxide_runtime_api::error::create_type_error(
                 vm,

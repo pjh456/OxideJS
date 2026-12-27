@@ -1,5 +1,6 @@
 use super::*;
 use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
+use oxide_runtime_api::error::BuiltinError;
 use oxide_types::object::JsObject;
 use oxide_types::value::JsValue;
 
@@ -29,11 +30,20 @@ fn strict_calendar_id_parser() {
     assert_eq!(parse_temporal_calendar_id_strict(" gregory "), Ok("gregory".to_string()));
     assert_eq!(
         parse_temporal_calendar_id_strict("1997-12-04[u-ca=iso8601]"),
-        Err("invalid calendar".to_string())
+        Err(BuiltinError::Syntax("invalid calendar".to_string()))
     );
-    assert_eq!(parse_temporal_calendar_id_strict("11111111"), Err("invalid calendar".to_string()));
-    assert_eq!(parse_temporal_calendar_id_strict("\u{0130}SO8601"), Err("invalid calendar".to_string()));
-    assert_eq!(parse_temporal_calendar_id_strict(""), Err("invalid calendar".to_string()));
+    assert_eq!(
+        parse_temporal_calendar_id_strict("11111111"),
+        Err(BuiltinError::Syntax("invalid calendar".to_string()))
+    );
+    assert_eq!(
+        parse_temporal_calendar_id_strict("\u{0130}SO8601"),
+        Err(BuiltinError::Syntax("invalid calendar".to_string()))
+    );
+    assert_eq!(
+        parse_temporal_calendar_id_strict(""),
+        Err(BuiltinError::Syntax("invalid calendar".to_string()))
+    );
 }
 
 #[test]
@@ -43,7 +53,10 @@ fn loose_calendar_string_parser() {
     assert_eq!(parse_temporal_calendar_string("iSo8601"), Ok("iso8601".to_string()));
     assert_eq!(parse_temporal_calendar_string("1997-12-04"), Ok("iso8601".to_string()));
     assert_eq!(parse_temporal_calendar_string("1997-12-04[u-ca=iso8601]"), Ok("iso8601".to_string()));
-    assert_eq!(parse_temporal_calendar_string(""), Err("invalid calendar".to_string()));
+    assert_eq!(
+        parse_temporal_calendar_string(""),
+        Err(BuiltinError::Syntax("invalid calendar".to_string()))
+    );
     // 注解值未过白名单 / 裸未知标识符，两种路径都拒绝。
     assert!(parse_temporal_calendar_string("[u-ca=notacal]").is_err());
     assert!(parse_temporal_calendar_string("notacal").is_err());

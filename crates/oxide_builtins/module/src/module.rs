@@ -7,6 +7,7 @@
 //! source-phase / defer 语义留待后续轮次。
 
 use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
+use oxide_runtime_api::error::BuiltinError;
 use oxide_runtime_api::module_ns::{
     entry_index, install_ns_table, ns_attrs, ns_table_ptr, push_entry, push_uninitialized_entry,
     push_var_initialized_entry, DeferredNsState, ModuleNsOrigin, ModuleNsState, TO_STRING_TAG_SYMBOL_ID,
@@ -104,7 +105,7 @@ pub fn module_object<H: VmHost>(vm: &mut H, _args: &[u8]) -> NativeResult {
 ///   `[[OwnPropertyKeys]]` 顺序。
 fn set_export<H: VmHost>(
     vm: &mut H, obj: &mut JsObject, name_si: u32, value: JsValue, origin: ModuleNsOrigin,
-) -> Result<(), String> {
+) -> Result<(), BuiltinError> {
     let table = ns_table_ptr(obj);
     let existing = if table.is_null() {
         None
@@ -211,7 +212,7 @@ pub fn module_set<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let name_si = vm.property_key_si(name_val);
     let obj = unsafe { &mut *ns_ptr };
     if let Err(e) = set_export(vm, obj, name_si, value, ModuleNsOrigin::Local) {
-        return NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e));
+        return NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e.to_string()));
     }
     NativeResult::Ok(JsValue::undefined())
 }
@@ -312,7 +313,7 @@ pub fn module_set_reexport<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         direct: true,
     };
     if let Err(e) = set_export(vm, obj, name_si, value, origin) {
-        return NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e));
+        return NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e.to_string()));
     }
     NativeResult::Ok(JsValue::undefined())
 }

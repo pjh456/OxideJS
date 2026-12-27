@@ -7,6 +7,7 @@ use oxide_types::value::JsValue;
 
 use oxide_builtins_core::object::walk_own_keys;
 
+use oxide_runtime_api::error::BuiltinError;
 use oxide_runtime_api::{NativeResult, ProtoKind, VmHost};
 
 /// `JSON.parse(text, reviver)`：解析 JSON 文本为 JS 值（递归下降解析器，
@@ -39,7 +40,7 @@ pub fn json_parse<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 
     let parsed = match parse_json(&text) {
         Ok(v) => v,
-        Err(msg) => return NativeResult::Err(oxide_runtime_api::error::create_syntax_error(vm, &msg)),
+        Err(e) => return NativeResult::Err(oxide_runtime_api::error::create_syntax_error(vm, e.message())),
     };
 
     let mut result = build_js_value(vm, &parsed);
@@ -121,7 +122,7 @@ pub fn json_raw_json<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
             return NativeResult::Err(oxide_runtime_api::error::create_syntax_error(vm, "Invalid JSON text"));
         }
         Ok(_) => {}
-        Err(msg) => return NativeResult::Err(oxide_runtime_api::error::create_syntax_error(vm, &msg)),
+        Err(e) => return NativeResult::Err(oxide_runtime_api::error::create_syntax_error(vm, e.message())),
     }
 
     // 建 null 原型对象：rawJSON 属性为唯一自身属性，frozen 形态收尾。
@@ -223,13 +224,13 @@ struct JsonNode {
 /// - 嵌套 object/array 深度上限 `MAX_JSON_DEPTH` 层，超限报 SyntaxError
 ///   （进入时先计入再判定，防深嵌套在递归展开前耗尽栈）。
 /// - 重复对象键：末写胜（键序由 build_js_value 统一）。
-fn parse_json(text: &str) -> Result<JsonNode, String> {
+fn parse_json(text: &str) -> Result<JsonNode, BuiltinError> {
     let mut p = JsonParser { text, pos: 0, depth: 0 };
     p.skip_ws();
     let node = p.parse_value()?;
     p.skip_ws();
     if p.pos != text.len() {
-        return Err("trailing characters".into());
+        return Err(BuiltinError::Syntax("trailing characters".into()));
     }
     Ok(node)
 }
@@ -269,20 +270,22 @@ impl<'a> JsonParser<'a> {
         }
     }
 
-    fn expect_word(&mut self, word: &str) -> Result<(), String> {
+    fn expect_word(&mut self, word: &str) -> Result<(), BuiltinError> {
         let end = self.pos + word.len();
         if self.text.get(self.pos..end) == Some(word) {
             self.pos = end;
             Ok(())
         } else {
-            Err("invalid literal".into())
+            Err(BuiltinError::Syntax("invalid literal".into()))
         }
     }
 
-    fn parse_value(&mut self) -> Result<JsonNode, String> {
+    fn parse_value(&mut self) -> Result<JsonNode, BuiltinError> {
         self.skip_ws();
         let start = self.pos;
-        let c = self.peek().ok_or_else(|| "unexpected end of input".to_string())?;
+        let c = self
+            .peek()
+            .ok_or_else(|| BuiltinError::Syntax("unexpected end of input".into()))?;
         match c {
             b'n' => {
                 self.expect_word("null")?;
@@ -305,7 +308,7 @@ impl<'a> JsonParser<'a> {
                 self.depth += 1;
                 if self.depth > MAX_JSON_DEPTH {
                     self.depth -= 1;
-                    return Err("recursion limit exceeded".into());
+                    return Err(BuiltinError::Syntax("recursion limit exceeded".into()));
                 }
                 let items = self.parse_array()?;
                 self.depth -= 1;
@@ -318,7 +321,7 @@ impl<'a> JsonParser<'a> {
                 self.depth += 1;
                 if self.depth > MAX_JSON_DEPTH {
                     self.depth -= 1;
-                    return Err("recursion limit exceeded".into());
+                    return Err(BuiltinError::Syntax("recursion limit exceeded".into()));
                 }
                 let entries = self.parse_object()?;
                 self.depth -= 1;
@@ -331,11 +334,11 @@ impl<'a> JsonParser<'a> {
                 let n = self.parse_number()?;
                 Ok(self.prim(JsonKind::Number(n), start))
             }
-            _ => Err("expected value".into()),
+            _ => Err(BuiltinError::Syntax("expected value".into())),
         }
     }
 
-    fn parse_array(&mut self) -> Result<Vec<JsonNode>, String> {
+    fn parse_array(&mut self) -> Result<Vec<JsonNode>, BuiltinError> {
         // 当前字节为 '['。
         self.pos += 1;
         let mut items = Vec::new();
@@ -354,19 +357,19 @@ impl<'a> JsonParser<'a> {
                     self.skip_ws();
                     // 尾随逗号：',' 后必须跟值。
                     if self.peek() == Some(b']') {
-                        return Err("trailing comma".into());
+                        return Err(BuiltinError::Syntax("trailing comma".into()));
                     }
                 }
                 Some(b']') => {
                     self.pos += 1;
                     return Ok(items);
                 }
-                _ => return Err("expected ',' or ']'".into()),
+                _ => return Err(BuiltinError::Syntax("expected ',' or ']'".into())),
             }
         }
     }
 
-    fn parse_object(&mut self) -> Result<Vec<(String, JsonNode)>, String> {
+    fn parse_object(&mut self) -> Result<Vec<(String, JsonNode)>, BuiltinError> {
         // 当前字节为 '{'。
         self.pos += 1;
         let mut entries = Vec::new();
@@ -379,11 +382,11 @@ impl<'a> JsonParser<'a> {
             self.skip_ws();
             let key = match self.peek() {
                 Some(b'"') => self.parse_string()?,
-                _ => return Err("expected property name".into()),
+                _ => return Err(BuiltinError::Syntax("expected property name".into())),
             };
             self.skip_ws();
             if self.peek() != Some(b':') {
-                return Err("expected ':'".into());
+                return Err(BuiltinError::Syntax("expected ':'".into()));
             }
             self.pos += 1;
             let val = self.parse_value()?;
@@ -395,21 +398,21 @@ impl<'a> JsonParser<'a> {
                     self.skip_ws();
                     // 尾随逗号：',' 后必须跟键。
                     if self.peek() == Some(b'}') {
-                        return Err("trailing comma".into());
+                        return Err(BuiltinError::Syntax("trailing comma".into()));
                     }
                 }
                 Some(b'}') => {
                     self.pos += 1;
                     return Ok(entries);
                 }
-                _ => return Err("expected ',' or '}'".into()),
+                _ => return Err(BuiltinError::Syntax("expected ',' or '}'".into())),
             }
         }
     }
 
     /// JSON 数字文法：`-?(0|[1-9]digits)(.digits)?([eE][+-]?digits)?`；
     /// 溢出（1e400）报范围错误，下溢（1e-400）归零。
-    fn parse_number(&mut self) -> Result<f64, String> {
+    fn parse_number(&mut self) -> Result<f64, BuiltinError> {
         let start = self.pos;
         if self.peek() == Some(b'-') {
             self.pos += 1;
@@ -421,12 +424,12 @@ impl<'a> JsonParser<'a> {
                     self.pos += 1;
                 }
             }
-            _ => return Err("invalid number".into()),
+            _ => return Err(BuiltinError::Syntax("invalid number".into())),
         }
         if self.peek() == Some(b'.') {
             self.pos += 1;
             if !self.peek().is_some_and(|c| c.is_ascii_digit()) {
-                return Err("invalid number".into());
+                return Err(BuiltinError::Syntax("invalid number".into()));
             }
             while self.peek().is_some_and(|c| c.is_ascii_digit()) {
                 self.pos += 1;
@@ -441,7 +444,7 @@ impl<'a> JsonParser<'a> {
                     }
                 }
                 if !self.peek().is_some_and(|c| c.is_ascii_digit()) {
-                    return Err("invalid number".into());
+                    return Err(BuiltinError::Syntax("invalid number".into()));
                 }
                 while self.peek().is_some_and(|c| c.is_ascii_digit()) {
                     self.pos += 1;
@@ -449,19 +452,23 @@ impl<'a> JsonParser<'a> {
             }
         }
         let slice = &self.text[start..self.pos];
-        let n = slice.parse::<f64>().map_err(|_| "invalid number".to_string())?;
+        let n = slice
+            .parse::<f64>()
+            .map_err(|_| BuiltinError::Syntax("invalid number".to_string()))?;
         if !n.is_finite() {
-            return Err("number out of range".into());
+            return Err(BuiltinError::Syntax("number out of range".into()));
         }
         Ok(n)
     }
 
-    fn parse_string(&mut self) -> Result<String, String> {
+    fn parse_string(&mut self) -> Result<String, BuiltinError> {
         // 当前字节为开引号。
         self.pos += 1;
         let mut units: Vec<u16> = Vec::new();
         loop {
-            let c = self.peek_char().ok_or_else(|| "unterminated string".to_string())?;
+            let c = self
+                .peek_char()
+                .ok_or_else(|| BuiltinError::Syntax("unterminated string".into()))?;
             match c {
                 '"' => {
                     self.pos += 1;
@@ -470,7 +477,9 @@ impl<'a> JsonParser<'a> {
                 }
                 '\\' => {
                     self.pos += 1;
-                    let e = self.peek_char().ok_or_else(|| "unterminated escape".to_string())?;
+                    let e = self
+                        .peek_char()
+                        .ok_or_else(|| BuiltinError::Syntax("unterminated escape".into()))?;
                     self.pos += 1;
                     let u = match e {
                         '"' => 0x22,
@@ -482,13 +491,13 @@ impl<'a> JsonParser<'a> {
                         'r' => 0x0D,
                         't' => 0x09,
                         'u' => self.parse_unicode_escape()?,
-                        _ => return Err("invalid escape".into()),
+                        _ => return Err(BuiltinError::Syntax("invalid escape".into())),
                     };
                     units.push(u as u16);
                 }
                 c => {
                     if (c as u32) <= 0x1F {
-                        return Err("unescaped control character in string".into());
+                        return Err(BuiltinError::Syntax("unescaped control character in string".into()));
                     }
                     // 码元编码（含 astral 字符双单元）。
                     let mut buf = [0u16; 2];
@@ -500,7 +509,7 @@ impl<'a> JsonParser<'a> {
         }
     }
 
-    fn parse_unicode_escape(&mut self) -> Result<u32, String> {
+    fn parse_unicode_escape(&mut self) -> Result<u32, BuiltinError> {
         let hi = self.parse_hex4()?;
         if (0xD800..=0xDBFF).contains(&hi) {
             // 代理对：高 surrogate 必须紧跟 \uXXXX 低 surrogate。
@@ -510,24 +519,26 @@ impl<'a> JsonParser<'a> {
                 if (0xDC00..=0xDFFF).contains(&lo) {
                     return Ok(0x10000 + ((u32::from(hi) - 0xD800) << 10) + (u32::from(lo) - 0xDC00));
                 }
-                return Err("invalid surrogate pair".into());
+                return Err(BuiltinError::Syntax("invalid surrogate pair".into()));
             }
-            return Err("lone leading surrogate in hex escape".into());
+            return Err(BuiltinError::Syntax("lone leading surrogate in hex escape".into()));
         }
         if (0xDC00..=0xDFFF).contains(&hi) {
-            return Err("lone leading surrogate in hex escape".into());
+            return Err(BuiltinError::Syntax("lone leading surrogate in hex escape".into()));
         }
         Ok(u32::from(hi))
     }
 
-    fn parse_hex4(&mut self) -> Result<u16, String> {
+    fn parse_hex4(&mut self) -> Result<u16, BuiltinError> {
         let mut v: u16 = 0;
         for _ in 0..4 {
-            let c = self.peek_char().ok_or_else(|| "unexpected end of hex escape".to_string())?;
+            let c = self
+                .peek_char()
+                .ok_or_else(|| BuiltinError::Syntax("unexpected end of hex escape".into()))?;
             let d = c
                 .to_digit(16)
                 .map(|d| d as u16)
-                .ok_or_else(|| "invalid hex digit".to_string())?;
+                .ok_or_else(|| BuiltinError::Syntax("invalid hex digit".into()))?;
             v = v * 16 + d;
             self.pos += 1;
         }
@@ -1429,6 +1440,7 @@ fn stringify_typed_array<H: VmHost>(vm: &mut H, obj: &JsObject, mut ctx: Stringi
                     continue;
                 }
                 (oxide_runtime_api::ta_view::ta_vtable().element_get)(vm as *mut H as *mut (), obj, idx)
+                    .map_err(|e| e.to_string())
             } else {
                 vm.ordinary_get(obj, si, this_val)
             }
@@ -1440,7 +1452,7 @@ fn stringify_typed_array<H: VmHost>(vm: &mut H, obj: &JsObject, mut ctx: Stringi
         let mut list: Vec<(Vec<u16>, JsValue)> = Vec::with_capacity(len);
         for i in 0..len {
             let val = (oxide_runtime_api::ta_view::ta_vtable().element_get)(vm as *mut H as *mut (), obj, i as u32)
-                .map_err(|msg| oxide_runtime_api::error::create_type_error(vm, &msg))?;
+                .map_err(|e| oxide_runtime_api::error::create_type_error(vm, e.message()))?;
             list.push((i.to_string().encode_utf16().collect(), val));
         }
         list

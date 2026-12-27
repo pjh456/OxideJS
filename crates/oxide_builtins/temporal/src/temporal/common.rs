@@ -16,6 +16,7 @@
 
 use num_traits::ToPrimitive;
 use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
+use oxide_runtime_api::error::BuiltinError;
 use oxide_runtime_api::{recv_reg, to_number, to_string, NativeResult, ProtoKind, VmHost};
 use oxide_types::object::JsObject;
 use oxide_types::value::JsValue;
@@ -1010,43 +1011,43 @@ pub(crate) fn format_iso_year(year: i128) -> String {
     }
 }
 
-pub(crate) fn validate_temporal_annotation_suffix(mut suffix: &str) -> Result<(), String> {
+pub(crate) fn validate_temporal_annotation_suffix(mut suffix: &str) -> Result<(), BuiltinError> {
     let mut calendar_seen = false;
     let mut saw_critical_calendar = false;
     let mut time_zone_seen = false;
     while !suffix.is_empty() {
         if !suffix.starts_with('[') {
-            return Err("invalid annotation suffix".into());
+            return Err(BuiltinError::Syntax("invalid annotation suffix".into()));
         }
         let Some(end) = suffix.find(']') else {
-            return Err("unterminated annotation".into());
+            return Err(BuiltinError::Syntax("unterminated annotation".into()));
         };
         if end == 1 {
-            return Err("empty annotation".into());
+            return Err(BuiltinError::Syntax("empty annotation".into()));
         }
         let annotation = &suffix[1..end];
         let (critical, body) = annotation.strip_prefix('!').map_or((false, annotation), |body| (true, body));
         if let Some((key, value)) = body.split_once('=') {
             if key.bytes().any(|byte| byte.is_ascii_uppercase()) {
-                return Err("annotation keys must be lowercase".into());
+                return Err(BuiltinError::Syntax("annotation keys must be lowercase".into()));
             }
             if key == "u-ca" {
                 if calendar_seen {
                     if critical || saw_critical_calendar {
-                        return Err("invalid calendar annotation".into());
+                        return Err(BuiltinError::Syntax("invalid calendar annotation".into()));
                     }
                 } else if is_builtin_calendar_id(value).is_none() {
-                    return Err("invalid calendar annotation".into());
+                    return Err(BuiltinError::Syntax("invalid calendar annotation".into()));
                 } else {
                     calendar_seen = true;
                     saw_critical_calendar = critical;
                 }
             } else if critical {
-                return Err("unknown critical annotation".into());
+                return Err(BuiltinError::Syntax("unknown critical annotation".into()));
             }
         } else {
             if time_zone_seen {
-                return Err("invalid time-zone annotation".into());
+                return Err(BuiltinError::Syntax("invalid time-zone annotation".into()));
             }
             time_zone_seen = true;
         }
@@ -1056,16 +1057,16 @@ pub(crate) fn validate_temporal_annotation_suffix(mut suffix: &str) -> Result<()
 }
 
 /// 剥离 ISO 偏移（±HH、±HHMM、±HH:MM、±HHMMSS、±HH:MM:SS，秒可带小数），返回剩余部分。
-pub(crate) fn strip_iso_offset(input: &str) -> Result<&str, String> {
+pub(crate) fn strip_iso_offset(input: &str) -> Result<&str, BuiltinError> {
     let bytes = input.as_bytes();
     if bytes.len() < 3 || !matches!(bytes[0], b'+' | b'-') {
-        return Err("invalid ISO offset".into());
+        return Err(BuiltinError::Syntax("invalid ISO offset".into()));
     }
     let colon = bytes.len() > 3 && bytes[3] == b':';
     let mut i = 1usize;
-    let take_digits = |count: usize, cursor: &mut usize| -> Result<(), String> {
+    let take_digits = |count: usize, cursor: &mut usize| -> Result<(), BuiltinError> {
         if *cursor + count > bytes.len() || !bytes[*cursor..*cursor + count].iter().all(u8::is_ascii_digit) {
-            return Err("invalid ISO offset".into());
+            return Err(BuiltinError::Syntax("invalid ISO offset".into()));
         }
         *cursor += count;
         Ok(())
@@ -1074,7 +1075,7 @@ pub(crate) fn strip_iso_offset(input: &str) -> Result<&str, String> {
     if i < bytes.len() {
         if colon {
             if bytes[i] != b':' {
-                return Err("invalid ISO offset".into());
+                return Err(BuiltinError::Syntax("invalid ISO offset".into()));
             }
             i += 1;
         }
@@ -1083,7 +1084,7 @@ pub(crate) fn strip_iso_offset(input: &str) -> Result<&str, String> {
             if i < bytes.len() {
                 if colon {
                     if bytes[i] != b':' {
-                        return Err("invalid ISO offset".into());
+                        return Err(BuiltinError::Syntax("invalid ISO offset".into()));
                     }
                     i += 1;
                 }
@@ -1096,10 +1097,10 @@ pub(crate) fn strip_iso_offset(input: &str) -> Result<&str, String> {
                             i += 1;
                         }
                         if i == start {
-                            return Err("invalid ISO offset fraction".into());
+                            return Err(BuiltinError::Syntax("invalid ISO offset fraction".into()));
                         }
                         if i - start > 9 {
-                            return Err("invalid ISO offset fraction".into());
+                            return Err(BuiltinError::Syntax("invalid ISO offset fraction".into()));
                         }
                     }
                 }
@@ -1108,43 +1109,49 @@ pub(crate) fn strip_iso_offset(input: &str) -> Result<&str, String> {
     }
     let digits: String = input[1..i].chars().filter(|ch| ch.is_ascii_digit()).take(6).collect();
     if digits.len() < 2 {
-        return Err("invalid ISO offset".into());
+        return Err(BuiltinError::Syntax("invalid ISO offset".into()));
     }
-    let hour: u32 = digits[..2].parse().map_err(|_| "invalid ISO offset".to_string())?;
+    let hour: u32 = digits[..2]
+        .parse()
+        .map_err(|_| BuiltinError::Syntax("invalid ISO offset".to_string()))?;
     let minute: u32 = if digits.len() >= 4 {
-        digits[2..4].parse().map_err(|_| "invalid ISO offset".to_string())?
+        digits[2..4]
+            .parse()
+            .map_err(|_| BuiltinError::Syntax("invalid ISO offset".to_string()))?
     } else {
         0
     };
     let second: u32 = if digits.len() >= 6 {
-        digits[4..6].parse().map_err(|_| "invalid ISO offset".to_string())?
+        digits[4..6]
+            .parse()
+            .map_err(|_| BuiltinError::Syntax("invalid ISO offset".to_string()))?
     } else {
         0
     };
     if hour > 23 || minute > 59 || second > 59 {
-        return Err("invalid ISO offset".into());
+        return Err(BuiltinError::Syntax("invalid ISO offset".into()));
     }
     Ok(&input[i..])
 }
 
 /// ParseTemporalDateString：PlainDate 字符串（时间部分可选且被忽略，仅按日期做范围校验）。
-pub(crate) fn parse_plain_date_string(input: &str) -> Result<(i32, u32, u32), String> {
+pub(crate) fn parse_plain_date_string(input: &str) -> Result<(i32, u32, u32), BuiltinError> {
     parse_temporal_string_impl(input, false).map(|(year, month, day, _)| (year, month, day))
 }
 
 pub(crate) fn parse_temporal_string_impl(
     input: &str, enforce_date_time_range: bool,
-) -> Result<(i32, u32, u32, f64), String> {
+) -> Result<(i32, u32, u32, f64), BuiltinError> {
     let trimmed = input.trim();
     if trimmed.contains('\u{2212}') {
-        return Err("variant minus sign is not valid for PlainDateTime".into());
+        return Err(BuiltinError::Syntax("variant minus sign is not valid for PlainDateTime".into()));
     }
     let text = trimmed.to_owned();
     let annotation_start = text.find('[').unwrap_or(text.len());
     validate_temporal_annotation_suffix(&text[annotation_start..])?;
     let text = &text[..annotation_start];
     if text.contains('Z') || text.contains('z') {
-        return Err("UTC designator is not valid for PlainDateTime".into());
+        return Err(BuiltinError::Syntax("UTC designator is not valid for PlainDateTime".into()));
     }
     let separator = text.find(['T', 't', ' ']);
     let date_part = match separator {
@@ -1156,7 +1163,7 @@ pub(crate) fn parse_temporal_string_impl(
         if !valid_iso_date(year, month, day)
             || (enforce_date_time_range && !valid_plain_date_time_range(year, month, day, 0.0))
         {
-            return Err("invalid ISO date".into());
+            return Err(BuiltinError::Syntax("invalid ISO date".into()));
         }
         return Ok((year, month, day, 0.0));
     };
@@ -1167,11 +1174,11 @@ pub(crate) fn parse_temporal_string_impl(
         .find_map(|(index, ch)| matches!(ch, '+' | '-').then_some(index))
         .unwrap_or(time_and_suffix.len());
     if time_end < time_and_suffix.len() && !strip_iso_offset(&time_and_suffix[time_end..])?.is_empty() {
-        return Err("invalid ISO offset".into());
+        return Err(BuiltinError::Syntax("invalid ISO offset".into()));
     }
     let time = &time_and_suffix[..time_end];
     if time.is_empty() {
-        return Err("missing ISO time".into());
+        return Err(BuiltinError::Syntax("missing ISO time".into()));
     }
 
     let (clock, fraction) = match time.find(['.', ',']) {
@@ -1182,25 +1189,25 @@ pub(crate) fn parse_temporal_string_impl(
         clock.split(':').collect::<Vec<_>>()
     } else {
         if clock.len() % 2 != 0 || clock.len() > 6 {
-            return Err("invalid ISO time".into());
+            return Err(BuiltinError::Syntax("invalid ISO time".into()));
         }
         clock
             .as_bytes()
             .chunks(2)
             .map(std::str::from_utf8)
             .collect::<Result<Vec<_>, _>>()
-            .map_err(|_| "invalid ISO time".to_string())?
+            .map_err(|_| BuiltinError::Syntax("invalid ISO time".to_string()))?
     };
     if fields.is_empty() || fields.len() > 3 || fields.iter().any(|field| field.len() != 2) {
-        return Err("invalid ISO time".into());
+        return Err(BuiltinError::Syntax("invalid ISO time".into()));
     }
     if fraction.is_some() && fields.len() < 3 {
-        return Err("fractional hours and minutes are not valid".into());
+        return Err(BuiltinError::Syntax("fractional hours and minutes are not valid".into()));
     }
-    let parse_field = |index: usize| -> Result<u32, String> {
-        fields
-            .get(index)
-            .map_or(Ok(0), |field| field.parse().map_err(|_| "invalid ISO time".to_string()))
+    let parse_field = |index: usize| -> Result<u32, BuiltinError> {
+        fields.get(index).map_or(Ok(0), |field| {
+            field.parse().map_err(|_| BuiltinError::Syntax("invalid ISO time".to_string()))
+        })
     };
     let hour = parse_field(0)?;
     let minute = parse_field(1)?;
@@ -1212,16 +1219,18 @@ pub(crate) fn parse_temporal_string_impl(
         Some(digits) if !digits.is_empty() && digits.len() <= 9 && digits.bytes().all(|byte| byte.is_ascii_digit()) => {
             let mut padded = digits.to_owned();
             padded.extend(std::iter::repeat_n('0', 9 - digits.len()));
-            padded.parse::<u32>().map_err(|_| "invalid ISO fraction".to_string())?
+            padded
+                .parse::<u32>()
+                .map_err(|_| BuiltinError::Syntax("invalid ISO fraction".to_string()))?
         }
-        Some(_) => return Err("invalid ISO fraction".into()),
+        Some(_) => return Err(BuiltinError::Syntax("invalid ISO fraction".into())),
         None => 0,
     };
     let millisecond = subsecond / 1_000_000;
     let microsecond = subsecond / 1_000 % 1_000;
     let nanosecond = subsecond % 1_000;
     if !valid_plain_time(hour, minute, second, millisecond, microsecond, nanosecond) {
-        return Err("invalid ISO time".into());
+        return Err(BuiltinError::Syntax("invalid ISO time".into()));
     }
     let total_ns = hour as f64 * 3_600_000_000_000.0
         + minute as f64 * 60_000_000_000.0
@@ -1230,7 +1239,7 @@ pub(crate) fn parse_temporal_string_impl(
     if !valid_iso_date(year, month, day)
         || (enforce_date_time_range && !valid_plain_date_time_range(year, month, day, total_ns))
     {
-        return Err("invalid ISO date".into());
+        return Err(BuiltinError::Syntax("invalid ISO date".into()));
     }
     Ok((year, month, day, total_ns))
 }
@@ -1279,26 +1288,26 @@ pub(crate) fn is_builtin_calendar_id(value: &str) -> Option<&'static str> {
 
 /// 严格日历 ID 解析：只走 18 项白名单与 CLDR 别名表，拒绝 ISO 串（含注解/compact/extended/空串）。
 /// 供构造器日历参数与注解值判定使用。
-pub(crate) fn parse_temporal_calendar_id_strict(input: &str) -> Result<String, String> {
+pub(crate) fn parse_temporal_calendar_id_strict(input: &str) -> Result<String, BuiltinError> {
     let trimmed = input.trim();
     is_builtin_calendar_id(trimmed)
         .map(str::to_string)
-        .ok_or_else(|| "invalid calendar".to_string())
+        .ok_or_else(|| BuiltinError::Syntax("invalid calendar".to_string()))
 }
 
 /// ParseTemporalCalendarString：日历标识符 = 18 项内置日历 ID（ASCII 大小写不敏感）
 /// 或合法 ISO 日期(-时间)字符串（含部分日期 YYYY-MM / MM-DD，可选时间、偏移、注解）。
 /// 返回规范化日历 ID：白名单命中返回规范小写，ISO 串路径恒为 "iso8601"。
-pub(crate) fn parse_temporal_calendar_string(input: &str) -> Result<String, String> {
+pub(crate) fn parse_temporal_calendar_string(input: &str) -> Result<String, BuiltinError> {
     let trimmed = input.trim();
     if trimmed.is_empty() {
-        return Err("invalid calendar".into());
+        return Err(BuiltinError::Syntax("invalid calendar".into()));
     }
     if let Some(id) = is_builtin_calendar_id(trimmed) {
         return Ok(id.to_string());
     }
     if trimmed.contains('\u{2212}') {
-        return Err("variant minus sign is not valid for calendar".into());
+        return Err(BuiltinError::Syntax("variant minus sign is not valid for calendar".into()));
     }
     // 完整日期时间字符串（含注解校验），例如 2020-01-01T00:00:00.000000000[u-ca=iso8601]
     if parse_plain_date_time_string(trimmed).is_ok() {
@@ -1314,14 +1323,14 @@ pub(crate) fn parse_temporal_calendar_string(input: &str) -> Result<String, Stri
     validate_temporal_annotation_suffix(&text[annotation_start..])?;
     let text = &text[..annotation_start];
     if text.contains(['Z', 'z']) {
-        return Err("UTC designator is not valid for calendar".into());
+        return Err(BuiltinError::Syntax("UTC designator is not valid for calendar".into()));
     }
     parse_partial_calendar_date(text)?;
     Ok("iso8601".to_string())
 }
 
 /// 部分 ISO 日期（无时间）：YYYY[-MM[-DD]] 或 MM-DD；校验月份/日期基本范围并拒绝负零年。
-pub(crate) fn parse_partial_calendar_date(input: &str) -> Result<(), String> {
+pub(crate) fn parse_partial_calendar_date(input: &str) -> Result<(), BuiltinError> {
     let bytes = input.as_bytes();
     let mut i = 0usize;
     let signed = i < bytes.len() && matches!(bytes[i], b'+' | b'-');
@@ -1336,29 +1345,33 @@ pub(crate) fn parse_partial_calendar_date(input: &str) -> Result<(), String> {
     let digits = &input[start..i];
     let rest = &input[i..];
     if digits.is_empty() {
-        return Err("invalid calendar date".into());
+        return Err(BuiltinError::Syntax("invalid calendar date".into()));
     }
     // MM-DD 形式（无年份）
     if digits.len() == 2 {
         if !rest.starts_with('-') {
-            return Err("invalid calendar date".into());
+            return Err(BuiltinError::Syntax("invalid calendar date".into()));
         }
         let day_part = &rest[1..];
         if day_part.len() != 2 || !day_part.bytes().all(|byte| byte.is_ascii_digit()) {
-            return Err("invalid calendar day".into());
+            return Err(BuiltinError::Syntax("invalid calendar day".into()));
         }
-        let month: u32 = digits.parse().map_err(|_| "invalid calendar month".to_string())?;
-        let day: u32 = day_part.parse().map_err(|_| "invalid calendar day".to_string())?;
+        let month: u32 = digits
+            .parse()
+            .map_err(|_| BuiltinError::Syntax("invalid calendar month".to_string()))?;
+        let day: u32 = day_part
+            .parse()
+            .map_err(|_| BuiltinError::Syntax("invalid calendar day".to_string()))?;
         if month == 0 || month > 12 || day == 0 || day > 31 {
-            return Err("invalid calendar date".into());
+            return Err(BuiltinError::Syntax("invalid calendar date".into()));
         }
         return Ok(());
     }
     if !(4..=6).contains(&digits.len()) {
-        return Err("invalid calendar year".into());
+        return Err(BuiltinError::Syntax("invalid calendar year".into()));
     }
     if negative && digits.bytes().all(|byte| byte == b'0') {
-        return Err("invalid calendar negative zero year".into());
+        return Err(BuiltinError::Syntax("invalid calendar negative zero year".into()));
     }
     let mut rest2 = rest;
     let mut month: Option<u32> = None;
@@ -1366,24 +1379,32 @@ pub(crate) fn parse_partial_calendar_date(input: &str) -> Result<(), String> {
     if rest2.starts_with('-') {
         rest2 = &rest2[1..];
         if rest2.len() < 2 || !rest2.as_bytes()[..2].iter().all(u8::is_ascii_digit) {
-            return Err("invalid calendar month".into());
+            return Err(BuiltinError::Syntax("invalid calendar month".into()));
         }
-        month = Some(rest2[..2].parse().map_err(|_| "invalid calendar month".to_string())?);
+        month = Some(
+            rest2[..2]
+                .parse()
+                .map_err(|_| BuiltinError::Syntax("invalid calendar month".to_string()))?,
+        );
         rest2 = &rest2[2..];
         if rest2.starts_with('-') {
             rest2 = &rest2[1..];
             if rest2.len() != 2 || !rest2.bytes().all(|byte| byte.is_ascii_digit()) {
-                return Err("invalid calendar day".into());
+                return Err(BuiltinError::Syntax("invalid calendar day".into()));
             }
-            day = Some(rest2.parse().map_err(|_| "invalid calendar day".to_string())?);
+            day = Some(
+                rest2
+                    .parse()
+                    .map_err(|_| BuiltinError::Syntax("invalid calendar day".to_string()))?,
+            );
             rest2 = "";
         }
     }
     if !rest2.is_empty() {
-        return Err("invalid trailing calendar content".into());
+        return Err(BuiltinError::Syntax("invalid trailing calendar content".into()));
     }
     if month.is_some_and(|m| m == 0 || m > 12) || day.is_some_and(|d| d == 0 || d > 31) {
-        return Err("invalid calendar date".into());
+        return Err(BuiltinError::Syntax("invalid calendar date".into()));
     }
     Ok(())
 }

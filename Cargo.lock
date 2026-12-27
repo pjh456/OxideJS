@@ -2249,6 +2249,7 @@ dependencies = [
  "oxide_types",
  "regex",
  "ryu",
+ "thiserror",
 ]
 
 [[package]]
