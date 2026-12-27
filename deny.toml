@@ -133,6 +133,121 @@ crate = "oxide_test262"
 expression = "LicenseRef-MITNC-1.0"
 license-files = [{ path = "../../LICENSE", hash = 0xc56b7979 }]
 
+[[licenses.clarify]]
+crate = "oxide_diag"
+expression = "LicenseRef-MITNC-1.0"
+license-files = [{ path = "../../LICENSE", hash = 0xc56b7979 }]
+
+[[licenses.clarify]]
+crate = "oxide_ecma_ops"
+expression = "LicenseRef-MITNC-1.0"
+license-files = [{ path = "../../LICENSE", hash = 0xc56b7979 }]
+
+[[licenses.clarify]]
+crate = "oxide_compiler_api"
+expression = "LicenseRef-MITNC-1.0"
+license-files = [{ path = "../../LICENSE", hash = 0xc56b7979 }]
+
+[[licenses.clarify]]
+crate = "oxide_props"
+expression = "LicenseRef-MITNC-1.0"
+license-files = [{ path = "../../LICENSE", hash = 0xc56b7979 }]
+
+[[licenses.clarify]]
+crate = "oxide_heap"
+expression = "LicenseRef-MITNC-1.0"
+license-files = [{ path = "../../LICENSE", hash = 0xc56b7979 }]
+
+[[licenses.clarify]]
+crate = "oxide_async"
+expression = "LicenseRef-MITNC-1.0"
+license-files = [{ path = "../../LICENSE", hash = 0xc56b7979 }]
+
+[[licenses.clarify]]
+crate = "oxide_forge"
+expression = "LicenseRef-MITNC-1.0"
+license-files = [{ path = "../../../LICENSE", hash = 0xc56b7979 }]
+
+[[licenses.clarify]]
+crate = "oxide_builtin_world"
+expression = "LicenseRef-MITNC-1.0"
+license-files = [{ path = "../../../LICENSE", hash = 0xc56b7979 }]
+
+[[licenses.clarify]]
+crate = "oxide_concurrency"
+expression = "LicenseRef-MITNC-1.0"
+license-files = [{ path = "../../LICENSE", hash = 0xc56b7979 }]
+
+[[licenses.clarify]]
+crate = "oxide_builtins_array"
+expression = "LicenseRef-MITNC-1.0"
+license-files = [{ path = "../../../LICENSE", hash = 0xc56b7979 }]
+
+[[licenses.clarify]]
+crate = "oxide_builtins_collections"
+expression = "LicenseRef-MITNC-1.0"
+license-files = [{ path = "../../../LICENSE", hash = 0xc56b7979 }]
+
+[[licenses.clarify]]
+crate = "oxide_builtins_core"
+expression = "LicenseRef-MITNC-1.0"
+license-files = [{ path = "../../../LICENSE", hash = 0xc56b7979 }]
+
+[[licenses.clarify]]
+crate = "oxide_builtins_host"
+expression = "LicenseRef-MITNC-1.0"
+license-files = [{ path = "../../../LICENSE", hash = 0xc56b7979 }]
+
+[[licenses.clarify]]
+crate = "oxide_builtins_intl"
+expression = "LicenseRef-MITNC-1.0"
+license-files = [{ path = "../../../LICENSE", hash = 0xc56b7979 }]
+
+[[licenses.clarify]]
+crate = "oxide_builtins_iterators"
+expression = "LicenseRef-MITNC-1.0"
+license-files = [{ path = "../../../LICENSE", hash = 0xc56b7979 }]
+
+[[licenses.clarify]]
+crate = "oxide_builtins_json"
+expression = "LicenseRef-MITNC-1.0"
+license-files = [{ path = "../../../LICENSE", hash = 0xc56b7979 }]
+
+[[licenses.clarify]]
+crate = "oxide_builtins_module"
+expression = "LicenseRef-MITNC-1.0"
+license-files = [{ path = "../../../LICENSE", hash = 0xc56b7979 }]
+
+[[licenses.clarify]]
+crate = "oxide_builtins_string"
+expression = "LicenseRef-MITNC-1.0"
+license-files = [{ path = "../../../LICENSE", hash = 0xc56b7979 }]
+
+[[licenses.clarify]]
+crate = "oxide_builtins_temporal"
+expression = "LicenseRef-MITNC-1.0"
+license-files = [{ path = "../../../LICENSE", hash = 0xc56b7979 }]
+
+[[licenses.clarify]]
+crate = "oxide_builtins_typed_arrays"
+expression = "LicenseRef-MITNC-1.0"
+license-files = [{ path = "../../../LICENSE", hash = 0xc56b7979 }]
+
+[[licenses.clarify]]
+crate = "oxide_server"
+expression = "LicenseRef-MITNC-1.0"
+license-files = [{ path = "../../LICENSE", hash = 0xc56b7979 }]
+
+[[licenses.clarify]]
+crate = "oxide_bench"
+expression = "LicenseRef-MITNC-1.0"
+license-files = [{ path = "../../LICENSE", hash = 0xc56b7979 }]
+
+[[licenses.clarify]]
+crate = "oxide_test_harness"
+expression = "LicenseRef-MITNC-1.0"
+license-files = [{ path = "../../LICENSE", hash = 0xc56b7979 }]
+
 [bans]
 multiple-versions = "warn"
 
