@@ -160,7 +160,7 @@ pub fn map_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
             let set_si = vm.perm_intern("set");
             let adder = match vm.ordinary_get(map_ref, set_si, map_val) {
                 Ok(v) => v,
-                Err(err) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &err)),
+                Err(err) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &err.to_string())),
             };
             if !oxide_runtime_api::is_callable(adder) {
                 return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "Map.set is not callable"));
@@ -179,15 +179,15 @@ pub fn map_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
                 let item_obj = unsafe { &*item.as_js_object_ptr() };
                 let k = match vm.ordinary_get(item_obj, key_si, item) {
                     Ok(v) => v,
-                    Err(err) => return Err(oxide_runtime_api::engine_error(vm, &err)),
+                    Err(err) => return Err(oxide_runtime_api::engine_error(vm, &err.to_string())),
                 };
                 let v = match vm.ordinary_get(item_obj, value_si, item) {
                     Ok(v) => v,
-                    Err(err) => return Err(oxide_runtime_api::engine_error(vm, &err)),
+                    Err(err) => return Err(oxide_runtime_api::engine_error(vm, &err.to_string())),
                 };
                 match vm.call_function_sync(adder, map_val, &[k, v]) {
                     Ok(_) => Ok(()),
-                    Err(err) => Err(oxide_runtime_api::engine_error(vm, &err)),
+                    Err(err) => Err(oxide_runtime_api::engine_error(vm, &err.to_string())),
                 }
             }) {
                 return NativeResult::Err(err);
@@ -284,7 +284,7 @@ pub fn map_get_or_insert_computed<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeR
         Err(e) => {
             let exc = vm
                 .take_uncaught_value()
-                .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &e));
+                .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &e.to_string()));
             return NativeResult::Err(exc);
         }
     };
@@ -348,7 +348,7 @@ pub fn map_for_each<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         index += 1;
         let Some((key, value)) = entry else { continue };
         if let Err(err) = vm.call_function_sync(callback, this_arg, &[value, key.0, this_val]) {
-            return NativeResult::Err(oxide_runtime_api::engine_error(vm, &err));
+            return NativeResult::Err(oxide_runtime_api::engine_error(vm, &err.to_string()));
         }
     }
     NativeResult::Ok(JsValue::undefined())
@@ -422,13 +422,13 @@ pub fn map_group_by<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     // 取 @@iterator 方法（items 经 ToObject 装箱，null/undefined 抛 TypeError）。
     let items_obj = match oxide_runtime_api::to_object(items_val, vm) {
         Ok(v) => v,
-        Err(msg) => return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &msg)),
+        Err(msg) => return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &msg.to_string())),
     };
     let items_ptr = items_obj.as_js_object_ptr();
     let sym_iter_si = oxide_types::private_key::encode_symbol_key(vm.realm_id(), 0);
     let iter_method = match unsafe { vm.ordinary_get(&*items_ptr, sym_iter_si, items_val) } {
         Ok(m) => m,
-        Err(e) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &e)),
+        Err(e) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &e.to_string())),
     };
     if !oxide_runtime_api::is_callable(iter_method) {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
@@ -441,7 +441,7 @@ pub fn map_group_by<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         Err(e) => {
             let exc = vm
                 .take_uncaught_value()
-                .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &e));
+                .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &e.to_string()));
             return NativeResult::Err(exc);
         }
     };
@@ -455,19 +455,19 @@ pub fn map_group_by<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let next_si = vm.perm_intern("next");
     let next_fn = match vm.ordinary_get(iter_obj, next_si, iter_val) {
         Ok(f) => f,
-        Err(e) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &e)),
+        Err(e) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &e.to_string())),
     };
     // 读取 Map.set / Map.get 方法。
     let map_ref = unsafe { &*map_obj };
     let set_si = vm.perm_intern("set");
     let adder = match vm.ordinary_get(map_ref, set_si, map_val) {
         Ok(v) => v,
-        Err(e) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &e)),
+        Err(e) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &e.to_string())),
     };
     let get_si = vm.perm_intern("get");
     let getter = match vm.ordinary_get(map_ref, get_si, map_val) {
         Ok(v) => v,
-        Err(e) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &e)),
+        Err(e) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &e.to_string())),
     };
     if !oxide_runtime_api::is_callable(adder) || !oxide_runtime_api::is_callable(getter) {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
@@ -482,7 +482,7 @@ pub fn map_group_by<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
             Err(e) => {
                 let exc = vm
                     .take_uncaught_value()
-                    .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &e));
+                    .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &e.to_string()));
                 return NativeResult::Err(exc);
             }
         };
@@ -496,7 +496,7 @@ pub fn map_group_by<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         let done_si = vm.perm_intern("done");
         let done = match vm.ordinary_get(nr, done_si, next_result) {
             Ok(v) => oxide_runtime_api::to_boolean(v),
-            Err(e) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &e)),
+            Err(e) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &e.to_string())),
         };
         if done {
             break;
@@ -504,7 +504,7 @@ pub fn map_group_by<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         let value_si = vm.perm_intern("value");
         let element = match vm.ordinary_get(nr, value_si, next_result) {
             Ok(v) => v,
-            Err(e) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &e)),
+            Err(e) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &e.to_string())),
         };
         // 调用 callbackFn(element, counter)：counter 对数组 items 即元素下标 k。
         let group_key =
@@ -513,7 +513,7 @@ pub fn map_group_by<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
                 Err(e) => {
                     let exc = vm
                         .take_uncaught_value()
-                        .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &e));
+                        .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &e.to_string()));
                     return NativeResult::Err(exc);
                 }
             };
@@ -523,7 +523,7 @@ pub fn map_group_by<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
             Err(e) => {
                 let exc = vm
                     .take_uncaught_value()
-                    .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &e));
+                    .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &e.to_string()));
                 return NativeResult::Err(exc);
             }
         };
@@ -539,7 +539,7 @@ pub fn map_group_by<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
             if let Err(e) = vm.call_function_sync(adder, map_val, &[group_key, new_arr_val]) {
                 let exc = vm
                     .take_uncaught_value()
-                    .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &e));
+                    .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &e.to_string()));
                 return NativeResult::Err(exc);
             }
             new_arr_val

@@ -148,7 +148,7 @@ fn to_number_full_symbol_throws() {
     let sym = JsValue::symbol(0);
     let result = coercion::to_number_full(sym, &mut vm);
     assert!(result.is_err(), "to_number_full(Symbol) must error, got {result:?}");
-    assert!(result.unwrap_err().contains("Symbol"), "expected a Symbol TypeError message");
+    assert!(result.unwrap_err().to_string().contains("Symbol"), "expected a Symbol TypeError message");
 }
 
 // 运算符层：一元加号对 Symbol 抛 TypeError（ToNumber(Symbol)，§7.1.4）。

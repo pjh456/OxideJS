@@ -187,11 +187,11 @@ pub fn array_from<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
                 let iter_obj = unsafe { &*iterator.as_js_object_ptr() };
                 let next_fn = match vm.ordinary_get(iter_obj, next_si, iterator) {
                     Ok(v) => v,
-                    Err(err) => return Err(from_engine_error(vm, &err)),
+                    Err(err) => return Err(from_engine_error(vm, &err.to_string())),
                 };
                 let result = match vm.call_function_sync(next_fn, iterator, &[]) {
                     Ok(v) => v,
-                    Err(err) => return Err(from_engine_error(vm, &err)),
+                    Err(err) => return Err(from_engine_error(vm, &err.to_string())),
                 };
                 if !result.is_object() {
                     return Err(array_type_error(vm, "iterator result is not an object"));
@@ -199,14 +199,14 @@ pub fn array_from<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
                 let result_obj = unsafe { &*result.as_js_object_ptr() };
                 let done = match vm.ordinary_get(result_obj, done_si, result) {
                     Ok(v) => oxide_runtime_api::to_boolean(v),
-                    Err(err) => return Err(from_engine_error(vm, &err)),
+                    Err(err) => return Err(from_engine_error(vm, &err.to_string())),
                 };
                 if done {
                     break;
                 }
                 let elem = match vm.ordinary_get(result_obj, value_si, result) {
                     Ok(v) => v,
-                    Err(err) => return Err(from_engine_error(vm, &err)),
+                    Err(err) => return Err(from_engine_error(vm, &err.to_string())),
                 };
                 let mapped = match mapping {
                     Some(cb) => match invoke_native_callback(vm, cb, this_arg, &[elem, JsValue::int(k as i32)]) {
@@ -239,7 +239,9 @@ pub fn array_from<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
             Some(_) => JsValue::undefined(),
             None => match oxide_runtime_api::to_object(items, vm) {
                 Ok(o) => o,
-                Err(err) => return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &err)),
+                Err(err) => {
+                    return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &err.to_string()))
+                }
             },
         };
         let len = match &string_units {
@@ -251,7 +253,7 @@ pub fn array_from<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
                 let length_si = vm.property_key_si(length_key);
                 let len_val = match vm.ordinary_get(obj, length_si, obj_val) {
                     Ok(v) => v,
-                    Err(err) => return NativeResult::Err(from_engine_error(vm, &err)),
+                    Err(err) => return NativeResult::Err(from_engine_error(vm, &err.to_string())),
                 };
                 let len_u64 = oxide_runtime_api::to_length(len_val);
                 if len_u64 > u32::MAX as u64 {
@@ -335,7 +337,7 @@ pub(crate) fn array_species_create<H: VmHost>(
     let ctor_key = vm.perm_intern("constructor");
     let c = match vm.ordinary_get(o_obj, ctor_key, o_val) {
         Ok(v) => v,
-        Err(msg) => return Err(from_engine_error(vm, &msg)),
+        Err(msg) => return Err(from_engine_error(vm, &msg.to_string())),
     };
     // C 为 undefined 时直接回退内置 ArrayCreate；C 为其余非对象（null/基元）抛 TypeError。
     if c.is_undefined() {
@@ -349,7 +351,7 @@ pub(crate) fn array_species_create<H: VmHost>(
     let species_key = encode_symbol_key(vm.realm_id(), 10);
     let s = match vm.ordinary_get(unsafe { &*c.as_js_object_ptr() }, species_key, c) {
         Ok(v) => v,
-        Err(msg) => return Err(from_engine_error(vm, &msg)),
+        Err(msg) => return Err(from_engine_error(vm, &msg.to_string())),
     };
     let s = if s.is_null() { JsValue::undefined() } else { s };
     if s.is_undefined() {
@@ -374,7 +376,7 @@ pub(crate) fn create_data_property_or_throw<H: VmHost>(
     }
     match vm.define_data_property(obj, prop_name_si, val, PropAttributes::new(true, true, true)) {
         Ok(()) => Ok(()),
-        Err(err) => Err(oxide_runtime_api::error::create_type_error(vm, &err)),
+        Err(err) => Err(oxide_runtime_api::error::create_type_error(vm, &err.to_string())),
     }
 }
 
@@ -419,7 +421,7 @@ pub(crate) fn array_from_set_length<H: VmHost>(vm: &mut H, a: *mut JsObject, len
     let a_val = JsValue::from_js_object(a);
     match vm.ordinary_set(a_obj, length_si, js_array_index(len), a_val, true) {
         Ok(()) => Ok(()),
-        Err(err) => Err(from_engine_error(vm, &err)),
+        Err(err) => Err(from_engine_error(vm, &err.to_string())),
     }
 }
 

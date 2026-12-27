@@ -93,7 +93,7 @@ fn parse_dtf_options<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<ResolvedDtf, 
     let options = if options_arg.is_undefined() {
         JsValue::undefined()
     } else {
-        to_object(options_arg, vm).map_err(|e| engine_error(vm, &e))?
+        to_object(options_arg, vm).map_err(|e| engine_error(vm, &e.to_string()))?
     };
 
     // 选项读取序：localeMatcher、ca/nu/hc/hour12（ResolveOptions 面）、timeZone、
@@ -116,7 +116,7 @@ fn parse_dtf_options<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<ResolvedDtf, 
     let locale_ca = locale_ext_value(&locale, "ca");
     let locale_nu = super::number_format::locale_nu_extension(&locale);
     let calendar = if !ca_opt.is_undefined() {
-        let c = to_string_full(ca_opt, vm).map_err(|e| engine_error(vm, &e))?;
+        let c = to_string_full(ca_opt, vm).map_err(|e| engine_error(vm, &e.to_string()))?;
         c.to_ascii_lowercase()
     } else if !locale_ca.is_empty() {
         locale_ca
@@ -127,7 +127,7 @@ fn parse_dtf_options<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<ResolvedDtf, 
         return Err(oxide_runtime_api::error::create_range_error(vm, "invalid calendar"));
     }
     let numbering_system = if !nu_opt.is_undefined() {
-        let ns = to_string_full(nu_opt, vm).map_err(|e| engine_error(vm, &e))?;
+        let ns = to_string_full(nu_opt, vm).map_err(|e| engine_error(vm, &e.to_string()))?;
         ns.to_ascii_lowercase()
     } else if !locale_nu.is_empty() {
         locale_nu
@@ -158,7 +158,7 @@ fn parse_dtf_options<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<ResolvedDtf, 
     let time_zone = if tz_opt.is_undefined() {
         "UTC".to_string()
     } else {
-        let tz = to_string_full(tz_opt, vm).map_err(|e| engine_error(vm, &e))?;
+        let tz = to_string_full(tz_opt, vm).map_err(|e| engine_error(vm, &e.to_string()))?;
         resolve_time_zone(vm, &tz)?
     };
 
@@ -177,7 +177,7 @@ fn parse_dtf_options<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<ResolvedDtf, 
     let fractional_second_digits = if frac_opt.is_undefined() {
         None
     } else {
-        let n = to_number_full(frac_opt, vm).map_err(|e| engine_error(vm, &e))?;
+        let n = to_number_full(frac_opt, vm).map_err(|e| engine_error(vm, &e.to_string()))?;
         if !n.is_finite() || n.fract() != 0.0 || !(1.0..=3.0).contains(&n) {
             return Err(oxide_runtime_api::error::create_range_error(vm, "fractionalSecondDigits out of range"));
         }
@@ -716,7 +716,7 @@ pub fn date_time_format_bound_format<H: VmHost>(vm: &mut H, args: &[u8]) -> Nati
 
 /// ToNumber → TimeClip → 整数毫秒；NaN 抛 RangeError。
 fn to_epoch_ms<H: VmHost>(vm: &mut H, value: JsValue) -> Result<i64, JsValue> {
-    let x = to_number_full(value, vm).map_err(|e| engine_error(vm, &e))?;
+    let x = to_number_full(value, vm).map_err(|e| engine_error(vm, &e.to_string()))?;
     if x.is_nan() || x.abs() > 8.64e15 {
         return Err(oxide_runtime_api::error::create_range_error(vm, "invalid time value"));
     }

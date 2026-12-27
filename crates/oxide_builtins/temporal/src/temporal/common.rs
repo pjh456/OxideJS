@@ -173,12 +173,12 @@ pub(crate) fn temporal_option_value<H: VmHost>(
     let key = vm.new_string(name);
     let si = vm.property_key_si(key);
     vm.ordinary_get(obj, si, receiver)
-        .map_err(|error| native_engine_error(vm, &error))
+        .map_err(|error| native_engine_error(vm, &error.to_string()))
 }
 
 pub(crate) fn temporal_option_number<H: VmHost>(vm: &mut H, value: JsValue) -> Result<f64, JsValue> {
     let primitive = oxide_runtime_api::to_primitive(value, oxide_runtime_api::ToPrimitiveHint::Number, vm)
-        .map_err(|error| native_engine_error(vm, &error))?;
+        .map_err(|error| native_engine_error(vm, &error.to_string()))?;
     if primitive.is_symbol() || primitive.is_bigint() {
         return Err(oxide_runtime_api::error::create_type_error(vm, "cannot convert option to number"));
     }
@@ -187,7 +187,7 @@ pub(crate) fn temporal_option_number<H: VmHost>(vm: &mut H, value: JsValue) -> R
 
 pub(crate) fn temporal_option_string<H: VmHost>(vm: &mut H, value: JsValue) -> Result<String, JsValue> {
     let primitive = oxide_runtime_api::to_primitive(value, oxide_runtime_api::ToPrimitiveHint::String, vm)
-        .map_err(|error| native_engine_error(vm, &error))?;
+        .map_err(|error| native_engine_error(vm, &error.to_string()))?;
     if primitive.is_symbol() {
         return Err(oxide_runtime_api::error::create_type_error(vm, "cannot convert option to string"));
     }
@@ -197,7 +197,7 @@ pub(crate) fn temporal_option_string<H: VmHost>(vm: &mut H, value: JsValue) -> R
 /// ToPrimitive(String) 后要求结果为字符串，否则 TypeError（ParseMonthCode/ToOffsetString 语义）。
 pub(crate) fn temporal_string_strict<H: VmHost>(vm: &mut H, value: JsValue) -> Result<String, JsValue> {
     let primitive = oxide_runtime_api::to_primitive(value, oxide_runtime_api::ToPrimitiveHint::String, vm)
-        .map_err(|error| native_engine_error(vm, &error))?;
+        .map_err(|error| native_engine_error(vm, &error.to_string()))?;
     if !primitive.is_string() {
         return Err(oxide_runtime_api::error::create_type_error(vm, "expected a string"));
     }
@@ -582,7 +582,7 @@ pub(crate) fn temporal_overflow<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<bo
 /// （undefined 与不可解析串都归 NaN，由此统一抛 RangeError）；其余截断取整。
 pub(crate) fn temporal_number_component<H: VmHost>(vm: &mut H, value: JsValue) -> Result<f64, JsValue> {
     let primitive = oxide_runtime_api::to_primitive(value, oxide_runtime_api::ToPrimitiveHint::Number, vm)
-        .map_err(|error| native_engine_error(vm, &error))?;
+        .map_err(|error| native_engine_error(vm, &error.to_string()))?;
     if primitive.is_symbol() || primitive.is_bigint() {
         return Err(oxide_runtime_api::error::create_type_error(vm, "invalid number"));
     }

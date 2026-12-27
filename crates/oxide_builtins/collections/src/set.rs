@@ -149,7 +149,7 @@ pub fn set_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
             let add_si = vm.perm_intern("add");
             let adder = match vm.ordinary_get(set_ref, add_si, set_val) {
                 Ok(v) => v,
-                Err(err) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &err)),
+                Err(err) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &err.to_string())),
             };
             if !oxide_runtime_api::is_callable(adder) {
                 return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "Set.add is not callable"));
@@ -157,7 +157,7 @@ pub fn set_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
             if let Err(err) = oxide_builtins_iterators::iterator::iterate_elements(vm, iterable, |vm, elem| {
                 match vm.call_function_sync(adder, set_val, &[elem]) {
                     Ok(_) => Ok(()),
-                    Err(err) => Err(oxide_runtime_api::engine_error(vm, &err)),
+                    Err(err) => Err(oxide_runtime_api::engine_error(vm, &err.to_string())),
                 }
             }) {
                 return NativeResult::Err(err);
@@ -224,7 +224,7 @@ pub fn set_for_each<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         let Some(value) = value else { break };
         index += 1;
         if let Err(err) = vm.call_function_sync(callback, this_arg, &[value, value, this_val]) {
-            return NativeResult::Err(oxide_runtime_api::engine_error(vm, &err));
+            return NativeResult::Err(oxide_runtime_api::engine_error(vm, &err.to_string()));
         }
     }
     NativeResult::Ok(JsValue::undefined())
@@ -294,10 +294,10 @@ fn get_set_record<H: VmHost>(vm: &mut H, other: JsValue) -> Result<(JsValue, f64
     let size_si = vm.perm_intern("size");
     let raw_size = vm
         .ordinary_get(obj, size_si, other)
-        .map_err(|e| oxide_runtime_api::engine_error(vm, &e))?;
+        .map_err(|e| oxide_runtime_api::engine_error(vm, &e.to_string()))?;
     let num_size = match oxide_runtime_api::to_number_full(raw_size, vm) {
         Ok(n) => n,
-        Err(err) => return Err(oxide_runtime_api::error::create_type_error(vm, &err)),
+        Err(err) => return Err(oxide_runtime_api::error::create_type_error(vm, &err.to_string())),
     };
     if num_size.is_nan() {
         return Err(oxide_runtime_api::error::create_type_error(vm, "size must be a number"));
@@ -305,14 +305,14 @@ fn get_set_record<H: VmHost>(vm: &mut H, other: JsValue) -> Result<(JsValue, f64
     let has_si = vm.perm_intern("has");
     let has = vm
         .ordinary_get(obj, has_si, other)
-        .map_err(|e| oxide_runtime_api::engine_error(vm, &e))?;
+        .map_err(|e| oxide_runtime_api::engine_error(vm, &e.to_string()))?;
     if !oxide_runtime_api::is_callable(has) {
         return Err(oxide_runtime_api::error::create_type_error(vm, "has must be callable"));
     }
     let keys_si = vm.perm_intern("keys");
     let keys = vm
         .ordinary_get(obj, keys_si, other)
-        .map_err(|e| oxide_runtime_api::engine_error(vm, &e))?;
+        .map_err(|e| oxide_runtime_api::engine_error(vm, &e.to_string()))?;
     if !oxide_runtime_api::is_callable(keys) {
         return Err(oxide_runtime_api::error::create_type_error(vm, "keys must be callable"));
     }
@@ -362,7 +362,7 @@ where
 {
     let iter = match vm.call_function_sync(keys_method, set, &[]) {
         Ok(v) => v,
-        Err(err) => return Err(oxide_runtime_api::engine_error(vm, &err)),
+        Err(err) => return Err(oxide_runtime_api::engine_error(vm, &err.to_string())),
     };
     if !iter.is_object() {
         return Err(oxide_runtime_api::error::create_type_error(vm, "keys() result is not an object"));
@@ -376,23 +376,23 @@ where
             let iter_obj = unsafe { &*iter.as_js_object_ptr() };
             let next_fn = vm
                 .ordinary_get(iter_obj, next_si, iter)
-                .map_err(|e| oxide_runtime_api::engine_error(vm, &e))?;
+                .map_err(|e| oxide_runtime_api::engine_error(vm, &e.to_string()))?;
             let result = vm
                 .call_function_sync(next_fn, iter, &[])
-                .map_err(|e| oxide_runtime_api::engine_error(vm, &e))?;
+                .map_err(|e| oxide_runtime_api::engine_error(vm, &e.to_string()))?;
             if !result.is_object() {
                 return Err(oxide_runtime_api::error::create_type_error(vm, "iterator result is not an object"));
             }
             let result_obj = unsafe { &*result.as_js_object_ptr() };
             let done = vm
                 .ordinary_get(result_obj, done_si, result)
-                .map_err(|e| oxide_runtime_api::engine_error(vm, &e))?;
+                .map_err(|e| oxide_runtime_api::engine_error(vm, &e.to_string()))?;
             if oxide_runtime_api::to_boolean(done) {
                 break;
             }
             let value = vm
                 .ordinary_get(result_obj, value_si, result)
-                .map_err(|e| oxide_runtime_api::engine_error(vm, &e))?;
+                .map_err(|e| oxide_runtime_api::engine_error(vm, &e.to_string()))?;
             flow = f(vm, value)?;
             if matches!(flow, KeysFlow::Stop) {
                 break;
@@ -455,7 +455,7 @@ pub fn set_intersection<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         for e in entries {
             let in_other = match vm.call_function_sync(rec_has, rec_set, &[e]) {
                 Ok(v) => v,
-                Err(err) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &err)),
+                Err(err) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &err.to_string())),
             };
             if oxide_runtime_api::to_boolean(in_other) {
                 result.insert(SetKey(e));
@@ -497,7 +497,7 @@ pub fn set_difference<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         for e in entries {
             let in_other = match vm.call_function_sync(rec_has, rec_set, &[e]) {
                 Ok(v) => v,
-                Err(err) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &err)),
+                Err(err) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &err.to_string())),
             };
             if !oxide_runtime_api::to_boolean(in_other) {
                 result.insert(SetKey(e));
@@ -566,7 +566,7 @@ pub fn set_is_subset_of<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     for e in entries {
         let in_other = match vm.call_function_sync(rec_has, rec_set, &[e]) {
             Ok(v) => v,
-            Err(err) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &err)),
+            Err(err) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &err.to_string())),
         };
         if !oxide_runtime_api::to_boolean(in_other) {
             return NativeResult::Ok(JsValue::bool(false));
@@ -619,7 +619,7 @@ pub fn set_is_disjoint_from<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
         for e in entries {
             let in_other = match vm.call_function_sync(rec_has, rec_set, &[e]) {
                 Ok(v) => v,
-                Err(err) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &err)),
+                Err(err) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &err.to_string())),
             };
             if oxide_runtime_api::to_boolean(in_other) {
                 disjoint = false;

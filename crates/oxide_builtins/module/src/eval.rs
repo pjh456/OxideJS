@@ -64,7 +64,7 @@ pub fn eval_with_form<H: VmHost>(
     }
     let units = match oxide_runtime_api::to_units_full(arg, vm) {
         Ok(u) => u,
-        Err(e) => return NativeResult::Err(error::create_from_text(vm, &e)),
+        Err(e) => return NativeResult::Err(error::create_from_text(vm, &e.to_string())),
     };
     let code = oxide_kernel::string_forge::source_escape(&units);
     match vm.create_dynamic_script(&code, form, caller_env, with_chain) {
@@ -84,11 +84,12 @@ pub fn eval_with_form<H: VmHost>(
             let call_args: [JsValue; 2] = [caller_env, with_chain];
             match vm.call_function_sync(func, this_val, &call_args) {
                 Ok(val) => NativeResult::Ok(val),
-                Err(e) => {
-                    NativeResult::Err(vm.take_uncaught_value().unwrap_or_else(|| error::create_from_text(vm, &e)))
-                }
+                Err(e) => NativeResult::Err(
+                    vm.take_uncaught_value()
+                        .unwrap_or_else(|| error::create_from_text(vm, &e.to_string())),
+                ),
             }
         }
-        Err(e) => NativeResult::Err(error::create_syntax_error(vm, &e)),
+        Err(e) => NativeResult::Err(error::create_syntax_error(vm, &e.to_string())),
     }
 }

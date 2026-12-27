@@ -193,7 +193,7 @@ pub fn string_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
                     }
                     // 无在途异常时按格式化文本恢复 kind 与消息（装箱 Symbol 走 ToString
                     // 抛 TypeError，消息须与原始异常一致）。
-                    return NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &msg));
+                    return NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &msg.to_string()));
                 }
             }
         }
@@ -410,7 +410,7 @@ pub fn string_last_index_of<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
     let pos = if args.len() > 2 {
         let p = match vm.coerce_number_bounded(vm.reg(args[2])) {
             Ok(p) => p,
-            Err(msg) => return NativeResult::Err(oxide_runtime_api::from_engine_error(vm, &msg)),
+            Err(msg) => return NativeResult::Err(oxide_runtime_api::from_engine_error(vm, &msg.to_string())),
         };
         if p.is_nan() {
             n

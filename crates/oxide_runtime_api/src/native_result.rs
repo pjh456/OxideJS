@@ -114,6 +114,6 @@ pub fn arraylike_get<H: VmHost>(vm: &mut H, ptr: *mut JsObject, i: usize) -> Res
     let recv = JsValue::from_js_object(ptr);
     match vm.ordinary_get(obj, key_si, recv) {
         Ok(v) => Ok(v),
-        Err(msg) => Err(from_engine_error(vm, &msg)),
+        Err(msg) => Err(from_engine_error(vm, &msg.to_string())),
     }
 }

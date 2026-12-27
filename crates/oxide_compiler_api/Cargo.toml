@@ -8,6 +8,7 @@ description = "OxideJS - dynamic compile service traits shared by VM and compile
 
 [dependencies]
 oxide_bytecode = { path = "../oxide_bytecode" }
+oxide_diag = { path = "../oxide_diag" }
 
 [lints]
 workspace = true

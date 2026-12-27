@@ -1,5 +1,6 @@
 use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
 use oxide_runtime_api::{HostKernel, HostValues, ProtoKind};
+use oxide_types::error::VmError;
 use oxide_types::object::{JsObject, PropAttributes};
 use oxide_types::value::JsValue;
 use thiserror::Error;
@@ -38,6 +39,17 @@ impl BuiltinError {
 impl From<String> for BuiltinError {
     fn from(value: String) -> Self {
         Self::Text(value)
+    }
+}
+
+/// [`VmError`] 到 [`BuiltinError`] 的文本降级：TypeError 保 kind 前缀变体，
+/// 其余变体取展平文本入 `Text`（展示逐字节一致）。
+impl From<VmError> for BuiltinError {
+    fn from(value: VmError) -> Self {
+        match value {
+            VmError::TypeError(msg) => Self::Type(msg),
+            other => Self::Text(other.to_string()),
+        }
     }
 }
 

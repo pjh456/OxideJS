@@ -170,7 +170,7 @@ fn weak_set_proto_ptr<H: VmHost>(vm: &mut H) -> Result<*const JsObject, JsValue>
     let si_weakset = vm.perm_intern("WeakSet");
     let ctor_val = vm
         .ordinary_get(global, si_weakset, global_val)
-        .map_err(|e| oxide_runtime_api::engine_error(vm, &e))?;
+        .map_err(|e| oxide_runtime_api::engine_error(vm, &e.to_string()))?;
     let ctor_ptr = ctor_val.as_js_object_ptr();
     if ctor_ptr.is_null() {
         return Err(oxide_runtime_api::error::create_type_error(vm, "WeakSet constructor unavailable"));
@@ -178,7 +178,7 @@ fn weak_set_proto_ptr<H: VmHost>(vm: &mut H) -> Result<*const JsObject, JsValue>
     let si_prototype = vm.perm_intern("prototype");
     let proto_val = vm
         .ordinary_get(unsafe { &*ctor_ptr }, si_prototype, ctor_val)
-        .map_err(|e| oxide_runtime_api::engine_error(vm, &e))?;
+        .map_err(|e| oxide_runtime_api::engine_error(vm, &e.to_string()))?;
     let proto_ptr = proto_val.as_js_object_ptr();
     if proto_ptr.is_null() {
         return Err(oxide_runtime_api::error::create_type_error(vm, "WeakSet prototype unavailable"));
@@ -259,7 +259,7 @@ pub fn weak_set_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
             let add_si = vm.perm_intern("add");
             let adder = match vm.ordinary_get(set_ref, add_si, set_val) {
                 Ok(v) => v,
-                Err(err) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &err)),
+                Err(err) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &err.to_string())),
             };
             if !oxide_runtime_api::is_callable(adder) {
                 return NativeResult::Err(oxide_runtime_api::error::create_type_error(
@@ -270,7 +270,7 @@ pub fn weak_set_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
             if let Err(err) = oxide_builtins_iterators::iterator::iterate_elements(vm, iterable, |vm, item| {
                 match vm.call_function_sync(adder, set_val, &[item]) {
                     Ok(_) => Ok(()),
-                    Err(err) => Err(oxide_runtime_api::engine_error(vm, &err)),
+                    Err(err) => Err(oxide_runtime_api::engine_error(vm, &err.to_string())),
                 }
             }) {
                 return NativeResult::Err(err);
@@ -402,7 +402,7 @@ pub fn weak_set_get_or_insert<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResul
     }
     let new_value = match vm.call_function_sync(callbackfn, JsValue::undefined(), &[value]) {
         Ok(v) => v,
-        Err(err) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &err)),
+        Err(err) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &err.to_string())),
     };
     let Some(new_key) = held_weak_key(vm, new_value) else {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "WeakSet value must be an object"));

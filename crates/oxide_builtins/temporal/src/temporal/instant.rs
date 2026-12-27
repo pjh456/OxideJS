@@ -245,7 +245,7 @@ pub(crate) fn parse_instant_string(s: &str) -> Option<i128> {
 
 pub(crate) fn primitive_to_bigint<H: VmHost>(vm: &mut H, raw: JsValue) -> Result<i128, JsValue> {
     let primitive = oxide_runtime_api::to_primitive(raw, oxide_runtime_api::ToPrimitiveHint::Number, vm)
-        .map_err(|error| native_engine_error(vm, &error))?;
+        .map_err(|error| native_engine_error(vm, &error.to_string()))?;
     if primitive.is_bigint() {
         return Ok(vm.bigint_value(primitive).to_i128().unwrap_or(i128::MAX));
     }
@@ -282,7 +282,8 @@ fn instant_like_epoch_ns<H: VmHost>(vm: &mut H, value: JsValue) -> Result<i128, 
             }
         }
         // 对象按规范走 ToString -> ParseTemporalInstantString（解析失败 RangeError）。
-        let input = oxide_runtime_api::to_string_full(value, vm).map_err(|error| native_engine_error(vm, &error))?;
+        let input = oxide_runtime_api::to_string_full(value, vm)
+            .map_err(|error| native_engine_error(vm, &error.to_string()))?;
         return parse_instant_string(&input)
             .ok_or_else(|| oxide_runtime_api::error::create_range_error(vm, "invalid ISO 8601 string"));
     }
@@ -407,7 +408,7 @@ pub fn instant_from_epoch_milliseconds<H: VmHost>(vm: &mut H, args: &[u8]) -> Na
     let raw = if args.len() < 2 { JsValue::undefined() } else { vm.reg(args[1]) };
     let primitive = match oxide_runtime_api::to_primitive(raw, oxide_runtime_api::ToPrimitiveHint::Number, vm) {
         Ok(value) => value,
-        Err(error) => return NativeResult::Err(native_engine_error(vm, &error)),
+        Err(error) => return NativeResult::Err(native_engine_error(vm, &error.to_string())),
     };
     if primitive.is_bigint() || primitive.is_symbol() {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "Cannot convert value to a number"));

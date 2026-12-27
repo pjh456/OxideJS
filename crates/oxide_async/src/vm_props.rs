@@ -60,7 +60,7 @@ impl Vm {
                 // 失败（cyclic / 失败缓存重抛）走可捕获异常展开，外围 try/catch
                 // 可收到原错误值。
                 if let Err(msg) = self.ensure_deferred_ns_evaluation(obj, Some(prop_name_si)) {
-                    return self.raise_call_error(&msg.into());
+                    return self.raise_call_error(&msg);
                 }
                 // 求值后活值在真实 ns 条目表，deferred 对象自身槽位是预注册占位。
                 let target = oxide_runtime_api::module_ns::deferred_ns_read_target(obj);

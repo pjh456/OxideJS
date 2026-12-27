@@ -24,7 +24,7 @@ macro_rules! array_ptr_len3 {
         // 寄存器集可占 reg0，占位时跳过钉位（装箱体按接收者值传递保活）。
         let this_val = match oxide_runtime_api::to_object($vm.reg($args[0]), $vm) {
             Ok(v) => v,
-            Err(msg) => return NativeResult::Err(oxide_runtime_api::from_engine_error($vm, &msg)),
+            Err(msg) => return NativeResult::Err(oxide_runtime_api::from_engine_error($vm, &msg.to_string())),
         };
         if !$args.contains(&0) {
             $vm.set_reg(0, this_val);
@@ -87,14 +87,14 @@ pub(crate) fn get_this_arraylike<H: VmHost>(vm: &mut H, val: JsValue) -> Result<
     let length_si = vm.property_key_si(length_key);
     let len_val = match vm.ordinary_get(unsafe { &*ptr }, length_si, val) {
         Ok(v) => v,
-        Err(msg) => return Err(from_engine_error(vm, &msg)),
+        Err(msg) => return Err(from_engine_error(vm, &msg.to_string())),
     };
     if len_val.is_symbol() {
         return Err(array_type_error(vm, "Cannot convert a Symbol value to a number"));
     }
     let len_num = match vm.coerce_number_bounded(len_val) {
         Ok(v) => v,
-        Err(msg) => return Err(from_engine_error(vm, &msg)),
+        Err(msg) => return Err(from_engine_error(vm, &msg.to_string())),
     };
     // ToLength：len 先按 ToIntegerOrInfinity 取整，负数与 NaN 归 0，上限 2^53-1。
     let len = if len_num.is_nan() || len_num <= 0.0 {
@@ -241,7 +241,7 @@ pub fn invoke_native_callback<H: VmHost>(
         Ok(value) => NativeResult::Ok(value),
         Err(err) => match vm.take_uncaught_value() {
             Some(original) => NativeResult::Err(original),
-            None => NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &err)),
+            None => NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &err.to_string())),
         },
     }
 }

@@ -18,6 +18,7 @@ oxide_heap = { path = "../oxide_heap" }
 oxide_kernel = { path = "../oxide_kernel" }
 oxide_runtime_api = { path = "../oxide_runtime_api" }
 oxide_compiler_api = { path = "../oxide_compiler_api" }
+oxide_diag = { path = "../oxide_diag" }
 oxide_builtins_array = { path = "../oxide_builtins/array" }
 oxide_builtins_collections = { path = "../oxide_builtins/collections" }
 oxide_builtins_core = { path = "../oxide_builtins/core" }
@@ -44,7 +45,6 @@ num-bigint = "0.4"
 num-traits = "0.2"
 
 [dev-dependencies]
-oxide_diag = { path = "../oxide_diag" }
 proptest.workspace = true
 regress.workspace = true
 oxide_vm = { path = "../oxide_vm" }

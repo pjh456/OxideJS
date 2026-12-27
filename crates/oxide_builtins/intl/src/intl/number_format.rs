@@ -214,7 +214,7 @@ pub(crate) fn get_option<H: VmHost>(vm: &mut H, options: JsValue, key: &str) -> 
     }
     let obj = unsafe { &*ptr };
     let si = vm.perm_intern(key);
-    vm.ordinary_get(obj, si, options).map_err(|e| engine_error(vm, &e))
+    vm.ordinary_get(obj, si, options).map_err(|e| engine_error(vm, &e.to_string()))
 }
 
 /// GetOption 字符串枚举：ToString 后须命中候选集，否则 RangeError。
@@ -225,7 +225,7 @@ pub(crate) fn get_option_enum<H: VmHost>(
     if value.is_undefined() {
         return Ok(fallback.to_string());
     }
-    let s = to_string_full(value, vm).map_err(|e| engine_error(vm, &e))?;
+    let s = to_string_full(value, vm).map_err(|e| engine_error(vm, &e.to_string()))?;
     if values.contains(&s.as_str()) {
         Ok(s)
     } else {
@@ -319,7 +319,7 @@ fn parse_nf_options<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<ResolvedNf, Js
     let options = if options_arg.is_undefined() {
         JsValue::undefined()
     } else {
-        to_object(options_arg, vm).map_err(|e| engine_error(vm, &e))?
+        to_object(options_arg, vm).map_err(|e| engine_error(vm, &e.to_string()))?
     };
 
     // 选项读取序：localeMatcher、numberingSystem、style、currency、currencyDisplay、
@@ -363,7 +363,7 @@ fn parse_nf_options<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<ResolvedNf, Js
     let currency = if currency_opt.is_undefined() {
         String::new()
     } else {
-        let c = to_string_full(currency_opt, vm).map_err(|e| engine_error(vm, &e))?;
+        let c = to_string_full(currency_opt, vm).map_err(|e| engine_error(vm, &e.to_string()))?;
         if !valid_currency_code(&c) {
             return Err(oxide_runtime_api::error::create_range_error(vm, "invalid currency code"));
         }
@@ -375,13 +375,13 @@ fn parse_nf_options<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<ResolvedNf, Js
     let unit = if unit_opt.is_undefined() {
         String::new()
     } else {
-        to_string_full(unit_opt, vm).map_err(|e| engine_error(vm, &e))?
+        to_string_full(unit_opt, vm).map_err(|e| engine_error(vm, &e.to_string()))?
     };
 
     // numberingSystem 决议：locale 的 -u-nu- 与选项按支持性协商（见
     // resolve_numbering_system）；不支持的候选退回默认 latn。
     let opt_ns = if !numbering_system_opt.is_undefined() {
-        let ns = to_string_full(numbering_system_opt, vm).map_err(|e| engine_error(vm, &e))?;
+        let ns = to_string_full(numbering_system_opt, vm).map_err(|e| engine_error(vm, &e.to_string()))?;
         if !valid_numbering_system(&ns) {
             return Err(oxide_runtime_api::error::create_range_error(vm, "invalid numbering system"));
         }
@@ -466,7 +466,7 @@ fn parse_nf_options<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<ResolvedNf, Js
     let rounding_increment_value = if rounding_increment.is_undefined() {
         1u32
     } else {
-        let n = to_number_full(rounding_increment, vm).map_err(|e| engine_error(vm, &e))?;
+        let n = to_number_full(rounding_increment, vm).map_err(|e| engine_error(vm, &e.to_string()))?;
         if !n.is_finite() || n < 1.0 || n > 5000.0 {
             return Err(oxide_runtime_api::error::create_range_error(vm, "invalid rounding increment"));
         }
@@ -648,7 +648,7 @@ pub(crate) fn resolve_use_grouping<H: VmHost>(
     if !to_boolean(value) {
         return Ok(UseGrouping::False);
     }
-    let s = to_string_full(value, vm).map_err(|e| engine_error(vm, &e))?;
+    let s = to_string_full(value, vm).map_err(|e| engine_error(vm, &e.to_string()))?;
     match s.as_str() {
         "auto" => Ok(UseGrouping::Auto),
         "min2" => Ok(UseGrouping::Min2),
@@ -923,7 +923,7 @@ pub(crate) fn unwrap_intl<H: VmHost>(
     // OrdinaryHasInstance：原型链含构造器 prototype 即命中（不查 Symbol.hasInstance）。
     let obj = unsafe { &*ptr };
     let proto_ptr = vm.builtin_proto(proto_kind);
-    let mut cur = vm.get_prototype_of(obj).map_err(|e| engine_error(vm, &e))?;
+    let mut cur = vm.get_prototype_of(obj).map_err(|e| engine_error(vm, &e.to_string()))?;
     let mut found = false;
     while cur.is_object() {
         let cp = cur.as_js_object_ptr();
@@ -934,7 +934,9 @@ pub(crate) fn unwrap_intl<H: VmHost>(
             found = true;
             break;
         }
-        cur = vm.get_prototype_of(unsafe { &*cp }).map_err(|e| engine_error(vm, &e))?;
+        cur = vm
+            .get_prototype_of(unsafe { &*cp })
+            .map_err(|e| engine_error(vm, &e.to_string()))?;
     }
     if !found {
         return Err(oxide_runtime_api::error::create_type_error(
@@ -943,7 +945,9 @@ pub(crate) fn unwrap_intl<H: VmHost>(
         ));
     }
     let key = super::native::legacy_symbol_key(vm);
-    let v = vm.ordinary_get(obj, key, this_val).map_err(|e| engine_error(vm, &e))?;
+    let v = vm
+        .ordinary_get(obj, key, this_val)
+        .map_err(|e| engine_error(vm, &e.to_string()))?;
     if v.is_object() {
         return Ok(v);
     }
@@ -1047,7 +1051,7 @@ pub fn number_format_bound_format<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeR
     let value = if args.len() < 2 { JsValue::undefined() } else { vm.reg(args[1]) };
     let x = match to_number_full(value, vm) {
         Ok(x) => x,
-        Err(e) => return NativeResult::Err(engine_error(vm, &e)),
+        Err(e) => return NativeResult::Err(engine_error(vm, &e.to_string())),
     };
     let r = read_resolved(vm, nf);
     let s = format_number(&r, x);
@@ -1069,7 +1073,7 @@ pub fn number_format_format_to_parts<H: VmHost>(vm: &mut H, args: &[u8]) -> Nati
     let value = if args.len() < 2 { JsValue::undefined() } else { vm.reg(args[1]) };
     let x = match to_number_full(value, vm) {
         Ok(x) => x,
-        Err(e) => return NativeResult::Err(engine_error(vm, &e)),
+        Err(e) => return NativeResult::Err(engine_error(vm, &e.to_string())),
     };
     let r = read_resolved(vm, nf);
     let parts = format_parts(&r, x);

@@ -35,7 +35,7 @@ pub fn reflect_apply<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let length_si = vm.perm_intern("length");
     let len_val = match vm.ordinary_get(arg_list_obj, length_si, arg_list) {
         Ok(v) => v,
-        Err(msg) => return NativeResult::Err(from_engine_error(vm, &msg)),
+        Err(msg) => return NativeResult::Err(from_engine_error(vm, &msg.to_string())),
     };
     let len = to_length(len_val) as usize;
     let mut call_args = Vec::with_capacity(len);
@@ -48,7 +48,7 @@ pub fn reflect_apply<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 
     match vm.call_function_sync(target, this_arg, &call_args) {
         Ok(value) => NativeResult::Ok(value),
-        Err(err) => NativeResult::Err(from_engine_error(vm, &err)),
+        Err(err) => NativeResult::Err(from_engine_error(vm, &err.to_string())),
     }
 }
 
@@ -85,7 +85,7 @@ pub fn reflect_construct<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let length_si = vm.perm_intern("length");
     let len_val = match vm.ordinary_get(arg_list_obj, length_si, arg_list) {
         Ok(v) => v,
-        Err(msg) => return NativeResult::Err(from_engine_error(vm, &msg)),
+        Err(msg) => return NativeResult::Err(from_engine_error(vm, &msg.to_string())),
     };
     let len = to_length(len_val) as usize;
     let mut call_args = Vec::with_capacity(len);
@@ -119,7 +119,7 @@ pub fn reflect_define_property<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResu
     // 规范步序：键转换（ToPropertyKey）先于 descriptor 类型检；键转换异常原值传播。
     let key_si = match vm.to_property_key_si(arg(vm, args, 2)) {
         Ok(si) => si,
-        Err(e) => return NativeResult::Err(from_engine_error(vm, &e)),
+        Err(e) => return NativeResult::Err(from_engine_error(vm, &e.to_string())),
     };
     let desc_val = arg(vm, args, 3);
     let Some(_) = object_ptr(desc_val) else {
@@ -158,7 +158,7 @@ pub fn reflect_delete_property<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResu
     // 键转换异常原值传播（ToPropertyKey 步先于 DeleteOwnProperty）。
     let key_si = match vm.to_property_key_si(arg(vm, args, 2)) {
         Ok(si) => si,
-        Err(e) => return NativeResult::Err(from_engine_error(vm, &e)),
+        Err(e) => return NativeResult::Err(from_engine_error(vm, &e.to_string())),
     };
     let target = unsafe { &mut *target_ptr };
     match delete_own_property(vm, target, key_si) {
@@ -177,13 +177,13 @@ pub fn reflect_get<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     // 键转换异常原值传播（ToPropertyKey 步先于 Get）。
     let key_si = match vm.to_property_key_si(arg(vm, args, 2)) {
         Ok(si) => si,
-        Err(e) => return NativeResult::Err(from_engine_error(vm, &e)),
+        Err(e) => return NativeResult::Err(from_engine_error(vm, &e.to_string())),
     };
     let receiver = if args.len() > 3 { vm.reg(args[3]) } else { target_val };
     match vm.ordinary_get(unsafe { &*target_ptr }, key_si, receiver) {
         Ok(value) => NativeResult::Ok(value),
         // 访问器 getter 抛出的异常原值传播（ReturnIfAbrupt）。
-        Err(err) => NativeResult::Err(from_engine_error(vm, &err)),
+        Err(err) => NativeResult::Err(from_engine_error(vm, &err.to_string())),
     }
 }
 
@@ -205,7 +205,7 @@ pub fn reflect_get_prototype_of<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeRes
     match vm.get_prototype_of(unsafe { &*target_ptr }) {
         Ok(proto) => NativeResult::Ok(proto),
         // 代理 trap 异常原值传播（ReturnIfAbrupt）。
-        Err(err) => NativeResult::Err(from_engine_error(vm, &err)),
+        Err(err) => NativeResult::Err(from_engine_error(vm, &err.to_string())),
     }
 }
 
@@ -223,12 +223,12 @@ pub fn reflect_has<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     // 键转换异常原值传播（ToPropertyKey 步先于 HasProperty）。
     let key_si = match vm.to_property_key_si(arg(vm, args, 2)) {
         Ok(si) => si,
-        Err(e) => return NativeResult::Err(from_engine_error(vm, &e)),
+        Err(e) => return NativeResult::Err(from_engine_error(vm, &e.to_string())),
     };
     // deferred namespace 目标先触发求值（cyclic 抛错 / 失败缓存重抛）。
     match vm.has_property(unsafe { &*target_ptr }, key_si) {
         Ok(found) => NativeResult::Ok(JsValue::bool(found)),
-        Err(msg) => NativeResult::Err(from_engine_error(vm, &msg)),
+        Err(msg) => NativeResult::Err(from_engine_error(vm, &msg.to_string())),
     }
 }
 
@@ -245,7 +245,7 @@ pub fn reflect_is_extensible<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult
     match vm.is_extensible(unsafe { &*target_ptr }) {
         Ok(extensible) => NativeResult::Ok(JsValue::bool(extensible)),
         // 代理 trap 异常原值传播（ReturnIfAbrupt）。
-        Err(msg) => NativeResult::Err(from_engine_error(vm, &msg)),
+        Err(msg) => NativeResult::Err(from_engine_error(vm, &msg.to_string())),
     }
 }
 
@@ -268,7 +268,7 @@ pub fn reflect_own_keys<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     if let Err(msg) = vm.ensure_deferred_ns_evaluation(target, None) {
         let exc = vm
             .take_uncaught_value()
-            .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &msg));
+            .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &msg.to_string()));
         return NativeResult::Err(exc);
     }
 
@@ -319,7 +319,7 @@ pub fn reflect_prevent_extensions<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeR
     match vm.prevent_extensions(unsafe { &mut *target_ptr }) {
         Ok(status) => NativeResult::Ok(JsValue::bool(status)),
         // 代理 trap 异常原值传播（ReturnIfAbrupt）。
-        Err(msg) => NativeResult::Err(from_engine_error(vm, &msg)),
+        Err(msg) => NativeResult::Err(from_engine_error(vm, &msg.to_string())),
     }
 }
 
@@ -352,7 +352,7 @@ pub fn reflect_set<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     // 键转换异常原值传播（ToPropertyKey 步先于 Set）。
     let key_si = match vm.to_property_key_si(arg(vm, args, 2)) {
         Ok(si) => si,
-        Err(e) => return NativeResult::Err(from_engine_error(vm, &e)),
+        Err(e) => return NativeResult::Err(from_engine_error(vm, &e.to_string())),
     };
     let value = arg(vm, args, 3);
     let receiver = if args.len() > 4 { vm.reg(args[4]) } else { target_val };
@@ -433,7 +433,7 @@ fn set_with_receiver<H: VmHost>(
 fn call_setter<H: VmHost>(vm: &mut H, setter: JsValue, receiver: JsValue, value: JsValue) -> NativeResult {
     match vm.call_function_sync(setter, receiver, &[value]) {
         Ok(_) => NativeResult::Ok(JsValue::bool(true)),
-        Err(err) => NativeResult::Err(from_engine_error(vm, &err)),
+        Err(err) => NativeResult::Err(from_engine_error(vm, &err.to_string())),
     }
 }
 
@@ -461,7 +461,7 @@ fn set_on_receiver<H: VmHost>(vm: &mut H, receiver: JsValue, key_si: u32, value:
         return match vm.proxy_set_via_receiver(receiver_obj, key_si, value) {
             Ok(true) => NativeResult::Ok(JsValue::bool(true)),
             Ok(false) => NativeResult::Ok(JsValue::bool(false)),
-            Err(msg) => NativeResult::Err(from_engine_error(vm, &msg)),
+            Err(msg) => NativeResult::Err(from_engine_error(vm, &msg.to_string())),
         };
     }
     if let Some(pos) = vm.get_own_property_slot(receiver_obj, key_si) {
@@ -513,7 +513,7 @@ pub fn reflect_set_prototype_of<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeRes
     match vm.set_prototype_of(target, proto) {
         Ok(set) => NativeResult::Ok(JsValue::bool(set)),
         // 代理 trap 异常原值传播（ReturnIfAbrupt）。
-        Err(err) => NativeResult::Err(from_engine_error(vm, &err)),
+        Err(err) => NativeResult::Err(from_engine_error(vm, &err.to_string())),
     }
 }
 

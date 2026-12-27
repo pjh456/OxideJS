@@ -61,7 +61,7 @@ pub fn to_source_string<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     } else {
         match oxide_runtime_api::to_string_full(this_val, vm) {
             Ok(s) => s,
-            Err(e) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &e)),
+            Err(e) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &e.to_string())),
         }
     };
     NativeResult::Ok(vm.new_string_owned(format!("\"{}\"", text)))
@@ -91,7 +91,7 @@ pub fn to_source_number<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     } else {
         match oxide_runtime_api::to_number_full(this_val, vm) {
             Ok(n) => n,
-            Err(e) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &e)),
+            Err(e) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &e.to_string())),
         }
     };
     NativeResult::Ok(vm.number_to_string_cached(d))

@@ -153,7 +153,7 @@ fn string_arg_units<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<Vec<u16>, Nati
             if let Some(exc) = vm.take_uncaught_value() {
                 return Err(NativeResult::Err(exc));
             }
-            Err(NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e)))
+            Err(NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e.to_string())))
         }
     }
 }

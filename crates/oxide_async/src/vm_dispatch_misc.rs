@@ -429,7 +429,7 @@ impl Vm {
                             }
                             units.extend(seg_units);
                         }
-                        Err(e) => return self.raise_call_error(&e.into()).map(|_| ()),
+                        Err(e) => return self.raise_call_error(&e).map(|_| ()),
                     }
                 } else {
                     // 原始值直写结果缓冲，免中间 String。
@@ -572,7 +572,7 @@ impl Vm {
         if !obj_ptr.is_null() {
             let obj = unsafe { &*obj_ptr };
             if let Err(msg) = self.ensure_deferred_ns_evaluation(obj, None) {
-                self.raise_call_error(&msg.into())?;
+                self.raise_call_error(&msg)?;
                 return Ok(());
             }
         }

@@ -41,7 +41,7 @@ pub fn module_pre_register<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let ns_ptr = match vm.checked_object_ptr(ns_val, "__modulePreRegister: target is not an object") {
         Ok(Some(p)) => p,
         Ok(None) => return type_error(vm, "__modulePreRegister: target is not an object"),
-        Err(e) => return NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e)),
+        Err(e) => return NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e.to_string())),
     };
     let name_val = vm.reg(args[2]);
     let name_si = vm.property_key_si(name_val);
@@ -62,7 +62,7 @@ pub fn module_pre_register<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let result = vm.define_data_property(obj, name_si, JsValue::undefined(), ns_attrs());
     obj.set_extensible(false);
     if let Err(e) = result {
-        return NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e));
+        return NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e.to_string()));
     }
 
     let table = if existing.is_null() { install_ns_table(obj) } else { existing };
@@ -86,7 +86,7 @@ pub fn module_object<H: VmHost>(vm: &mut H, _args: &[u8]) -> NativeResult {
     let tag_val = vm.new_string("Module");
     let obj_ref = unsafe { &mut *obj };
     if let Err(e) = vm.define_data_property(obj_ref, tag_si, tag_val, PropAttributes::new(false, false, false)) {
-        return NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e));
+        return NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e.to_string()));
     }
     obj_ref.set_module_namespace(true);
     obj_ref.set_extensible(false);
@@ -205,7 +205,7 @@ pub fn module_set<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let ns_ptr = match vm.checked_object_ptr(ns_val, "__moduleSet: target is not an object") {
         Ok(Some(p)) => p,
         Ok(None) => return type_error(vm, "__moduleSet: target is not an object"),
-        Err(e) => return NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e)),
+        Err(e) => return NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e.to_string())),
     };
     let name_val = vm.reg(args[2]);
     let value = vm.reg(args[3]);
@@ -238,7 +238,7 @@ pub fn module_set_cell<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let ns_ptr = match vm.checked_object_ptr(ns_val, "__moduleSetCell: target is not an object") {
         Ok(Some(p)) => p,
         Ok(None) => return type_error(vm, "__moduleSetCell: target is not an object"),
-        Err(e) => return NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e)),
+        Err(e) => return NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e.to_string())),
     };
     let name_val = vm.reg(args[2]);
     let name_si = vm.property_key_si(name_val);
@@ -285,7 +285,7 @@ pub fn module_set_reexport<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let ns_ptr = match vm.checked_object_ptr(ns_val, "__moduleSetReexport: target is not an object") {
         Ok(Some(p)) => p,
         Ok(None) => return type_error(vm, "__moduleSetReexport: target is not an object"),
-        Err(e) => return NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e)),
+        Err(e) => return NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e.to_string())),
     };
     let name_val = vm.reg(args[2]);
     let value = vm.reg(args[3]);
@@ -336,7 +336,7 @@ pub fn module_alias<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let ns_ptr = match vm.checked_object_ptr(ns_val, "__moduleAlias: target is not an object") {
         Ok(Some(p)) => p,
         Ok(None) => return type_error(vm, "__moduleAlias: target is not an object"),
-        Err(e) => return NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e)),
+        Err(e) => return NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e.to_string())),
     };
     let name_val = vm.reg(args[2]);
     let name_si = vm.property_key_si(name_val);
@@ -345,7 +345,7 @@ pub fn module_alias<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     if vm.get_own_property_slot(obj, name_si).is_some() {
         match vm.ordinary_get(obj, name_si, ns_val) {
             Ok(v) => NativeResult::Ok(v),
-            Err(e) => NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e)),
+            Err(e) => NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e.to_string())),
         }
     } else {
         NativeResult::Ok(fallback)
@@ -361,7 +361,7 @@ pub fn module_get<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let ns_ptr = match vm.checked_object_ptr(ns_val, "__moduleGet: target is not an object") {
         Ok(Some(p)) => p,
         Ok(None) => return type_error(vm, "__moduleGet: target is not an object"),
-        Err(e) => return NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e)),
+        Err(e) => return NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e.to_string())),
     };
     let name_val = vm.reg(args[2]);
     let name_si = vm.property_key_si(name_val);
@@ -372,7 +372,7 @@ pub fn module_get<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     }
     match vm.ordinary_get(obj, name_si, ns_val) {
         Ok(v) => NativeResult::Ok(v),
-        Err(e) => NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e)),
+        Err(e) => NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e.to_string())),
     }
 }
 
@@ -387,7 +387,7 @@ pub fn module_link_get<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let ns_ptr = match vm.checked_object_ptr(ns_val, "__moduleLinkGet: target is not an object") {
         Ok(Some(p)) => p,
         Ok(None) => return type_error(vm, "__moduleLinkGet: target is not an object"),
-        Err(e) => return NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e)),
+        Err(e) => return NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e.to_string())),
     };
     let name_val = vm.reg(args[2]);
     let name_si = vm.property_key_si(name_val);
@@ -400,7 +400,7 @@ pub fn module_link_get<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     }
     match vm.ordinary_get(obj, name_si, ns_val) {
         Ok(v) => NativeResult::Ok(v),
-        Err(e) => NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e)),
+        Err(e) => NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e.to_string())),
     }
 }
 
@@ -456,12 +456,12 @@ pub fn module_star<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let dst_ptr = match vm.checked_object_ptr(dst_val, "__moduleStar: target is not an object") {
         Ok(Some(p)) => p,
         Ok(None) => return type_error(vm, "__moduleStar: target is not an object"),
-        Err(e) => return NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e)),
+        Err(e) => return NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e.to_string())),
     };
     let src_ptr = match vm.checked_object_ptr(src_val, "__moduleStar: source is not an object") {
         Ok(Some(p)) => p,
         Ok(None) => return type_error(vm, "__moduleStar: source is not an object"),
-        Err(e) => return NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e)),
+        Err(e) => return NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e.to_string())),
     };
     let Some(src_path) = vm.lookup_str(src_path_val) else {
         return type_error(vm, "__moduleStar: source path is not a string");
@@ -525,7 +525,7 @@ pub fn module_star<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
                 let result = vm.define_data_property(dst, name_si, value, ns_attrs());
                 dst.set_extensible(false);
                 if let Err(e) = result {
-                    return NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e));
+                    return NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e.to_string()));
                 }
                 // 快照语义：star 名立即视为已初始化。
                 push_entry(table, name_si, src_origin, ModuleNsState::Value { value, initialized: true });
@@ -546,7 +546,7 @@ pub fn module_seal<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let ns_ptr = match vm.checked_object_ptr(ns_val, "__moduleSeal: target is not an object") {
         Ok(Some(p)) => p,
         Ok(None) => return type_error(vm, "__moduleSeal: target is not an object"),
-        Err(e) => return NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e)),
+        Err(e) => return NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e.to_string())),
     };
     let obj = unsafe { &mut *ns_ptr };
     obj.set_extensible(false);
@@ -598,7 +598,7 @@ pub fn module_eval<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
             }
             Some((false, reason)) => {
                 let text = to_string(reason);
-                NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &text))
+                NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &text.to_string()))
             }
             None => NativeResult::Ok(promise),
         };
@@ -616,7 +616,7 @@ pub fn module_eval<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
             }
             NativeResult::Ok(v)
         }
-        Err(e) => NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e)),
+        Err(e) => NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e.to_string())),
     };
     vm.set_evaluating_module(saved);
     result
@@ -662,7 +662,7 @@ pub fn module_defer_object<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let tag_val = vm.new_string("Deferred Module");
     let obj_ref = unsafe { &mut *obj };
     if let Err(e) = vm.define_data_property(obj_ref, tag_si, tag_val, PropAttributes::new(false, false, false)) {
-        return NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e));
+        return NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e.to_string()));
     }
     obj_ref.set_module_namespace(true);
     obj_ref.set_deferred(true);
@@ -719,7 +719,7 @@ pub fn abstract_module_source_to_string_tag<H: VmHost>(vm: &mut H, args: &[u8]) 
     }
     match vm.ordinary_get(obj, key, this_val) {
         Ok(v) => NativeResult::Ok(v),
-        Err(e) => NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e)),
+        Err(e) => NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e.to_string())),
     }
 }
 
@@ -747,7 +747,7 @@ pub fn module_source_object<H: VmHost>(vm: &mut H, _args: &[u8]) -> NativeResult
     let host_si = vm.perm_intern("$262");
     let host = match vm.ordinary_get(&global, host_si, global_val) {
         Ok(v) => v,
-        Err(e) => return NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e)),
+        Err(e) => return NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e.to_string())),
     };
     if !host.is_object() {
         return type_error(vm, "__moduleSourceObject: $262 host is not bound");
@@ -756,7 +756,7 @@ pub fn module_source_object<H: VmHost>(vm: &mut H, _args: &[u8]) -> NativeResult
     let ctor_si = vm.perm_intern("AbstractModuleSource");
     let ctor = match vm.ordinary_get(host_obj, ctor_si, host) {
         Ok(v) => v,
-        Err(e) => return NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e)),
+        Err(e) => return NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e.to_string())),
     };
     if !ctor.is_object() {
         return type_error(vm, "__moduleSourceObject: AbstractModuleSource is not bound");
@@ -765,7 +765,7 @@ pub fn module_source_object<H: VmHost>(vm: &mut H, _args: &[u8]) -> NativeResult
     let proto_si = vm.perm_intern("prototype");
     let proto = match vm.ordinary_get(ctor_obj, proto_si, ctor) {
         Ok(v) => v,
-        Err(e) => return NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e)),
+        Err(e) => return NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e.to_string())),
     };
     if !proto.is_object() {
         return type_error(vm, "__moduleSourceObject: AbstractModuleSource.prototype is not an object");
@@ -784,7 +784,7 @@ pub fn module_source_object<H: VmHost>(vm: &mut H, _args: &[u8]) -> NativeResult
     let key = encode_symbol_key(vm.realm_id(), idx);
     let class_name = vm.new_string("AbstractModuleSource");
     if let Err(e) = vm.define_data_property(obj_ref, key, class_name, PropAttributes::new(true, false, true)) {
-        return NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e));
+        return NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e.to_string()));
     }
     NativeResult::Ok(JsValue::from_js_object(obj))
 }

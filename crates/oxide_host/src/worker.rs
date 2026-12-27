@@ -67,7 +67,7 @@ fn worker_event_loop(
         Ok(module) => Some(module),
         Err(err) => {
             vm_warn!("worker: script compile failed: {err}");
-            let _ = out_tx.send(WorkerOutMail::Error(err));
+            let _ = out_tx.send(WorkerOutMail::Error(err.to_string()));
             None
         }
     };

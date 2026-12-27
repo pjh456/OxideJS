@@ -43,7 +43,7 @@ pub fn array_with<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let index_val = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
     let idx = match vm.coerce_number_bounded(index_val) {
         Ok(v) => v,
-        Err(msg) => return NativeResult::Err(from_engine_error(vm, &msg)),
+        Err(msg) => return NativeResult::Err(from_engine_error(vm, &msg.to_string())),
     };
     // ToIntegerOrInfinity：NaN/-0/+0 -> 0，其余截断。
     let rel = if idx.is_nan() || idx == 0.0 { 0.0 } else { idx.trunc() };
@@ -132,7 +132,7 @@ pub fn array_to_spliced<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let relative_start = if args.len() > 1 {
         match vm.coerce_number_bounded(vm.reg(args[1])) {
             Ok(v) => v,
-            Err(msg) => return NativeResult::Err(from_engine_error(vm, &msg)),
+            Err(msg) => return NativeResult::Err(from_engine_error(vm, &msg.to_string())),
         }
     } else {
         0.0
@@ -150,7 +150,7 @@ pub fn array_to_spliced<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     } else {
         let dc = match vm.coerce_number_bounded(vm.reg(args[2])) {
             Ok(v) => v,
-            Err(msg) => return NativeResult::Err(from_engine_error(vm, &msg)),
+            Err(msg) => return NativeResult::Err(from_engine_error(vm, &msg.to_string())),
         };
         let dc = if dc.is_nan() || dc <= 0.0 { 0 } else { dc.trunc() as usize };
         dc.min(n - actual_start)

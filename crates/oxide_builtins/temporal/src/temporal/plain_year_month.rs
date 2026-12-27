@@ -478,7 +478,7 @@ pub fn plain_year_month_from<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult
         let primitive =
             match oxide_runtime_api::to_primitive(month_code_raw, oxide_runtime_api::ToPrimitiveHint::String, vm) {
                 Ok(primitive) => primitive,
-                Err(error) => return NativeResult::Err(native_engine_error(vm, &error)),
+                Err(error) => return NativeResult::Err(native_engine_error(vm, &error.to_string())),
             };
         if !primitive.is_string() {
             return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "invalid monthCode"));
@@ -669,7 +669,7 @@ fn year_month_like_parts<H: VmHost>(
         let primitive =
             match oxide_runtime_api::to_primitive(month_code_raw, oxide_runtime_api::ToPrimitiveHint::String, vm) {
                 Ok(primitive) => primitive,
-                Err(error) => return Err(native_engine_error(vm, &error)),
+                Err(error) => return Err(native_engine_error(vm, &error.to_string())),
             };
         if !primitive.is_string() {
             return Err(oxide_runtime_api::error::create_type_error(vm, "invalid monthCode"));

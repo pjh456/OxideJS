@@ -6,6 +6,7 @@
 //! 纯强转与比较（无宿主）在 `oxide_ecma_ops::coercion`，本模块经它复用。
 
 use oxide_ecma_ops::coercion::{abstract_eq_primitives, strict_equality, to_number, to_string, ToPrimitiveHint};
+use oxide_types::error::VmError;
 use oxide_types::object::{JsObject, PropAttributes};
 use oxide_types::private_key::make_int_key;
 use oxide_types::shape::EMPTY_SHAPE_ID;
@@ -20,18 +21,18 @@ use crate::native_result::from_engine_error;
 ///
 /// # 边界与前提
 /// 非字符串原始值经 [`to_string`] 编码，故调用方须已排除 Symbol（§7.1.17）。
-pub fn to_units_full<H: VmHost>(val: JsValue, host: &mut H) -> Result<Vec<u16>, String> {
+pub fn to_units_full<H: VmHost>(val: JsValue, host: &mut H) -> Result<Vec<u16>, VmError> {
     if val.is_string() {
         return Ok(host.string_units(val).into_owned());
     }
     if val.is_symbol() {
-        return Err(host.error_message_text("TypeError", "Cannot convert a Symbol value to a string"));
+        return Err(VmError::TypeError("Cannot convert a Symbol value to a string".into()));
     }
     let prim = to_primitive(val, ToPrimitiveHint::String, host)?;
     // ToPrimitive 的基元结果可为 Symbol（toString/valueOf 返回 Symbol）：
     // ToString(Symbol) 按规范须抛 TypeError。
     if prim.is_symbol() {
-        return Err(host.error_message_text("TypeError", "Cannot convert a Symbol value to a string"));
+        return Err(VmError::TypeError("Cannot convert a Symbol value to a string".into()));
     }
     if prim.is_string() {
         return Ok(host.string_units(prim).into_owned());
@@ -48,7 +49,7 @@ pub fn to_units_full<H: VmHost>(val: JsValue, host: &mut H) -> Result<Vec<u16>, 
 /// 强制转换后重入（Symbol 与 Object 同样触发，规范步骤 10-11）。对象路径
 /// 可能调用用户 `valueOf` / `toString` / `@@toPrimitive`，因此需要 `VmHost`
 /// 参数与 `Result`（回调抛出的 TypeError 以 `Err` 传播）。
-pub fn abstract_eq<H: VmHost>(lhs: JsValue, rhs: JsValue, host: &mut H) -> Result<bool, String> {
+pub fn abstract_eq<H: VmHost>(lhs: JsValue, rhs: JsValue, host: &mut H) -> Result<bool, VmError> {
     let tl = lhs.js_type();
     let tr = rhs.js_type();
     // [[IsHTMLDDA]] 宿主对象：宽松相等一律按 undefined 处理（B.3.4），
@@ -113,7 +114,7 @@ pub fn abstract_eq<H: VmHost>(lhs: JsValue, rhs: JsValue, host: &mut H) -> Resul
 pub fn to_integer_or_infinity_bounded<H: VmHost>(vm: &mut H, val: JsValue) -> Result<f64, JsValue> {
     let n = match vm.coerce_number_bounded(val) {
         Ok(v) => v,
-        Err(msg) => return Err(from_engine_error(vm, &msg)),
+        Err(msg) => return Err(from_engine_error(vm, &msg.to_string())),
     };
     Ok(if n.is_nan() || n == 0.0 { 0.0 } else { n.trunc() })
 }
@@ -164,12 +165,12 @@ pub fn materialize_string_box<H: HostKernel + HostValues>(host: &mut H, obj: &mu
 /// 包装对象按类型选择原型（String/Number/Boolean 原型或默认 Object 原型）；
 /// 被包基元写入对象专属载荷字段，不占命名属性区。字符串盒经
 /// [`materialize_string_box`] 同步物化字符索引与 length 固有属性面。
-pub fn to_object<H: HostErrors + HostKernel + HostValues>(val: JsValue, host: &mut H) -> Result<JsValue, String> {
+pub fn to_object<H: HostErrors + HostKernel + HostValues>(val: JsValue, host: &mut H) -> Result<JsValue, VmError> {
     if val.is_object() {
         return Ok(val);
     }
     if val.is_null() || val.is_undefined() {
-        return Err(host.error_message_text("TypeError", "Cannot convert null or undefined to object"));
+        return Err(VmError::TypeError("Cannot convert null or undefined to object".into()));
     }
     let (proto_ptr, type_tag) = if val.is_string() {
         (host.builtin_proto(ProtoKind::StringProto), JsObject::OBJ_TYPE_STRING_OBJ)
@@ -202,7 +203,7 @@ pub fn to_object<H: HostErrors + HostKernel + HostValues>(val: JsValue, host: &m
 /// 原始值原样通过。对象经 VM 的 `coerce_primitive_bounded` 强制转换——先查询
 /// `obj[Symbol.toPrimitive]`，否则按 hint 顺序运行 OrdinaryToPrimitive
 /// （valueOf/toString）。对象路径集中在单处，避免在此重复 OrdinaryToPrimitive。
-pub fn to_primitive<H: HostCoercion>(val: JsValue, hint: ToPrimitiveHint, host: &mut H) -> Result<JsValue, String> {
+pub fn to_primitive<H: HostCoercion>(val: JsValue, hint: ToPrimitiveHint, host: &mut H) -> Result<JsValue, VmError> {
     if !val.is_object() {
         return Ok(val);
     }
@@ -211,20 +212,20 @@ pub fn to_primitive<H: HostCoercion>(val: JsValue, hint: ToPrimitiveHint, host: 
 
 /// 带完整对象强制转换的 ToNumber(input)：对象经 ToPrimitive（number hint）
 /// 处理；Symbol 值按规范抛 TypeError。
-pub fn to_number_full<H: HostCoercion + HostErrors>(val: JsValue, host: &mut H) -> Result<f64, String> {
+pub fn to_number_full<H: HostCoercion + HostErrors>(val: JsValue, host: &mut H) -> Result<f64, VmError> {
     let primitive = to_primitive(val, ToPrimitiveHint::Number, host)?;
     if primitive.is_symbol() {
-        return Err(host.error_message_text("TypeError", "Cannot convert a Symbol value to a number"));
+        return Err(VmError::TypeError("Cannot convert a Symbol value to a number".into()));
     }
     Ok(to_number(primitive))
 }
 
 /// 带完整对象强制转换的 ToString(input)：对象经 ToPrimitive（string hint）处理；
 /// Symbol 值按规范（§7.1.17）抛 TypeError。
-pub fn to_string_full<H: HostCoercion + HostErrors>(val: JsValue, host: &mut H) -> Result<String, String> {
+pub fn to_string_full<H: HostCoercion + HostErrors>(val: JsValue, host: &mut H) -> Result<String, VmError> {
     let primitive = to_primitive(val, ToPrimitiveHint::String, host)?;
     if primitive.is_symbol() {
-        return Err(host.error_message_text("TypeError", "Cannot convert a Symbol value to a string"));
+        return Err(VmError::TypeError("Cannot convert a Symbol value to a string".into()));
     }
     Ok(to_string(primitive))
 }
@@ -232,13 +233,13 @@ pub fn to_string_full<H: HostCoercion + HostErrors>(val: JsValue, host: &mut H) 
 /// ToPrimitive(string hint) 完整转换并返回字符串*值*：字符串值原样返回（载荷
 /// 形态保留，非 Flat 不 lossy）；Symbol 返回 TypeError；其余值经 ToString 后
 /// 以新字符串值返回（非 Flat 源的转换结果落良形 Flat）。
-pub fn to_string_value_full<H: VmHost>(val: JsValue, host: &mut H) -> Result<JsValue, String> {
+pub fn to_string_value_full<H: VmHost>(val: JsValue, host: &mut H) -> Result<JsValue, VmError> {
     if val.is_string() {
         return Ok(val);
     }
     let primitive = to_primitive(val, ToPrimitiveHint::String, host)?;
     if primitive.is_symbol() {
-        return Err(host.error_message_text("TypeError", "Cannot convert a Symbol value to a string"));
+        return Err(VmError::TypeError("Cannot convert a Symbol value to a string".into()));
     }
     if primitive.is_string() {
         return Ok(primitive);
@@ -249,7 +250,7 @@ pub fn to_string_value_full<H: VmHost>(val: JsValue, host: &mut H) -> Result<JsV
 /// 带完整对象强制转换的 ToBigInt(input)（§7.1.14）：BigInt 原样；Boolean → 0/1；
 /// String 走 StringToBigInt；Number/Symbol/undefined/null → TypeError；对象经
 /// ToPrimitive（default hint）后递归处理。
-pub fn to_bigint_full<H: VmHost>(val: JsValue, host: &mut H) -> Result<JsValue, String> {
+pub fn to_bigint_full<H: VmHost>(val: JsValue, host: &mut H) -> Result<JsValue, VmError> {
     let primitive = to_primitive(val, ToPrimitiveHint::Default, host)?;
     if primitive.is_bigint() {
         return Ok(primitive);
@@ -259,18 +260,18 @@ pub fn to_bigint_full<H: VmHost>(val: JsValue, host: &mut H) -> Result<JsValue, 
         return Ok(host.new_bigint(num_bigint::BigInt::from(v)));
     }
     if primitive.is_int() || primitive.is_double() {
-        return Err(host.error_message_text("TypeError", "Cannot convert a Number value to a BigInt"));
+        return Err(VmError::TypeError("Cannot convert a Number value to a BigInt".into()));
     }
     if primitive.is_string() {
         return string_to_bigint_full(host, &to_string(primitive));
     }
     // undefined / null / symbol。
-    Err(host.error_message_text("TypeError", "Cannot convert value to a BigInt"))
+    Err(VmError::TypeError("Cannot convert value to a BigInt".into()))
 }
 
 /// StringToBigInt（§7.1.14 步骤）：去首尾空白，可选 +/- 号与 0x/0o/0b 前缀；
 /// 空串 → 0n；非法 → SyntaxError。
-fn string_to_bigint_full<H: VmHost>(host: &mut H, s: &str) -> Result<JsValue, String> {
+fn string_to_bigint_full<H: VmHost>(host: &mut H, s: &str) -> Result<JsValue, VmError> {
     let trimmed = s.trim();
     if trimmed.is_empty() {
         return Ok(host.new_bigint(num_bigint::BigInt::from(0)));
@@ -286,42 +287,44 @@ fn string_to_bigint_full<H: VmHost>(host: &mut H, s: &str) -> Result<JsValue, St
     // +/-（如 "-0x1"）属于非法语法。
     let (radix, digits) = if let Some(hex) = rest.strip_prefix("0x").or_else(|| rest.strip_prefix("0X")) {
         if neg {
-            return Err(
-                host.error_message_text("SyntaxError", "Cannot convert string to BigInt: invalid integer literal")
-            );
+            return Err(VmError::Internal(
+                host.error_message_text("SyntaxError", "Cannot convert string to BigInt: invalid integer literal"),
+            ));
         }
         (16u32, hex)
     } else if let Some(oct) = rest.strip_prefix("0o").or_else(|| rest.strip_prefix("0O")) {
         if neg {
-            return Err(
-                host.error_message_text("SyntaxError", "Cannot convert string to BigInt: invalid integer literal")
-            );
+            return Err(VmError::Internal(
+                host.error_message_text("SyntaxError", "Cannot convert string to BigInt: invalid integer literal"),
+            ));
         }
         (8u32, oct)
     } else if let Some(bin) = rest.strip_prefix("0b").or_else(|| rest.strip_prefix("0B")) {
         if neg {
-            return Err(
-                host.error_message_text("SyntaxError", "Cannot convert string to BigInt: invalid integer literal")
-            );
+            return Err(VmError::Internal(
+                host.error_message_text("SyntaxError", "Cannot convert string to BigInt: invalid integer literal"),
+            ));
         }
         (2u32, bin)
     } else {
         (10u32, rest)
     };
     if digits.is_empty() {
-        return Err(
-            host.error_message_text("SyntaxError", "Cannot convert string to a BigInt: invalid integer literal")
-        );
+        return Err(VmError::Internal(
+            host.error_message_text("SyntaxError", "Cannot convert string to a BigInt: invalid integer literal"),
+        ));
     }
     // StringIntegerLiteral 四种基数语法均不含数字分隔符；parse_bytes 会接受
     // 下划线，故先显式拒绝。
     if digits.contains('_') {
-        return Err(
-            host.error_message_text("SyntaxError", "Cannot convert string to a BigInt: invalid integer literal")
-        );
+        return Err(VmError::Internal(
+            host.error_message_text("SyntaxError", "Cannot convert string to a BigInt: invalid integer literal"),
+        ));
     }
     let m = num_bigint::BigInt::parse_bytes(digits.as_bytes(), radix).ok_or_else(|| {
-        host.error_message_text("SyntaxError", "Cannot convert string to BigInt: invalid integer literal")
+        VmError::Internal(
+            host.error_message_text("SyntaxError", "Cannot convert string to BigInt: invalid integer literal"),
+        )
     })?;
     Ok(host.new_bigint(if neg { -m } else { m }))
 }
@@ -329,7 +332,7 @@ fn string_to_bigint_full<H: VmHost>(host: &mut H, s: &str) -> Result<JsValue, St
 /// `String()` 构造器的字符串转换（§21.1.1.1）：原始 Symbol 值返回描述串
 /// `Symbol(desc)`（步骤 2a）；其余走完整 ToString（步骤 3）——装箱 Symbol 的
 /// ToPrimitive 返回 Symbol 本体，ToString 抛 TypeError。
-pub fn to_string_for_string_constructor<H: VmHost>(val: JsValue, host: &mut H) -> Result<String, String> {
+pub fn to_string_for_string_constructor<H: VmHost>(val: JsValue, host: &mut H) -> Result<String, VmError> {
     // 原始 Symbol：步骤 2a，SymbolDescriptiveString（不经 ToString）。
     // 描述表按 realm 内局部下标索引，取局部下标（realm 0 与全载荷一致）。
     if val.is_symbol() {
@@ -339,7 +342,7 @@ pub fn to_string_for_string_constructor<H: VmHost>(val: JsValue, host: &mut H) -
     // 步骤 3：ToString。装箱 Symbol 经 ToPrimitive 得 Symbol 本体，ToString 抛 TypeError。
     let primitive = to_primitive(val, ToPrimitiveHint::String, host)?;
     if primitive.is_symbol() {
-        return Err(host.error_message_text("TypeError", "Cannot convert a Symbol value to a string"));
+        return Err(VmError::TypeError("Cannot convert a Symbol value to a string".into()));
     }
     Ok(to_string(primitive))
 }

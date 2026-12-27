@@ -131,12 +131,12 @@ fn iterator_setter_ignore_proto_props<H: VmHost>(vm: &mut H, args: &[u8], key: u
     if vm.lookup_position(this_obj.shape_id(), key).is_none() {
         match vm.define_data_property(this_obj, key, val, PropAttributes::new(true, true, true)) {
             Ok(()) => NativeResult::Ok(JsValue::undefined()),
-            Err(err) => NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &err)),
+            Err(err) => NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &err.to_string())),
         }
     } else {
         match vm.ordinary_set(this_obj, key, val, this_val, true) {
             Ok(()) => NativeResult::Ok(JsValue::undefined()),
-            Err(err) => NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &err)),
+            Err(err) => NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &err.to_string())),
         }
     }
 }
@@ -172,11 +172,11 @@ pub fn iterator_dispose<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let return_fn = match vm.ordinary_get(obj, return_si, this_val) {
         Ok(f) if is_callable(f) => f,
         Ok(_) => JsValue::undefined(),
-        Err(err) => return NativeResult::Err(engine_error(vm, &err)),
+        Err(err) => return NativeResult::Err(engine_error(vm, &err.to_string())),
     };
     if !return_fn.is_undefined() {
         if let Err(err) = vm.call_function_sync(return_fn, this_val, &[]) {
-            return NativeResult::Err(engine_error(vm, &err));
+            return NativeResult::Err(engine_error(vm, &err.to_string()));
         }
     }
     NativeResult::Ok(JsValue::undefined())
@@ -226,7 +226,9 @@ pub fn get_iterator_direct<
 ) -> Result<(JsValue, JsValue), JsValue> {
     let iter_obj = unsafe { &*this_val.as_js_object_ptr() };
     let next_si = vm.perm_intern("next");
-    let next = vm.ordinary_get(iter_obj, next_si, this_val).map_err(|e| engine_error(vm, &e))?;
+    let next = vm
+        .ordinary_get(iter_obj, next_si, this_val)
+        .map_err(|e| engine_error(vm, &e.to_string()))?;
     Ok((this_val, next))
 }
 
@@ -241,20 +243,24 @@ pub fn iterator_record_step<
 >(
     vm: &mut H, next: JsValue, iterated: JsValue,
 ) -> Result<Option<JsValue>, JsValue> {
-    let result = vm.call_function_sync(next, iterated, &[]).map_err(|e| engine_error(vm, &e))?;
+    let result = vm
+        .call_function_sync(next, iterated, &[])
+        .map_err(|e| engine_error(vm, &e.to_string()))?;
     if !result.is_object() {
         return Err(oxide_runtime_api::error::create_type_error(vm, "iterator result is not an object"));
     }
     let result_obj = unsafe { &*result.as_js_object_ptr() };
     let done_si = vm.perm_intern("done");
-    let done = vm.ordinary_get(result_obj, done_si, result).map_err(|e| engine_error(vm, &e))?;
+    let done = vm
+        .ordinary_get(result_obj, done_si, result)
+        .map_err(|e| engine_error(vm, &e.to_string()))?;
     if oxide_runtime_api::to_boolean(done) {
         return Ok(None);
     }
     let value_si = vm.perm_intern("value");
     let value = vm
         .ordinary_get(result_obj, value_si, result)
-        .map_err(|e| engine_error(vm, &e))?;
+        .map_err(|e| engine_error(vm, &e.to_string()))?;
     Ok(Some(value))
 }
 
@@ -268,13 +274,17 @@ pub fn iterator_record_step<
 pub(crate) fn iterator_step_done_only<H: VmHost>(
     vm: &mut H, next: JsValue, iterated: JsValue,
 ) -> Result<bool, JsValue> {
-    let result = vm.call_function_sync(next, iterated, &[]).map_err(|e| engine_error(vm, &e))?;
+    let result = vm
+        .call_function_sync(next, iterated, &[])
+        .map_err(|e| engine_error(vm, &e.to_string()))?;
     if !result.is_object() {
         return Err(oxide_runtime_api::error::create_type_error(vm, "iterator result is not an object"));
     }
     let result_obj = unsafe { &*result.as_js_object_ptr() };
     let done_si = vm.perm_intern("done");
-    let done = vm.ordinary_get(result_obj, done_si, result).map_err(|e| engine_error(vm, &e))?;
+    let done = vm
+        .ordinary_get(result_obj, done_si, result)
+        .map_err(|e| engine_error(vm, &e.to_string()))?;
     Ok(oxide_runtime_api::to_boolean(done))
 }
 
@@ -305,7 +315,7 @@ pub fn iterator_close_record<
             };
         }
         Err(err) => {
-            let exc = engine_error(vm, &err);
+            let exc = engine_error(vm, &err.to_string());
             return match completion_err {
                 Some(v) => Err(v),
                 None => Err(exc),
@@ -328,7 +338,7 @@ pub fn iterator_close_record<
             }
         },
         Err(err) => {
-            let exc = engine_error(vm, &err);
+            let exc = engine_error(vm, &err.to_string());
             match completion_err {
                 Some(v) => Err(v),
                 None => Err(exc),
@@ -408,7 +418,7 @@ fn read_counter<H: VmHost>(vm: &mut H, obj: &JsObject, si: u32) -> i64 {
 /// ToIntegerOrInfinity 近似：输入值经 ToNumber 后向零截断，保留 ±∞；NaN 判定由
 /// 调用方在截断前语义等价地做（`trunc(NaN)` 仍为 NaN）。ToNumber 抛错透传原异常值。
 fn to_integer_or_infinity<H: VmHost>(vm: &mut H, value: JsValue) -> Result<f64, JsValue> {
-    let num = vm.coerce_number_bounded(value).map_err(|e| engine_error(vm, &e))?;
+    let num = vm.coerce_number_bounded(value).map_err(|e| engine_error(vm, &e.to_string()))?;
     Ok(num.trunc())
 }
 
@@ -466,10 +476,12 @@ fn get_iterator_flattenable<H: VmHost>(vm: &mut H, value: JsValue) -> Result<(Js
     let sym_iter_si = encode_symbol_key(vm.realm_id(), 0);
     let method = match vm.ordinary_get(obj, sym_iter_si, value) {
         Ok(m) => m,
-        Err(err) => return Err(engine_error(vm, &err)),
+        Err(err) => return Err(engine_error(vm, &err.to_string())),
     };
     let inner = if is_callable(method) {
-        let it = vm.call_function_sync(method, value, &[]).map_err(|e| engine_error(vm, &e))?;
+        let it = vm
+            .call_function_sync(method, value, &[])
+            .map_err(|e| engine_error(vm, &e.to_string()))?;
         if !it.is_object() {
             return Err(oxide_runtime_api::error::create_type_error(
                 vm,
@@ -506,7 +518,7 @@ fn get_iterator_strict<H: VmHost>(vm: &mut H, what: &str, value: JsValue) -> Res
     let sym_iter_si = encode_symbol_key(vm.realm_id(), 0);
     let method = match vm.ordinary_get(obj, sym_iter_si, value) {
         Ok(m) => m,
-        Err(err) => return Err(engine_error(vm, &err)),
+        Err(err) => return Err(engine_error(vm, &err.to_string())),
     };
     if !is_callable(method) {
         return Err(oxide_runtime_api::error::create_type_error(
@@ -514,7 +526,9 @@ fn get_iterator_strict<H: VmHost>(vm: &mut H, what: &str, value: JsValue) -> Res
             &format!("Iterator.zip {what} is not iterable"),
         ));
     }
-    let iter = vm.call_function_sync(method, value, &[]).map_err(|e| engine_error(vm, &e))?;
+    let iter = vm
+        .call_function_sync(method, value, &[])
+        .map_err(|e| engine_error(vm, &e.to_string()))?;
     if !iter.is_object() {
         return Err(oxide_runtime_api::error::create_type_error(
             vm,
@@ -538,7 +552,7 @@ fn get_iterator_method<H: VmHost>(vm: &mut H, value: JsValue) -> Result<JsValue,
     let sym_iter_si = encode_symbol_key(vm.realm_id(), 0);
     let method = match vm.ordinary_get(obj, sym_iter_si, value) {
         Ok(m) => m,
-        Err(err) => return Err(engine_error(vm, &err)),
+        Err(err) => return Err(engine_error(vm, &err.to_string())),
     };
     if !is_callable(method) {
         return Err(oxide_runtime_api::error::create_type_error(
@@ -621,7 +635,9 @@ fn validate_helper_this<H: VmHost>(
     let kind = IteratorHelperKind::from_i32(read_slot_int(vm, obj, kind_si, 0));
     if kind == IteratorHelperKind::Zip {
         let zips_si = vm.perm_intern(ZIPS_PROP);
-        let zips = vm.ordinary_get(obj, zips_si, this_val).map_err(|e| engine_error(vm, &e))?;
+        let zips = vm
+            .ordinary_get(obj, zips_si, this_val)
+            .map_err(|e| engine_error(vm, &e.to_string()))?;
         if !zips.is_object() {
             return Err(oxide_runtime_api::error::create_type_error(
                 vm,
@@ -632,7 +648,9 @@ fn validate_helper_this<H: VmHost>(
     }
     if kind == IteratorHelperKind::Concat {
         let items_si = vm.perm_intern(ITEMS_PROP);
-        let items = vm.ordinary_get(obj, items_si, this_val).map_err(|e| engine_error(vm, &e))?;
+        let items = vm
+            .ordinary_get(obj, items_si, this_val)
+            .map_err(|e| engine_error(vm, &e.to_string()))?;
         if !items.is_object() {
             return Err(oxide_runtime_api::error::create_type_error(
                 vm,
@@ -642,7 +660,9 @@ fn validate_helper_this<H: VmHost>(
         return Ok((kind, items));
     }
     let inner_si = vm.perm_intern(INNER_PROP);
-    let inner = vm.ordinary_get(obj, inner_si, this_val).map_err(|e| engine_error(vm, &e))?;
+    let inner = vm
+        .ordinary_get(obj, inner_si, this_val)
+        .map_err(|e| engine_error(vm, &e.to_string()))?;
     if !inner.is_object() {
         return Err(oxide_runtime_api::error::create_type_error(
             vm,
@@ -676,7 +696,7 @@ pub fn iterator_for_each<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         };
         let cb_args = [value, counter_number(counter)];
         if let Err(err) = vm.call_function_sync(callback, JsValue::undefined(), &cb_args) {
-            let exc = engine_error(vm, &err);
+            let exc = engine_error(vm, &err.to_string());
             let _ = iterator_close_record(vm, iterated, Some(exc));
             return NativeResult::Err(exc);
         }
@@ -708,7 +728,7 @@ pub fn iterator_every<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         let result = match vm.call_function_sync(callback, JsValue::undefined(), &cb_args) {
             Ok(r) => r,
             Err(err) => {
-                let exc = engine_error(vm, &err);
+                let exc = engine_error(vm, &err.to_string());
                 let _ = iterator_close_record(vm, iterated, Some(exc));
                 return NativeResult::Err(exc);
             }
@@ -747,7 +767,7 @@ pub fn iterator_some<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         let result = match vm.call_function_sync(callback, JsValue::undefined(), &cb_args) {
             Ok(r) => r,
             Err(err) => {
-                let exc = engine_error(vm, &err);
+                let exc = engine_error(vm, &err.to_string());
                 let _ = iterator_close_record(vm, iterated, Some(exc));
                 return NativeResult::Err(exc);
             }
@@ -787,7 +807,7 @@ pub fn iterator_find<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         let result = match vm.call_function_sync(callback, JsValue::undefined(), &cb_args) {
             Ok(r) => r,
             Err(err) => {
-                let exc = engine_error(vm, &err);
+                let exc = engine_error(vm, &err.to_string());
                 let _ = iterator_close_record(vm, iterated, Some(exc));
                 return NativeResult::Err(exc);
             }
@@ -844,7 +864,7 @@ pub fn iterator_reduce<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         match vm.call_function_sync(callback, JsValue::undefined(), &cb_args) {
             Ok(result) => accumulator = result,
             Err(err) => {
-                let exc = engine_error(vm, &err);
+                let exc = engine_error(vm, &err.to_string());
                 let _ = iterator_close_record(vm, iterated, Some(exc));
                 return NativeResult::Err(exc);
             }
@@ -1261,7 +1281,7 @@ fn helper_step_map<H: VmHost>(
             Ok(Some(mapped))
         }
         Err(err) => {
-            let exc = engine_error(vm, &err);
+            let exc = engine_error(vm, &err.to_string());
             let _ = iterator_close_record(vm, inner, Some(exc));
             Err(exc)
         }
@@ -1293,7 +1313,7 @@ fn helper_step_filter<H: VmHost>(
                 }
             }
             Err(err) => {
-                let exc = engine_error(vm, &err);
+                let exc = engine_error(vm, &err.to_string());
                 let _ = iterator_close_record(vm, inner, Some(exc));
                 return Err(exc);
             }
@@ -1390,7 +1410,7 @@ fn helper_step_flat_map<H: VmHost>(
         let mapped = match vm.call_function_sync(mapper, JsValue::undefined(), &cb_args) {
             Ok(m) => m,
             Err(err) => {
-                let exc = engine_error(vm, &err);
+                let exc = engine_error(vm, &err.to_string());
                 let _ = iterator_close_record(vm, outer, Some(exc));
                 return Err(exc);
             }
@@ -1444,7 +1464,7 @@ pub fn iterator_zip<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let mode_si = vm.perm_intern("mode");
     let mode_val = match vm.ordinary_get(options_ref, mode_si, options_obj) {
         Ok(v) => v,
-        Err(err) => return NativeResult::Err(engine_error(vm, &err)),
+        Err(err) => return NativeResult::Err(engine_error(vm, &err.to_string())),
     };
     let mode = if mode_val.is_undefined() {
         0
@@ -1472,7 +1492,7 @@ pub fn iterator_zip<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         let padding_si = vm.perm_intern("padding");
         let p = match vm.ordinary_get(options_ref, padding_si, options_obj) {
             Ok(v) => v,
-            Err(err) => return NativeResult::Err(engine_error(vm, &err)),
+            Err(err) => return NativeResult::Err(engine_error(vm, &err.to_string())),
         };
         if !p.is_undefined() && !p.is_object() {
             return NativeResult::Err(oxide_runtime_api::error::create_type_error(
@@ -1584,7 +1604,7 @@ pub fn iterator_zip_keyed<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let mode_si = vm.perm_intern("mode");
     let mode_val = match vm.ordinary_get(options_ref, mode_si, options_obj) {
         Ok(v) => v,
-        Err(err) => return NativeResult::Err(engine_error(vm, &err)),
+        Err(err) => return NativeResult::Err(engine_error(vm, &err.to_string())),
     };
     let mode = if mode_val.is_undefined() {
         0
@@ -1612,7 +1632,7 @@ pub fn iterator_zip_keyed<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         let padding_si = vm.perm_intern("padding");
         let p = match vm.ordinary_get(options_ref, padding_si, options_obj) {
             Ok(v) => v,
-            Err(err) => return NativeResult::Err(engine_error(vm, &err)),
+            Err(err) => return NativeResult::Err(engine_error(vm, &err.to_string())),
         };
         if !p.is_undefined() && !p.is_object() {
             return NativeResult::Err(oxide_runtime_api::error::create_type_error(
@@ -1627,7 +1647,7 @@ pub fn iterator_zip_keyed<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let iterables_obj = unsafe { &*iterables.as_js_object_ptr() };
     let all_keys = match vm.own_keys(iterables_obj) {
         Ok(k) => k,
-        Err(e) => return NativeResult::Err(engine_error(vm, &e)),
+        Err(e) => return NativeResult::Err(engine_error(vm, &e.to_string())),
     };
     let mut keys: Vec<JsValue> = Vec::new();
     let mut iters: Vec<(JsValue, JsValue)> = Vec::new();
@@ -1637,7 +1657,7 @@ pub fn iterator_zip_keyed<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         let desc = match vm.get_own_property_desc(iterables_obj, key_si) {
             Ok(d) => d,
             Err(e) => {
-                let exc = engine_error(vm, &e);
+                let exc = engine_error(vm, &e.to_string());
                 close_zip_pairs(vm, &iters, None, Some(exc));
                 return NativeResult::Err(exc);
             }
@@ -1652,7 +1672,7 @@ pub fn iterator_zip_keyed<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         let enumerable = match vm.ordinary_get(desc_ref, enumerable_si, desc_val) {
             Ok(v) => v,
             Err(e) => {
-                let exc = engine_error(vm, &e);
+                let exc = engine_error(vm, &e.to_string());
                 close_zip_pairs(vm, &iters, None, Some(exc));
                 return NativeResult::Err(exc);
             }
@@ -1663,7 +1683,7 @@ pub fn iterator_zip_keyed<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         let value = match vm.ordinary_get(iterables_obj, key_si, iterables) {
             Ok(v) => v,
             Err(e) => {
-                let exc = engine_error(vm, &e);
+                let exc = engine_error(vm, &e.to_string());
                 close_zip_pairs(vm, &iters, None, Some(exc));
                 return NativeResult::Err(exc);
             }
@@ -1691,7 +1711,7 @@ pub fn iterator_zip_keyed<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
             let v = match vm.ordinary_get(padding_ref, key_si, padding) {
                 Ok(v) => v,
                 Err(e) => {
-                    let exc = engine_error(vm, &e);
+                    let exc = engine_error(vm, &e.to_string());
                     close_zip_pairs(vm, &iters, None, Some(exc));
                     return NativeResult::Err(exc);
                 }
@@ -2139,7 +2159,9 @@ fn helper_step_concat<H: VmHost>(
         let current = vm.ordinary_get(helper, current_si, this_val).unwrap_or(JsValue::undefined());
         if !current.is_object() {
             // 懒开：本段首次 next 才调用方法（构造期只缓存不调用）。
-            let inner = vm.call_function_sync(method, iterable, &[]).map_err(|e| engine_error(vm, &e))?;
+            let inner = vm
+                .call_function_sync(method, iterable, &[])
+                .map_err(|e| engine_error(vm, &e.to_string()))?;
             if !inner.is_object() {
                 return Err(oxide_runtime_api::error::create_type_error(
                     vm,
@@ -2358,7 +2380,7 @@ fn iterator_wrapper_return<
                 "iterator return is not a function",
             ))
         }
-        Err(err) => return NativeResult::Err(engine_error(vm, &err)),
+        Err(err) => return NativeResult::Err(engine_error(vm, &err.to_string())),
     };
     // 默认零参（IteratorClose 步 4c）；调用方显式传参时转发（Iterator.prototype.return
     // 的 return(v) 语义）。结果原样返回，步 7 由调用方 IteratorClose 执行。
@@ -2371,7 +2393,7 @@ fn iterator_wrapper_return<
         Ok(result) => NativeResult::Ok(result),
         Err(err) => match vm.take_uncaught_value() {
             Some(original) => NativeResult::Err(original),
-            None => NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &err)),
+            None => NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &err.to_string())),
         },
     }
 }
@@ -2422,7 +2444,7 @@ pub fn iterator_wrapper_next<
                 // `__next__` 槽读取抛错：透传原异常，不重新包装成 TypeError。
                 return match vm.take_uncaught_value() {
                     Some(original) => NativeResult::Err(original),
-                    None => NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &err)),
+                    None => NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &err.to_string())),
                 };
             }
         };
@@ -2437,7 +2459,7 @@ pub fn iterator_wrapper_next<
                     // GetMethod 的 next getter 抛错：透传原异常，不重新包装成 TypeError。
                     return match vm.take_uncaught_value() {
                         Some(original) => NativeResult::Err(original),
-                        None => NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &err)),
+                        None => NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &err.to_string())),
                     };
                 }
             }
@@ -2455,7 +2477,7 @@ pub fn iterator_wrapper_next<
             // 使外围 try/catch 能看到真正的错误。
             Err(err) => match vm.take_uncaught_value() {
                 Some(original) => NativeResult::Err(original),
-                None => NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &err)),
+                None => NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &err.to_string())),
             },
         };
     }
@@ -2495,7 +2517,7 @@ pub fn peek_iterator_method<H: VmHost>(vm: &mut H, value: JsValue) -> Result<boo
                 // GetMethod 取 @@iterator 时 getter 抛出：透传原值，不落入 array-like。
                 let exc = vm
                     .take_uncaught_value()
-                    .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &err));
+                    .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &err.to_string()));
                 return Err(exc);
             }
         };
@@ -2529,7 +2551,7 @@ pub fn peek_iterator_method<H: VmHost>(vm: &mut H, value: JsValue) -> Result<boo
                 // GetMethod 取 @@iterator 时 getter 抛出：透传原值，不落入鸭子回退。
                 let exc = vm
                     .take_uncaught_value()
-                    .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &err));
+                    .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &err.to_string()));
                 return Err(exc);
             }
         };
@@ -2631,7 +2653,7 @@ fn get_iterator<H: HostCalls + HostErrors + HostKernel + HostProperties + HostRe
                 // GetMethod 取 @@iterator 时 getter 抛出：透传原值，不落入码元快速路径。
                 let exc = vm
                     .take_uncaught_value()
-                    .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &err));
+                    .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &err.to_string()));
                 return Err(exc);
             }
         };
@@ -2663,7 +2685,7 @@ fn get_iterator<H: HostCalls + HostErrors + HostKernel + HostProperties + HostRe
                 Err(err) => {
                     let exc = vm
                         .take_uncaught_value()
-                        .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &err));
+                        .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &err.to_string()));
                     return Err(exc);
                 }
             };
@@ -2713,7 +2735,7 @@ fn get_iterator<H: HostCalls + HostErrors + HostKernel + HostProperties + HostRe
             // GetMethod 取 @@iterator 时 getter 抛出：透传原值，不落入鸭子回退。
             let exc = vm
                 .take_uncaught_value()
-                .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &err));
+                .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &err.to_string()));
             return Err(exc);
         }
     };
@@ -2731,7 +2753,7 @@ fn get_iterator<H: HostCalls + HostErrors + HostKernel + HostProperties + HostRe
             Err(err) => {
                 let exc = vm
                     .take_uncaught_value()
-                    .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &err));
+                    .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &err.to_string()));
                 return Err(exc);
             }
         };
@@ -2752,7 +2774,7 @@ fn get_iterator<H: HostCalls + HostErrors + HostKernel + HostProperties + HostRe
             // GetMethod 取 next 时 getter 抛出：透传原值，不降级为 "not iterable"。
             let exc = vm
                 .take_uncaught_value()
-                .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &err));
+                .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &err.to_string()));
             return Err(exc);
         }
     };
@@ -2865,7 +2887,7 @@ fn step_builtin_inner<
                 Err(err) => {
                     let exc = vm
                         .take_uncaught_value()
-                        .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &err));
+                        .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &err.to_string()));
                     return Err(exc);
                 }
             };
@@ -3098,21 +3120,25 @@ where
     let run: Result<(), JsValue> = (|| {
         loop {
             let iter_obj = unsafe { &*iterator.as_js_object_ptr() };
-            let next_fn = vm.ordinary_get(iter_obj, next_si, iterator).map_err(|e| engine_error(vm, &e))?;
+            let next_fn = vm
+                .ordinary_get(iter_obj, next_si, iterator)
+                .map_err(|e| engine_error(vm, &e.to_string()))?;
             let result = vm
                 .call_function_sync(next_fn, iterator, &[])
-                .map_err(|e| engine_error(vm, &e))?;
+                .map_err(|e| engine_error(vm, &e.to_string()))?;
             if !result.is_object() {
                 return Err(oxide_runtime_api::error::create_type_error(vm, "iterator result is not an object"));
             }
             let result_obj = unsafe { &*result.as_js_object_ptr() };
-            let done = vm.ordinary_get(result_obj, done_si, result).map_err(|e| engine_error(vm, &e))?;
+            let done = vm
+                .ordinary_get(result_obj, done_si, result)
+                .map_err(|e| engine_error(vm, &e.to_string()))?;
             if oxide_runtime_api::to_boolean(done) {
                 break;
             }
             let elem = vm
                 .ordinary_get(result_obj, value_si, result)
-                .map_err(|e| engine_error(vm, &e))?;
+                .map_err(|e| engine_error(vm, &e.to_string()))?;
             on_elem(vm, elem)?;
         }
         Ok(())

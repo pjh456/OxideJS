@@ -29,7 +29,7 @@ fn gated_get<H: VmHost>(
     }
     let val = match vm.ordinary_get(unsafe { &*arr_ptr }, key_si, recv) {
         Ok(v) => v,
-        Err(msg) => return Err(from_engine_error(vm, &msg)),
+        Err(msg) => return Err(from_engine_error(vm, &msg.to_string())),
     };
     Ok(Some(val))
 }
@@ -65,7 +65,7 @@ pub fn array_push<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     // ToObject：基元 this 装箱（null/undefined 抛 TypeError）。
     let this_val = match oxide_runtime_api::to_object(vm.reg(args[0]), vm) {
         Ok(v) => v,
-        Err(msg) => return NativeResult::Err(from_engine_error(vm, &msg)),
+        Err(msg) => return NativeResult::Err(from_engine_error(vm, &msg.to_string())),
     };
     // 装箱体钉入返回寄存器：它只存于 Rust 局部，this 寄存器持原始基元（不在根集），
     // 跨 length getter / 元素 Set 用户窗口须保持 GC 根。call 转发形态的实参寄存器集
@@ -86,7 +86,7 @@ pub fn array_push<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     for &arg_reg in args.iter().skip(1) {
         let key = vm.string_key_si(&len.to_string());
         if let Err(err) = vm.ordinary_set(unsafe { &mut *arr_ptr }, key, vm.reg(arg_reg), recv, true) {
-            return NativeResult::Err(from_engine_error(vm, &err));
+            return NativeResult::Err(from_engine_error(vm, &err.to_string()));
         }
         len += 1;
     }
@@ -94,7 +94,7 @@ pub fn array_push<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     // length 收尾同样走 Set：不可写 length 在此抛 TypeError。
     let length_si = vm.string_key_si("length");
     if let Err(err) = vm.ordinary_set(unsafe { &mut *arr_ptr }, length_si, js_array_index(len), recv, true) {
-        return NativeResult::Err(from_engine_error(vm, &err));
+        return NativeResult::Err(from_engine_error(vm, &err.to_string()));
     }
     NativeResult::Ok(js_array_index(len))
 }
@@ -117,7 +117,7 @@ pub fn array_pop<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     // ToObject：基元 this 装箱（null/undefined 抛 TypeError）。
     let this_val = match oxide_runtime_api::to_object(vm.reg(args[0]), vm) {
         Ok(v) => v,
-        Err(msg) => return NativeResult::Err(from_engine_error(vm, &msg)),
+        Err(msg) => return NativeResult::Err(from_engine_error(vm, &msg.to_string())),
     };
     // 装箱体钉入返回寄存器：它只存于 Rust 局部，this 寄存器持原始基元（不在根集），
     // 跨 length getter 用户窗口须保持 GC 根；末位元素钉入后此槽让位，其后装箱体
@@ -133,7 +133,7 @@ pub fn array_pop<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let length_si = vm.string_key_si("length");
     if len == 0 {
         if let Err(err) = vm.ordinary_set(unsafe { &mut *arr_ptr }, length_si, JsValue::int(0), recv, true) {
-            return NativeResult::Err(from_engine_error(vm, &err));
+            return NativeResult::Err(from_engine_error(vm, &err.to_string()));
         }
         return NativeResult::Ok(JsValue::undefined());
     }
@@ -141,7 +141,7 @@ pub fn array_pop<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let key = vm.string_key_si(&index.to_string());
     let last = match vm.ordinary_get(unsafe { &*arr_ptr }, key, recv) {
         Ok(v) => v,
-        Err(msg) => return NativeResult::Err(from_engine_error(vm, &msg)),
+        Err(msg) => return NativeResult::Err(from_engine_error(vm, &msg.to_string())),
     };
 
     // 末位元素可能来自原型链 getter 的全新临时对象：钉入返回寄存器
@@ -152,7 +152,7 @@ pub fn array_pop<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         return NativeResult::Err(err);
     }
     if let Err(err) = vm.ordinary_set(unsafe { &mut *arr_ptr }, length_si, js_array_index(index), recv, true) {
-        return NativeResult::Err(from_engine_error(vm, &err));
+        return NativeResult::Err(from_engine_error(vm, &err.to_string()));
     }
     NativeResult::Ok(vm.reg(0))
 }
@@ -227,7 +227,7 @@ pub fn array_slice<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let length_key = vm.new_string("length");
     let length_si = vm.property_key_si(length_key);
     if let Err(err) = vm.ordinary_set(unsafe { &mut *a_ptr }, length_si, js_array_index(count), a_val, true) {
-        return NativeResult::Err(from_engine_error(vm, &err));
+        return NativeResult::Err(from_engine_error(vm, &err.to_string()));
     }
     NativeResult::Ok(JsValue::from_js_object(a_ptr))
 }
@@ -265,7 +265,7 @@ pub fn array_splice<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     // ToObject：基元 this 装箱（null/undefined 抛 TypeError）。
     let this_val = match oxide_runtime_api::to_object(vm.reg(args[0]), vm) {
         Ok(v) => v,
-        Err(msg) => return NativeResult::Err(from_engine_error(vm, &msg)),
+        Err(msg) => return NativeResult::Err(from_engine_error(vm, &msg.to_string())),
     };
     // 装箱体钉入返回寄存器：它只存于 Rust 局部，this 寄存器持原始基元（不在根集），
     // 跨 length getter / 折算 / 构造器读用户窗口须保持 GC 根。返回寄存器是调用方
@@ -352,7 +352,7 @@ pub fn array_splice<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     if let Err(err) =
         vm.ordinary_set(unsafe { &mut *removed_arr }, length_si, js_array_index(delete_count), a_val, true)
     {
-        return NativeResult::Err(from_engine_error(vm, &err));
+        return NativeResult::Err(from_engine_error(vm, &err.to_string()));
     }
 
     // 目标超出当前元素数的洞位无法即时置（越界 no-op），length 写入后补。
@@ -366,7 +366,7 @@ pub fn array_splice<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
                 Ok(Some(val)) => {
                     let to_si = vm.string_key_si(&to.to_string());
                     if let Err(err) = vm.ordinary_set(unsafe { &mut *arr_ptr }, to_si, val, recv, true) {
-                        return NativeResult::Err(from_engine_error(vm, &err));
+                        return NativeResult::Err(from_engine_error(vm, &err.to_string()));
                     }
                 }
                 Ok(None) => {
@@ -392,7 +392,7 @@ pub fn array_splice<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
                 Ok(Some(val)) => {
                     let to_si = vm.string_key_si(&to.to_string());
                     if let Err(err) = vm.ordinary_set(unsafe { &mut *arr_ptr }, to_si, val, recv, true) {
-                        return NativeResult::Err(from_engine_error(vm, &err));
+                        return NativeResult::Err(from_engine_error(vm, &err.to_string()));
                     }
                 }
                 Ok(None) => {
@@ -420,14 +420,14 @@ pub fn array_splice<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     for i in 0..insert_count {
         let to_si = vm.string_key_si(&(start + i).to_string());
         if let Err(err) = vm.ordinary_set(unsafe { &mut *arr_ptr }, to_si, vm.reg(args[3 + i]), recv, true) {
-            return NativeResult::Err(from_engine_error(vm, &err));
+            return NativeResult::Err(from_engine_error(vm, &err.to_string()));
         }
     }
 
     // Set(this, "length", newLen, true) 同样走 Set：length 不可写在此抛
     // TypeError（与新旧长度是否相同无关）。
     if let Err(err) = vm.ordinary_set(unsafe { &mut *arr_ptr }, length_si, js_array_index(new_len), recv, true) {
-        return NativeResult::Err(from_engine_error(vm, &err));
+        return NativeResult::Err(from_engine_error(vm, &err.to_string()));
     }
     for h in pending_holes {
         unsafe { (*arr_ptr).mark_hole_at(h) };
@@ -471,7 +471,7 @@ pub fn array_concat<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     // ToObject：基元 this 装箱（null/undefined 抛 TypeError）。
     let this_val = match oxide_runtime_api::to_object(vm.reg(args[0]), vm) {
         Ok(v) => v,
-        Err(msg) => return NativeResult::Err(from_engine_error(vm, &msg)),
+        Err(msg) => return NativeResult::Err(from_engine_error(vm, &msg.to_string())),
     };
     // 装箱体钉入返回寄存器：它只存于 Rust 局部，this 寄存器持原始基元（不在
     // 根集），跨 constructor/species 读取用户窗口须保 GC 根；结果 A 钉入后
@@ -517,7 +517,7 @@ pub fn array_concat<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
             // SAFETY: e_ptr 来自对象值，指向存活对象。
             let v = match vm.ordinary_get(unsafe { &*e_ptr }, spread_key, e_val) {
                 Ok(v) => v,
-                Err(msg) => return NativeResult::Err(from_engine_error(vm, &msg)),
+                Err(msg) => return NativeResult::Err(from_engine_error(vm, &msg.to_string())),
             };
             if v.is_undefined() {
                 // SAFETY: 同上。
@@ -543,14 +543,14 @@ pub fn array_concat<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
             None => {
                 let len_val = match vm.ordinary_get(unsafe { &*e_ptr }, length_si, e_val) {
                     Ok(v) => v,
-                    Err(msg) => return NativeResult::Err(from_engine_error(vm, &msg)),
+                    Err(msg) => return NativeResult::Err(from_engine_error(vm, &msg.to_string())),
                 };
                 if len_val.is_symbol() {
                     return NativeResult::Err(array_type_error(vm, "Cannot convert a Symbol value to a number"));
                 }
                 let len_num = match vm.coerce_number_bounded(len_val) {
                     Ok(v) => v,
-                    Err(msg) => return NativeResult::Err(from_engine_error(vm, &msg)),
+                    Err(msg) => return NativeResult::Err(from_engine_error(vm, &msg.to_string())),
                 };
                 if len_num.is_nan() || len_num <= 0.0 {
                     0usize
@@ -749,7 +749,7 @@ pub fn array_reverse<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     // ToObject：基元 this 装箱（null/undefined 抛 TypeError）。
     let this_val = match oxide_runtime_api::to_object(vm.reg(args[0]), vm) {
         Ok(v) => v,
-        Err(msg) => return NativeResult::Err(from_engine_error(vm, &msg)),
+        Err(msg) => return NativeResult::Err(from_engine_error(vm, &msg.to_string())),
     };
     // 装箱体钉入返回寄存器：它只存于 Rust 局部，this 寄存器持原始基元（不在根集），
     // 跨 length getter / 折算用户窗口须保持 GC 根。返回寄存器是调用方跨 native
@@ -775,7 +775,7 @@ pub fn array_reverse<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         let lower_val = if vm.has_property(unsafe { &*arr_ptr }, lower_si).unwrap_or(false) {
             match vm.ordinary_get(unsafe { &*arr_ptr }, lower_si, recv) {
                 Ok(v) => Some(v),
-                Err(msg) => return NativeResult::Err(from_engine_error(vm, &msg)),
+                Err(msg) => return NativeResult::Err(from_engine_error(vm, &msg.to_string())),
             }
         } else {
             None
@@ -788,7 +788,7 @@ pub fn array_reverse<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         let upper_val = if vm.has_property(unsafe { &*arr_ptr }, upper_si).unwrap_or(false) {
             match vm.ordinary_get(unsafe { &*arr_ptr }, upper_si, recv) {
                 Ok(v) => Some(v),
-                Err(msg) => return NativeResult::Err(from_engine_error(vm, &msg)),
+                Err(msg) => return NativeResult::Err(from_engine_error(vm, &msg.to_string())),
             }
         } else {
             None
@@ -796,15 +796,15 @@ pub fn array_reverse<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         match (lower_val, upper_val) {
             (Some(_lv), Some(ov)) => {
                 if let Err(err) = vm.ordinary_set(unsafe { &mut *arr_ptr }, lower_si, ov, recv, true) {
-                    return NativeResult::Err(from_engine_error(vm, &err));
+                    return NativeResult::Err(from_engine_error(vm, &err.to_string()));
                 }
                 if let Err(err) = vm.ordinary_set(unsafe { &mut *arr_ptr }, upper_si, vm.reg(0), recv, true) {
-                    return NativeResult::Err(from_engine_error(vm, &err));
+                    return NativeResult::Err(from_engine_error(vm, &err.to_string()));
                 }
             }
             (None, Some(ov)) => {
                 if let Err(err) = vm.ordinary_set(unsafe { &mut *arr_ptr }, lower_si, ov, recv, true) {
-                    return NativeResult::Err(from_engine_error(vm, &err));
+                    return NativeResult::Err(from_engine_error(vm, &err.to_string()));
                 }
                 if let Err(err) = delete_prop_or_throw(vm, unsafe { &mut *arr_ptr }, upper_si) {
                     return NativeResult::Err(err);
@@ -820,7 +820,7 @@ pub fn array_reverse<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
                 // 有元素区扩展。
                 let old_count = unsafe { &*arr_ptr }.prop_count() as usize;
                 if let Err(err) = vm.ordinary_set(unsafe { &mut *arr_ptr }, upper_si, vm.reg(0), recv, true) {
-                    return NativeResult::Err(from_engine_error(vm, &err));
+                    return NativeResult::Err(from_engine_error(vm, &err.to_string()));
                 }
                 if is_array {
                     for h in old_count..upper {
@@ -860,7 +860,7 @@ pub fn array_flat<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     // ToObject：基元 this 装箱（null/undefined 抛 TypeError）。
     let this_val = match oxide_runtime_api::to_object(vm.reg(args[0]), vm) {
         Ok(v) => v,
-        Err(msg) => return NativeResult::Err(from_engine_error(vm, &msg)),
+        Err(msg) => return NativeResult::Err(from_engine_error(vm, &msg.to_string())),
     };
     // 装箱体钉入返回寄存器：它只存于 Rust 局部，跨 length getter / depth 折算
     // 用户窗口须保 GC 根。call 转发形态的实参寄存器集可占该槽，占位时跳过钉位
@@ -961,7 +961,7 @@ pub fn array_shift<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     // ToObject：基元 this 装箱（null/undefined 抛 TypeError）。
     let this_val = match oxide_runtime_api::to_object(vm.reg(args[0]), vm) {
         Ok(v) => v,
-        Err(msg) => return NativeResult::Err(from_engine_error(vm, &msg)),
+        Err(msg) => return NativeResult::Err(from_engine_error(vm, &msg.to_string())),
     };
     // 装箱体钉入返回寄存器：它只存于 Rust 局部，this 寄存器持原始基元（不在根集），
     // 跨 length getter 用户窗口须保持 GC 根；首位元素钉入后此槽让位，其后装箱体
@@ -977,14 +977,14 @@ pub fn array_shift<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let length_si = vm.string_key_si("length");
     if len == 0 {
         if let Err(err) = vm.ordinary_set(unsafe { &mut *arr_ptr }, length_si, JsValue::int(0), recv, true) {
-            return NativeResult::Err(from_engine_error(vm, &err));
+            return NativeResult::Err(from_engine_error(vm, &err.to_string()));
         }
         return NativeResult::Ok(JsValue::undefined());
     }
     let first_key = vm.string_key_si("0");
     let first = match vm.ordinary_get(unsafe { &*arr_ptr }, first_key, recv) {
         Ok(v) => v,
-        Err(msg) => return NativeResult::Err(from_engine_error(vm, &msg)),
+        Err(msg) => return NativeResult::Err(from_engine_error(vm, &msg.to_string())),
     };
     // 首位为 hole 时 Get 落原型链 getter，返回值可能是全新临时对象。钉入结果寄存器
     // （GC 根）再跨循环：循环内用户 setter 可触发回收，Rust 局部不属根集，回收后
@@ -997,7 +997,7 @@ pub fn array_shift<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         match gated_get(vm, arr_ptr, k, recv) {
             Ok(Some(val)) => {
                 if let Err(err) = vm.ordinary_set(unsafe { &mut *arr_ptr }, to, val, recv, true) {
-                    return NativeResult::Err(from_engine_error(vm, &err));
+                    return NativeResult::Err(from_engine_error(vm, &err.to_string()));
                 }
             }
             Ok(None) => {
@@ -1017,7 +1017,7 @@ pub fn array_shift<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         return NativeResult::Err(err);
     }
     if let Err(err) = vm.ordinary_set(unsafe { &mut *arr_ptr }, length_si, js_array_index(len - 1), recv, true) {
-        return NativeResult::Err(from_engine_error(vm, &err));
+        return NativeResult::Err(from_engine_error(vm, &err.to_string()));
     }
     // 从钉位读回（回收搬移后局部副本已失效）。
     NativeResult::Ok(vm.reg(0))
@@ -1043,7 +1043,7 @@ pub fn array_unshift<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     // ToObject：基元 this 装箱（null/undefined 抛 TypeError）。
     let this_val = match oxide_runtime_api::to_object(vm.reg(args[0]), vm) {
         Ok(v) => v,
-        Err(msg) => return NativeResult::Err(from_engine_error(vm, &msg)),
+        Err(msg) => return NativeResult::Err(from_engine_error(vm, &msg.to_string())),
     };
     // 装箱体钉入返回寄存器：它只存于 Rust 局部，this 寄存器持原始基元（不在根集），
     // 跨 length getter / 搬移窗口用户窗口须保持 GC 根；搬移值钉入后此槽让位，
@@ -1075,7 +1075,7 @@ pub fn array_unshift<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
                     // 搬移值跨 Set 用户调用窗口：先钉返回寄存器再写，写后从钉位读回。
                     vm.set_reg(0, val);
                     if let Err(err) = vm.ordinary_set(unsafe { &mut *arr_ptr }, to, vm.reg(0), recv, true) {
-                        return NativeResult::Err(from_engine_error(vm, &err));
+                        return NativeResult::Err(from_engine_error(vm, &err.to_string()));
                     }
                 }
                 Ok(None) => {
@@ -1089,14 +1089,14 @@ pub fn array_unshift<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         for (j, val) in arg_values.iter().enumerate() {
             let key = vm.string_key_si(&j.to_string());
             if let Err(err) = vm.ordinary_set(unsafe { &mut *arr_ptr }, key, *val, recv, true) {
-                return NativeResult::Err(from_engine_error(vm, &err));
+                return NativeResult::Err(from_engine_error(vm, &err.to_string()));
             }
         }
     }
 
     let new_len = len + n_items;
     if let Err(err) = vm.ordinary_set(unsafe { &mut *arr_ptr }, length_si, js_array_index(new_len), recv, true) {
-        return NativeResult::Err(from_engine_error(vm, &err));
+        return NativeResult::Err(from_engine_error(vm, &err.to_string()));
     }
     NativeResult::Ok(js_array_index(new_len))
 }
@@ -1118,7 +1118,7 @@ pub fn array_fill<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     // ToObject：基元 this 装箱（null/undefined 抛 TypeError）。
     let this_val = match oxide_runtime_api::to_object(vm.reg(args[0]), vm) {
         Ok(v) => v,
-        Err(msg) => return NativeResult::Err(from_engine_error(vm, &msg)),
+        Err(msg) => return NativeResult::Err(from_engine_error(vm, &msg.to_string())),
     };
     // 装箱体钉入返回寄存器：它只存于 Rust 局部，this 寄存器持原始基元（不在根集），
     // 跨 length getter / 折算 / 元素 Set 用户窗口须保持 GC 根。返回寄存器是调用方
@@ -1155,7 +1155,7 @@ pub fn array_fill<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     for i in start..end {
         let key_si = vm.string_key_si(&i.to_string());
         if let Err(err) = vm.ordinary_set(unsafe { &mut *arr_ptr }, key_si, value, this_val, true) {
-            return NativeResult::Err(from_engine_error(vm, &err));
+            return NativeResult::Err(from_engine_error(vm, &err.to_string()));
         }
     }
     NativeResult::Ok(this_val)
@@ -1183,7 +1183,7 @@ pub fn array_copy_within<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     // ToObject：基元 this 装箱（null/undefined 抛 TypeError）。
     let this_val = match oxide_runtime_api::to_object(vm.reg(args[0]), vm) {
         Ok(v) => v,
-        Err(msg) => return NativeResult::Err(from_engine_error(vm, &msg)),
+        Err(msg) => return NativeResult::Err(from_engine_error(vm, &msg.to_string())),
     };
     // 装箱体钉入返回寄存器：它只存于 Rust 局部，this 寄存器持原始基元（不在根集），
     // 跨 length getter / 折算用户窗口须保持 GC 根。返回寄存器是调用方跨 native
@@ -1245,7 +1245,7 @@ pub fn array_copy_within<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
                 vm.set_reg(0, v);
                 let to_si = vm.string_key_si(&to.to_string());
                 if let Err(err) = vm.ordinary_set(unsafe { &mut *arr_ptr }, to_si, vm.reg(0), this_val, true) {
-                    return NativeResult::Err(from_engine_error(vm, &err));
+                    return NativeResult::Err(from_engine_error(vm, &err.to_string()));
                 }
             }
             Ok(None) => {
@@ -1279,7 +1279,7 @@ pub fn array_at<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let rel = if args.len() > 1 {
         match vm.coerce_number_bounded(vm.reg(args[1])) {
             Ok(v) => v,
-            Err(msg) => return NativeResult::Err(from_engine_error(vm, &msg)),
+            Err(msg) => return NativeResult::Err(from_engine_error(vm, &msg.to_string())),
         }
     } else {
         0.0

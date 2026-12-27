@@ -104,7 +104,7 @@ pub fn parse_decimal_prefix(text: &str) -> Option<(f64, usize)> {
 fn to_index<H: VmHost>(vm: &mut H, value: JsValue, msg: &str) -> Result<usize, JsValue> {
     let n = match oxide_runtime_api::to_number_full(value, vm) {
         Ok(n) => n,
-        Err(e) => return Err(oxide_runtime_api::engine_error(vm, &e)),
+        Err(e) => return Err(oxide_runtime_api::engine_error(vm, &e.to_string())),
     };
     // ToIntegerOrInfinity：NaN → +0，±Infinity 原样，有限值向零截断。
     // 合法域 [0, 2^53)：负值与 ≥ 2^53（含 +Infinity）→ RangeError。
@@ -149,7 +149,7 @@ fn ta_gpf_proto<H: VmHost>(vm: &mut H, kind: TypedArrayKind) -> Result<JsValue, 
     let proto_si = vm.perm_intern("prototype");
     match vm.ordinary_get(nt_obj, proto_si, new_target) {
         Ok(v) => Ok(if v.is_object() { v } else { default_proto }),
-        Err(err) => Err(oxide_runtime_api::engine_error(vm, &err)),
+        Err(err) => Err(oxide_runtime_api::engine_error(vm, &err.to_string())),
     }
 }
 
@@ -380,7 +380,7 @@ pub fn ta_validate<H: HostKernel + HostValues>(
 pub fn ta_to_integer_or_infinity<H: VmHost>(vm: &mut H, value: JsValue) -> Result<f64, JsValue> {
     let n = match vm.coerce_number_bounded(value) {
         Ok(n) => n,
-        Err(e) => return Err(oxide_runtime_api::engine_error(vm, &e)),
+        Err(e) => return Err(oxide_runtime_api::engine_error(vm, &e.to_string())),
     };
     Ok(if n.is_nan() { 0.0 } else { n.trunc() })
 }
@@ -718,14 +718,16 @@ pub fn read_element<H: HostKernel + HostValues>(
 /// 经 f64 近似的静默精度丢失。
 pub fn ta_element_value<H: VmHost>(vm: &mut H, kind: TypedArrayKind, value: JsValue) -> Result<JsValue, JsValue> {
     if is_bigint_kind(kind) {
-        return oxide_runtime_api::to_bigint_full(value, vm).map_err(|e| oxide_runtime_api::engine_error(vm, &e));
+        return oxide_runtime_api::to_bigint_full(value, vm)
+            .map_err(|e| oxide_runtime_api::engine_error(vm, &e.to_string()));
     }
     let prim = oxide_runtime_api::to_primitive(value, oxide_runtime_api::ToPrimitiveHint::Number, vm)
-        .map_err(|e| oxide_runtime_api::engine_error(vm, &e))?;
+        .map_err(|e| oxide_runtime_api::engine_error(vm, &e.to_string()))?;
     if prim.is_bigint() {
         return Err(type_error(vm, "Cannot convert a BigInt value to a number"));
     }
-    let n = oxide_runtime_api::to_number_full(prim, vm).map_err(|e| oxide_runtime_api::engine_error(vm, &e))?;
+    let n =
+        oxide_runtime_api::to_number_full(prim, vm).map_err(|e| oxide_runtime_api::engine_error(vm, &e.to_string()))?;
     Ok(JsValue::float(n))
 }
 
@@ -958,8 +960,9 @@ fn collect_array_like<H: VmHost>(
     let length_si = vm.perm_intern("length");
     let len_val = vm
         .ordinary_get(obj, length_si, value)
-        .map_err(|e| oxide_runtime_api::engine_error(vm, &e))?;
-    let n = oxide_runtime_api::to_number_full(len_val, vm).map_err(|e| oxide_runtime_api::engine_error(vm, &e))?;
+        .map_err(|e| oxide_runtime_api::engine_error(vm, &e.to_string()))?;
+    let n = oxide_runtime_api::to_number_full(len_val, vm)
+        .map_err(|e| oxide_runtime_api::engine_error(vm, &e.to_string()))?;
     // AllocateTypedArrayBuffer 上界：ToLength 值超元素数上界即抛，先于
     // 密集上限截断（截断后的长度永不可触上界，检点必须在此）。
     if let Some(max_elements) = max_elements {
@@ -974,7 +977,7 @@ fn collect_array_like<H: VmHost>(
         let key_si = vm.property_key_si(key);
         let elem = vm
             .ordinary_get(obj, key_si, value)
-            .map_err(|e| oxide_runtime_api::engine_error(vm, &e))?;
+            .map_err(|e| oxide_runtime_api::engine_error(vm, &e.to_string()))?;
         values.push(elem);
     }
     Ok(values)
@@ -1287,7 +1290,7 @@ fn typed_array_species_create<H: VmHost>(
     let ctor_key = vm.perm_intern("constructor");
     let c = match vm.ordinary_get(o_obj, ctor_key, o_val) {
         Ok(v) => v,
-        Err(msg) => return Err(oxide_runtime_api::engine_error(vm, &msg)),
+        Err(msg) => return Err(oxide_runtime_api::engine_error(vm, &msg.to_string())),
     };
     let target = if c.is_undefined() {
         typed_array_ctor_value(vm, kind)
@@ -1297,7 +1300,7 @@ fn typed_array_species_create<H: VmHost>(
         let species_key = encode_symbol_key(vm.realm_id(), WELL_KNOWN_SYMBOL_SPECIES);
         let s = match vm.ordinary_get(unsafe { &*c.as_js_object_ptr() }, species_key, c) {
             Ok(v) => v,
-            Err(msg) => return Err(oxide_runtime_api::engine_error(vm, &msg)),
+            Err(msg) => return Err(oxide_runtime_api::engine_error(vm, &msg.to_string())),
         };
         let s = if s.is_null() { JsValue::undefined() } else { s };
         if s.is_undefined() {
@@ -1464,8 +1467,9 @@ pub fn typed_array_set<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let len = ta_spec_length(view);
     // 源长度在二次校验后读：TA 源按 live 口径，array-like 源读 `length`
     // 属性（ToObject 装箱基元源）。
-    let source_obj =
-        native_try!(oxide_runtime_api::to_object(source, vm).map_err(|e| oxide_runtime_api::engine_error(vm, &e)));
+    let source_obj = native_try!(
+        oxide_runtime_api::to_object(source, vm).map_err(|e| oxide_runtime_api::engine_error(vm, &e.to_string()))
+    );
     let (source_len, source_kind) = match get_typed_array_data(vm, source_obj) {
         Ok(sview) => {
             native_try!(ta_validate(vm, sview, false));
@@ -1520,8 +1524,10 @@ enum SetSourceKind {
 fn set_array_like_length<H: VmHost>(vm: &mut H, source: JsValue) -> Result<usize, JsValue> {
     let si = vm.perm_intern("length");
     let ptr = source.as_js_object_ptr();
-    let len_val = unsafe { vm.ordinary_get(&*ptr, si, source) }.map_err(|e| oxide_runtime_api::engine_error(vm, &e))?;
-    let n = oxide_runtime_api::to_number_full(len_val, vm).map_err(|e| oxide_runtime_api::engine_error(vm, &e))?;
+    let len_val = unsafe { vm.ordinary_get(&*ptr, si, source) }
+        .map_err(|e| oxide_runtime_api::engine_error(vm, &e.to_string()))?;
+    let n = oxide_runtime_api::to_number_full(len_val, vm)
+        .map_err(|e| oxide_runtime_api::engine_error(vm, &e.to_string()))?;
     if n.is_nan() || n <= 0.0 {
         return Ok(0);
     }
@@ -1546,7 +1552,7 @@ fn set_source_get<H: VmHost>(vm: &mut H, source: JsValue, k: usize) -> Result<Js
     if ptr.is_null() {
         return Ok(JsValue::undefined());
     }
-    unsafe { vm.ordinary_get(&*ptr, key_si, source) }.map_err(|e| oxide_runtime_api::engine_error(vm, &e))
+    unsafe { vm.ordinary_get(&*ptr, key_si, source) }.map_err(|e| oxide_runtime_api::engine_error(vm, &e.to_string()))
 }
 
 /// `%TypedArray%` 抽象构造器：不可 new 也不可调用，任何调用方式都抛 TypeError。
@@ -1725,7 +1731,7 @@ fn invoke_cb<H: VmHost>(vm: &mut H, cb: JsValue, this_arg: JsValue, cb_args: &[J
 /// ToNumber 并恢复引擎错误为原始异常值（索引类参数转换用；元素转换走
 /// [`ta_element_value`] 按类型分流）。
 fn ta_to_number<H: VmHost>(vm: &mut H, value: JsValue) -> Result<f64, JsValue> {
-    oxide_runtime_api::to_number_full(value, vm).map_err(|e| oxide_runtime_api::engine_error(vm, &e))
+    oxide_runtime_api::to_number_full(value, vm).map_err(|e| oxide_runtime_api::engine_error(vm, &e.to_string()))
 }
 
 /// 回调方法公共初始化：receiver 判型 → 取载荷 → 校验 → 取 callback →
@@ -1946,7 +1952,7 @@ pub fn typed_array_find_last_index<H: VmHost>(vm: &mut H, args: &[u8]) -> Native
 fn normalize_from_index<H: VmHost>(vm: &mut H, value: JsValue, len: usize) -> Result<usize, JsValue> {
     let n = match vm.coerce_number_bounded(value) {
         Ok(n) => n,
-        Err(e) => return Err(oxide_runtime_api::engine_error(vm, &e)),
+        Err(e) => return Err(oxide_runtime_api::engine_error(vm, &e.to_string())),
     };
     if n.is_nan() {
         return Ok(0);
@@ -2007,7 +2013,7 @@ pub fn typed_array_last_index_of<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeRe
         let v = vm.reg(args[2]);
         let f = match vm.coerce_number_bounded(v) {
             Ok(n) => n,
-            Err(e) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &e)),
+            Err(e) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &e.to_string())),
         };
         // ToIntegerOrInfinity：NaN 从 0 起找；±Infinity 不截断，正无穷封顶
         // len-1、负无穷直接越界返回 -1，避免饱和成 isize::MIN 后加长度下溢。
@@ -2083,9 +2089,8 @@ pub fn typed_array_join<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     // 分隔符缺省或 undefined 时取 ","（规范：undefined 视同未给）；
     // 其余值过完整 ToString（null → "null"）。
     let sep = if args.len() > 1 && !vm.reg(args[1]).is_undefined() {
-        native_try!(
-            oxide_runtime_api::to_string_full(vm.reg(args[1]), vm).map_err(|e| oxide_runtime_api::engine_error(vm, &e))
-        )
+        native_try!(oxide_runtime_api::to_string_full(vm.reg(args[1]), vm)
+            .map_err(|e| oxide_runtime_api::engine_error(vm, &e.to_string())))
     } else {
         ",".to_string()
     };
@@ -2212,7 +2217,7 @@ pub fn typed_array_sort<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
                     let n = match oxide_runtime_api::to_number_full(r, vm) {
                         Ok(n) => n,
                         Err(e) => {
-                            sort_error = Some(oxide_runtime_api::engine_error(vm, &e));
+                            sort_error = Some(oxide_runtime_api::engine_error(vm, &e.to_string()));
                             return std::cmp::Ordering::Equal;
                         }
                     };
@@ -2332,18 +2337,19 @@ pub fn typed_array_copy_within<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResu
 /// # 注意事项
 /// `toLocaleString` 方法缺失时回退为 ToString 结果（无 Intl 的最小实现）。
 fn invoke_element_to_locale_string<H: VmHost>(vm: &mut H, element: JsValue) -> Result<JsValue, JsValue> {
-    let obj_val = oxide_runtime_api::to_object(element, vm).map_err(|e| oxide_runtime_api::engine_error(vm, &e))?;
+    let obj_val =
+        oxide_runtime_api::to_object(element, vm).map_err(|e| oxide_runtime_api::engine_error(vm, &e.to_string()))?;
     let obj = unsafe { &*obj_val.as_js_object_ptr() };
     let method_si = vm.perm_intern("toLocaleString");
     let method = vm
         .ordinary_get(obj, method_si, element)
-        .map_err(|e| oxide_runtime_api::engine_error(vm, &e))?;
+        .map_err(|e| oxide_runtime_api::engine_error(vm, &e.to_string()))?;
     if !oxide_runtime_api::is_callable(method) {
         return Ok(vm.new_string(&oxide_runtime_api::to_string(element)));
     }
     match vm.call_function_sync(method, element, &[]) {
         Ok(r) => Ok(r),
-        Err(e) => Err(oxide_runtime_api::engine_error(vm, &e)),
+        Err(e) => Err(oxide_runtime_api::engine_error(vm, &e.to_string())),
     }
 }
 
@@ -2361,7 +2367,8 @@ pub fn typed_array_to_locale_string<H: VmHost>(vm: &mut H, args: &[u8]) -> Nativ
         let elem = native_try!(ta_read(vm, view, i));
         let r = native_try!(invoke_element_to_locale_string(vm, elem));
         let s =
-            native_try!(oxide_runtime_api::to_string_full(r, vm).map_err(|e| oxide_runtime_api::engine_error(vm, &e)));
+            native_try!(oxide_runtime_api::to_string_full(r, vm)
+                .map_err(|e| oxide_runtime_api::engine_error(vm, &e.to_string())));
         parts.push(s);
     }
     NativeResult::Ok(vm.new_string(&parts.join(",")))
@@ -2416,7 +2423,7 @@ pub fn typed_array_to_sorted<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult
                     let n = match oxide_runtime_api::to_number_full(r, vm) {
                         Ok(n) => n,
                         Err(e) => {
-                            sort_error = Some(oxide_runtime_api::engine_error(vm, &e));
+                            sort_error = Some(oxide_runtime_api::engine_error(vm, &e.to_string()));
                             return std::cmp::Ordering::Equal;
                         }
                     };
@@ -2550,17 +2557,19 @@ pub fn typed_array_from<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
             } else {
                 let obj_val = match oxide_runtime_api::to_object(source, vm) {
                     Ok(o) => o,
-                    Err(err) => return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &err)),
+                    Err(err) => {
+                        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &err.to_string()))
+                    }
                 };
                 let obj = unsafe { &*obj_val.as_js_object_ptr() };
                 let length_si = vm.perm_intern("length");
                 let len_val = match vm.ordinary_get(obj, length_si, obj_val) {
                     Ok(v) => v,
-                    Err(e) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &e)),
+                    Err(e) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &e.to_string())),
                 };
                 let n = match oxide_runtime_api::to_number_full(len_val, vm) {
                     Ok(n) => n,
-                    Err(e) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &e)),
+                    Err(e) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &e.to_string())),
                 };
                 let len = to_collect_len(n);
                 let mut values = Vec::with_capacity(len);
@@ -2569,7 +2578,7 @@ pub fn typed_array_from<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
                     let key_si = vm.property_key_si(key);
                     match vm.ordinary_get(obj, key_si, obj_val) {
                         Ok(v) => values.push(v),
-                        Err(e) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &e)),
+                        Err(e) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &e.to_string())),
                     }
                 }
                 values
@@ -2624,7 +2633,7 @@ fn ta_options_object<H: VmHost>(vm: &mut H, value: JsValue) -> Result<Option<JsV
     }
     match oxide_runtime_api::to_object(value, vm) {
         Ok(obj) => Ok(Some(obj)),
-        Err(e) => Err(type_error(vm, &e)),
+        Err(e) => Err(type_error(vm, &e.to_string())),
     }
 }
 
@@ -2636,7 +2645,7 @@ fn ta_string_option<H: VmHost>(
     let key_si = vm.string_key_si(key);
     let v = vm
         .ordinary_get(opts, key_si, opts_val)
-        .map_err(|e| oxide_runtime_api::engine_error(vm, &e))?;
+        .map_err(|e| oxide_runtime_api::engine_error(vm, &e.to_string()))?;
     if v.is_undefined() {
         return Ok(default.to_string());
     }
@@ -2741,7 +2750,7 @@ pub fn uint8array_to_base64<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
         let key_si = vm.string_key_si("omitPadding");
         let v = native_try!(vm
             .ordinary_get(obj, key_si, opts_val)
-            .map_err(|e| oxide_runtime_api::engine_error(vm, &e)));
+            .map_err(|e| oxide_runtime_api::engine_error(vm, &e.to_string())));
         omit_padding = ta_to_boolean(v);
     }
     let store = native_try!(buffer_store(vm, view.buffer));

@@ -44,18 +44,18 @@ struct ProbeService {
 }
 
 impl CompilerService for ProbeService {
-    fn compile_script(&self, source: &str) -> Result<CompiledModule, String> {
+    fn compile_script(&self, source: &str) -> Result<CompiledModule, oxide_diag::CompileError> {
         DefaultCompilerService.compile_script(source)
     }
     fn compile_eval_script(
         &self, source: &str, has_eval_env: bool, with_chain_len: usize, chain_inner: bool, super_derived: bool,
-    ) -> Result<CompiledModule, String> {
+    ) -> Result<CompiledModule, oxide_diag::CompileError> {
         self.eval_seen.store(true, Ordering::SeqCst);
         DefaultCompilerService.compile_eval_script(source, has_eval_env, with_chain_len, chain_inner, super_derived)
     }
     fn compile_module(
         &self, source: &str, module_path: &str, loader: &mut dyn ModuleSourceLoader,
-    ) -> Result<CompiledModule, String> {
+    ) -> Result<CompiledModule, oxide_diag::CompileError> {
         DefaultCompilerService.compile_module(source, module_path, loader)
     }
 }

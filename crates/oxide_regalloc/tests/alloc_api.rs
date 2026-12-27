@@ -107,7 +107,7 @@ fn alloc_err_propagates() {
         .push(Inst::new(OpCode::RETURN, Operand::Reg(5), Operand::None, Operand::None));
     let cfg = build_cfg(&f);
     let live = liveness(&f, &cfg);
-    let err = alloc(&mut f, &live).unwrap_err();
+    let err = alloc(&mut f, &live).unwrap_err().to_string();
     assert!(err.contains("too many registers"), "Err: {err}");
 }
 

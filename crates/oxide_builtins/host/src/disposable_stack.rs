@@ -121,7 +121,7 @@ fn stack_constructor_impl<H: VmHost>(vm: &mut H, args: &[u8], proto_val: JsValue
         let proto_si = vm.perm_intern("prototype");
         let proto = match vm.ordinary_get(nt_obj, proto_si, new_target) {
             Ok(v) => v,
-            Err(err) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &err)),
+            Err(err) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &err.to_string())),
         };
         if proto.is_object() {
             proto
@@ -175,7 +175,7 @@ pub fn disposable_stack_use<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
     let dispose_key = oxide_types::private_key::encode_symbol_key(vm.realm_id(), 12);
     let method = match vm.ordinary_get(value_obj, dispose_key, value) {
         Ok(m) => m,
-        Err(err) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &err)),
+        Err(err) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &err.to_string())),
     };
     if method.is_null() || method.is_undefined() || !oxide_runtime_api::is_callable(method) {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
@@ -263,14 +263,14 @@ pub fn async_disposable_stack_use<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeR
     let async_dispose_key = encode_symbol_key(vm.realm_id(), 11);
     let method = match vm.ordinary_get(value_obj, async_dispose_key, value) {
         Ok(m) => m,
-        Err(err) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &err)),
+        Err(err) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &err.to_string())),
     };
     if method.is_null() || method.is_undefined() {
         // 键 11 缺失：回落读 @@dispose（读取顺序测试断言键 11 先、键 12 后）。
         let dispose_key = encode_symbol_key(vm.realm_id(), 12);
         let sync_method = match vm.ordinary_get(value_obj, dispose_key, value) {
             Ok(m) => m,
-            Err(err) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &err)),
+            Err(err) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &err.to_string())),
         };
         if sync_method.is_null() || sync_method.is_undefined() {
             return NativeResult::Err(oxide_runtime_api::error::create_type_error(
@@ -510,7 +510,7 @@ pub fn call_entry_method<H: VmHost>(vm: &mut H, entry: &DisposeEntry) -> Result<
     };
     call_result.map_err(|err| {
         vm.take_uncaught_value()
-            .unwrap_or_else(|| oxide_runtime_api::error::create_kind_error(vm, "Error", &err))
+            .unwrap_or_else(|| oxide_runtime_api::error::create_kind_error(vm, "Error", &err.to_string()))
     })
 }
 

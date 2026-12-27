@@ -23,17 +23,17 @@ use std::borrow::Cow;
 use oxide_ir::IRFunction;
 use oxide_liveness::LiveInfo;
 
-/// 染色：`&IRFunction + &LiveInfo → Result<AllocMap, String>`。纯函数，只读 IR。
+/// 染色：`&IRFunction + &LiveInfo → Result<AllocMap, CompileError>`。纯函数，只读 IR。
 /// 空 IRFunction 退化：Ok(AllocMap::new())。Err = 无可行染色（RangeError 路径，
 /// 消息与 lower 逐字一致，编译接线时原样传播）。
-pub fn color(f: &IRFunction, live: &LiveInfo) -> Result<AllocMap, String> {
+pub fn color(f: &IRFunction, live: &LiveInfo) -> Result<AllocMap, oxide_diag::CompileError> {
     if f.insts.is_empty() {
         return Ok(AllocMap::new());
     }
     color::run(f, live)
 }
 
-/// 寄存器分配改写：`&mut IRFunction + &LiveInfo → Result<(), String>`。
+/// 寄存器分配改写：`&mut IRFunction + &LiveInfo → Result<(), CompileError>`。
 ///
 /// # 步骤
 /// - LiveInfo 维度守卫：inst 数不符说明 LiveInfo 已过期（精确 DCE 删指令后下标位移），
@@ -44,7 +44,7 @@ pub fn color(f: &IRFunction, live: &LiveInfo) -> Result<AllocMap, String> {
 ///
 /// # 注意事项
 /// - 嵌套子函数不继承父 LiveInfo，各自重跑 build_cfg + liveness。
-pub fn alloc(f: &mut IRFunction, live: &LiveInfo) -> Result<(), String> {
+pub fn alloc(f: &mut IRFunction, live: &LiveInfo) -> Result<(), oxide_diag::CompileError> {
     if f.insts.is_empty() && f.nested.is_empty() {
         return Ok(());
     }

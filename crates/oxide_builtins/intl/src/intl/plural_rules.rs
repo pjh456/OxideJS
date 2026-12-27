@@ -75,7 +75,7 @@ fn parse_pr_options<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<ResolvedPr, Js
     let options = if options_arg.is_undefined() {
         JsValue::undefined()
     } else {
-        to_object(options_arg, vm).map_err(|e| engine_error(vm, &e))?
+        to_object(options_arg, vm).map_err(|e| engine_error(vm, &e.to_string()))?
     };
 
     // 选项读取序：localeMatcher、numberingSystem、type、notation、compactDisplay、
@@ -99,7 +99,7 @@ fn parse_pr_options<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<ResolvedPr, Js
     let locale = locales_list[0].clone();
 
     let numbering_system = if !numbering_system_opt.is_undefined() {
-        let ns = to_string_full(numbering_system_opt, vm).map_err(|e| engine_error(vm, &e))?;
+        let ns = to_string_full(numbering_system_opt, vm).map_err(|e| engine_error(vm, &e.to_string()))?;
         if !super::number_format::valid_numbering_system(&ns) {
             return Err(oxide_runtime_api::error::create_range_error(vm, "invalid numbering system"));
         }
@@ -385,7 +385,7 @@ pub fn plural_rules_select<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let value = if args.len() < 2 { JsValue::undefined() } else { vm.reg(args[1]) };
     let x = match to_number_full(value, vm) {
         Ok(x) => x,
-        Err(e) => return NativeResult::Err(engine_error(vm, &e)),
+        Err(e) => return NativeResult::Err(engine_error(vm, &e.to_string())),
     };
     let r = read_resolved_pr(vm, pr);
     let cat = select_category(&r, x);
@@ -495,11 +495,11 @@ pub fn plural_rules_select_range<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeRe
     }
     let x = match to_number_full(start, vm) {
         Ok(x) => x,
-        Err(e) => return NativeResult::Err(engine_error(vm, &e)),
+        Err(e) => return NativeResult::Err(engine_error(vm, &e.to_string())),
     };
     let y = match to_number_full(end, vm) {
         Ok(y) => y,
-        Err(e) => return NativeResult::Err(engine_error(vm, &e)),
+        Err(e) => return NativeResult::Err(engine_error(vm, &e.to_string())),
     };
     if x.is_nan() || y.is_nan() {
         return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "selectRange range is NaN"));

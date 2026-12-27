@@ -17,7 +17,7 @@ fn compile_source_err(source: &str) -> String {
     let compiler = Compiler::new();
     match compiler.compile(&program) {
         Ok(_) => panic!("compile should fail"),
-        Err(err) => err,
+        Err(err) => err.to_string(),
     }
 }
 

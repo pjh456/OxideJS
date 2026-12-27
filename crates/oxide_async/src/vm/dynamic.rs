@@ -23,20 +23,26 @@ use crate::vm_support::FunctionFlags;
 pub struct NoopCompilerService;
 
 impl CompilerService for NoopCompilerService {
-    fn compile_script(&self, _source: &str) -> Result<CompiledModule, String> {
-        Err("dynamic compilation unavailable: no compiler service installed".to_string())
+    fn compile_script(&self, _source: &str) -> Result<CompiledModule, oxide_diag::CompileError> {
+        Err(oxide_diag::CompileError::Unsupported {
+            detail: "dynamic compilation unavailable: no compiler service installed".to_string(),
+        })
     }
 
     fn compile_eval_script(
         &self, _source: &str, _has_eval_env: bool, _with_chain_len: usize, _chain_inner: bool, _super_derived: bool,
-    ) -> Result<CompiledModule, String> {
-        Err("dynamic compilation unavailable: no compiler service installed".to_string())
+    ) -> Result<CompiledModule, oxide_diag::CompileError> {
+        Err(oxide_diag::CompileError::Unsupported {
+            detail: "dynamic compilation unavailable: no compiler service installed".to_string(),
+        })
     }
 
     fn compile_module(
         &self, _source: &str, _module_path: &str, _loader: &mut dyn ModuleSourceLoader,
-    ) -> Result<CompiledModule, String> {
-        Err("dynamic compilation unavailable: no compiler service installed".to_string())
+    ) -> Result<CompiledModule, oxide_diag::CompileError> {
+        Err(oxide_diag::CompileError::Unsupported {
+            detail: "dynamic compilation unavailable: no compiler service installed".to_string(),
+        })
     }
 }
 
@@ -92,7 +98,10 @@ impl Vm {
         // 形态传源；正则字面量源切片经 `source_escape_to_key` 还原注入
         // marker 后入池（编码源口径，区别于静态源的 `pool_key_plain`）。
         // 编译经注入的编译服务完成（parse 与 compile 串联在实现侧）。
-        let mut module = self.compiler.compile_script(&source)?;
+        let mut module = self
+            .compiler
+            .compile_script(&source)
+            .map_err(|e| VmError::Flattened(e.to_string()))?;
         let anonymous = module.sub_modules.remove(0);
         // 形参数以编译结果为准：单个实参 "a,b,c" 拼接后解析为 3 个形参
         // （ES 动态函数把非末位实参以逗号连接成参数串再解析）。
@@ -224,9 +233,10 @@ impl Vm {
             _ => body,
         };
 
-        let module =
-            self.compiler
-                .compile_eval_script(&source, has_eval_env, with_chain_len, chain_inner, super_derived)?;
+        let module = self
+            .compiler
+            .compile_eval_script(&source, has_eval_env, with_chain_len, chain_inner, super_derived)
+            .map_err(|e| VmError::Flattened(e.to_string()))?;
         // 根模块 flat_id=0 传 base+1，重编号后落 base（避开 sub_module_index()==0
         // 守卫）。make_mut 彼时平表 Arc 强引用唯一持有者是本表，原地扩展不分叉。
         let table = self.current_table_mut();
@@ -288,7 +298,10 @@ impl Vm {
         // 普通脚本：顶层 var/function 声明落全局属性 configurable:false，
         // let/const 落全局词法环境。动态路径源契约同 `create_dynamic_function`
         // （源码域转义形态传源）。
-        let module = self.compiler.compile_script(code)?;
+        let module = self
+            .compiler
+            .compile_script(code)
+            .map_err(|e| VmError::Flattened(e.to_string()))?;
         // 根模块 flat_id=0 传 base+1，重编号后落 base（避开 sub_module_index()==0
         // 守卫）。make_mut 彼时平表 Arc 强引用唯一持有者是本表，原地扩展不分叉。
         let table = self.current_table_mut();

@@ -555,18 +555,19 @@ fn shadow_realm_prototype_value(vm: &mut Vm) -> JsValue {
 struct ImportValueLoader;
 
 impl oxide_compiler_api::ModuleSourceLoader for ImportValueLoader {
-    fn resolve(&mut self, base_dir: &str, specifier: &str) -> Result<(String, String), String> {
+    fn resolve(&mut self, base_dir: &str, specifier: &str) -> Result<(String, String), oxide_diag::CompileError> {
         let base = std::path::Path::new(base_dir);
         let full = if specifier.starts_with('/') {
             std::path::PathBuf::from(specifier.trim_start_matches('/'))
         } else {
             base.join(specifier)
         };
-        let canonical = full
-            .canonicalize()
-            .map_err(|e| format!("cannot resolve module {specifier}: {e}"))?;
-        let content =
-            std::fs::read_to_string(&canonical).map_err(|e| format!("cannot read module {specifier}: {e}"))?;
+        let canonical = full.canonicalize().map_err(|e| oxide_diag::CompileError::Unsupported {
+            detail: format!("cannot resolve module {specifier}: {e}"),
+        })?;
+        let content = std::fs::read_to_string(&canonical).map_err(|e| oxide_diag::CompileError::Unsupported {
+            detail: format!("cannot read module {specifier}: {e}"),
+        })?;
         Ok((content, canonical.to_string_lossy().to_string()))
     }
 }

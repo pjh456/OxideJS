@@ -120,7 +120,7 @@ fn parse_transfer_list<H: VmHost>(vm: &mut H, options: JsValue, state: &mut Clon
             if let Some(exc) = vm.take_uncaught_value() {
                 return Err(exc);
             }
-            return Err(oxide_runtime_api::error::create_type_error(vm, &e));
+            return Err(oxide_runtime_api::error::create_type_error(vm, &e.to_string()));
         }
     };
     if transfer_val.is_undefined() {
@@ -343,7 +343,7 @@ fn fill_object_props<H: VmHost>(
     if let Err(msg) = vm.ensure_deferred_ns_evaluation(src, None) {
         let exc = vm
             .take_uncaught_value()
-            .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &msg));
+            .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &msg.to_string()));
         return Err(exc);
     }
     let str_keys = walk_own_keys(vm, src);
@@ -385,7 +385,7 @@ fn read_own_value<H: VmHost>(
             if let Some(exc) = vm.take_uncaught_value() {
                 return Err(exc);
             }
-            Err(oxide_runtime_api::error::create_type_error(vm, &e))
+            Err(oxide_runtime_api::error::create_type_error(vm, &e.to_string()))
         }
     }
 }
@@ -406,7 +406,7 @@ fn define_on_clone<H: VmHost>(
     let clone = unsafe { &mut *clone_ptr };
     match vm.define_data_property(clone, si, val, attrs) {
         Ok(()) => Ok(()),
-        Err(e) => Err(oxide_runtime_api::error::create_type_error(vm, &e)),
+        Err(e) => Err(oxide_runtime_api::error::create_type_error(vm, &e.to_string())),
     }
 }
 
@@ -560,7 +560,7 @@ fn alloc_error_clone<H: VmHost>(vm: &mut H, src: &JsObject) -> Result<*mut JsObj
             if let Some(exc) = vm.take_uncaught_value() {
                 return Err(exc);
             }
-            return Err(oxide_runtime_api::error::create_type_error(vm, &e));
+            return Err(oxide_runtime_api::error::create_type_error(vm, &e.to_string()));
         }
     };
     // 归一化：七标准名取对应标准原型，其余（非字符串或自定义名）取 %Error.prototype%。

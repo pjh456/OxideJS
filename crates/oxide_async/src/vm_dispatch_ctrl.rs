@@ -264,7 +264,7 @@ impl Vm {
         // [[DefineOwnProperty]] 触发（类字段初始化 CreateDataPropertyOrThrow 路径）：
         // deferred namespace 先求值，触发失败走可捕获异常展开。
         if let Err(msg) = self.ensure_deferred_ns_evaluation(obj, Some(prop_name_si)) {
-            self.raise_call_error(&msg.into())?;
+            self.raise_call_error(&msg)?;
             return Ok(());
         }
         match self.define_data_property(obj, prop_name_si, value, PropAttributes::DEFAULT_DATA) {
@@ -285,7 +285,7 @@ impl Vm {
         let obj = unsafe { &mut *obj_val.as_js_object_ptr() };
         // [[DefineOwnProperty]] 触发（同 `dispatch_define_prop`，带描述符形态）。
         if let Err(msg) = self.ensure_deferred_ns_evaluation(obj, Some(prop_name_si)) {
-            self.raise_call_error(&msg.into())?;
+            self.raise_call_error(&msg)?;
             return Ok(());
         }
         match self.define_data_property(obj, prop_name_si, value, PropAttributes(attrs)) {

@@ -109,7 +109,7 @@ pub fn broadcast_channel_constructor<H: VmHost + crate::host::HostEventTarget>(
             if let Some(exc) = vm.take_uncaught_value() {
                 return NativeResult::Err(exc);
             }
-            return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &e));
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &e.to_string()));
         }
     };
 

@@ -5,13 +5,14 @@
 //! （`oxide_async`）只依赖本 crate 的 trait 面。
 
 use oxide_bytecode::module::CompiledModule;
+use oxide_diag::CompileError;
 
 /// 模块源码加载器：按 `base_dir` 与 `specifier` 定位依赖模块源码。
 ///
 /// 供 `compile_module` 解析 ES module 依赖。返回 (源码, 规范路径)。
 pub trait ModuleSourceLoader {
     /// 解析依赖模块：返回 (源码, 规范路径)。
-    fn resolve(&mut self, base_dir: &str, specifier: &str) -> Result<(String, String), String>;
+    fn resolve(&mut self, base_dir: &str, specifier: &str) -> Result<(String, String), CompileError>;
 }
 
 /// 动态编译服务：`Vm` 经它把源码编译为 `CompiledModule`。
@@ -24,7 +25,7 @@ pub trait CompilerService: Send + Sync {
     /// （根 flat_id=0 + 子模块）。
     ///
     /// 供 `Function` 构造器（wrap 源码）与 `$262.evalScript`（普通脚本）。
-    fn compile_script(&self, source: &str) -> Result<CompiledModule, String>;
+    fn compile_script(&self, source: &str) -> Result<CompiledModule, CompileError>;
 
     /// 编译 eval 脚本（source_encoded + eval_script 形态），返回完整模块树。
     ///
@@ -41,7 +42,7 @@ pub trait CompilerService: Send + Sync {
     /// super 属性读（运行期 home object 经调用方帧 callee 继承）。
     fn compile_eval_script(
         &self, source: &str, has_eval_env: bool, with_chain_len: usize, chain_inner: bool, super_derived: bool,
-    ) -> Result<CompiledModule, String>;
+    ) -> Result<CompiledModule, CompileError>;
 
     /// 编译 ES module（含依赖加载），返回完整模块树。
     ///
@@ -49,5 +50,5 @@ pub trait CompilerService: Send + Sync {
     /// 依赖经 `loader` 解析。
     fn compile_module(
         &self, source: &str, module_path: &str, loader: &mut dyn ModuleSourceLoader,
-    ) -> Result<CompiledModule, String>;
+    ) -> Result<CompiledModule, CompileError>;
 }

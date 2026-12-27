@@ -111,11 +111,16 @@ impl Engine {
     /// 2. 源文本摘要作缓存键，CodeForge 未命中时调给定编译器编译并缓存。
     pub fn compile_with(&self, source: &str, compiler: &Compiler) -> Result<Arc<CompiledModule>, String> {
         oxide_parser::with_parse_allocator(|allocator| {
-            let program = oxide_parser::parse(allocator, source)
-                .map_err(|errs| errs.into_iter().map(|e| e.message).collect::<Vec<_>>().join("\n"))?;
+            let program =
+                oxide_parser::parse(allocator, source).map_err(|errs| oxide_diag::CompileError::Unsupported {
+                    detail: errs.into_iter().map(|e| e.message).collect::<Vec<_>>().join("\n"),
+                })?;
 
             let hash = compiled_module_cache_key(source);
-            self.kernel.code_forge().get_or_insert_with(hash, || compiler.compile(&program))
+            self.kernel
+                .code_forge()
+                .get_or_insert_with(hash, || compiler.compile(&program))
+                .map_err(|e| e.to_string())
         })
     }
 
@@ -158,7 +163,7 @@ impl Engine {
             compiler
                 .compile_module(&program, module_path, loader)
                 .map(Arc::new)
-                .map_err(ModuleCompileError::Compile)
+                .map_err(|e| ModuleCompileError::Compile(e.to_string()))
         })
     }
 

@@ -128,7 +128,7 @@ impl PassManager {
 
     /// 寄存器分配：消费当前 liveness（维度守卫在 alloc 内部）。无可行染色时
     /// RangeError 原样上抛；成功改写指令（vreg→物理号并插入 spill），缓存作废。
-    pub fn alloc(&mut self) -> Result<(), String> {
+    pub fn alloc(&mut self) -> Result<(), oxide_diag::CompileError> {
         let live = self.cache.live(&self.ir);
         oxide_regalloc::alloc(&mut self.ir, live)?;
         self.cache.bump();

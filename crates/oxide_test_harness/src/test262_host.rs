@@ -39,7 +39,7 @@ pub fn eval_script(vm: &mut Vm, args: &[u8]) -> NativeResult {
     }
     let units = match to_units_full(vm.reg(args[1]), vm) {
         Ok(u) => u,
-        Err(e) => return NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e)),
+        Err(e) => return NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e.to_string())),
     };
     // 动态路径源契约：源码域转义形态传源（见 `create_dynamic_function`）。
     let code = oxide_kernel::string_forge::source_escape(&units);

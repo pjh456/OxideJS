@@ -159,14 +159,14 @@ fn duration_field_number<H: VmHost>(
     let si = vm.property_key_si(key_val);
     let raw = match vm.ordinary_get(obj, si, receiver) {
         Ok(value) => value,
-        Err(error) => return Err(native_engine_error(vm, &error)),
+        Err(error) => return Err(native_engine_error(vm, &error.to_string())),
     };
     if raw.is_undefined() {
         return Ok(None);
     }
     let primitive = match oxide_runtime_api::to_primitive(raw, oxide_runtime_api::ToPrimitiveHint::Number, vm) {
         Ok(value) => value,
-        Err(error) => return Err(native_engine_error(vm, &error)),
+        Err(error) => return Err(native_engine_error(vm, &error.to_string())),
     };
     if primitive.is_symbol() || primitive.is_bigint() {
         return Err(oxide_runtime_api::error::create_type_error(vm, "cannot convert duration field to number"));
@@ -307,7 +307,7 @@ pub fn duration_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
         }
         let number = match to_number_full(arg, vm) {
             Ok(value) => value,
-            Err(error) => return NativeResult::Err(native_engine_error(vm, &error)),
+            Err(error) => return NativeResult::Err(native_engine_error(vm, &error.to_string())),
         };
         if !number.is_finite() || number.fract() != 0.0 {
             return NativeResult::Err(oxide_runtime_api::error::create_range_error(vm, "invalid duration"));

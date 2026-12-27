@@ -235,9 +235,9 @@ pub type OwnKeys<'a> = (Vec<(u32, u32)>, &'a JsObject);
 
 /// ownKeys 代理路径统一错误出口：优先从 uncaught 侧通道还原原始异常值
 /// （保 trap 抛出原值的身份），侧通道为空时按格式化文本构造异常。
-fn own_keys_trap_exc<H: VmHost>(vm: &mut H, msg: String) -> JsValue {
+fn own_keys_trap_exc<H: VmHost>(vm: &mut H, msg: oxide_types::error::VmError) -> JsValue {
     vm.take_uncaught_value()
-        .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &msg))
+        .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &msg.to_string()))
 }
 
 pub fn own_keys_proxy_aware<'a, H: VmHost>(vm: &mut H, obj: &'a JsObject) -> Result<OwnKeys<'a>, JsValue> {
@@ -347,7 +347,9 @@ pub fn own_keys_proxy_aware<'a, H: VmHost>(vm: &mut H, obj: &'a JsObject) -> Res
             ));
         }
     }
-    if !proxy_is_extensible(vm, target_obj).map_err(|e| own_keys_trap_exc(vm, e.to_string()))? {
+    if !proxy_is_extensible(vm, target_obj)
+        .map_err(|e| own_keys_trap_exc(vm, oxide_types::error::VmError::Flattened(e.to_string())))?
+    {
         for si in &configurable {
             if !trap_keys.contains(si) {
                 return Err(oxide_runtime_api::error::create_type_error(
@@ -552,7 +554,7 @@ pub fn delete_own_property_outcome<H: VmHost>(
             Err(msg) => {
                 let exc = vm
                     .take_uncaught_value()
-                    .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &msg));
+                    .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &msg.to_string()));
                 return Err(exc);
             }
         };
@@ -593,7 +595,7 @@ pub fn delete_own_property_outcome<H: VmHost>(
     if let Err(msg) = vm.ensure_deferred_ns_evaluation(obj, Some(key_si)) {
         let exc = vm
             .take_uncaught_value()
-            .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &msg));
+            .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &msg.to_string()));
         return Err(exc);
     }
     // TA 数值键：界内索引不可配置（删除失败，元素零修改、镜像槽不同步）；
@@ -861,7 +863,7 @@ fn own_property_value<H: VmHost>(
             Err(msg) => {
                 let exc = vm
                     .take_uncaught_value()
-                    .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &msg));
+                    .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &msg.to_string()));
                 return Err(exc);
             }
         }
@@ -979,7 +981,7 @@ pub fn object_assign<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let target_val = vm.reg(args[1]);
     let target_val = match oxide_runtime_api::to_object(target_val, vm) {
         Ok(val) => val,
-        Err(msg) => return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &msg)),
+        Err(msg) => return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &msg.to_string())),
     };
     let target_ptr = target_val.as_js_object_ptr();
     if target_ptr.is_null() {
@@ -1031,7 +1033,7 @@ pub fn object_assign<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
                 Ok(v) => v,
                 // getter 抛出的原始值在侧通道里：先取原值，ReferenceError 等引擎文本
                 // 仍经 create_from_text 恢复类型，不得降级为 TypeError。
-                Err(err) => return NativeResult::Err(oxide_runtime_api::from_engine_error(vm, &err)),
+                Err(err) => return NativeResult::Err(oxide_runtime_api::from_engine_error(vm, &err.to_string())),
             };
             all_assignments.push((si, val));
         }
@@ -1044,7 +1046,9 @@ pub fn object_assign<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
             // 目标 setter 抛出的原始值在侧通道里，先取原值；写入失败（不可写/不可扩展）
             // 是引擎判定，无原值时按规范造 TypeError。
             let thrown = vm.take_uncaught_value();
-            return NativeResult::Err(thrown.unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &err)));
+            return NativeResult::Err(
+                thrown.unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &err.to_string())),
+            );
         }
     }
     NativeResult::Ok(target_val)
@@ -1107,7 +1111,7 @@ pub(crate) fn define_from_descriptor<H: VmHost>(
     if let Err(msg) = vm.ensure_deferred_ns_evaluation(unsafe { &*obj_ptr }, Some(key_si)) {
         let exc = vm
             .take_uncaught_value()
-            .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &msg));
+            .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &msg.to_string()));
         return Err(DefineDescFailure::User(exc));
     }
     if !desc_val.is_object() {
@@ -1318,7 +1322,7 @@ pub(crate) fn define_from_descriptor<H: VmHost>(
     let obj = unsafe { &mut *obj_ptr };
     if has_accessor {
         vm.define_accessor_property(obj, key_si, get, set, PropAttributes::new(false, enumerable, configurable))
-            .map_err(DefineDescFailure::Engine)?;
+            .map_err(|e| DefineDescFailure::Engine(e.to_string()))?;
     } else if has_data {
         let value = if has_existing {
             value_field.unwrap_or(existing_value)
@@ -1333,7 +1337,7 @@ pub(crate) fn define_from_descriptor<H: VmHost>(
             writable_field.map(oxide_runtime_api::to_boolean).unwrap_or(false)
         };
         vm.define_data_property(obj, key_si, value, PropAttributes::new(writable, enumerable, configurable))
-            .map_err(DefineDescFailure::Engine)?;
+            .map_err(|e| DefineDescFailure::Engine(e.to_string()))?;
     } else {
         if !has_existing {
             vm.define_data_property(
@@ -1342,7 +1346,7 @@ pub(crate) fn define_from_descriptor<H: VmHost>(
                 JsValue::undefined(),
                 PropAttributes::new(false, enumerable, configurable),
             )
-            .map_err(DefineDescFailure::Engine)?;
+            .map_err(|e| DefineDescFailure::Engine(e.to_string()))?;
             return Ok(());
         }
         let is_accessor = existing_meta.map(|m| m.is_accessor).unwrap_or(false);
@@ -1352,10 +1356,10 @@ pub(crate) fn define_from_descriptor<H: VmHost>(
             let get = existing_meta.map(|m| m.get).unwrap_or(JsValue::undefined());
             let set = existing_meta.map(|m| m.set).unwrap_or(JsValue::undefined());
             vm.define_accessor_property(obj, key_si, get, set, attrs)
-                .map_err(DefineDescFailure::Engine)?;
+                .map_err(|e| DefineDescFailure::Engine(e.to_string()))?;
         } else {
             vm.define_data_property(obj, key_si, existing_value, attrs)
-                .map_err(DefineDescFailure::Engine)?;
+                .map_err(|e| DefineDescFailure::Engine(e.to_string()))?;
         }
     }
     Ok(())
@@ -1387,7 +1391,8 @@ fn define_all_from_properties<H: VmHost>(
 ) -> Result<(), DefineDescFailure> {
     // ToObject：原始值装箱；null/undefined 的 TypeError 文本经调用方 kind
     // 前缀恢复后原类型抛出。
-    let props_obj = oxide_runtime_api::to_object(props_val, vm).map_err(DefineDescFailure::Engine)?;
+    let props_obj =
+        oxide_runtime_api::to_object(props_val, vm).map_err(|e| DefineDescFailure::Engine(e.to_string()))?;
     let props_ptr = props_obj.as_js_object_ptr();
     let descriptors: Vec<(u32, JsValue)> = {
         let props = unsafe { &*props_ptr };
@@ -1411,7 +1416,7 @@ fn define_all_from_properties<H: VmHost>(
             let props = unsafe { &*props_ptr };
             let desc_val = vm
                 .ordinary_get(props, key_si, props_obj)
-                .map_err(|msg| DefineDescFailure::User(oxide_runtime_api::from_engine_error(vm, &msg)))?;
+                .map_err(|msg| DefineDescFailure::User(oxide_runtime_api::from_engine_error(vm, &msg.to_string())))?;
             out.push((key_si, desc_val));
         }
         out
@@ -1492,7 +1497,7 @@ pub fn own_descriptor_of<H: VmHost>(vm: &mut H, obj: &JsObject, key_si: u32) -> 
             Err(msg) => {
                 let exc = vm
                     .take_uncaught_value()
-                    .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &msg));
+                    .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &msg.to_string()));
                 return Err(exc);
             }
         };
@@ -1536,7 +1541,7 @@ pub fn own_descriptor_of<H: VmHost>(vm: &mut H, obj: &JsObject, key_si: u32) -> 
     if let Err(msg) = vm.ensure_deferred_ns_evaluation(obj, Some(key_si)) {
         let exc = vm
             .take_uncaught_value()
-            .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &msg));
+            .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &msg.to_string()));
         return Err(exc);
     }
     // 求值后描述符读真实 ns（deferred 对象自身槽位是预注册占位，活值在真实 ns）。
@@ -1809,7 +1814,7 @@ pub fn object_get_own_property_descriptor<H: VmHost>(vm: &mut H, args: &[u8]) ->
     }
     let obj_val = match oxide_runtime_api::to_object(vm.reg(args[1]), vm) {
         Ok(v) => v,
-        Err(msg) => return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &msg)),
+        Err(msg) => return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &msg.to_string())),
     };
     let obj_ptr = obj_val.as_js_object_ptr();
     // 键转换异常原值传播（ToPropertyKey 步先于 GetOwnProperty）：Reflect 委托面
@@ -1819,7 +1824,7 @@ pub fn object_get_own_property_descriptor<H: VmHost>(vm: &mut H, args: &[u8]) ->
         Err(e) => {
             let exc = vm
                 .take_uncaught_value()
-                .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &e));
+                .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &e.to_string()));
             return NativeResult::Err(exc);
         }
     };
@@ -1880,7 +1885,7 @@ pub fn object_get_own_property_descriptors<H: VmHost>(vm: &mut H, args: &[u8]) -
         };
         // CreateDataPropertyOrThrow：结果对象为 fresh 普通对象，属性恒全真。
         if let Err(err) = vm.define_data_property(unsafe { &mut *result }, si, desc, PropAttributes::DEFAULT_DATA) {
-            return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &err));
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &err.to_string()));
         }
     }
     NativeResult::Ok(result_val)
@@ -1909,7 +1914,7 @@ fn own_field<H: VmHost>(vm: &mut H, desc: JsValue, prop_si: u32) -> Result<Optio
     };
     match vm.ordinary_get(obj, prop_si, desc) {
         Ok(v) => Ok(Some(v)),
-        Err(msg) => Err(oxide_runtime_api::from_engine_error(vm, &msg)),
+        Err(msg) => Err(oxide_runtime_api::from_engine_error(vm, &msg.to_string())),
     }
 }
 
@@ -1931,7 +1936,7 @@ fn ensure_deferred_own_keys<H: VmHost>(vm: &mut H, obj: &JsObject) -> Result<(),
         Err(msg) => {
             let exc = vm
                 .take_uncaught_value()
-                .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &msg));
+                .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &msg.to_string()));
             Err(exc)
         }
     }
@@ -1950,7 +1955,7 @@ fn require_obj_arg<H: VmHost>(vm: &mut H, args: &[u8], fn_name: &str) -> Result<
     // ToObject：原始值装箱后返回其对象指针；null/undefined 抛 TypeError。
     let obj_val = match oxide_runtime_api::to_object(val, vm) {
         Ok(v) => v,
-        Err(msg) => return Err(oxide_runtime_api::error::create_type_error(vm, &msg)),
+        Err(msg) => return Err(oxide_runtime_api::error::create_type_error(vm, &msg.to_string())),
     };
     Ok(obj_val.as_js_object_ptr())
 }
@@ -2231,7 +2236,7 @@ pub fn object_prevent_extensions<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeRe
             "Object.preventExtensions: [[PreventExtensions]] returned false",
         )),
         // 代理 trap 异常原值传播（ReturnIfAbrupt）。
-        Err(err) => NativeResult::Err(oxide_runtime_api::from_engine_error(vm, &err)),
+        Err(err) => NativeResult::Err(oxide_runtime_api::from_engine_error(vm, &err.to_string())),
     }
 }
 
@@ -2346,7 +2351,7 @@ pub fn object_is_extensible<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult 
     match vm.is_extensible(unsafe { &*obj_ptr }) {
         Ok(extensible) => NativeResult::Ok(JsValue::bool(extensible)),
         // 代理 trap 异常原值传播（ReturnIfAbrupt）。
-        Err(err) => NativeResult::Err(oxide_runtime_api::from_engine_error(vm, &err)),
+        Err(err) => NativeResult::Err(oxide_runtime_api::from_engine_error(vm, &err.to_string())),
     }
 }
 
@@ -2462,7 +2467,7 @@ pub fn object_from_entries<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         let si = vm.property_key_si(key_val);
         // 写入失败按 builtin 边界传播（目标为 fresh 对象实际不可达，不得静默吞）。
         if let Err(err) = vm.ordinary_set(unsafe { &mut *obj }, si, value_val, target_val, true) {
-            return NativeResult::Err(oxide_runtime_api::from_engine_error(vm, &err));
+            return NativeResult::Err(oxide_runtime_api::from_engine_error(vm, &err.to_string()));
         }
     }
     NativeResult::Ok(target_val)
@@ -2474,7 +2479,7 @@ pub fn object_get_prototype_of<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResu
     match vm.get_prototype_of(unsafe { &*obj_ptr }) {
         Ok(proto) => NativeResult::Ok(proto),
         // 代理 trap 异常原值传播（ReturnIfAbrupt）。
-        Err(err) => NativeResult::Err(oxide_runtime_api::from_engine_error(vm, &err)),
+        Err(err) => NativeResult::Err(oxide_runtime_api::from_engine_error(vm, &err.to_string())),
     }
 }
 
@@ -2518,7 +2523,7 @@ pub fn object_set_prototype_of<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResu
             "Object.setPrototypeOf: cannot set prototype of non-extensible object",
         )),
         // 代理 trap 异常原值传播（ReturnIfAbrupt）。
-        Err(err) => NativeResult::Err(oxide_runtime_api::from_engine_error(vm, &err)),
+        Err(err) => NativeResult::Err(oxide_runtime_api::from_engine_error(vm, &err.to_string())),
     }
 }
 
@@ -2563,7 +2568,7 @@ pub fn object_proto_value_of<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult
     let this_val = vm.reg(args[0]);
     let obj_val = match oxide_runtime_api::to_object(this_val, vm) {
         Ok(v) => v,
-        Err(msg) => return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &msg)),
+        Err(msg) => return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &msg.to_string())),
     };
     NativeResult::Ok(obj_val)
 }
@@ -2585,7 +2590,7 @@ pub fn object_proto_is_prototype_of<H: VmHost>(vm: &mut H, args: &[u8]) -> Nativ
     }
     let obj_val = match oxide_runtime_api::to_object(this_val, vm) {
         Ok(v) => v,
-        Err(msg) => return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &msg)),
+        Err(msg) => return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &msg.to_string())),
     };
     let target = obj_val.as_js_object_ptr();
     let mut cur = arg.as_js_object_ptr();
@@ -2617,13 +2622,13 @@ pub fn object_proto_to_locale_string<H: VmHost>(vm: &mut H, args: &[u8]) -> Nati
     let this_val = vm.reg(args[0]);
     let obj_val = match oxide_runtime_api::to_object(this_val, vm) {
         Ok(v) => v,
-        Err(msg) => return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &msg)),
+        Err(msg) => return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &msg.to_string())),
     };
     let obj = unsafe { &*obj_val.as_js_object_ptr() };
     let si_to_string = vm.perm_intern("toString");
     let to_str = match vm.ordinary_get(obj, si_to_string, this_val) {
         Ok(v) => v,
-        Err(e) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &e)),
+        Err(e) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &e.to_string())),
     };
     if !is_callable(to_str) {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
@@ -2636,7 +2641,7 @@ pub fn object_proto_to_locale_string<H: VmHost>(vm: &mut H, args: &[u8]) -> Nati
         Err(e) => {
             let exc = vm
                 .take_uncaught_value()
-                .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &e));
+                .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &e.to_string()));
             return NativeResult::Err(exc);
         }
     };
@@ -2645,7 +2650,7 @@ pub fn object_proto_to_locale_string<H: VmHost>(vm: &mut H, args: &[u8]) -> Nati
         Err(e) => {
             let exc = vm
                 .take_uncaught_value()
-                .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &e));
+                .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &e.to_string()));
             NativeResult::Err(exc)
         }
     }
@@ -2673,7 +2678,7 @@ pub fn object_proto_define_setter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeR
     let this_val = vm.reg(args[0]);
     let obj_val = match oxide_runtime_api::to_object(this_val, vm) {
         Ok(v) => v,
-        Err(msg) => return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &msg)),
+        Err(msg) => return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &msg.to_string())),
     };
     let setter = vm.reg(args[2]);
     if !is_callable(setter) {
@@ -2687,7 +2692,7 @@ pub fn object_proto_define_setter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeR
         Err(e) => {
             let exc = vm
                 .take_uncaught_value()
-                .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &e));
+                .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &e.to_string()));
             return NativeResult::Err(exc);
         }
     };
@@ -2702,7 +2707,7 @@ pub fn object_proto_define_setter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeR
         .map(|m| m.get)
         .unwrap_or(JsValue::undefined());
     if let Err(e) = vm.define_accessor_property(obj, key_si, existing_get, setter, attrs) {
-        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &e));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &e.to_string()));
     }
     NativeResult::Ok(JsValue::undefined())
 }
@@ -2729,14 +2734,14 @@ fn lookup_accessor_field<H: VmHost>(vm: &mut H, args: &[u8], want_getter: bool) 
     let this_val = vm.reg(args[0]);
     let obj_val = match oxide_runtime_api::to_object(this_val, vm) {
         Ok(v) => v,
-        Err(msg) => return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &msg)),
+        Err(msg) => return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &msg.to_string())),
     };
     let key_si = match vm.to_property_key_si(vm.reg(args[1])) {
         Ok(si) => si,
         Err(e) => {
             let exc = vm
                 .take_uncaught_value()
-                .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &e));
+                .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &e.to_string()));
             return NativeResult::Err(exc);
         }
     };
@@ -2801,7 +2806,7 @@ pub fn object_proto_to_string<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResul
     }
     let obj_val = match oxide_runtime_api::to_object(this_val, vm) {
         Ok(v) => v,
-        Err(msg) => return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &msg)),
+        Err(msg) => return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &msg.to_string())),
     };
     let obj = unsafe { &*obj_val.as_js_object_ptr() };
     // 装箱 Symbol 无内置品牌（原型链 tag 缺失时回退 "Object"，与 V8 一致），
@@ -2844,7 +2849,7 @@ pub fn object_proto_to_string<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResul
             let text = format!("[object {name}]");
             NativeResult::Ok(vm.new_string(&text))
         }
-        Err(err) => NativeResult::Err(oxide_runtime_api::engine_error(vm, &err)),
+        Err(err) => NativeResult::Err(oxide_runtime_api::engine_error(vm, &err.to_string())),
     }
 }
 
@@ -2864,14 +2869,14 @@ pub fn object_proto_has_own_property<H: VmHost>(vm: &mut H, args: &[u8]) -> Nati
         Err(e) => {
             let exc = vm
                 .take_uncaught_value()
-                .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &e));
+                .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &e.to_string()));
             return NativeResult::Err(exc);
         }
     };
     let this_val = vm.reg(args[0]);
     let obj_val = match oxide_runtime_api::to_object(this_val, vm) {
         Ok(v) => v,
-        Err(msg) => return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &msg)),
+        Err(msg) => return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &msg.to_string())),
     };
     let obj = unsafe { &*obj_val.as_js_object_ptr() };
     // HasOwnProperty 经 `? [[GetOwnProperty]]`（代理感知：trap 路由与落穿、
@@ -2899,14 +2904,14 @@ pub fn object_proto_property_is_enumerable<H: VmHost>(vm: &mut H, args: &[u8]) -
         Err(e) => {
             let exc = vm
                 .take_uncaught_value()
-                .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &e));
+                .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &e.to_string()));
             return NativeResult::Err(exc);
         }
     };
     let this_val = vm.reg(args[0]);
     let obj_val = match oxide_runtime_api::to_object(this_val, vm) {
         Ok(v) => v,
-        Err(msg) => return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &msg)),
+        Err(msg) => return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &msg.to_string())),
     };
     let obj = unsafe { &*obj_val.as_js_object_ptr() };
     // PropertyIsEnumerable 先经 `? [[GetOwnProperty]]`（代理感知）再取
@@ -2946,7 +2951,7 @@ pub fn object_proto_define_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeR
     let this_val = vm.reg(args[0]);
     let obj_val = match oxide_runtime_api::to_object(this_val, vm) {
         Ok(v) => v,
-        Err(msg) => return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &msg)),
+        Err(msg) => return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &msg.to_string())),
     };
     let getter = vm.reg(args[2]);
     if !is_callable(getter) {
@@ -2960,7 +2965,7 @@ pub fn object_proto_define_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeR
         Err(e) => {
             let exc = vm
                 .take_uncaught_value()
-                .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &e));
+                .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &e.to_string()));
             return NativeResult::Err(exc);
         }
     };
@@ -2975,7 +2980,7 @@ pub fn object_proto_define_getter<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeR
         .map(|m| m.set)
         .unwrap_or(JsValue::undefined());
     if let Err(e) = vm.define_accessor_property(obj, key_si, getter, existing_set, attrs) {
-        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &e));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &e.to_string()));
     }
     NativeResult::Ok(JsValue::undefined())
 }
@@ -3055,13 +3060,13 @@ pub fn object_group_by<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     // 取 @@iterator 方法（同步）。
     let items_obj = match oxide_runtime_api::to_object(items_val, vm) {
         Ok(v) => v,
-        Err(msg) => return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &msg)),
+        Err(msg) => return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &msg.to_string())),
     };
     let items_ptr = items_obj.as_js_object_ptr();
     let sym_iter_si = encode_symbol_key(vm.realm_id(), 0);
     let iter_method = match unsafe { vm.ordinary_get(&*items_ptr, sym_iter_si, items_val) } {
         Ok(m) => m,
-        Err(e) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &e)),
+        Err(e) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &e.to_string())),
     };
     if !is_callable(iter_method) {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
@@ -3074,7 +3079,7 @@ pub fn object_group_by<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         Err(e) => {
             let exc = vm
                 .take_uncaught_value()
-                .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &e));
+                .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &e.to_string()));
             return NativeResult::Err(exc);
         }
     };
@@ -3088,7 +3093,7 @@ pub fn object_group_by<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let next_si = vm.perm_intern("next");
     let next_fn = match vm.ordinary_get(iter_obj, next_si, iter_val) {
         Ok(f) => f,
-        Err(e) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &e)),
+        Err(e) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &e.to_string())),
     };
     // 创建结果对象（OrdinaryObjectCreate(null)，与 Object.create(null) 同款）。
     let result = vm.alloc_object(JsObject::new_empty(EMPTY_SHAPE_ID, JsValue::null()));
@@ -3100,7 +3105,7 @@ pub fn object_group_by<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
             Err(e) => {
                 let exc = vm
                     .take_uncaught_value()
-                    .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &e));
+                    .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &e.to_string()));
                 return NativeResult::Err(exc);
             }
         };
@@ -3114,7 +3119,7 @@ pub fn object_group_by<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         let done_si = vm.perm_intern("done");
         let done = match vm.ordinary_get(nr, done_si, next_result) {
             Ok(v) => oxide_runtime_api::to_boolean(v),
-            Err(e) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &e)),
+            Err(e) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &e.to_string())),
         };
         if done {
             break;
@@ -3122,7 +3127,7 @@ pub fn object_group_by<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         let value_si = vm.perm_intern("value");
         let element = match vm.ordinary_get(nr, value_si, next_result) {
             Ok(v) => v,
-            Err(e) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &e)),
+            Err(e) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &e.to_string())),
         };
         // 调用 callbackFn(element, counter)：counter 对数组 items 即元素下标 k。
         let key = match vm.call_function_sync(callback_val, JsValue::undefined(), &[element, JsValue::int(counter)]) {
@@ -3130,7 +3135,7 @@ pub fn object_group_by<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
             Err(e) => {
                 let exc = vm
                     .take_uncaught_value()
-                    .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &e));
+                    .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &e.to_string()));
                 return NativeResult::Err(exc);
             }
         };
@@ -3140,7 +3145,7 @@ pub fn object_group_by<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
             Err(e) => {
                 let exc = vm
                     .take_uncaught_value()
-                    .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &e));
+                    .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &e.to_string()));
                 return NativeResult::Err(exc);
             }
         };
@@ -3166,7 +3171,7 @@ pub fn object_group_by<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
             let result_ref_mut = unsafe { &mut *result };
             // 写入失败按 builtin 边界传播（result 为 fresh 对象实际不可达，不得静默吞）。
             if let Err(err) = vm.ordinary_set(result_ref_mut, key_si, new_arr_val, result_val, true) {
-                return NativeResult::Err(oxide_runtime_api::from_engine_error(vm, &err));
+                return NativeResult::Err(oxide_runtime_api::from_engine_error(vm, &err.to_string()));
             }
             new_arr_val
         };

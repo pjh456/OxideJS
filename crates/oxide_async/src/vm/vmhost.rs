@@ -8,6 +8,7 @@ use oxide_builtins_host::host::HostError;
 use oxide_builtins_host::message_value::MessageValue;
 use oxide_kernel::KernelCore;
 use oxide_runtime_api::{EvalCallForm, HostKernel, HostProperties, ModuleEvalState, ProtoKind, ShapeNode};
+use oxide_types::error::VmError;
 use oxide_types::mem::P;
 use oxide_types::object::{Cell, JsObject, PropAttributes};
 use oxide_types::value::JsValue;
@@ -222,10 +223,10 @@ impl oxide_runtime_api::HostProperties for Vm {
         // `to_property_key_si`，转换异常原样保留。
         PropOps::property_key_si(self, val).unwrap_or_else(|_| self.kernel_core.perm_interner().intern("").0)
     }
-    fn to_property_key_si(&mut self, val: JsValue) -> Result<u32, String> {
+    fn to_property_key_si(&mut self, val: JsValue) -> Result<u32, VmError> {
         // ToPropertyKey 完整路径：转换异常（对象 ToPrimitive 抛错 / Symbol 处理）
         // 原样返回，供需传播异常的 builtins（groupBy / __defineGetter__ 等）使用。
-        PropOps::property_key_si(self, val).map_err(|e| e.to_string())
+        PropOps::property_key_si(self, val)
     }
     fn string_key_si(&mut self, s: &str) -> u32 {
         // 与运行时字符串键同口径：含 FFFD 的键文本按 encode_key 形态入键空间
@@ -235,8 +236,8 @@ impl oxide_runtime_api::HostProperties for Vm {
     fn resolve_property(&self, obj: &JsObject, prop_name_si: u32) -> Option<JsValue> {
         PropOps::resolve_property(self, obj, prop_name_si)
     }
-    fn has_property(&mut self, obj: &JsObject, prop_name_si: u32) -> Result<bool, String> {
-        PropOps::has_property(self, obj, prop_name_si).map_err(|e| e.to_string())
+    fn has_property(&mut self, obj: &JsObject, prop_name_si: u32) -> Result<bool, VmError> {
+        PropOps::has_property(self, obj, prop_name_si)
     }
     fn get_own_property_slot(&self, obj: &JsObject, prop_name_si: u32) -> Option<u32> {
         PropOps::get_own_property_slot(self, obj, prop_name_si)
@@ -247,44 +248,43 @@ impl oxide_runtime_api::HostProperties for Vm {
     fn is_top_frame(&self, frame_depth: u32) -> bool {
         PropOps::is_top_frame(self, frame_depth)
     }
-    fn ordinary_get(&mut self, obj: &JsObject, prop_name_si: u32, receiver: JsValue) -> Result<JsValue, String> {
-        PropOps::ordinary_get(self, obj, prop_name_si, receiver).map_err(|e| e.to_string())
+    fn ordinary_get(&mut self, obj: &JsObject, prop_name_si: u32, receiver: JsValue) -> Result<JsValue, VmError> {
+        PropOps::ordinary_get(self, obj, prop_name_si, receiver)
     }
     fn ordinary_set(
         &mut self, obj: &mut JsObject, prop_name_si: u32, val: JsValue, receiver: JsValue, strict: bool,
-    ) -> Result<(), String> {
+    ) -> Result<(), VmError> {
         // builtin 调用边界：写失败返回格式化 Err，不就地展开（见 ordinary_set_builtin）。
-        PropOps::ordinary_set_builtin(self, obj, prop_name_si, val, receiver, strict).map_err(|e| e.to_string())
+        PropOps::ordinary_set_builtin(self, obj, prop_name_si, val, receiver, strict)
     }
-    fn proxy_set_via_receiver(&mut self, receiver: &JsObject, prop_name_si: u32, val: JsValue) -> Result<bool, String> {
+    fn proxy_set_via_receiver(
+        &mut self, receiver: &JsObject, prop_name_si: u32, val: JsValue,
+    ) -> Result<bool, VmError> {
         // receiver 数据分支 consult：sloppy 口径（访问器 / 不可写数据静默返
         // false，不抛错），供 Reflect.set 的 receiver 臂投影为 false。
-        PropOps::proxy_set_via_receiver(self, receiver, prop_name_si, val, false, false).map_err(|e| e.to_string())
+        PropOps::proxy_set_via_receiver(self, receiver, prop_name_si, val, false, false)
     }
     fn proxy_call_trap(
         &mut self, proxy: &JsObject, trap_name_si: u32, args: &[JsValue],
-    ) -> Result<Option<JsValue>, String> {
-        <Vm as PropOps>::call_trap(self, proxy, trap_name_si, args).map_err(|e| e.to_string())
+    ) -> Result<Option<JsValue>, VmError> {
+        <Vm as PropOps>::call_trap(self, proxy, trap_name_si, args)
     }
-    fn proxy_trap_bool_result(&self, result: JsValue, trap_name: &str) -> Result<bool, String> {
-        <Vm as PropOps>::trap_bool_result(result, trap_name).map_err(|e| e.to_string())
+    fn proxy_trap_bool_result(&self, result: JsValue, trap_name: &str) -> Result<bool, VmError> {
+        <Vm as PropOps>::trap_bool_result(result, trap_name)
     }
-    fn get_prototype_of(&mut self, obj: &JsObject) -> Result<JsValue, String> {
+    fn get_prototype_of(&mut self, obj: &JsObject) -> Result<JsValue, VmError> {
         if !obj.is_proxy_obj() {
             return Ok(obj.proto());
         }
         // 代理路径：getPrototypeOf trap（实参 target），缺失落穿 target 的
         // [[GetPrototypeOf]]（target 自身为代理时经递归再路由）。
         let target = oxide_builtins_core::proxy::proxy_state_ref(obj).expect("状态盒").target;
-        match <Vm as PropOps>::call_trap(self, obj, self.perm_intern("getPrototypeOf"), &[target])
-            .map_err(|e| e.to_string())?
-        {
+        match <Vm as PropOps>::call_trap(self, obj, self.perm_intern("getPrototypeOf"), &[target])? {
             Some(result) => {
                 // 返值须为对象或 null（规范 10.5.3.1），否则 TypeError。
                 if !result.is_object() && !result.is_null() {
-                    return Err(oxide_runtime_api::format_error_message(
-                        "TypeError",
-                        "a [[GetPrototypeOf]] trap returned a non-object and non-null value",
+                    return Err(VmError::TypeError(
+                        "a [[GetPrototypeOf]] trap returned a non-object and non-null value".to_string(),
                     ));
                 }
                 // 不变量：target 不可扩展时，trap 结果须与 target 的
@@ -293,9 +293,9 @@ impl oxide_runtime_api::HostProperties for Vm {
                     // SAFETY: target 由构造器校验为非空对象指针。
                     let target_proto = self.get_prototype_of(unsafe { &*target.as_js_object_ptr() })?;
                     if !oxide_runtime_api::same_value(result, target_proto) {
-                        return Err(oxide_runtime_api::format_error_message(
-                            "TypeError",
-                            "a [[GetPrototypeOf]] trap returned a value different from the non-extensible target's prototype",
+                        return Err(VmError::TypeError(
+                            "a [[GetPrototypeOf]] trap returned a value different from the non-extensible target's prototype"
+                                .to_string(),
                         ));
                     }
                 }
@@ -305,7 +305,7 @@ impl oxide_runtime_api::HostProperties for Vm {
             None => self.get_prototype_of(unsafe { &*target.as_js_object_ptr() }),
         }
     }
-    fn set_prototype_of(&mut self, obj: &mut JsObject, proto: JsValue) -> Result<bool, String> {
+    fn set_prototype_of(&mut self, obj: &mut JsObject, proto: JsValue) -> Result<bool, VmError> {
         if !obj.is_proxy_obj() {
             // OrdinarySetPrototypeOf 步 2-4：新旧 SameValue 直接成功；不可扩展
             // 且新旧不同返回 false。
@@ -316,21 +316,19 @@ impl oxide_runtime_api::HostProperties for Vm {
                 Ok(()) => Ok(true),
                 // 成环（新原型已在原型链上）：规范返回 false，非错误。
                 Err("cyclic __proto__ value") => Ok(false),
-                Err(msg) => Err(oxide_runtime_api::format_error_message("TypeError", msg)),
+                Err(msg) => Err(VmError::Flattened(oxide_runtime_api::format_error_message("TypeError", msg))),
             };
         }
         // 代理路径：setPrototypeOf trap（实参 target、newProto），缺失落穿 target
         // 的 [[SetPrototypeOf]]（target 自身为代理时经递归再路由）。
         let target = oxide_builtins_core::proxy::proxy_state_ref(obj).expect("状态盒").target;
         let trap_result =
-            match <Vm as PropOps>::call_trap(self, obj, self.perm_intern("setPrototypeOf"), &[target, proto])
-                .map_err(|e| e.to_string())?
-            {
+            match <Vm as PropOps>::call_trap(self, obj, self.perm_intern("setPrototypeOf"), &[target, proto])? {
                 Some(r) => r,
                 // SAFETY: target 由构造器校验为非空对象指针。
                 None => return self.set_prototype_of(unsafe { &mut *target.as_js_object_ptr() }, proto),
             };
-        if !<Vm as PropOps>::trap_bool_result(trap_result, "setPrototypeOf").map_err(|e| e.to_string())? {
+        if !<Vm as PropOps>::trap_bool_result(trap_result, "setPrototypeOf")? {
             return Ok(false);
         }
         // 不变量：trap 报 true 且 target 不可扩展时，proto 须与 target 的
@@ -340,23 +338,23 @@ impl oxide_runtime_api::HostProperties for Vm {
             // SAFETY: target 由构造器校验为非空对象指针。
             let target_proto = self.get_prototype_of(unsafe { &*target.as_js_object_ptr() })?;
             if !oxide_runtime_api::same_value(proto, target_proto) {
-                return Err(oxide_runtime_api::format_error_message(
-                    "TypeError",
-                    "a [[SetPrototypeOf]] trap returned true for a non-extensible target with a different prototype",
+                return Err(VmError::TypeError(
+                    "a [[SetPrototypeOf]] trap returned true for a non-extensible target with a different prototype"
+                        .to_string(),
                 ));
             }
         }
         Ok(true)
     }
-    fn is_extensible(&mut self, obj: &JsObject) -> Result<bool, String> {
+    fn is_extensible(&mut self, obj: &JsObject) -> Result<bool, VmError> {
         if !obj.is_proxy_obj() {
             return Ok(obj.is_extensible());
         }
         // 代理路径：isExtensible trap 路由（实参 target，结果经布尔投影，
         // 报告须与 target 实际可扩展状态一致），缺失落穿 target。
-        oxide_builtins_core::object::proxy_is_extensible(self, obj).map_err(|e| e.to_string())
+        oxide_builtins_core::object::proxy_is_extensible(self, obj).map_err(|e| VmError::Flattened(e.to_string()))
     }
-    fn prevent_extensions(&mut self, obj: &mut JsObject) -> Result<bool, String> {
+    fn prevent_extensions(&mut self, obj: &mut JsObject) -> Result<bool, VmError> {
         if !obj.is_proxy_obj() {
             obj.set_extensible(false);
             // 不可扩展位是借池脏检查按世代判污染的盲区，bump 一次让残留可扩展状态被重建。
@@ -370,11 +368,11 @@ impl oxide_runtime_api::HostProperties for Vm {
             // 还原原始异常值入 uncaught 侧通道（保身份）。
             Err(exc) => {
                 self.last_uncaught_value = Some(exc);
-                Err(self.error_text(exc))
+                Err(VmError::Flattened(self.error_text(exc)))
             }
         }
     }
-    fn own_keys(&mut self, obj: &JsObject) -> Result<Vec<JsValue>, String> {
+    fn own_keys(&mut self, obj: &JsObject) -> Result<Vec<JsValue>, VmError> {
         match oxide_builtins_core::object::own_keys_proxy_aware(self, obj) {
             Ok((keys, _storage)) => {
                 let mut out = Vec::with_capacity(keys.len());
@@ -386,39 +384,39 @@ impl oxide_runtime_api::HostProperties for Vm {
             // 还原原始异常值入 uncaught 侧通道（保身份）。
             Err(exc) => {
                 self.last_uncaught_value = Some(exc);
-                Err(self.error_text(exc))
+                Err(VmError::Flattened(self.error_text(exc)))
             }
         }
     }
-    fn get_own_property_desc(&mut self, obj: &JsObject, key_si: u32) -> Result<Option<JsValue>, String> {
+    fn get_own_property_desc(&mut self, obj: &JsObject, key_si: u32) -> Result<Option<JsValue>, VmError> {
         match oxide_builtins_core::object::own_descriptor_value(self, obj, key_si) {
             Ok(desc) => Ok(desc),
             // 还原原始异常值入 uncaught 侧通道（保身份）。
             Err(exc) => {
                 self.last_uncaught_value = Some(exc);
-                Err(self.error_text(exc))
+                Err(VmError::Flattened(self.error_text(exc)))
             }
         }
     }
-    fn delete_own(&mut self, obj: &mut JsObject, key_si: u32) -> Result<bool, String> {
+    fn delete_own(&mut self, obj: &mut JsObject, key_si: u32) -> Result<bool, VmError> {
         match oxide_builtins_core::object::delete_own_property(self, obj, key_si) {
             Ok(deleted) => Ok(deleted),
             // 还原原始异常值入 uncaught 侧通道（保身份）。
             Err(exc) => {
                 self.last_uncaught_value = Some(exc);
-                Err(self.error_text(exc))
+                Err(VmError::Flattened(self.error_text(exc)))
             }
         }
     }
     fn define_data_property(
         &mut self, obj: &mut JsObject, prop_name_si: u32, val: JsValue, attributes: PropAttributes,
-    ) -> Result<(), String> {
-        PropOps::define_data_property(self, obj, prop_name_si, val, attributes).map_err(|e| e.to_string())
+    ) -> Result<(), VmError> {
+        PropOps::define_data_property(self, obj, prop_name_si, val, attributes)
     }
     fn define_accessor_property(
         &mut self, obj: &mut JsObject, prop_name_si: u32, get: JsValue, set: JsValue, attributes: PropAttributes,
-    ) -> Result<(), String> {
-        PropOps::define_accessor_property(self, obj, prop_name_si, get, set, attributes).map_err(|e| e.to_string())
+    ) -> Result<(), VmError> {
+        PropOps::define_accessor_property(self, obj, prop_name_si, get, set, attributes)
     }
     fn set_or_create_prop_value(&mut self, obj: &mut JsObject, prop_name_si: u32, val: JsValue) {
         PropOps::set_or_create_prop_value(self, obj, prop_name_si, val)
@@ -434,11 +432,11 @@ impl oxide_runtime_api::HostCoercion for Vm {
     }
     fn coerce_primitive_bounded(
         &mut self, value: JsValue, hint: oxide_runtime_api::ToPrimitiveHint,
-    ) -> Result<JsValue, String> {
-        self.coerce_primitive_bounded(value, hint).map_err(|e| e.to_string())
+    ) -> Result<JsValue, VmError> {
+        self.coerce_primitive_bounded(value, hint)
     }
-    fn coerce_number_bounded(&mut self, value: JsValue) -> Result<f64, String> {
-        self.coerce_number_bounded(value).map_err(|e| e.to_string())
+    fn coerce_number_bounded(&mut self, value: JsValue) -> Result<f64, VmError> {
+        self.coerce_number_bounded(value)
     }
 }
 
@@ -458,21 +456,19 @@ impl oxide_runtime_api::HostCalls for Vm {
     fn move_uncaught_to_pending_length(&mut self) {
         self.pending_length_exception = self.last_uncaught_value.take();
     }
-    fn call_function_sync(&mut self, callee: JsValue, receiver: JsValue, args: &[JsValue]) -> Result<JsValue, String> {
-        self.call_function_sync(callee, receiver, args).map_err(|e| e.to_string())
+    fn call_function_sync(&mut self, callee: JsValue, receiver: JsValue, args: &[JsValue]) -> Result<JsValue, VmError> {
+        self.call_function_sync(callee, receiver, args)
     }
-    fn evaluate_module_async(&mut self, callee: JsValue) -> Result<JsValue, String> {
+    fn evaluate_module_async(&mut self, callee: JsValue) -> Result<JsValue, VmError> {
         // 同步执行模块函数到首个挂起点：TLA 模块返 capability promise，同步模块返命名空间。
-        let result = self
-            .call_function_sync(callee, JsValue::undefined(), &[])
-            .map_err(|e| e.to_string())?;
+        let result = self.call_function_sync(callee, JsValue::undefined(), &[])?;
         // 返值为 promise（TLA 模块）：单次 drain 排空到静止，取结算值。
         if self.is_promise_value(result) {
             self.drain_microtasks();
             let obj = unsafe { &*result.as_js_object_ptr() };
             return match oxide_types::promise::promise_settled_value(obj) {
                 Some((true, value)) => Ok(value),
-                Some((false, reason)) => Err(self.error_text(reason)),
+                Some((false, reason)) => Err(VmError::Flattened(self.error_text(reason))),
                 // 宏任务挂起（drain 后仍 pending）：返 capability promise，不阻塞。
                 None => Ok(result),
             };
@@ -501,7 +497,7 @@ impl oxide_runtime_api::HostCalls for Vm {
         self.module_eval_states
             .insert(path.to_string(), ModuleEvalState { evaluated, namespace });
     }
-    fn ensure_deferred_ns_evaluation(&mut self, obj: &JsObject, key_si: Option<u32>) -> Result<(), String> {
+    fn ensure_deferred_ns_evaluation(&mut self, obj: &JsObject, key_si: Option<u32>) -> Result<(), VmError> {
         // 非 deferred module namespace 直接 no-op（热路径零成本）。
         if !obj.is_module_namespace() || !obj.is_deferred() {
             return Ok(());
@@ -525,7 +521,7 @@ impl oxide_runtime_api::HostCalls for Vm {
                 // 还原 uncaught 侧通道为缓存的原错误值，调用方（[[Get]] 等）
                 // 经 raise_call_error 原值重抛，保 sameValue 身份。
                 self.last_uncaught_value = Some(err);
-                return Err(self.error_text(err));
+                return Err(VmError::Flattened(self.error_text(err)));
             }
             return Ok(());
         }
@@ -533,14 +529,14 @@ impl oxide_runtime_api::HostCalls for Vm {
         // 标记在场即求值中 → TypeError；标记已清（祖先已求值完毕）按已求值处理。
         if state.module.is_undefined() {
             if self.evaluating_module.is_some() {
-                return Err(self.error_message_text("TypeError", "cyclic module evaluation"));
+                return Err(VmError::TypeError("cyclic module evaluation".to_string()));
             }
             state.evaluated = true;
             return Ok(());
         }
         // [[Module]] 为函数：标记等于本函数即自求值中（安全网）→ TypeError。
         if self.evaluating_module == Some(state.module) {
-            return Err(self.error_message_text("TypeError", "cyclic module evaluation"));
+            return Err(VmError::TypeError("cyclic module evaluation".to_string()));
         }
         // 提升求值过的 TLA 模块：per-module 状态已结算（或结算中），直接取缓存
         // 命名空间，防 `evaluate_module_async` 重跑模块函数（双求值）。
@@ -594,14 +590,14 @@ impl oxide_runtime_api::HostErrors for Vm {
     fn pc(&self) -> usize {
         self.pc
     }
-    fn checked_object_ptr(&mut self, val: JsValue, error_msg: &str) -> Result<Option<*mut JsObject>, String> {
-        self.checked_object_ptr(val, error_msg).map_err(|e| e.to_string())
+    fn checked_object_ptr(&mut self, val: JsValue, error_msg: &str) -> Result<Option<*mut JsObject>, VmError> {
+        self.checked_object_ptr(val, error_msg)
     }
-    fn raise_type_error(&mut self, msg: &str) -> Result<(), String> {
-        self.raise_type_error(msg).map_err(|e| e.to_string())
+    fn raise_type_error(&mut self, msg: &str) -> Result<(), VmError> {
+        self.raise_type_error(msg)
     }
-    fn raise_captured(&mut self, exc: JsValue) -> Result<(), String> {
-        self.raise_captured(exc).map_err(|e| e.to_string())
+    fn raise_captured(&mut self, exc: JsValue) -> Result<(), VmError> {
+        self.raise_captured(exc)
     }
     fn error_message_text(&self, kind: &str, msg: &str) -> String {
         self.error_message_text(kind, msg)
@@ -624,7 +620,7 @@ impl oxide_runtime_api::HostErrors for Vm {
         // 按严格处理（受限访问器对其抛错）。
         self.callee_module(obj).map(|m| m.is_strict).unwrap_or(true)
     }
-    fn function_is_restricted(&mut self, obj: &JsObject) -> Result<bool, String> {
+    fn function_is_restricted(&mut self, obj: &JsObject) -> Result<bool, VmError> {
         // 严格函数对象，或 [[Prototype]] 为三个动态函数原型之一（生成器 /
         // 异步 / 异步生成器函数）：caller/arguments 访问一律受限。原型经
         // [[GetPrototypeOf]] 路由取（代理函数对象经 getPrototypeOf trap）。
@@ -664,15 +660,13 @@ impl oxide_runtime_api::HostErrors for Vm {
 impl oxide_runtime_api::HostDynamicCompile for Vm {
     fn create_dynamic_function(
         &mut self, params: &[String], body: &str, is_generator: bool, is_async: bool,
-    ) -> Result<JsValue, String> {
+    ) -> Result<JsValue, VmError> {
         self.create_dynamic_function(params, body, is_generator, is_async)
-            .map_err(|e| e.to_string())
     }
     fn create_dynamic_script(
         &mut self, code: &str, form: EvalCallForm, caller_env: JsValue, with_chain: JsValue,
-    ) -> Result<JsValue, String> {
+    ) -> Result<JsValue, VmError> {
         self.create_dynamic_script(code, form, caller_env, with_chain)
-            .map_err(|e| e.to_string())
     }
 }
 

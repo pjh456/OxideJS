@@ -81,33 +81,37 @@ pub(crate) fn canonicalize_locale_list<H: VmHost>(vm: &mut H, locales: JsValue) 
         let s = to_string(locales);
         return Ok(vec![canonicalize_one(vm, &s)?]);
     }
-    let o_val = to_object(locales, vm).map_err(|e| engine_error(vm, &e))?;
+    let o_val = to_object(locales, vm).map_err(|e| engine_error(vm, &e.to_string()))?;
     let o_ptr = o_val.as_js_object_ptr();
     if o_ptr.is_null() {
         return Ok(Vec::new());
     }
     let o = unsafe { &*o_ptr };
     let length_si = vm.perm_intern("length");
-    let length_raw = vm.ordinary_get(o, length_si, o_val).map_err(|e| engine_error(vm, &e))?;
+    let length_raw = vm
+        .ordinary_get(o, length_si, o_val)
+        .map_err(|e| engine_error(vm, &e.to_string()))?;
     // LengthOfArrayLike：ToNumber 全程强制（symbol 抛 TypeError），再 ToLength。
-    let length_num = to_number_full(length_raw, vm).map_err(|e| engine_error(vm, &e))?;
+    let length_num = to_number_full(length_raw, vm).map_err(|e| engine_error(vm, &e.to_string()))?;
     let len = to_length(JsValue::float(length_num)) as usize;
 
     let mut raw: Vec<String> = Vec::new();
     for i in 0..len {
         let key = vm.new_string(&i.to_string());
         let key_si = vm.property_key_si(key);
-        let present = vm.has_property(o, key_si).map_err(|e| engine_error(vm, &e))?;
+        let present = vm.has_property(o, key_si).map_err(|e| engine_error(vm, &e.to_string()))?;
         if !present {
             continue;
         }
-        let next = vm.ordinary_get(o, key_si, o_val).map_err(|e| engine_error(vm, &e))?;
+        let next = vm
+            .ordinary_get(o, key_si, o_val)
+            .map_err(|e| engine_error(vm, &e.to_string()))?;
         // 元素须为字符串或对象（对象经 ToString 取标签，尊重自定义 toString）；
         // 其余类型（number/boolean/null/undefined/symbol）抛 TypeError。
         let s = if next.is_string() {
             to_string(next)
         } else if next.is_object() {
-            to_string_full(next, vm).map_err(|e| engine_error(vm, &e))?
+            to_string_full(next, vm).map_err(|e| engine_error(vm, &e.to_string()))?
         } else {
             return Err(oxide_runtime_api::error::create_type_error(vm, "locales must be strings"));
         };
@@ -268,7 +272,7 @@ const NUMBERING_SYSTEMS: &[&str] = &[
 /// 嵌入 blob；calendar / collation / numberingSystem 按 CLDR 49 钉死。
 pub fn supported_values_of<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let key = if args.len() < 2 { JsValue::undefined() } else { vm.reg(args[1]) };
-    let key_str = native_try!(to_string_full(key, vm).map_err(|e| engine_error(vm, &e)));
+    let key_str = native_try!(to_string_full(key, vm).map_err(|e| engine_error(vm, &e.to_string())));
     let values: Vec<String> = match key_str.as_str() {
         "calendar" => CALENDARS.iter().map(|s| s.to_string()).collect(),
         "collation" => COLLATIONS.iter().map(|s| s.to_string()).collect(),

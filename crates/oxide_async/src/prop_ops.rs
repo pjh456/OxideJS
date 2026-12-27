@@ -958,7 +958,7 @@ impl PropOps for Vm {
             // deferred namespace 求值触发（symbol-like 键内部 no-op）：链上每层
             // 独立判定，`key in obj`（obj 原型为 deferred ns）在 ns 层触发。
             if let Err(msg) = self.ensure_deferred_ns_evaluation(obj, Some(prop_name_si)) {
-                self.raise_call_error(&msg.into())?;
+                self.raise_call_error(&msg)?;
                 return Ok(false);
             }
             if obj.is_array() && prop_name_si == length_si {

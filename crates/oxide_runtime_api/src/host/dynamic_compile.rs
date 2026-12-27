@@ -1,5 +1,6 @@
 //! 动态编译子 trait。
 
+use oxide_types::error::VmError;
 use oxide_types::value::JsValue;
 
 use super::EvalCallForm;
@@ -14,7 +15,7 @@ pub trait HostDynamicCompile {
     /// 编译或解析失败返回 `Err`，由调用方转为 `SyntaxError`。
     fn create_dynamic_function(
         &mut self, params: &[String], body: &str, is_generator: bool, is_async: bool,
-    ) -> Result<JsValue, String>;
+    ) -> Result<JsValue, VmError>;
     /// 动态编译脚本（`eval` 字符串模式）：按脚本模式编译，var/函数声明落全局对象。
     /// `form` 决定严格性路由：`Direct` 时调用方严格性前置为 `"use strict"` 指令，
     /// `Indirect` 时不前置（源码自带指令由编译器自行判定）。
@@ -24,5 +25,5 @@ pub trait HostDynamicCompile {
     /// 编译或解析失败返回 `Err`，由调用方转为 `SyntaxError`。
     fn create_dynamic_script(
         &mut self, code: &str, form: EvalCallForm, caller_env: JsValue, with_chain: JsValue,
-    ) -> Result<JsValue, String>;
+    ) -> Result<JsValue, VmError>;
 }

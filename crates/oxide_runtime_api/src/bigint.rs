@@ -245,6 +245,6 @@ fn to_bigint<H: VmHost>(vm: &mut H, val: JsValue) -> Result<JsValue, JsValue> {
         Ok(v) => Ok(v),
         Err(e) => Err(vm
             .take_uncaught_value()
-            .unwrap_or_else(|| crate::error::create_from_text(vm, &e))),
+            .unwrap_or_else(|| crate::error::create_from_text(vm, &e.to_string()))),
     }
 }

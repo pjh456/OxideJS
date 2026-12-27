@@ -2008,6 +2008,7 @@ name = "oxide_compiler_api"
 version = "0.21.86"
 dependencies = [
  "oxide_bytecode",
+ "oxide_diag",
 ]
 
 [[package]]
@@ -2224,6 +2225,7 @@ dependencies = [
  "oxide_cfg",
  "oxide_compiler",
  "oxide_dce",
+ "oxide_diag",
  "oxide_emit",
  "oxide_ir",
  "oxide_liveness",

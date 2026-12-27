@@ -103,7 +103,7 @@ fn to_index<H: VmHost>(vm: &mut H, value: JsValue) -> Result<usize, JsValue> {
     }
     let n = match vm.coerce_number_bounded(value) {
         Ok(n) => n,
-        Err(err) => return Err(oxide_runtime_api::engine_error(vm, &err)),
+        Err(err) => return Err(oxide_runtime_api::engine_error(vm, &err.to_string())),
     };
     // ToLength 夹取到 2^53-1：≥ 2^53 的整数与夹取值不可同值，拒绝。
     oxide_runtime_api::error::to_index_range(vm, n, "invalid ArrayBuffer length", 9_007_199_254_740_992.0_f64)
@@ -114,7 +114,7 @@ fn to_index<H: VmHost>(vm: &mut H, value: JsValue) -> Result<usize, JsValue> {
 fn to_integer_or_infinity<H: VmHost>(vm: &mut H, value: JsValue) -> Result<f64, JsValue> {
     let n = match vm.coerce_number_bounded(value) {
         Ok(n) => n,
-        Err(err) => return Err(oxide_runtime_api::engine_error(vm, &err)),
+        Err(err) => return Err(oxide_runtime_api::engine_error(vm, &err.to_string())),
     };
     Ok(if n.is_nan() { 0.0 } else { n.trunc() })
 }
@@ -354,7 +354,7 @@ pub fn shared_array_buffer_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> Na
             let si = vm.perm_intern("maxByteLength");
             let max_val = match vm.ordinary_get(options_obj, si, options) {
                 Ok(v) => v,
-                Err(err) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &err)),
+                Err(err) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &err.to_string())),
             };
             if max_val.is_undefined() {
                 None
@@ -384,7 +384,7 @@ pub fn shared_array_buffer_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> Na
         let proto_si = vm.perm_intern("prototype");
         let proto_val = match vm.ordinary_get(nt_obj, proto_si, new_target) {
             Ok(v) => v,
-            Err(err) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &err)),
+            Err(err) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &err.to_string())),
         };
         if proto_val.is_object() {
             proto_val
@@ -682,7 +682,7 @@ pub fn array_buffer_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeRes
             let si = vm.perm_intern("maxByteLength");
             let max_val = match vm.ordinary_get(options_obj, si, options) {
                 Ok(v) => v,
-                Err(err) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &err)),
+                Err(err) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &err.to_string())),
             };
             if max_val.is_undefined() {
                 None
@@ -709,7 +709,7 @@ pub fn array_buffer_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeRes
         let proto_si = vm.perm_intern("prototype");
         let proto_val = match vm.ordinary_get(nt_obj, proto_si, new_target) {
             Ok(v) => v,
-            Err(err) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &err)),
+            Err(err) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &err.to_string())),
         };
         if proto_val.is_object() {
             proto_val
@@ -735,7 +735,7 @@ pub fn array_buffer_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeRes
             JsValue::int(max as i32),
             oxide_types::object::PropAttributes::new(false, false, false),
         ) {
-            return NativeResult::Err(oxide_runtime_api::engine_error(vm, &err));
+            return NativeResult::Err(oxide_runtime_api::engine_error(vm, &err.to_string()));
         }
     }
     NativeResult::Ok(JsValue::from_js_object(obj_ptr))
@@ -910,7 +910,7 @@ fn ab_species_constructor<H: VmHost>(vm: &mut H, o_val: JsValue, default_ctor: J
     let ctor_key = vm.perm_intern("constructor");
     let c = match vm.ordinary_get(o_obj, ctor_key, o_val) {
         Ok(v) => v,
-        Err(msg) => return Err(oxide_runtime_api::engine_error(vm, &msg)),
+        Err(msg) => return Err(oxide_runtime_api::engine_error(vm, &msg.to_string())),
     };
     if c.is_undefined() {
         return Ok(default_ctor);
@@ -921,7 +921,7 @@ fn ab_species_constructor<H: VmHost>(vm: &mut H, o_val: JsValue, default_ctor: J
     let species_key = encode_symbol_key(vm.realm_id(), WELL_KNOWN_SYMBOL_SPECIES);
     let s = match vm.ordinary_get(unsafe { &*c.as_js_object_ptr() }, species_key, c) {
         Ok(v) => v,
-        Err(msg) => return Err(oxide_runtime_api::engine_error(vm, &msg)),
+        Err(msg) => return Err(oxide_runtime_api::engine_error(vm, &msg.to_string())),
     };
     let s = if s.is_null() { JsValue::undefined() } else { s };
     if s.is_undefined() {
@@ -1107,7 +1107,7 @@ pub fn array_buffer_slice_to_immutable<H: VmHost>(vm: &mut H, args: &[u8]) -> Na
     let proto_si = vm.perm_intern("prototype");
     let proto_val = match vm.ordinary_get(ctor_obj, proto_si, ctor_val) {
         Ok(v) => v,
-        Err(msg) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &msg)),
+        Err(msg) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &msg.to_string())),
     };
     let proto = if proto_val.is_object() { proto_val } else { default_array_buffer_proto(vm) };
     // proto 读窗口可 detach/收缩/晋升源：再重取载荷重检 detached 与在界，

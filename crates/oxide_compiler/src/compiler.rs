@@ -1,6 +1,7 @@
 //! 编译入口：`Compiler::compile` 串联 emit 与 lowering。
 
 use oxide_bytecode::module::CompiledModule;
+use oxide_diag::CompileError;
 use oxide_emit::Emitter;
 use oxide_ir::lower::lower_owned;
 
@@ -118,7 +119,7 @@ impl Compiler {
     }
 
     /// 编译整个 script program：AST → IR（`Emitter::emit_program`）→ 统一 IR 管线。
-    pub fn compile(&self, program: &oxide_parser::Program) -> Result<CompiledModule, String> {
+    pub fn compile(&self, program: &oxide_parser::Program) -> Result<CompiledModule, CompileError> {
         compiler_debug!("compile: starting...");
         let ir = Emitter::new()
             .with_source_encoded(self.is_source_encoded)
@@ -135,7 +136,7 @@ impl Compiler {
     pub fn compile_module(
         &self, program: &oxide_parser::Program, module_path: &str,
         loader: &mut dyn oxide_emit::module::ModuleSourceLoader,
-    ) -> Result<CompiledModule, String> {
+    ) -> Result<CompiledModule, CompileError> {
         compiler_debug!("compile_module: starting...");
         let ir = Emitter::new().emit_program_module(program, module_path, loader)?;
         let mut module = self.compile_ir(ir)?;
@@ -148,7 +149,7 @@ impl Compiler {
     ///
     /// 零删除复用由版本号缓存吸收：DCE 零删除把 Pass A CFG 种子进缓存，精确 DCE
     /// 零删除不动版本号，第三轮活集在版本推进后自然重建。
-    fn compile_ir(&self, ir: oxide_ir::IRFunction) -> Result<CompiledModule, String> {
+    fn compile_ir(&self, ir: oxide_ir::IRFunction) -> Result<CompiledModule, CompileError> {
         compiler_debug!("compile_ir: after emit {} insts", ir.insts.len());
         let mut pm = crate::pipeline::PassManager::new(ir);
         // 常量折叠：单向前扫常量传播加就地改写，接在 emit 与 DCE 之间。
@@ -179,7 +180,7 @@ impl Compiler {
             compiler_debug!("compile: after regalloc {} insts", pm.ir().insts.len());
         }
         compiler_debug!("compile: done, {} instructions", pm.ir().insts.len());
-        let mut module = lower_owned(pm.into_ir())?;
+        let mut module = lower_owned(pm.into_ir()).map_err(|e| CompileError::Unsupported { detail: e })?;
         crate::flatten::flatten_submodules(&mut module);
         Ok(module)
     }

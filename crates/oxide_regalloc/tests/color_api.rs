@@ -12,7 +12,9 @@ fn empty_function() -> IRFunction {
     IRFunction::new()
 }
 
-fn color_of(insts: Vec<Inst>, param_layout: ParamLayout, nested: Vec<IRFunction>) -> Result<AllocMap, String> {
+fn color_of(
+    insts: Vec<Inst>, param_layout: ParamLayout, nested: Vec<IRFunction>,
+) -> Result<AllocMap, oxide_diag::CompileError> {
     let mut f = empty_function();
     f.insts = insts;
     f.param_layout = param_layout;
@@ -152,7 +154,10 @@ fn uncolorable_returns_error() {
     ];
     let result = color_of(insts, ParamLayout { base: 0, count: 0 }, Vec::new());
     assert!(result.is_err(), "单点活度 ≥ k 应报 Err");
-    assert!(result.unwrap_err().contains("too many registers"), "Err 消息应含 too many registers");
+    assert!(
+        result.unwrap_err().to_string().contains("too many registers"),
+        "Err 消息应含 too many registers"
+    );
 }
 
 #[test]

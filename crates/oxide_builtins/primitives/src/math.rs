@@ -226,7 +226,7 @@ pub fn math_hypot<
         let v = vm.native_arg_at(args, i);
         match to_number_full(v, vm) {
             Ok(x) => vals.push(x),
-            Err(e) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &e)),
+            Err(e) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &e.to_string())),
         }
     }
     if vals.is_empty() {
@@ -387,7 +387,7 @@ fn to_number_all<
         let v = vm.native_arg_at(args, i);
         match to_number_full(v, vm) {
             Ok(x) => vals.push(x),
-            Err(e) => return Err(oxide_runtime_api::engine_error(vm, &e)),
+            Err(e) => return Err(oxide_runtime_api::engine_error(vm, &e.to_string())),
         }
     }
     Ok(vals)

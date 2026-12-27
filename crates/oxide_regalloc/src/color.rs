@@ -10,6 +10,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use oxide_diag::CompileError;
 use oxide_ir::IRFunction;
 use oxide_liveness::LiveInfo;
 
@@ -17,7 +18,7 @@ use crate::alloc_map::{Alloc, AllocMap, FreshKind, FreshVreg, SpillPlan};
 use crate::graph::{self, InterferenceGraph};
 
 /// 主染色循环：产出 AllocMap。
-pub(super) fn run(f: &IRFunction, live: &LiveInfo) -> Result<AllocMap, String> {
+pub(super) fn run(f: &IRFunction, live: &LiveInfo) -> Result<AllocMap, CompileError> {
     let max_param = if f.param_layout.count == 0 {
         0
     } else {
@@ -40,7 +41,9 @@ pub(super) fn run(f: &IRFunction, live: &LiveInfo) -> Result<AllocMap, String> {
         for v in failed {
             if fresh.iter().any(|fr| fr.id == v) {
                 // 单点活度 ≥ k：无可行染色（消息与 lower 逐字一致）
-                return Err("RangeError: function body uses too many registers (max 253)".into());
+                return Err(CompileError::Unsupported {
+                    detail: "RangeError: function body uses too many registers (max 253)".to_string(),
+                });
             }
             // 真实 vreg 溢出：按 def/use 点拆成单点活度 fresh，重建图重试
             spill_set.push(v);
@@ -156,7 +159,7 @@ fn kemp_and_select(graph: &InterferenceGraph) -> (BTreeMap<u32, u32>, Vec<u32>) 
 fn assemble(
     colors: BTreeMap<u32, u32>, spill_set: Vec<u32>, fresh: Vec<FreshVreg>, slot_for_vreg: BTreeMap<u32, u16>,
     arg_window_base: u32,
-) -> Result<AllocMap, String> {
+) -> Result<AllocMap, CompileError> {
     let mut map = BTreeMap::new();
     // 已染色 vreg（含 fresh）→ Phys
     for (v, c) in &colors {

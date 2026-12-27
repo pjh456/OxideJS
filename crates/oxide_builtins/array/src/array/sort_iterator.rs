@@ -148,7 +148,7 @@ const ARRAY_ITER_KIND_PROP: &str = "__kind__";
 pub fn make_array_iterator<H: VmHost>(vm: &mut H, this_val: JsValue, kind: i32) -> Result<JsValue, JsValue> {
     let target = match oxide_runtime_api::to_object(this_val, vm) {
         Ok(v) => v,
-        Err(msg) => return Err(array_type_error(vm, &msg)),
+        Err(msg) => return Err(array_type_error(vm, &msg.to_string())),
     };
     let array_iter_proto = vm.builtin_proto(ProtoKind::ArrayIteratorProto);
     let iter = vm.alloc_object(JsObject::new_empty(EMPTY_SHAPE_ID, JsValue::from_js_object(array_iter_proto)));
@@ -260,7 +260,7 @@ pub fn array_iterator_next<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
             _ => element,
         };
         if let Err(msg) = vm.ordinary_set(iter, index_si, JsValue::int(index + 1), this_val, true) {
-            return NativeResult::Err(oxide_runtime_api::from_engine_error(vm, &msg));
+            return NativeResult::Err(oxide_runtime_api::from_engine_error(vm, &msg.to_string()));
         }
         return NativeResult::Ok(oxide_builtins_iterators::iterator::make_iter_result(vm, value, false));
     }
@@ -270,7 +270,7 @@ pub fn array_iterator_next<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let len_val = match vm.ordinary_get(target_obj, length_si, target) {
         Ok(v) => v,
         // length 是访问器时 getter 抛出的原始值在侧通道里，先取原值再按文本兜底。
-        Err(err) => return NativeResult::Err(oxide_runtime_api::from_engine_error(vm, &err)),
+        Err(err) => return NativeResult::Err(oxide_runtime_api::from_engine_error(vm, &err.to_string())),
     };
     let len_num = vm.coerce_number_bounded(len_val).unwrap_or(0.0);
     let len = if !len_num.is_finite() || len_num <= 0.0 { 0 } else { len_num as usize };
@@ -294,7 +294,7 @@ pub fn array_iterator_next<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         _ => element,
     };
     if let Err(msg) = vm.ordinary_set(iter, index_si, JsValue::int(index + 1), this_val, true) {
-        return NativeResult::Err(oxide_runtime_api::from_engine_error(vm, &msg));
+        return NativeResult::Err(oxide_runtime_api::from_engine_error(vm, &msg.to_string()));
     }
     NativeResult::Ok(oxide_builtins_iterators::iterator::make_iter_result(vm, value, false))
 }

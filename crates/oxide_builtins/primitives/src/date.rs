@@ -262,7 +262,7 @@ fn finish_local_setter(obj: &mut JsObject, ts: f64) -> NativeResult {
 fn date_arg_number<H: VmHost>(vm: &mut H, val: JsValue) -> Result<f64, JsValue> {
     match oxide_runtime_api::to_number_full(val, vm) {
         Ok(n) => Ok(n),
-        Err(e) => Err(oxide_runtime_api::engine_error(vm, &e)),
+        Err(e) => Err(oxide_runtime_api::engine_error(vm, &e.to_string())),
     }
 }
 
@@ -802,7 +802,7 @@ pub fn date_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
                     if let Some(exc) = vm.take_uncaught_value() {
                         return NativeResult::Err(exc);
                     }
-                    return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &msg));
+                    return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &msg.to_string()));
                 }
             };
             if v.is_string() {
@@ -841,7 +841,7 @@ pub fn date_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
                 if let Some(exc) = vm.take_uncaught_value() {
                     return NativeResult::Err(exc);
                 }
-                return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &msg));
+                return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &msg.to_string()));
             }
         }
     } else {
@@ -1614,7 +1614,7 @@ pub fn date_to_json<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
             if let Some(exc) = vm.take_uncaught_value() {
                 return NativeResult::Err(exc);
             }
-            return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &msg));
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &msg.to_string()));
         }
     };
     vm.set_reg(0, o_val);
@@ -1625,7 +1625,7 @@ pub fn date_to_json<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
             if let Some(exc) = vm.take_uncaught_value() {
                 return NativeResult::Err(exc);
             }
-            return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &msg));
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &msg.to_string()));
         }
     };
     // 有限性检查仅对 Number 结果生效：tv 为非有限 Number 返回 null；
@@ -1648,7 +1648,7 @@ pub fn date_to_json<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
             if let Some(exc) = vm.take_uncaught_value() {
                 return NativeResult::Err(exc);
             }
-            return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &msg));
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &msg.to_string()));
         }
     };
     if !oxide_runtime_api::is_callable(method) {
@@ -1660,7 +1660,7 @@ pub fn date_to_json<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
             if let Some(exc) = vm.take_uncaught_value() {
                 return NativeResult::Err(exc);
             }
-            return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &msg));
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &msg.to_string()));
         }
     };
     NativeResult::Ok(result)
@@ -1773,7 +1773,7 @@ fn ordinary_to_primitive<H: VmHost>(vm: &mut H, obj: &JsObject, this_val: JsValu
             Err(msg) => {
                 return NativeResult::Err(
                     vm.take_uncaught_value()
-                        .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &msg)),
+                        .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &msg.to_string())),
                 );
             }
         };
@@ -1788,7 +1788,7 @@ fn ordinary_to_primitive<H: VmHost>(vm: &mut H, obj: &JsObject, this_val: JsValu
             Err(msg) => {
                 return NativeResult::Err(
                     vm.take_uncaught_value()
-                        .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &msg)),
+                        .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &msg.to_string())),
                 );
             }
         };

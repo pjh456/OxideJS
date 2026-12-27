@@ -140,7 +140,7 @@ pub(crate) fn to_length_value<H: VmHost>(vm: &mut H, val: JsValue) -> Result<usi
             if let Some(exc) = vm.take_uncaught_value() {
                 return Err(exc);
             }
-            return Err(oxide_runtime_api::error::create_from_text(vm, &e));
+            return Err(oxide_runtime_api::error::create_from_text(vm, &e.to_string()));
         }
     };
     let len = if n.is_nan() || n <= 0.0 { 0.0 } else { n.min(9_007_199_254_740_991.0) };
@@ -158,7 +158,7 @@ fn set_last_index<H: VmHost>(
     // setter 抛错优先恢复 uncaught 原异常值（与 rx_set_prop 同口径）。
     match vm.ordinary_set(unsafe { &mut *re_ptr }, li_si, JsValue::int(index as i32), this_val, true) {
         Ok(()) => Ok(()),
-        Err(err) => Err(oxide_runtime_api::engine_error(vm, &err)),
+        Err(err) => Err(oxide_runtime_api::engine_error(vm, &err.to_string())),
     }
 }
 
@@ -195,7 +195,7 @@ pub(crate) fn rx_set_prop<H: VmHost>(
     // uncaught，经格式化文本的 "TypeError: " 前缀恢复种类。
     match vm.ordinary_set(unsafe { &mut *obj }, si, val, this_val, true) {
         Ok(()) => Ok(()),
-        Err(err) => Err(oxide_runtime_api::engine_error(vm, &err)),
+        Err(err) => Err(oxide_runtime_api::engine_error(vm, &err.to_string())),
     }
 }
 
@@ -206,7 +206,7 @@ pub fn rx_get_flags<H: VmHost>(vm: &mut H, rx: *mut JsObject, this_val: JsValue)
     // 回退文案用原始文本（"TypeError: " 前缀恢复错误种类）。
     let s = match oxide_runtime_api::to_string_value_full(val, vm) {
         Ok(v) => v,
-        Err(e) => return Err(oxide_runtime_api::engine_error(vm, &e)),
+        Err(e) => return Err(oxide_runtime_api::engine_error(vm, &e.to_string())),
     };
     Ok(String::from_utf16_lossy(&vm.string_units(s)))
 }
@@ -426,7 +426,7 @@ pub fn regexp_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
             };
             let flags = match oxide_runtime_api::to_string_value_full(flags_val, vm) {
                 Ok(v) => v,
-                Err(e) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &e)),
+                Err(e) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &e.to_string())),
             };
             (vm.string_units(source).into_owned(), vm.string_units(flags).into_owned())
         } else {
@@ -437,13 +437,13 @@ pub fn regexp_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
                 match oxide_runtime_api::to_units_full(pattern_val, vm) {
                     Ok(u) => u,
                     // ToPrimitive 调 toString 抛错时原异常值留在 uncaught 槽，优先恢复。
-                    Err(e) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &e)),
+                    Err(e) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &e.to_string())),
                 }
             };
             let f = if args.len() >= 3 {
                 match oxide_runtime_api::to_units_full(vm.reg(args[2]), vm) {
                     Ok(u) => u,
-                    Err(e) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &e)),
+                    Err(e) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &e.to_string())),
                 }
             } else {
                 Vec::<u16>::new()
@@ -997,7 +997,7 @@ fn to_pattern_units<H: VmHost>(vm: &mut H, val: JsValue) -> Result<Vec<u16>, JsV
     }
     match oxide_runtime_api::to_units_full(val, vm) {
         Ok(u) => Ok(u),
-        Err(e) => Err(oxide_runtime_api::engine_error(vm, &e)),
+        Err(e) => Err(oxide_runtime_api::engine_error(vm, &e.to_string())),
     }
 }
 
@@ -1811,7 +1811,7 @@ fn build_substitution_record<H: VmHost>(
     let index_val = rx_get_prop(vm, result_ptr, "index", result)?;
     let num = match oxide_runtime_api::to_number_full(index_val, vm) {
         Ok(n) => n,
-        Err(e) => return Err(oxide_runtime_api::engine_error(vm, &e)),
+        Err(e) => return Err(oxide_runtime_api::engine_error(vm, &e.to_string())),
     };
     let n = oxide_runtime_api::to_integer_or_infinity(JsValue::float(num));
     let position = if n.is_nan() || n <= 0.0 { 0 } else { n.min(length_s as f64) as usize };

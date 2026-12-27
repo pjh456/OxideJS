@@ -1,5 +1,6 @@
 //! 调用基础设施子 trait：函数调用、构造调用、模块求值与异常槽协议。
 
+use oxide_types::error::VmError;
 use oxide_types::object::JsObject;
 use oxide_types::value::JsValue;
 
@@ -7,7 +8,7 @@ use super::ModuleEvalState;
 
 /// 调用基础设施：调用、构造、模块求值、异常槽。
 pub trait HostCalls {
-    fn call_function_sync(&mut self, callee: JsValue, receiver: JsValue, args: &[JsValue]) -> Result<JsValue, String>;
+    fn call_function_sync(&mut self, callee: JsValue, receiver: JsValue, args: &[JsValue]) -> Result<JsValue, VmError>;
     /// 异步模块求值驱动：同步执行模块函数到静止并取结算命名空间。
     ///
     /// # 步骤
@@ -22,7 +23,7 @@ pub trait HostCalls {
     ///
     /// # 副作用
     /// - 可能执行用户模块代码（含分配与 GC）；drain 排空微任务队列。
-    fn evaluate_module_async(&mut self, callee: JsValue) -> Result<JsValue, String>;
+    fn evaluate_module_async(&mut self, callee: JsValue) -> Result<JsValue, VmError>;
     /// 是否原生 Promise 对象（capability promise 判定）。
     fn is_promise_value(&self, v: JsValue) -> bool;
     /// 取 promise 结算值：`Some((is_fulfilled, value))`，pending 返 `None`。
@@ -51,7 +52,7 @@ pub trait HostCalls {
     /// # 副作用
     /// - 写状态盒 `[[Evaluated]]` / `[[Namespace]]` / 失败错误缓存；可能执行用户
     ///   模块代码（含分配与 GC）。
-    fn ensure_deferred_ns_evaluation(&mut self, obj: &JsObject, key_si: Option<u32>) -> Result<(), String>;
+    fn ensure_deferred_ns_evaluation(&mut self, obj: &JsObject, key_si: Option<u32>) -> Result<(), VmError>;
     /// 读「正在求值模块」cyclic 守卫标记（`None` = 无模块求值中）。
     fn evaluating_module(&self) -> Option<JsValue>;
     /// 置「正在求值模块」cyclic 守卫标记（save/restore 由调用方负责）。

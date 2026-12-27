@@ -3,6 +3,7 @@
 
 use oxide_bytecode::module::CompiledModule;
 use oxide_compiler_api::{CompilerService, ModuleSourceLoader};
+use oxide_diag::CompileError;
 use oxide_parser::Program;
 
 use crate::compiler::Compiler;
@@ -12,7 +13,7 @@ use crate::compiler::Compiler;
 pub struct DefaultCompilerService;
 
 impl CompilerService for DefaultCompilerService {
-    fn compile_script(&self, source: &str) -> Result<CompiledModule, String> {
+    fn compile_script(&self, source: &str) -> Result<CompiledModule, CompileError> {
         // 线程本地分配器：AST 节点经 oxc bump 分配器分配，编译完成即弃。
         oxide_parser::with_parse_allocator(|allocator| {
             let program = parse_program(allocator, source)?;
@@ -24,13 +25,15 @@ impl CompilerService for DefaultCompilerService {
 
     fn compile_eval_script(
         &self, source: &str, has_eval_env: bool, with_chain_len: usize, chain_inner: bool, super_derived: bool,
-    ) -> Result<CompiledModule, String> {
+    ) -> Result<CompiledModule, CompileError> {
         oxide_parser::with_parse_allocator(|allocator| {
             let program = parse_program(allocator, source)?;
             // eval 代码是脚本：import/export 声明不得出现（规范 Script 产生式），
             // 按模块解析命中即 SyntaxError（既有包装臂转成 JS 异常）。
             if program.source_type.is_module() {
-                return Err("eval code may not contain import or export declarations".to_string());
+                return Err(CompileError::Unsupported {
+                    detail: "eval code may not contain import or export declarations".to_string(),
+                });
             }
             // eval 脚本：顶层 var/function 声明落全局属性 configurable:true；
             // 携带调用方词法环境时声明合成形参接收环境对象；携带调用方 with 链
@@ -48,7 +51,7 @@ impl CompilerService for DefaultCompilerService {
 
     fn compile_module(
         &self, source: &str, module_path: &str, loader: &mut dyn ModuleSourceLoader,
-    ) -> Result<CompiledModule, String> {
+    ) -> Result<CompiledModule, CompileError> {
         // 模块源按磁盘文件读入（非 source_encoded 形态），故不设 source_encoded。
         oxide_parser::with_parse_allocator(|allocator| {
             let program = parse_module_program(allocator, source)?;
@@ -60,9 +63,12 @@ impl CompilerService for DefaultCompilerService {
 }
 
 /// 按 ES module 文法解析源码，解析错误各条消息换行拼接为单一错误串。
-fn parse_module_program<'a>(allocator: &'a oxide_parser::Allocator, source: &'a str) -> Result<Program<'a>, String> {
-    oxide_parser::parse_module(allocator, source)
-        .map_err(|errs| errs.into_iter().map(|e| e.message).collect::<Vec<_>>().join("\n"))
+fn parse_module_program<'a>(
+    allocator: &'a oxide_parser::Allocator, source: &'a str,
+) -> Result<Program<'a>, CompileError> {
+    oxide_parser::parse_module(allocator, source).map_err(|errs| CompileError::Unsupported {
+        detail: errs.into_iter().map(|e| e.message).collect::<Vec<_>>().join("\n"),
+    })
 }
 
 /// 把 `oxide_compiler_api` 的模块加载器适配为 `oxide_emit` 的加载器：
@@ -78,7 +84,7 @@ impl oxide_emit::module::ModuleSourceLoader for EmitLoaderAdapter<'_> {
         let (source, path) = self
             .inner
             .resolve(base_dir, specifier)
-            .map_err(|err| oxide_diag::CompileError::Unsupported { detail: err })?;
+            .map_err(|err| oxide_diag::CompileError::Unsupported { detail: err.to_string() })?;
         Ok(oxide_emit::module::ResolvedModule {
             source,
             path,
@@ -88,7 +94,8 @@ impl oxide_emit::module::ModuleSourceLoader for EmitLoaderAdapter<'_> {
 }
 
 /// 解析源码，解析错误各条消息换行拼接为单一错误串。
-fn parse_program<'a>(allocator: &'a oxide_parser::Allocator, source: &'a str) -> Result<Program<'a>, String> {
-    oxide_parser::parse(allocator, source)
-        .map_err(|errs| errs.into_iter().map(|e| e.message).collect::<Vec<_>>().join("\n"))
+fn parse_program<'a>(allocator: &'a oxide_parser::Allocator, source: &'a str) -> Result<Program<'a>, CompileError> {
+    oxide_parser::parse(allocator, source).map_err(|errs| CompileError::Unsupported {
+        detail: errs.into_iter().map(|e| e.message).collect::<Vec<_>>().join("\n"),
+    })
 }

@@ -71,15 +71,15 @@ fn dynamic_function_core<H: VmHost>(vm: &mut H, arg_regs: &[u8], is_generator: b
 
     match vm.create_dynamic_function(&params, &body, is_generator, is_async) {
         Ok(func) => NativeResult::Ok(func),
-        Err(msg) => NativeResult::Err(oxide_runtime_api::error::create_syntax_error(vm, &msg)),
+        Err(msg) => NativeResult::Err(oxide_runtime_api::error::create_syntax_error(vm, &msg.to_string())),
     }
 }
 
 /// 把 ToString 强制转换错误转成可抛异常值：用户回调抛出的原始值优先原样传播
 /// （经 `last_uncaught_value` 侧通道），否则按普通 TypeError 处理。
-fn to_string_error_value<H: VmHost>(vm: &mut H, msg: &str) -> JsValue {
+fn to_string_error_value<H: VmHost>(vm: &mut H, msg: &oxide_types::error::VmError) -> JsValue {
     vm.take_uncaught_value()
-        .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, msg))
+        .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &msg.to_string()))
 }
 
 /// `Function.prototype[Symbol.hasInstance]`：OrdinaryHasInstance 语义，供
@@ -339,7 +339,7 @@ pub fn function_bind<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         // 传播读后重取包装器指针。
         let wrapper_ref = &mut *wrapper;
         if let Err(e) = vm.define_data_property(wrapper_ref, length_si, length_val, attrs) {
-            return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &e));
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &e.to_string()));
         }
         // name：传播 Get（getter 抛错原值传播），非字符串 → 空串。
         let target_obj = &*target_val.as_js_object_ptr();
@@ -351,7 +351,7 @@ pub fn function_bind<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         // 传播读后重取包装器指针。
         let wrapper_ref = &mut *wrapper;
         if let Err(e) = vm.define_data_property(wrapper_ref, name_si, name_val, attrs) {
-            return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &e));
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &e.to_string()));
         }
     }
     // 绑定状态（[target, thisArg, ...boundArgs]）存独立状态对象：命名属性存储与
@@ -370,7 +370,7 @@ pub fn function_bind<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     }
     let state_si = vm.perm_intern("\u{0}bound-state");
     if let Err(e) = vm.define_data_property(unsafe { &mut *wrapper }, state_si, JsValue::from_js_object(state), attrs) {
-        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &e));
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &e.to_string()));
     }
 
     NativeResult::Ok(JsValue::from_js_object(wrapper))

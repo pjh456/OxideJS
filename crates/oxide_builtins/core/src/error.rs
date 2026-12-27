@@ -112,7 +112,7 @@ pub fn install_error_cause<H: VmHost>(host: &mut H, obj: *mut JsObject, options:
     }
     let cause = match host.ordinary_get(opts, si, options) {
         Ok(v) => v,
-        Err(e) => return NativeResult::Err(engine_error(host, &e)),
+        Err(e) => return NativeResult::Err(engine_error(host, &e.to_string())),
     };
     set_own_data_prop(host, obj, "cause", cause);
     NativeResult::Ok(JsValue::undefined())
@@ -216,18 +216,18 @@ pub fn error_to_string<H: VmHost>(host: &mut H, args: &[u8]) -> NativeResult {
         Ok(v) if v.is_undefined() => "Error".to_string(),
         Ok(v) => match to_string_full(v, host) {
             Ok(s) => s,
-            Err(e) => return NativeResult::Err(engine_error(host, &e)),
+            Err(e) => return NativeResult::Err(engine_error(host, &e.to_string())),
         },
-        Err(e) => return NativeResult::Err(engine_error(host, &e)),
+        Err(e) => return NativeResult::Err(engine_error(host, &e.to_string())),
     };
 
     let msg_str = match host.ordinary_get(obj, si_msg, this_val) {
         Ok(v) if v.is_undefined() => String::new(),
         Ok(v) => match to_string_full(v, host) {
             Ok(s) => s,
-            Err(e) => return NativeResult::Err(engine_error(host, &e)),
+            Err(e) => return NativeResult::Err(engine_error(host, &e.to_string())),
         },
-        Err(e) => return NativeResult::Err(engine_error(host, &e)),
+        Err(e) => return NativeResult::Err(engine_error(host, &e.to_string())),
     };
 
     let result = if name_str.is_empty() {
@@ -310,11 +310,11 @@ pub fn error_stack_setter<H: VmHost>(host: &mut H, args: &[u8]) -> NativeResult 
     match host.get_own_property_slot(this_obj, si) {
         None => match host.define_data_property(this_obj, si, val, PropAttributes::new(true, true, true)) {
             Ok(()) => NativeResult::Ok(JsValue::undefined()),
-            Err(err) => NativeResult::Err(create_type_error(host, &err)),
+            Err(err) => NativeResult::Err(create_type_error(host, &err.to_string())),
         },
         Some(_) => match host.ordinary_set(this_obj, si, val, this_val, true) {
             Ok(()) => NativeResult::Ok(JsValue::undefined()),
-            Err(err) => NativeResult::Err(create_type_error(host, &err)),
+            Err(err) => NativeResult::Err(create_type_error(host, &err.to_string())),
         },
     }
 }
@@ -358,26 +358,26 @@ pub fn error_to_json<H: VmHost>(host: &mut H, args: &[u8]) -> NativeResult {
 
     let name_val = match host.ordinary_get(obj, si_name, this_val) {
         Ok(v) => v,
-        Err(e) => return NativeResult::Err(engine_error(host, &e)),
+        Err(e) => return NativeResult::Err(engine_error(host, &e.to_string())),
     };
     let name_str = if name_val.is_undefined() {
         "Error".to_string()
     } else {
         match to_string_full(name_val, host) {
             Ok(s) => s,
-            Err(e) => return NativeResult::Err(engine_error(host, &e)),
+            Err(e) => return NativeResult::Err(engine_error(host, &e.to_string())),
         }
     };
     let msg_val = match host.ordinary_get(obj, si_msg, this_val) {
         Ok(v) => v,
-        Err(e) => return NativeResult::Err(engine_error(host, &e)),
+        Err(e) => return NativeResult::Err(engine_error(host, &e.to_string())),
     };
     let msg_str = if msg_val.is_undefined() {
         String::new()
     } else {
         match to_string_full(msg_val, host) {
             Ok(s) => s,
-            Err(e) => return NativeResult::Err(engine_error(host, &e)),
+            Err(e) => return NativeResult::Err(engine_error(host, &e.to_string())),
         }
     };
 

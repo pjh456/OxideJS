@@ -175,12 +175,12 @@ pub fn proxy_revocable<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     if let Err(e) =
         vm.define_data_property(revoker_ref, length_si, JsValue::int(0), PropAttributes::new(false, false, true))
     {
-        return NativeResult::Err(oxide_runtime_api::engine_error(vm, &e));
+        return NativeResult::Err(oxide_runtime_api::engine_error(vm, &e.to_string()));
     }
     let name_si = vm.perm_intern("name");
     let empty_name = vm.new_string("");
     if let Err(e) = vm.define_data_property(revoker_ref, name_si, empty_name, PropAttributes::new(false, false, true)) {
-        return NativeResult::Err(oxide_runtime_api::engine_error(vm, &e));
+        return NativeResult::Err(oxide_runtime_api::engine_error(vm, &e.to_string()));
     }
     // 代理指针存进撤销函数 native_data（GC 边，mark 期经家族表传播）。
     unsafe {

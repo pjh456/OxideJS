@@ -372,7 +372,7 @@ fn detach_error<H: VmHost>(
             if let Some(exc) = vm.take_uncaught_value() {
                 return Err(exc);
             }
-            return Err(oxide_runtime_api::error::create_type_error(vm, &e));
+            return Err(oxide_runtime_api::error::create_type_error(vm, &e.to_string()));
         }
     };
     let name = vm.lookup_str(name_val).unwrap_or_else(|| "Error".to_string());
@@ -412,7 +412,7 @@ fn read_own_value<H: VmHost>(
             if let Some(exc) = vm.take_uncaught_value() {
                 return Err(exc);
             }
-            Err(oxide_runtime_api::error::create_type_error(vm, &e))
+            Err(oxide_runtime_api::error::create_type_error(vm, &e.to_string()))
         }
     }
 }

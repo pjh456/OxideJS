@@ -59,7 +59,7 @@ fn parse_coll_options<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<ResolvedColl
     let options = if options_arg.is_undefined() {
         JsValue::undefined()
     } else {
-        to_object(options_arg, vm).map_err(|e| engine_error(vm, &e))?
+        to_object(options_arg, vm).map_err(|e| engine_error(vm, &e.to_string()))?
     };
 
     // 选项读取序：usage 先于 locale 决议（search 与 sort 的 locale 数据不同），
@@ -79,7 +79,7 @@ fn parse_coll_options<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<ResolvedColl
 
     // collation：选项优先，其次 locale -co-，最后 "default"。
     let collation = if !collation_opt.is_undefined() {
-        let c = to_string_full(collation_opt, vm).map_err(|e| engine_error(vm, &e))?;
+        let c = to_string_full(collation_opt, vm).map_err(|e| engine_error(vm, &e.to_string()))?;
         if c.is_empty() {
             "default".to_string()
         } else {
@@ -105,7 +105,7 @@ fn parse_coll_options<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<ResolvedColl
         false
     };
     let case_first = if !case_first_opt.is_undefined() {
-        let cf = to_string_full(case_first_opt, vm).map_err(|e| engine_error(vm, &e))?;
+        let cf = to_string_full(case_first_opt, vm).map_err(|e| engine_error(vm, &e.to_string()))?;
         match cf.as_str() {
             "upper" | "lower" | "false" => cf.to_ascii_lowercase(),
             _ => "false".to_string(),
@@ -228,11 +228,11 @@ pub fn collator_bound_compare<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResul
     let y_val = if args.len() < 3 { JsValue::undefined() } else { vm.reg(args[2]) };
     let x = match to_string_full(x_val, vm) {
         Ok(s) => s,
-        Err(e) => return NativeResult::Err(engine_error(vm, &e)),
+        Err(e) => return NativeResult::Err(engine_error(vm, &e.to_string())),
     };
     let y = match to_string_full(y_val, vm) {
         Ok(s) => s,
-        Err(e) => return NativeResult::Err(engine_error(vm, &e)),
+        Err(e) => return NativeResult::Err(engine_error(vm, &e.to_string())),
     };
     let r = read_resolved(vm, coll);
     let n = compare_strings(&r, &x, &y);
