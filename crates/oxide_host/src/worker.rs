@@ -1473,6 +1473,35 @@ mod tests {
         vm.host_waiters.clear(core, realm);
     }
 
+    /// 经 `HostAtomics` trait 走 Vm 委托登记与唤醒：真实 Promise 以 "ok" 结算；
+    /// undefined 占位被登记门丢弃，wake 计数为 0 且不 panic。
+    #[test]
+    fn vm_trait_register_and_wake_roundtrip() {
+        let mut vm = vm_with_compiler();
+        vm.run(&Arc::new(compile_script(
+            "globalThis.p = new Promise(function(r) { globalThis.r = r; }); globalThis.p.then(function(v) { globalThis.settled = v; });",
+        )))
+        .expect("主脚本应运行");
+        let buf = Arc::new(oxide_kernel::SharedBuffer::new(
+            Arc::new(oxide_kernel::SharedBufferLedger::new()),
+            vec![0u8; 64],
+        ));
+        let off = 56;
+        let p = global_value_opt(&vm, "p").expect("p 应存在");
+        oxide_runtime_api::HostAtomics::atomics_register_waiter(&mut vm, &buf, off, p, 0.0);
+        let n = oxide_runtime_api::HostAtomics::atomics_wake_waiters(&mut vm, &buf, off, 1.0);
+        assert_eq!(n, 1, "trait 路径登记的 promise 应可唤醒");
+        vm.drain_microtasks();
+        assert_eq!(
+            vm.lookup_str(global_value_opt(&vm, "settled").expect("settled 应被结算"))
+                .expect("settled 应可读"),
+            "ok"
+        );
+        oxide_runtime_api::HostAtomics::atomics_register_waiter(&mut vm, &buf, off + 8, JsValue::undefined(), 0.0);
+        let n2 = oxide_runtime_api::HostAtomics::atomics_wake_waiters(&mut vm, &buf, off + 8, 1.0);
+        assert_eq!(n2, 0, "undefined 占位不入表，wake 应返 0");
+    }
+
     /// 多 agent 的 Wake 按 realm 分流：主线程 notify 结算本 realm 并标记远端，
     /// agent 只结算本 realm 已标记条目，未标记条目留表不计。
     #[test]
