@@ -94,7 +94,7 @@ def parse_summary(run_log: Path):
                 in_cats = True
                 continue
             if in_cats:
-                m = re.match(r"^    (\d+)  (.+)$", line)
+                m = re.match(r"^ +(\d+)  (.+)$", line)
                 if m:
                     categories[m.group(2).strip()] = int(m.group(1))
                 elif line.strip() and not line.startswith("      "):
@@ -177,6 +177,13 @@ def main():
             sample = paths[items[0][0]]
         cluster_rows.append((len(items), cat, subkey, sig, sample))
     cluster_rows.sort(key=lambda r: (-r[0], r[1], r[2], r[3]))
+
+    # 合计一致性：类别表合计、失败旁路行数与失败簇合计必须相等，
+    # 不一致时打印各值并非零退出，不静默产出错位台账。
+    cat_total = sum(categories.values())
+    cluster_total = sum(count for count, _cat, _subkey, _sig, _sample in cluster_rows)
+    if cat_total != len(fails) or cluster_total != len(fails):
+        sys.exit(f"合计不一致：类别表合计 {cat_total}，失败旁路行数 {len(fails)}，失败簇合计 {cluster_total}")
 
     # 跳过来源：逐测试 SKIP 行按原因分桶，桶内再按原因计数。
     skip_bucket = Counter()
