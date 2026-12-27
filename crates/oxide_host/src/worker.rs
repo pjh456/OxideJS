@@ -1520,4 +1520,109 @@ mod tests {
         );
         vm.host_waiters.clear(core, realm);
     }
+
+    /// 0、负值、NaN、+Inf 登记的条目不设截止：过期扫描不结算，
+    /// 只能被 notify 唤醒并以 "ok" 结算。
+    #[test]
+    fn register_nonpositive_timeout_has_no_deadline() {
+        let mut vm = vm_with_compiler();
+        let mut src = String::new();
+        for i in 0..4 {
+            src.push_str(&format!(
+                "globalThis.p{i} = new Promise(function(r) {{ globalThis.r{i} = r; }}); globalThis.p{i}.then(function(v) {{ globalThis.settled{i} = v; }});"
+            ));
+        }
+        vm.run(&Arc::new(compile_script(&src))).expect("主脚本应运行");
+        let buf = Arc::new(oxide_kernel::SharedBuffer::new(
+            Arc::new(oxide_kernel::SharedBufferLedger::new()),
+            vec![0u8; 64],
+        ));
+        let core = Arc::as_ptr(&vm.kernel_core) as usize;
+        let realm = vm.realm_id();
+        let timeouts = [0.0, -1.0, f64::NAN, f64::INFINITY];
+        for (i, timeout_ms) in timeouts.into_iter().enumerate() {
+            let promise = global_value_opt(&vm, &format!("p{i}")).expect("promise 应存在");
+            vm.host_waiters.register(&buf, 8 * (i + 1), promise, core, realm, timeout_ms);
+        }
+        std::thread::sleep(Duration::from_millis(20));
+        let this: *mut Vm = &mut vm;
+        let expired = unsafe { (*this).host_waiters.expire(&mut *this) };
+        assert_eq!(expired, 0, "无截止条目不应被过期结算");
+        for i in 0..4 {
+            let n = unsafe { (*this).host_waiters.wake(&mut *this, &buf, 8 * (i + 1), 1.0) };
+            assert_eq!(n, 1, "无截止条目应可唤醒");
+        }
+        vm.drain_microtasks();
+        for i in 0..4 {
+            assert_eq!(
+                vm.lookup_str(global_value_opt(&vm, &format!("settled{i}")).expect("settled 应被结算"))
+                    .expect("settled 应可读"),
+                "ok"
+            );
+        }
+        vm.host_waiters.clear(core, realm);
+    }
+
+    /// 1 毫秒截止到期后由过期扫描以 "timed-out" 结算一次；结算后二次过期返回 0。
+    #[test]
+    fn register_one_ms_deadline_expires_timed_out() {
+        let mut vm = vm_with_compiler();
+        vm.run(&Arc::new(compile_script(
+            "globalThis.p = new Promise(function(r) { globalThis.r = r; }); globalThis.p.then(function(v) { globalThis.settled = v; });",
+        )))
+        .expect("主脚本应运行");
+        let buf = Arc::new(oxide_kernel::SharedBuffer::new(
+            Arc::new(oxide_kernel::SharedBufferLedger::new()),
+            vec![0u8; 64],
+        ));
+        let core = Arc::as_ptr(&vm.kernel_core) as usize;
+        let realm = vm.realm_id();
+        let promise = global_value_opt(&vm, "p").expect("p 应存在");
+        vm.host_waiters.register(&buf, 8, promise, core, realm, 1.0);
+        // 睡眠留足余量，防 1 毫秒截止在调度抖动下未到期。
+        std::thread::sleep(Duration::from_millis(50));
+        let this: *mut Vm = &mut vm;
+        let expired = unsafe { (*this).host_waiters.expire(&mut *this) };
+        assert_eq!(expired, 1, "到期条目应被结算一次");
+        vm.drain_microtasks();
+        assert_eq!(
+            vm.lookup_str(global_value_opt(&vm, "settled").expect("settled 应被结算"))
+                .expect("settled 应可读"),
+            "timed-out"
+        );
+        let again = unsafe { (*this).host_waiters.expire(&mut *this) };
+        assert_eq!(again, 0, "结算后二次过期应返回 0");
+        vm.host_waiters.clear(core, realm);
+    }
+
+    /// 1e12 毫秒恰在饱和阈值内（1e9 秒不超限）：截止保留且在远处，
+    /// 立即过期不结算，仍可被 notify 唤醒。
+    #[test]
+    fn register_one_e12_ms_boundary_wakes() {
+        let mut vm = vm_with_compiler();
+        vm.run(&Arc::new(compile_script(
+            "globalThis.p = new Promise(function(r) { globalThis.r = r; }); globalThis.p.then(function(v) { globalThis.settled = v; });",
+        )))
+        .expect("主脚本应运行");
+        let buf = Arc::new(oxide_kernel::SharedBuffer::new(
+            Arc::new(oxide_kernel::SharedBufferLedger::new()),
+            vec![0u8; 64],
+        ));
+        let core = Arc::as_ptr(&vm.kernel_core) as usize;
+        let realm = vm.realm_id();
+        let promise = global_value_opt(&vm, "p").expect("p 应存在");
+        vm.host_waiters.register(&buf, 8, promise, core, realm, 1e12);
+        let this: *mut Vm = &mut vm;
+        let expired = unsafe { (*this).host_waiters.expire(&mut *this) };
+        assert_eq!(expired, 0, "1e12 毫秒截止远在将来，不应立即到期");
+        let n = unsafe { (*this).host_waiters.wake(&mut *this, &buf, 8, 1.0) };
+        assert_eq!(n, 1, "边界条目应可唤醒");
+        vm.drain_microtasks();
+        assert_eq!(
+            vm.lookup_str(global_value_opt(&vm, "settled").expect("settled 应被结算"))
+                .expect("settled 应可读"),
+            "ok"
+        );
+        vm.host_waiters.clear(core, realm);
+    }
 }
