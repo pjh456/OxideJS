@@ -95,6 +95,24 @@ pub(crate) static GLOBAL_WAITERS: std::sync::LazyLock<parking_lot::Mutex<WaiterT
 #[derive(Default)]
 pub struct HostWaiterStore;
 
+/// 超时毫秒换算等待截止偏移：有限且大于 0 才进入，秒数为 timeout 除以 1000；
+/// 秒数大于 1e9 饱和到无限期（记 None），与同步路径同阈值。
+///
+/// # 边界与前提
+/// - 0、负值、NaN、+Inf 记 None（不设截止）。
+/// - 纯函数：不读时钟，调用方自行叠加 `Instant::now()`。
+fn deadline_from_timeout_ms(timeout_ms: f64) -> Option<std::time::Duration> {
+    if timeout_ms.is_finite() && timeout_ms > 0.0 {
+        // 毫秒转秒；超长超时饱和到无限期（Duration 表示上界防御）。
+        let secs = timeout_ms / 1000.0;
+        if secs > 1e9 {
+            return None;
+        }
+        return Some(std::time::Duration::from_secs_f64(secs));
+    }
+    None
+}
+
 impl HostWaiterStore {
     /// 登记 waitAsync waiter：同键 FIFO 追加，条目带 kernel 身份、realm 编号与
     /// 缓冲强引用。`promise` 必须是原生 Promise，非 Promise 值在登记门静默丢弃。
@@ -109,17 +127,7 @@ impl HostWaiterStore {
         if !is_native_promise(promise) {
             return;
         }
-        let deadline = if timeout_ms.is_finite() && timeout_ms > 0.0 {
-            // 毫秒转秒；超长超时饱和到无限期（Duration 表示上界防御，同同步路径阈值）。
-            let secs = timeout_ms / 1000.0;
-            if secs > 1e9 {
-                None
-            } else {
-                Some(std::time::Instant::now() + std::time::Duration::from_secs_f64(secs))
-            }
-        } else {
-            None
-        };
+        let deadline = deadline_from_timeout_ms(timeout_ms).map(|offset| std::time::Instant::now() + offset);
         let mut table = GLOBAL_WAITERS.lock();
         table
             .entry((Arc::as_ptr(buffer) as usize, offset))
@@ -426,5 +434,24 @@ impl Vm {
             return (slot.lookup)(self, target);
         }
         self.host_listeners.lookup(target)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::deadline_from_timeout_ms;
+
+    #[test]
+    fn deadline_from_timeout_ms_boundaries() {
+        // 1e12 毫秒恰为 1e9 秒：守卫是 `>`，该值进入 Some(1e9 秒)。
+        assert_eq!(deadline_from_timeout_ms(1e12).map(|d| d.as_secs()), Some(1_000_000_000));
+        // 刚过阈值：饱和到无限期。
+        assert_eq!(deadline_from_timeout_ms(1.0000001e12), None);
+        // 毫秒换算：1.0 毫秒 = 1 毫秒。
+        assert_eq!(deadline_from_timeout_ms(1.0), Some(std::time::Duration::from_millis(1)));
+        // 0、负值、NaN、+Inf、超大值：全部不设截止。
+        for timeout_ms in [0.0, -1.0, f64::NAN, f64::INFINITY, 1e23, 1e300] {
+            assert_eq!(deadline_from_timeout_ms(timeout_ms), None, "timeout_ms={timeout_ms}");
+        }
     }
 }
