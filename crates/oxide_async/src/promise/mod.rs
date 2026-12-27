@@ -8,6 +8,7 @@
 //! 经 Promise 对象边追踪（见 `promise_native_edges` / `drop_promise_native`）。
 
 use crate::vm::Vm;
+use oxide_types::error::VmError;
 use oxide_types::object::JsObject;
 use oxide_types::value::JsValue;
 
@@ -114,8 +115,8 @@ impl oxide_types::promise::PromiseVmExt for Vm {
     fn add_fn_name_length(&mut self, obj: &mut JsObject, name: &str, length: u8) {
         Vm::add_fn_name_length(self, obj, name, length);
     }
-    fn fulfill_promise(&mut self, promise: JsValue, value: JsValue) -> Result<(), String> {
-        Vm::fulfill_promise(self, promise, value).map_err(|e| e.to_string())
+    fn fulfill_promise(&mut self, promise: JsValue, value: JsValue) -> Result<(), VmError> {
+        Vm::fulfill_promise(self, promise, value)
     }
     fn module_wait_all(&mut self, args: &[u8]) -> oxide_runtime_api::NativeResult {
         Vm::module_wait_all(self, args)
@@ -123,11 +124,11 @@ impl oxide_types::promise::PromiseVmExt for Vm {
     fn promise_resolve(&mut self, value: JsValue) -> Result<JsValue, JsValue> {
         Vm::promise_resolve(self, value)
     }
-    fn reject_promise(&mut self, promise: JsValue, reason: JsValue) -> Result<(), String> {
-        Vm::reject_promise(self, promise, reason).map_err(|e| e.to_string())
+    fn reject_promise(&mut self, promise: JsValue, reason: JsValue) -> Result<(), VmError> {
+        Vm::reject_promise(self, promise, reason)
     }
-    fn resolve_promise(&mut self, promise: JsValue, x: JsValue) -> Result<(), String> {
-        Vm::resolve_promise(self, promise, x).map_err(|e| e.to_string())
+    fn resolve_promise(&mut self, promise: JsValue, x: JsValue) -> Result<(), VmError> {
+        Vm::resolve_promise(self, promise, x)
     }
     fn is_promise_value(&self, v: JsValue) -> bool {
         Vm::is_promise_value(self, v)

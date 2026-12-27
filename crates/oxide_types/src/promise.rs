@@ -2,6 +2,7 @@
 //! 共用的数据本体。状态盒存于 Promise 对象 `native_data`，
 //! 盒内 JsValue 全部由 session GC 按 Promise 对象边追踪。
 
+use crate::error::VmError;
 use crate::native_result::NativeResult;
 use crate::object::JsObject;
 use crate::value::JsValue;
@@ -174,15 +175,15 @@ pub trait PromiseVmExt {
     /// 给函数对象补 name/length 属性（Promise 内建安装用）。
     fn add_fn_name_length(&mut self, obj: &mut JsObject, name: &str, length: u8);
     /// 以值 `value` fulfill promise（已 settle 则 no-op）。
-    fn fulfill_promise(&mut self, promise: JsValue, value: JsValue) -> Result<(), String>;
+    fn fulfill_promise(&mut self, promise: JsValue, value: JsValue) -> Result<(), VmError>;
     /// `__moduleWaitAll` gate：聚合等待全部 promise 到静止。
     fn module_wait_all(&mut self, args: &[u8]) -> NativeResult;
     /// `Promise.resolve(value)`：value 为 promise 时原样返回，否则新建已 fulfill 能力。
     fn promise_resolve(&mut self, value: JsValue) -> Result<JsValue, JsValue>;
     /// 以原因 `reason` reject promise（已 settle 则 no-op）。
-    fn reject_promise(&mut self, promise: JsValue, reason: JsValue) -> Result<(), String>;
+    fn reject_promise(&mut self, promise: JsValue, reason: JsValue) -> Result<(), VmError>;
     /// 以值 `x` resolve promise（经 PromiseResolve 解包 thenable）。
-    fn resolve_promise(&mut self, promise: JsValue, x: JsValue) -> Result<(), String>;
+    fn resolve_promise(&mut self, promise: JsValue, x: JsValue) -> Result<(), VmError>;
     /// 是否原生 Promise 对象。
     fn is_promise_value(&self, v: JsValue) -> bool;
 }
