@@ -69,8 +69,8 @@ impl SessionGc {
             if ptr.is_null() {
                 continue;
             }
-            // SAFETY: session_object_ptrs 中的指针来自统一入口的 Box 化分配
-            // （alloc_object_box），对象堆内指针在释放前有效。
+            // SAFETY: session_object_ptrs 中的指针来自 Heap::alloc_object 的
+            // Box::into_raw 分配，对象堆内指针在释放前有效。
             unsafe { (*ptr).set_gc_mark(false) };
         }
     }
@@ -655,8 +655,9 @@ impl SessionGc {
         freed
     }
 
-    /// 释放一个已死 session `JsString`（由 `Vm::new_string`/`new_cons_string`
-    /// 经 `Box::into_raw` 分配），返回释放的字节数（含 rope 扁平化产物）。
+    /// 释放一个已死 session `JsString`（由 `Heap::alloc_string` 与
+    /// `Vm::new_cons_string` 经 `Box::into_raw` 分配），返回释放的字节数
+    /// （含 rope 扁平化产物）。
     /// 与 `Vm::free_session_string_heap_data` 的释放一致，但只选择性作用于
     /// 单个已死指针。
     ///

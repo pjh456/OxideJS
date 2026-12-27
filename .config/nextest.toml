@@ -26,5 +26,10 @@ path = "junit.xml"
 heavy-vm = { max-threads = 2 }
 
 [[profile.ci.overrides]]
-filter = 'package(oxide_vm) and binary(/^(gc_stress_tests|gc_runtime_tests|write_barrier_identity_tests|mem_tests|string_rope_tests|generator_gc_tests|object_graph_retention_tests|match_all_native_leak_tests)$/)'
+filter = 'package(oxide_vm) and binary(/^(gc_stress_tests|gc_runtime_tests|write_barrier_identity_tests|mem_tests|string_rope_tests|object_graph_retention_tests|match_all_native_leak_tests)$/)'
+test-group = 'heavy-vm'
+
+# 重负载 generator GC 测试已迁至 oxide_async，单独列一条 override。
+[[profile.ci.overrides]]
+filter = 'package(oxide_async) and binary(/^generator_gc_tests$/)'
 test-group = 'heavy-vm'

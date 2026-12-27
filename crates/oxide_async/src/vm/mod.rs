@@ -802,15 +802,17 @@ impl Vm {
 
     /// 设置每请求步数上限覆盖：dispatch 主循环取 `覆盖值.or(内核配置)`，
     /// 覆盖优先、None 回退内核配置。执行路径按请求必设（含 None），池回收的
-    /// `full_reset` 路径清位。
+    /// `full_reset` 路径清位。上限在 dispatch 重入时读取，运行中置位到下一次
+    /// dispatch 重入生效。
     pub fn set_max_steps(&mut self, limit: Option<u64>) {
         self.max_steps_override = limit;
     }
 
     /// 设置指令周期采样周期（2 的幂，0 关闭）。开启后 dispatch 主循环每
     /// `period` 条指令记一条样本（flat_id、pc、opcode、frames 深度），run 末
-    /// 按 flat_id 聚合并向 stderr 输出 top-K 直方图；关闭时热路径仅一次
-    /// 可预测分支，零写零分配。
+    /// 按 flat_id 聚合并向 stderr 输出 top-K 直方图。观测位域在 dispatch
+    /// 重入时打包，运行中置位到下一次 dispatch 重入生效；采样位未打包时
+    /// 热路径按观测位逐个判定，全零只剩一次分支，零写零分配。
     pub fn set_sample_period(&mut self, period: u64) {
         self.sampling.period = period;
     }
