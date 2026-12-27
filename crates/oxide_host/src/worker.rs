@@ -1440,4 +1440,43 @@ mod tests {
             .host_waiters
             .clear(Arc::as_ptr(&vm_agent.kernel_core) as usize, vm_agent.realm_id());
     }
+
+    /// 超大超时饱和到无限期不 panic：1e23 / 1e300 毫秒登记不 panic，条目无截止，
+    /// 仍可被 notify 唤醒并以 "ok" 结算。
+    #[test]
+    fn register_huge_timeout_saturates_and_wakes() {
+        let mut vm = vm_with_compiler();
+        vm.run(&Arc::new(compile_script(
+            "globalThis.p1 = new Promise(function(r) { globalThis.r1 = r; }); globalThis.p1.then(function(v) { globalThis.settled1 = v; }); globalThis.p2 = new Promise(function(r) { globalThis.r2 = r; }); globalThis.p2.then(function(v) { globalThis.settled2 = v; });",
+        )))
+        .expect("主脚本应运行");
+        let p1 = global_value_opt(&vm, "p1").expect("p1 应存在");
+        let p2 = global_value_opt(&vm, "p2").expect("p2 应存在");
+        let buf = Arc::new(oxide_kernel::SharedBuffer::new(
+            Arc::new(oxide_kernel::SharedBufferLedger::new()),
+            vec![0u8; 64],
+        ));
+        let core = Arc::as_ptr(&vm.kernel_core) as usize;
+        let realm = vm.realm_id();
+        // 1e23 毫秒 → 1e20 秒、1e300 毫秒 → 1e297 秒，均超 1e9 秒饱和阈值。
+        vm.host_waiters.register(&buf, 8, p1, core, realm, 1e23);
+        vm.host_waiters.register(&buf, 16, p2, core, realm, 1e300);
+        let this: *mut Vm = &mut vm;
+        let n = unsafe { (*this).host_waiters.wake(&mut *this, &buf, 8, 1.0) };
+        assert_eq!(n, 1, "1e23 毫秒条目应可唤醒");
+        let n2 = unsafe { (*this).host_waiters.wake(&mut *this, &buf, 16, 1.0) };
+        assert_eq!(n2, 1, "1e300 毫秒条目应可唤醒");
+        vm.drain_microtasks();
+        assert_eq!(
+            vm.lookup_str(global_value_opt(&vm, "settled1").expect("settled1 应被结算"))
+                .expect("settled1 应可读"),
+            "ok"
+        );
+        assert_eq!(
+            vm.lookup_str(global_value_opt(&vm, "settled2").expect("settled2 应被结算"))
+                .expect("settled2 应可读"),
+            "ok"
+        );
+        vm.host_waiters.clear(core, realm);
+    }
 }

@@ -96,13 +96,19 @@ pub struct HostWaiterStore;
 impl HostWaiterStore {
     /// 登记 waitAsync waiter：同键 FIFO 追加，条目带 kernel 身份、realm 编号与
     /// 缓冲强引用。`timeout_ms` 为归一后的超时毫秒（`<= 0` 或 `+Inf` 不设截止）；
-    /// 到期由 drain 的过期扫描以 "timed-out" 结算。
+    /// 超过 1e9 秒同样不设截止（饱和到无限期，与同步路径同阈值）；有截止的条目
+    /// 到期由 drain 的过期扫描以 "timed-out" 结算，无截止的只能被 notify 唤醒。
     pub fn register(
         &self, buffer: &Arc<SharedBuffer>, offset: usize, promise: JsValue, core: usize, realm: u32, timeout_ms: f64,
     ) {
         let deadline = if timeout_ms.is_finite() && timeout_ms > 0.0 {
+            // 毫秒转秒；超长超时饱和到无限期（Duration 表示上界防御，同同步路径阈值）。
             let secs = timeout_ms / 1000.0;
-            Some(std::time::Instant::now() + std::time::Duration::from_secs_f64(secs))
+            if secs > 1e9 {
+                None
+            } else {
+                Some(std::time::Instant::now() + std::time::Duration::from_secs_f64(secs))
+            }
         } else {
             None
         };
