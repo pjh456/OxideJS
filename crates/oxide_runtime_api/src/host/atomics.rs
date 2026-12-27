@@ -20,6 +20,11 @@ pub trait HostAtomics {
     /// 唤醒 (共享缓冲, 偏移) 处登记的前 `count` 个 waiter（`<= 0` 不唤醒、`+Inf`
     /// 全唤醒）：本 realm 逐个以 "ok" 结算（反应入队随 run 收尾 drain），远端
     /// realm 计数并发 Wake 邮件；返回唤醒数。
+    ///
+    /// 无 Vm 实现只出队计数，不结算，不发 Wake 邮件：出队条目移出全局表，
+    /// 其余条目留表，同 (core, realm) 身份的 Vm 仍可结算（wake 以 "ok"，
+    /// 超时 expire 以 "timed-out"）。宿主取缺省 core 0 时无 Vm 可结算，
+    /// 登记的 Promise 永久 pending。
     fn atomics_wake_waiters(&mut self, buffer: &Arc<SharedBuffer>, offset: usize, count: f64) -> usize;
     /// 本 realm 的 `AgentCanSuspend`：`CanBlockIsFalse` 测试旗标下主 realm 为
     /// false（`Atomics.wait` 抛 TypeError），缺省 true。

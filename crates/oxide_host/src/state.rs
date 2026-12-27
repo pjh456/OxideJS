@@ -91,6 +91,11 @@ fn mark_callbacks(vm: &Vm, f: &mut dyn FnMut(JsValue)) {
 /// 登记门丢弃非 Promise 值，用占位登记为静默 no-op，唤醒计数为 0。需要
 /// 可登记的 waiter 时传入 Vm 产出的真实原生 Promise，或走 waitAsync 的
 /// Vm 路径。
+///
+/// 无 Vm 唤醒契约：`atomics_wake_waiters` 只出队计数，不结算，不发 Wake
+/// 邮件。经 Vm 登记的真实 Promise 留在全局表，同 core 身份的 Vm 仍可结算：
+/// wake 以 "ok"，超时 expire 以 "timed-out"。宿主取缺省 core 0 时无 Vm 可
+/// 结算，Promise 永久 pending。
 #[derive(Default)]
 pub struct HostWaiterHost {
     /// 等待者存储实例。
@@ -131,7 +136,9 @@ impl HostAtomics for HostWaiterHost {
             .register(buffer, offset, promise, self.core, self.realm, timeout_ms);
     }
     fn atomics_wake_waiters(&mut self, buffer: &Arc<SharedBuffer>, offset: usize, count: f64) -> usize {
-        // 存储层无 Vm：只出队计数不结算；真实唤醒经 Vm 槽路径结算 "ok"。
+        // 存储层无 Vm：只出队计数，不结算，不发 Wake 邮件。真实结算经同 core
+        // 身份的 Vm：wake 以 "ok"，超时 expire 以 "timed-out"；无 Vm 可匹配时
+        // 登记的 Promise 保持 pending。
         oxide_async::atomics::host_waiters_drain_realm(
             Arc::as_ptr(buffer) as usize,
             offset,

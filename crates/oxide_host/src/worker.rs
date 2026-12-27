@@ -1502,6 +1502,33 @@ mod tests {
         assert_eq!(n2, 0, "undefined 占位不入表，wake 应返 0");
     }
 
+    /// HostWaiterHost 经 trait 登记真实 Promise：wake 计数为 1 且只出队计数，
+    /// drain 后 Promise 保持 pending，then 反应不触发。
+    #[test]
+    fn host_waiter_host_wake_keeps_promise_pending() {
+        let mut vm = vm_with_compiler();
+        vm.run(&Arc::new(compile_script(
+            "globalThis.p = new Promise(function(r) { globalThis.r = r; }); globalThis.p.then(function(v) { globalThis.settled = v; });",
+        )))
+        .expect("主脚本应运行");
+        let buf = Arc::new(oxide_kernel::SharedBuffer::new(
+            Arc::new(oxide_kernel::SharedBufferLedger::new()),
+            vec![0u8; 64],
+        ));
+        let off = 64;
+        let p = global_value_opt(&vm, "p").expect("p 应存在");
+        let mut host = crate::state::HostWaiterHost::new();
+        oxide_runtime_api::HostAtomics::atomics_register_waiter(&mut host, &buf, off, p, 0.0);
+        let n = oxide_runtime_api::HostAtomics::atomics_wake_waiters(&mut host, &buf, off, 1.0);
+        assert_eq!(n, 1, "宿主登记的真实 Promise 应可唤醒，计数为 1");
+        vm.drain_microtasks();
+        assert!(
+            global_value_opt(&vm, "settled").is_none(),
+            "无 Vm wake 只计数不结算，Promise 应保持 pending"
+        );
+        vm.host_waiters.clear(host.core, host.realm);
+    }
+
     /// 多 agent 的 Wake 按 realm 分流：主线程 notify 结算本 realm 并标记远端，
     /// agent 只结算本 realm 已标记条目，未标记条目留表不计。
     #[test]
