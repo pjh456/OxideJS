@@ -32,7 +32,7 @@ mod dynamic;
 mod error;
 mod frames;
 mod gc_hooks;
-mod host;
+pub mod host;
 mod inline;
 mod tables;
 mod vmhost;

@@ -1,7 +1,11 @@
 //! Atomics 全局纯对象的 12 个原子方法（load/store/exchange/add/sub/and/or/
 //! xor/compareExchange/isLockFree/wait/notify）。单线程引擎无锁层级：算术族
-//! 退化为读-改-写；wait/notify 退化为"调用时即定"的同步比较/恒 0（无真
-//! 阻塞、无 waiter 面）；宽度截断与元素写路径（`write_element`）结构同构。
+//! 退化为读-改-写；wait 经共享缓冲等待表真阻塞（condvar，醒后重读值返
+//! ok/not-equal/timed-out）；notify 唤醒阻塞 waiter 与 waitAsync waiter；
+//! 宽度截断与元素写路径（`write_element`）结构同构。
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use num_bigint::BigInt;
 use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
@@ -9,7 +13,7 @@ use oxide_kernel::SharedBuffer;
 use oxide_types::object::{JsObject, TypedArrayKind};
 use oxide_types::value::JsValue;
 
-use crate::array_buffer::{buffer_store_mut_ptr, BufferStoreMut};
+use crate::array_buffer::{buffer_store_mut_ptr, shared_array_buffer_payload_ptr, BufferStoreMut};
 use oxide_runtime_api::ta_view::TypedArrayData;
 use oxide_runtime_api::{NativeResult, ProtoKind, VmHost};
 
@@ -213,6 +217,29 @@ enum SabFetchOp {
     Xor,
 }
 
+/// 从视图缓冲对象取共享缓冲 Arc（SAB 载荷盒；跨 realm 键与等待表入口）。
+fn sab_arc_from_buffer_obj(buffer_ptr: *mut JsObject) -> Option<Arc<SharedBuffer>> {
+    if buffer_ptr.is_null() {
+        return None;
+    }
+    // SAFETY: buffer 对象与视图同生命周期，此处只读载荷盒指针。
+    let obj: &JsObject = unsafe { &*buffer_ptr };
+    let payload_ptr = shared_array_buffer_payload_ptr(obj)?;
+    // SAFETY: payload_ptr 经 shared_array_buffer_payload_ptr 校验为存活载荷盒。
+    Some(unsafe { Arc::clone(&(*payload_ptr).buffer) })
+}
+
+/// 等待值相等判定：BigInt 宽度按 BigInt 相等，数值宽度按 `==`（-0 与 +0 同值）。
+fn wait_value_equal<H: VmHost>(vm: &mut H, kind: TypedArrayKind, old: JsValue, value: JsValue) -> bool {
+    if is_bigint_kind(kind) {
+        let old_bi = vm.bigint_value(old).clone();
+        let value_bi = vm.bigint_value(value).clone();
+        old_bi.cmp(&value_bi) == std::cmp::Ordering::Equal
+    } else {
+        oxide_runtime_api::to_number(old) == oxide_runtime_api::to_number(value)
+    }
+}
+
 /// 按元素宽度分派到共享缓冲对应位宽 fetch 原子方法，返回操作前旧值位模式。
 fn sab_fetch_bits(buf: &SharedBuffer, kind: TypedArrayKind, offset: usize, bits: u64, op: SabFetchOp) -> u64 {
     match kind.bytes_per_element() {
@@ -380,9 +407,11 @@ fn resolve_atomic_wait_access<'a, H: VmHost>(
     Ok((store, view, offset as usize, is_sab))
 }
 
-/// `Atomics.wait(typedArray, index, value, timeout)` 单线程退化面：值/超时
-/// 强转（毒传播）后读载荷比较——等值返 "timed-out"、不等返 "not-equal"；
-/// 无真阻塞（单线程无他 agent 可改值，结果调用时即定）。
+/// `Atomics.wait(typedArray, index, value, timeout)`：值强转（毒传播）与超时
+/// 归一（NaN → +∞、负值 → 0）后读载荷比较——不等值返 "not-equal"；等值经
+/// 共享缓冲等待表真阻塞（condvar），被 `notify` 唤醒后重读值：不等返
+/// "not-equal"、相等返 "ok"；到达超时返 "timed-out"。阻塞期间本线程无其他
+/// JS 执行，载荷借用恒有效。
 pub fn atomics_wait<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let ta_val = arg_at(vm, args, 1);
     let index_val = arg_at(vm, args, 2);
@@ -394,24 +423,52 @@ pub fn atomics_wait<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         view.kind,
         value_val
     ));
-    // 超时 ToNumber 归一（NaN → +∞、负值 → 0）：单线程下无观察差，只承载毒传播。
-    native_try!(oxide_runtime_api::to_number_full(timeout_val, vm)
+    // 超时 ToNumber 归一：毒传播 + NaN → +∞、负值 → 0。
+    let timeout = native_try!(oxide_runtime_api::to_number_full(timeout_val, vm)
         .map_err(|e| oxide_runtime_api::engine_error(vm, &e.to_string())));
-    let old = atomic_read(vm, &store, view.kind, offset).unwrap_or(JsValue::undefined());
-    let equal = if is_bigint_kind(view.kind) {
-        let old_bi = vm.bigint_value(old).clone();
-        let value_bi = vm.bigint_value(value).clone();
-        old_bi.cmp(&value_bi) == std::cmp::Ordering::Equal
+    let normalized = if timeout.is_nan() {
+        f64::INFINITY
+    } else if timeout < 0.0 {
+        0.0
     } else {
-        oxide_runtime_api::to_number(old) == oxide_runtime_api::to_number(value)
+        timeout
     };
-    NativeResult::Ok(vm.new_string(if equal { "timed-out" } else { "not-equal" }))
+    let old = atomic_read(vm, &store, view.kind, offset).unwrap_or(JsValue::undefined());
+    if !wait_value_equal(vm, view.kind, old, value) {
+        return NativeResult::Ok(vm.new_string("not-equal"));
+    }
+    // SAB 臂（require_sab 保证 SAB）：真阻塞等待。
+    let Some(buf) = sab_buffer(&store) else {
+        return NativeResult::Ok(vm.new_string("timed-out"));
+    };
+    let seq = buf.wait_register(offset);
+    let deadline = if normalized.is_infinite() {
+        None
+    } else {
+        // 毫秒转秒；超长超时饱和到无限期（Duration 表示上界防御）。
+        let secs = normalized / 1000.0;
+        if secs > 1e9 {
+            None
+        } else {
+            Some(Instant::now() + Duration::from_secs_f64(secs))
+        }
+    };
+    let notified = buf.wait_block(offset, seq, deadline);
+    buf.wait_unregister(offset, seq);
+    if !notified {
+        return NativeResult::Ok(vm.new_string("timed-out"));
+    }
+    // 醒后重读值：不等返 "not-equal"，相等返 "ok"。
+    let old = atomic_read(vm, &store, view.kind, offset).unwrap_or(JsValue::undefined());
+    let equal = wait_value_equal(vm, view.kind, old, value);
+    NativeResult::Ok(vm.new_string(if equal { "ok" } else { "not-equal" }))
 }
 
 /// `Atomics.notify(typedArray, index, count)`：值验证后 count 经
 /// ToIntegerOrInfinity（毒传播，NaN → +∞、有限负值 → 0）；非 SAB 提前返 0
-/// （先于本早返的越界/类型异常照常抛出）；SAB 臂唤醒 (缓冲, 偏移) 处登记的
-/// waitAsync waiter，返唤醒数（无登记恒 0）。
+/// （先于本早返的越界/类型异常照常抛出）；SAB 臂唤醒 (共享缓冲, 偏移) 处的
+/// 阻塞 waiter（condvar）与 waitAsync waiter（全局表，远端 realm 计数并发
+/// Wake 邮件），返两类唤醒数之和（无登记恒 0）。
 pub fn atomics_notify<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let ta_val = arg_at(vm, args, 1);
     let index_val = arg_at(vm, args, 2);
@@ -430,9 +487,21 @@ pub fn atomics_notify<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     if !is_sab {
         return NativeResult::Ok(JsValue::int(0));
     }
-    // 与登记侧同一读径取缓冲现指针，同 run 无 GC 时恒匹配。
+    // SAB 臂：取共享缓冲 Arc（跨 realm 同键），唤醒阻塞 waiter 与 waitAsync waiter。
     let buffer_ptr = view.buffer.as_js_object_ptr();
-    NativeResult::Ok(JsValue::int(vm.atomics_wake_waiters(buffer_ptr, offset, count) as i32))
+    let Some(buf) = sab_arc_from_buffer_obj(buffer_ptr) else {
+        return NativeResult::Ok(JsValue::int(0));
+    };
+    let wake_count = if count <= 0.0 {
+        0usize
+    } else if count.is_infinite() {
+        usize::MAX
+    } else {
+        count as usize
+    };
+    let blocking = buf.notify(offset, wake_count);
+    let async_woken = vm.atomics_wake_waiters(&buf, offset, count);
+    NativeResult::Ok(JsValue::int((blocking + async_woken) as i32))
 }
 
 /// `Atomics.load(typedArray, index)`：读指定索引元素。SAB 臂走真原子读，
@@ -655,9 +724,14 @@ pub fn atomics_wait_async<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         let str = vm.new_string("timed-out");
         return NativeResult::Ok(wait_async_result_object(vm, false, str));
     }
-    // 登记期取视图 buffer 现指针为键：同 run 无 GC 时 notify 侧同读径恒匹配。
+    // 登记键 = 共享缓冲地址（跨 realm 恒同），notify 侧同键。
+    let buffer_ptr = view.buffer.as_js_object_ptr();
+    let Some(buf) = sab_arc_from_buffer_obj(buffer_ptr) else {
+        let str = vm.new_string("timed-out");
+        return NativeResult::Ok(wait_async_result_object(vm, false, str));
+    };
     let promise = vm.atomics_new_waiter_promise();
-    vm.atomics_register_waiter(view.buffer.as_js_object_ptr(), offset, promise);
+    vm.atomics_register_waiter(&buf, offset, promise);
     NativeResult::Ok(wait_async_result_object(vm, true, promise))
 }
 

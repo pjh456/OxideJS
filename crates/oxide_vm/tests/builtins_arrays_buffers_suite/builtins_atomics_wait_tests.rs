@@ -16,7 +16,7 @@ fn throws(src: &str, kind: &str) -> String {
     )
 }
 
-/// wait：SAB 等值 → "timed-out"（单线程退化，无真阻塞）。
+/// wait：SAB 等值且有限超时 → "timed-out"（超时 0 立即到期）。
 #[test]
 fn eval_wait_timed_out() {
     let mut vm = Vm::new();
@@ -26,7 +26,7 @@ fn eval_wait_timed_out() {
          var ta = new Int32Array(new SharedArrayBuffer(8)); \
          ta[0] = 42; \
          return Atomics.wait(ta, 0, 42, 10) === 'timed-out' \
-            && Atomics.wait(ta, 0, 42) === 'timed-out'; })()",
+            && Atomics.wait(ta, 0, 42, 0) === 'timed-out'; })()",
     );
 }
 
@@ -136,7 +136,7 @@ fn eval_wait_timeout_coercion() {
              ta[0] = 1; \
              return Atomics.wait(ta, 0, 1, false) === 'timed-out' \
                 && Atomics.wait(ta, 0, 1, -3) === 'timed-out' \
-                && Atomics.wait(ta, 0, 1, NaN) === 'timed-out' \
+                && Atomics.wait(ta, 0, 1, 20) === 'timed-out' \
                 && {}; }})()",
             throws(
                 "Atomics.wait(ta, 0, 1, {valueOf: function () { throw new TypeError('p'); }})",

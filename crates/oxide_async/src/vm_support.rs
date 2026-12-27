@@ -703,9 +703,9 @@ impl Vm {
         // Atomics 等待者表同属执行期状态：未结算 promise 清位后无强根。
         #[cfg(feature = "host")]
         if let Some(slot) = self.host_atomics {
-            (slot.clear_waiters)(self);
+            (slot.clear_waiters)(self, self.realm_id());
         } else {
-            self.host_waiters.clear();
+            self.host_waiters.clear(self.realm_id());
         }
         // IC 命中/未命中计数是执行期状态：池化 Vm 跨 run 复用，不清零则
         // per-run 指标（ic_hit_rate）跨文件累积，报告失真。

@@ -7,6 +7,7 @@ use oxide_builtins_host::event_target::ListenerEntry;
 use oxide_builtins_host::host::HostError;
 use oxide_builtins_host::message_value::MessageValue;
 use oxide_kernel::KernelCore;
+use oxide_kernel::SharedBuffer;
 use oxide_runtime_api::{EvalCallForm, HostKernel, HostProperties, ModuleEvalState, ProtoKind, ShapeNode};
 use oxide_types::error::VmError;
 use oxide_types::mem::P;
@@ -696,10 +697,10 @@ impl oxide_runtime_api::HostAtomics for Vm {
     fn atomics_new_waiter_promise(&mut self) -> JsValue {
         self.atomics_new_waiter_promise()
     }
-    fn atomics_register_waiter(&mut self, buffer: *mut JsObject, offset: usize, promise: JsValue) {
+    fn atomics_register_waiter(&mut self, buffer: &Arc<SharedBuffer>, offset: usize, promise: JsValue) {
         self.atomics_register_waiter(buffer, offset, promise)
     }
-    fn atomics_wake_waiters(&mut self, buffer: *mut JsObject, offset: usize, count: f64) -> usize {
+    fn atomics_wake_waiters(&mut self, buffer: &Arc<SharedBuffer>, offset: usize, count: f64) -> usize {
         self.atomics_wake_waiters(buffer, offset, count)
     }
 }
@@ -711,8 +712,8 @@ impl oxide_runtime_api::HostAtomics for Vm {
         let (promise, _resolve, _reject) = self.new_promise_capability();
         promise
     }
-    fn atomics_register_waiter(&mut self, _buffer: *mut JsObject, _offset: usize, _promise: JsValue) {}
-    fn atomics_wake_waiters(&mut self, _buffer: *mut JsObject, _offset: usize, _count: f64) -> usize {
+    fn atomics_register_waiter(&mut self, _buffer: &Arc<SharedBuffer>, _offset: usize, _promise: JsValue) {}
+    fn atomics_wake_waiters(&mut self, _buffer: &Arc<SharedBuffer>, _offset: usize, _count: f64) -> usize {
         0
     }
 }

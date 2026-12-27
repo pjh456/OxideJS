@@ -234,6 +234,21 @@ pub fn shared_array_buffer_payload_ptr(obj: &JsObject) -> Option<*mut SharedArra
     obj.native_fn().map(|ptr| ptr.as_ptr() as *mut SharedArrayBufferPayload)
 }
 
+/// 以既有共享缓冲构造 SharedArrayBuffer 对象（跨 realm SAB 重建：`MessageValue`
+/// 的 SAB 臂共享同一 `Arc<SharedBuffer>`，账目不重复计入）。
+pub fn new_shared_array_buffer_shared<H: VmHost>(
+    vm: &mut H, buffer: Arc<SharedBuffer>, growable: bool, proto: JsValue,
+) -> *mut JsObject {
+    let mut obj = JsObject::new_empty(EMPTY_SHAPE_ID, proto);
+    obj.type_tag = JsObject::OBJ_TYPE_SHARED_ARRAY_BUFFER;
+    let payload = SharedArrayBufferPayload { buffer, growable };
+    let payload_ptr = Arc::into_raw(Arc::new(payload));
+    // SAFETY: SharedArrayBuffer 对象不可调用，native_fn 槽复用为不透明载荷盒
+    // 指针，与 ArrayBuffer 存储模式一致。
+    obj.set_native_fn(Some(unsafe { NativeFnPtr::from_raw(payload_ptr as *const ()) }));
+    vm.alloc_object(obj)
+}
+
 /// 缓冲区载荷统一双认入口：ArrayBuffer 与 SharedArrayBuffer 双标签双认，
 /// 克隆出统一形态的载荷（AB 臂克隆字节区，SAB 臂仅增 Arc 计数）；两标签
 /// 之外（含槽位空）返回 `None`。

@@ -261,18 +261,13 @@ fn data_clone_error_on_circular() {
 }
 
 #[test]
-fn data_clone_error_on_shared_array_buffer() {
+fn post_shared_array_buffer_succeeds() {
     assert_script(
         r#"
             (function() {
-                var ch1 = new BroadcastChannel("clone");
-                var ch2 = new BroadcastChannel("clone");
-                try {
-                    ch1.postMessage(new SharedArrayBuffer(8));
-                    return false;
-                } catch (e) {
-                    return e.name === 'DataCloneError';
-                }
+                var ch1 = new BroadcastChannel("sabpass");
+                ch1.postMessage(new SharedArrayBuffer(8));
+                return true;
             })()
             "#,
     );

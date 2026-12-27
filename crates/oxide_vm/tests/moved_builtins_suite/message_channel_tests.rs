@@ -289,17 +289,13 @@ fn data_clone_error_on_circular() {
 }
 
 #[test]
-fn data_clone_error_on_shared_array_buffer() {
+fn post_shared_array_buffer_succeeds() {
     assert_script(
         r#"
             (function() {
                 var ch = new MessageChannel();
-                try {
-                    ch.port1.postMessage(new SharedArrayBuffer(8));
-                    return false;
-                } catch (e) {
-                    return e.name === 'DataCloneError';
-                }
+                ch.port1.postMessage(new SharedArrayBuffer(8));
+                return true;
             })()
             "#,
     );

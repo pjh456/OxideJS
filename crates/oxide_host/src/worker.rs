@@ -6,7 +6,7 @@
 //! - `Arc<KernelCore>` 跨线程共享（Send/Sync），字节码缓存跨 worker 命中。
 //! - 跨线程消息经 `MessageValue`（Send 中间表示，detach/rehydrate），`JsValue` 不
 //!   跨线程（session 堆指针是 realm 局部地址，跨线程无效）。
-//! - 主线程 → worker 通道载 `WorkerMail`（数据 / 错误 / 关停三面）；worker → 主线程
+//! - 主线程 → worker 通道载 `WorkerMail`（数据 / 错误 / 关停 / 唤醒四面）；worker → 主线程
 //!   通道载 `WorkerOutMail`（数据 / 错误两面），主线程轮询时 rehydrate 进主 realm。
 //! - worker 脚本编译或执行失败不 panic：经 worker → 主线程通道错误面上报错误串
 //!   （主线程交付 onerror），worker 继续事件循环（可被干净终止）。
@@ -36,7 +36,7 @@ pub use oxide_builtins_host::host::{HostError, WorkerMail, WorkerOutMail, Worker
 /// 3. 编译 worker 脚本（worker 的程序）；失败则经 worker → 主线程通道错误面上报
 ///    错误串，不 panic，worker 继续事件循环（可被干净终止）。
 /// 4. 编译成功则运行脚本（worker 的程序）；运行期未捕获异常同样经错误面上报。
-/// 5. 循环 `recv_timeout(100ms)`：处理 `Message` / `Error` / `Terminate` / 超时。
+/// 5. 循环 `recv_timeout(100ms)`：处理 `Message` / `Error` / `Wake` / `Terminate` / 超时。
 ///
 /// # 边界与前提
 /// - `script` 是 worker 的程序源码（普通脚本），编译与运行均在 worker 线程内完成。
@@ -95,6 +95,10 @@ fn worker_event_loop(
                 // 主线程上报的错误记入 last_uncaught_value。
                 vm.last_uncaught_value = Some(vm.new_string(&err));
             }
+            Ok(WorkerMail::Wake { buffer, offset, count }) => {
+                // 主线程 notify 唤醒本 realm waitAsync：结算全局表条目并 drain 反应。
+                vm.atomics_wake_realm_waiters(buffer, offset, count);
+            }
             Ok(WorkerMail::Terminate) => break,
             Err(Timeout) => {
                 // 超时：主线程全部发送端 drop 即断开，worker 退出。
@@ -105,6 +109,8 @@ fn worker_event_loop(
         }
     }
 
+    // 退出前清本 realm 的 waitAsync 条目：全局表进程级，残留条目悬垂。
+    vm.host_waiters.clear(vm.realm_id());
     // 退出：drop(vm) 触发 Drop for Vm → Drop for Realm（per-realm 收尾）。
     drop(vm);
     vm_debug!("worker: event loop exited");
@@ -1081,5 +1087,126 @@ mod tests {
         assert_eq!(HostError::ChannelDisconnected { id: 3 }.to_string(), "worker 3 通道已断开");
         assert_eq!(HostError::ThreadExited { id: 3 }.to_string(), "worker 3 线程异常退出");
         assert_eq!(HostError::HostNotInjected.to_string(), "worker host not injected");
+    }
+
+    /// 跨线程 Atomics.wait 三臂：worker 存值后回传共享缓冲，主线程等待。
+    /// r1 not-equal（值已变）、r2 ok（跨线程 condvar 唤醒，醒后重读等值）、
+    /// r3 timed-out（无唤醒到达超时）。
+    #[test]
+    fn worker_e2e_atomics_wait_cross_thread() {
+        let mut vm = vm_with_compiler();
+        let worker_path = write_worker_script(
+            "self.addEventListener('message', function(e) { var ta = new Int32Array(e.data); Atomics.store(ta, 0, 1); Atomics.store(ta, 1, 2); self.postMessage(e.data); });",
+        );
+        let main_script = format!(
+            "var w = new Worker('{}'); globalThis.sab = new SharedArrayBuffer(8); w.addEventListener('message', function(e) {{ var ta = new Int32Array(e.data); globalThis.r1 = Atomics.wait(ta, 0, 0, 5000); globalThis.r2 = Atomics.wait(ta, 1, 2, 5000); globalThis.r3 = Atomics.wait(ta, 0, 1, 20); }}); w.postMessage(globalThis.sab);",
+            worker_path.display()
+        );
+        vm.run(&Arc::new(compile_script(&main_script))).expect("主脚本应运行");
+
+        // 取主线程投递的共享缓冲 Arc，派通知线程：100ms 后唤醒 idx1（字节偏移 4）。
+        let sab_val = global_value_opt(&vm, "sab").expect("sab 应被设置");
+        let sab_obj = unsafe { &*sab_val.as_js_object_ptr() };
+        let payload_ptr = oxide_builtins_typed_arrays::array_buffer::shared_array_buffer_payload_ptr(sab_obj)
+            .expect("SAB 载荷应在场");
+        let sab_arc = unsafe { Arc::clone(&(*payload_ptr).buffer) };
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            sab_arc.notify(4, usize::MAX);
+        });
+
+        // 事件循环轮询至 r3 被设置（带截止，防 flaky）。
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            vm.deliver_worker_messages();
+            vm.cleanup_disconnected_workers();
+            if global_value_opt(&vm, "r3").is_some() {
+                break;
+            }
+            if Instant::now() >= deadline {
+                panic!("10 秒内 r3 未被设置");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(
+            vm.lookup_str(global_value_opt(&vm, "r1").expect("r1 应被设置"))
+                .expect("r1 应可读"),
+            "not-equal"
+        );
+        assert_eq!(
+            vm.lookup_str(global_value_opt(&vm, "r2").expect("r2 应被设置"))
+                .expect("r2 应可读"),
+            "ok"
+        );
+        assert_eq!(
+            vm.lookup_str(global_value_opt(&vm, "r3").expect("r3 应被设置"))
+                .expect("r3 应可读"),
+            "timed-out"
+        );
+
+        vm.shutdown_workers();
+        let _ = std::fs::remove_file(&worker_path);
+    }
+
+    /// 跨线程 Atomics.waitAsync：worker 登记 waiter 后主线程 notify，远端条目
+    /// 计数并发 Wake 邮件，worker 结算 promise 回传 "ok"。
+    #[test]
+    fn worker_e2e_atomics_wait_async_cross_thread() {
+        let mut vm = vm_with_compiler();
+        let worker_path = write_worker_script(
+            "self.addEventListener('message', function(e) { var ta = new Int32Array(e.data); var r = Atomics.waitAsync(ta, 0, 0); self.postMessage(r.async); r.value.then(function(v) { self.postMessage(v); }); });",
+        );
+        let main_script = format!(
+            "var w = new Worker('{}'); globalThis.sab = new SharedArrayBuffer(4); globalThis.ta = new Int32Array(globalThis.sab); w.addEventListener('message', function(e) {{ if (e.data === true) {{ globalThis.asyncFlag = true; }} else {{ globalThis.settled = e.data; }} }}); w.postMessage(globalThis.sab);",
+            worker_path.display()
+        );
+        vm.run(&Arc::new(compile_script(&main_script))).expect("主脚本应运行");
+
+        // 轮询至 worker 登记 waitAsync（asyncFlag === true）。
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            vm.deliver_worker_messages();
+            vm.cleanup_disconnected_workers();
+            if global_value_opt(&vm, "asyncFlag") == Some(JsValue::bool(true)) {
+                break;
+            }
+            if Instant::now() >= deadline {
+                panic!("10 秒内 worker 未登记 waitAsync");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+
+        // 主线程 Atomics.notify：远端 waiter 计数（至少 1）并发 Wake 邮件。
+        let ta = global_value_opt(&vm, "ta").expect("ta 应被设置");
+        vm.set_reg(1, ta);
+        vm.set_reg(2, JsValue::int(0));
+        vm.set_reg(3, JsValue::int(1));
+        match oxide_builtins_typed_arrays::atomics::atomics_notify(&mut vm, &[0, 1, 2, 3]) {
+            NativeResult::Ok(v) => assert!(v.is_int() && v.as_int() >= 1, "notify 应计入远端 waiter"),
+            NativeResult::Err(_) => panic!("notify 不应抛错"),
+            NativeResult::TailCall { .. } => panic!("notify 不应产生尾调用"),
+        }
+
+        // 轮询至 worker 结算 promise 并回传 "ok"。
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            vm.deliver_worker_messages();
+            vm.cleanup_disconnected_workers();
+            if global_value_opt(&vm, "settled").is_some() {
+                break;
+            }
+            if Instant::now() >= deadline {
+                panic!("10 秒内 worker 未回传结算值");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(
+            vm.lookup_str(global_value_opt(&vm, "settled").expect("settled 应被设置"))
+                .expect("settled 应可读"),
+            "ok"
+        );
+
+        vm.shutdown_workers();
+        let _ = std::fs::remove_file(&worker_path);
     }
 }

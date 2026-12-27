@@ -234,12 +234,11 @@ fn detach_promise_data_clone_error() {
 }
 
 #[test]
-fn detach_shared_array_buffer_data_clone_error() {
+fn detach_shared_array_buffer_shares_arc() {
     let (mut vm, v) = eval("var sab = new SharedArrayBuffer(4); sab").unwrap();
-    let e = detach(&mut vm, v).unwrap_err();
-    assert!(e.is_object());
-    let err = unsafe { &*e.as_js_object_ptr() };
-    assert!(err.is_error_obj());
+    let mv = detach(&mut vm, v).unwrap();
+    // SAB 经 Arc 共享传递：定长 SAB 的 growable 位为假。
+    assert!(matches!(mv, MessageValue::SharedArrayBuffer(_, false)));
 }
 
 #[test]

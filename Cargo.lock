@@ -2135,8 +2135,10 @@ dependencies = [
 name = "oxide_host"
 version = "0.21.86"
 dependencies = [
+ "oxide_async",
  "oxide_builtins_host",
  "oxide_builtins_primitives",
+ "oxide_builtins_typed_arrays",
  "oxide_bytecode",
  "oxide_compiler",
  "oxide_compiler_api",

@@ -123,7 +123,7 @@ impl Vm {
         if let Some(slot) = self.host_atomics {
             (slot.mark_waiters)(self, &mut |v| f(RootGroup::AtomicsWaiters, v));
         } else {
-            self.host_waiters.mark(|v| f(RootGroup::AtomicsWaiters, v));
+            self.host_waiters.mark(self.realm_id(), |v| f(RootGroup::AtomicsWaiters, v));
         }
         for iter in &self.iters.for_in_iters {
             if iter.is_null() {

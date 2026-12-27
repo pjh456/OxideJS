@@ -1,13 +1,17 @@
-//! Atomics.waitAsync waiter 核：per-(缓冲对象, 偏移) 的 promise FIFO 表、登记与
-//! notify 唤醒（直调 `fulfill_promise` 结算 "ok"，反应入队随 run 收尾 FIFO drain）。
+//! Atomics.waitAsync waiter 核：进程全局按 (SharedBuffer 地址, 偏移) 键控的
+//! promise FIFO 表、登记与 notify 唤醒（本 realm 直调 `fulfill_promise` 结算
+//! "ok"，远端 realm 计数并Wake 邮件，反应入队随 run 收尾 FIFO drain）。
 //!
-//! 存储本体在 `HostWaiterStore`（Vm 持有，oxide_host 经 `HostAtomicsSlot` 注入
-//! 实现读写与清表）；未注入槽时本模块直读直写存储，语义相同。
+//! 存储本体在 `HostWaiterStore`（无字段薄壳，表在进程级静态），oxide_host 经
+//! `HostAtomicsSlot` 注入实现读写与清表；未注入槽时本模块直读直写存储，语义相同。
 //!
-//! 键 = 登记时刻视图的 `buffer` 指针：同 run 无 GC 时 notify 侧读同一指针恒匹配；
-//! run 内 GC 晋升后指针漂移则唤醒退化 0（单线程语义，无界外观察钉）。
+//! 键 = 登记时刻共享缓冲的 `Arc<SharedBuffer>` 地址：跨 realm 恒同值（SAB 经
+//! `MessageValue` Arc 共享）；条目持 `Weak<SharedBuffer>`，缓冲死亡后条目经
+//! 存活过滤丢弃，防地址复用误醒。
 
-use oxide_types::object::JsObject;
+use std::sync::Arc;
+
+use oxide_kernel::SharedBuffer;
 use oxide_types::value::JsValue;
 
 use crate::vm::Vm;
@@ -22,25 +26,28 @@ impl Vm {
         promise
     }
 
-    /// 登记 waitAsync waiter：键 = (缓冲对象指针, 元素字节偏移)，同键 FIFO 追加。
+    /// 登记 waitAsync waiter：键 = (共享缓冲地址, 元素字节偏移)，同键 FIFO 追加，
+    /// 条目带本 realm 编号（Wake 邮件按 realm 分流结算）。
     ///
     /// # 注意事项
-    /// 调用方须传登记时刻视图的 `buffer` 现指针（与 notify 侧同一读径）；表在
-    /// run 边界清空（`clear_execution_state`），清位后 promise 无强根自然回收。
-    pub fn atomics_register_waiter(&mut self, buffer: *mut JsObject, offset: usize, promise: JsValue) {
+    /// 调用方须传登记时刻视图的 `buffer` 共享缓冲；run 边界清本 realm 条目
+    /// （`clear_execution_state`），清位后 promise 无强根自然回收。
+    pub fn atomics_register_waiter(&mut self, buffer: &Arc<SharedBuffer>, offset: usize, promise: JsValue) {
         if let Some(slot) = self.host_atomics {
             (slot.register_waiter)(self, buffer, offset, promise);
             return;
         }
-        self.host_waiters.register(buffer, offset, promise);
+        self.host_waiters.register(buffer, offset, promise, self.realm_id());
     }
 
-    /// 唤醒 (缓冲, 偏移) 处登记的前 `count` 个 waiter（`<= 0` 不唤醒、`+Inf` 全唤醒），
-    /// 逐个直调 `fulfill_promise` 结算 "ok"（反应入队随 run 收尾 drain 执行）。
+    /// 唤醒 (共享缓冲, 偏移) 处登记的前 `count` 个 waiter（`<= 0` 不唤醒、`+Inf`
+    /// 全唤醒）：本 realm 条目逐个直调 `fulfill_promise` 结算 "ok"（反应入队随
+    /// run 收尾 drain 执行），远端 realm 条目留在表中计数并向全部 worker 发
+    /// `WorkerMail::Wake`（worker 事件循环按本 realm 结算）。
     ///
     /// # 返回
-    /// 实际唤醒数（队列不存在或不足时为 0 / 队列长）。
-    pub fn atomics_wake_waiters(&mut self, buffer: *mut JsObject, offset: usize, count: f64) -> usize {
+    /// 实际唤醒数（本 realm 结算数 + 远端计数；队列不存在或不足时为 0 / 队列长）。
+    pub fn atomics_wake_waiters(&mut self, buffer: &Arc<SharedBuffer>, offset: usize, count: f64) -> usize {
         if let Some(slot) = self.host_atomics {
             return (slot.wake_waiters)(self, buffer, offset, count);
         }
@@ -49,4 +56,33 @@ impl Vm {
         // SAFETY: self 独占借用，wake 期间 Vm 不移动。
         unsafe { (*this).host_waiters.wake(&mut *this, buffer, offset, count) }
     }
+
+    /// worker 收到 `WorkerMail::Wake`：结算全局表中本 realm 在 (共享缓冲地址,
+    /// 偏移) 处登记的 waiter（至多 `count` 个，逐个 "ok"），并 drain 微任务
+    /// 跑结算反应。
+    pub fn atomics_wake_realm_waiters(&mut self, buffer_addr: usize, offset: usize, count: f64) {
+        // 存储借用与结算用的 Vm 借用是不相干字段，经裸指针拆开双借。
+        let this: *mut Vm = self;
+        // SAFETY: self 独占借用，wake 期间 Vm 不移动。
+        unsafe { (*this).host_waiters.wake_realm(buffer_addr, offset, count, &mut *this) };
+        self.drain_microtasks();
+    }
+}
+
+/// 宿主侧包装入口（无 Vm）：出队并计数键下 realm 0 登记的前 `count` 个条目，
+/// 不结算（真实结算经 Vm 槽路径）。
+pub fn host_waiters_drain_realm0(buffer_addr: usize, offset: usize, count: f64) -> usize {
+    use crate::vm::host::GLOBAL_WAITERS;
+    let key = (buffer_addr, offset);
+    let mut table = GLOBAL_WAITERS.lock();
+    let Some(entries) = table.get_mut(&key) else { return 0 };
+    entries.retain(|e| e.buffer.strong_count() > 0);
+    let n = if count <= 0.0 {
+        0
+    } else if count.is_infinite() {
+        entries.len()
+    } else {
+        (count as usize).min(entries.len())
+    };
+    entries.drain(..n).count()
 }

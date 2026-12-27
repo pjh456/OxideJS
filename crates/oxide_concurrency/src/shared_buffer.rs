@@ -4,11 +4,17 @@
 //! - 字节区一次性预分配至真实上限并零填充，此后不再重分配；`grow` 只推进活长，O(1)。
 //! - `write_range` 经 `&self` 裸写（字节区归本结构独占，类型不暴露 `&mut [u8]`），多线程并发写安全。
 //! - 账目单位是预分配真实上限：构造时计入共享缓冲账本（`SharedBufferLedger`），`Drop` 减同值。
+//! - 阻塞等待表按字节偏移登记 waiter 槽（condvar + 序号）；`notify` 唤醒前
+//!   `count` 个槽并推进代际，`wait_block` 经代际判定醒来原因。
 
+use std::collections::HashMap;
 use std::mem::size_of;
 use std::sync::atomic::{AtomicU16, AtomicU32, AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::time::Instant;
 use thiserror::Error;
+
+use parking_lot::{Condvar, Mutex};
 
 /// 共享字节缓冲操作的越界错误。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
@@ -22,6 +28,7 @@ pub enum SharedBufferError {
 ///
 /// 核（`KernelCore`）与各 `SharedBuffer` 经 `Arc` 共持同一账本：构造加账、
 /// `Drop` 减账都落在账本上，缓冲本体不依赖核类型。
+#[derive(Debug)]
 pub struct SharedBufferLedger {
     bytes: AtomicUsize,
 }
@@ -54,10 +61,26 @@ impl Default for SharedBufferLedger {
     }
 }
 
+/// 单个阻塞 waiter 槽：序号（登记序标识）+ condvar + 已唤醒标志。
+#[derive(Debug)]
+struct WaitSlot {
+    seq: u64,
+    condvar: Condvar,
+    notified: bool,
+}
+
+/// 单偏移等待表：序号发号器 + waiter 槽列表（登记序）。
+#[derive(Debug, Default)]
+struct WaitList {
+    next_seq: u64,
+    slots: Vec<WaitSlot>,
+}
+
 /// 跨线程共享字节缓冲：预分配至真实上限，活长经原子推进。
 ///
 /// 全部字段 `Send + Sync`，可经 `Arc` 跨线程共享；账目入口是结构持有的
 /// `Arc<SharedBufferLedger>`，`Drop` 时从账本减预分配真实上限。
+#[derive(Debug)]
 pub struct SharedBuffer {
     /// 共享字节区，预分配至真实上限并零填充。
     bytes: Arc<Vec<u8>>,
@@ -67,6 +90,8 @@ pub struct SharedBuffer {
     max_length: usize,
     /// 账目入口。
     ledger: Arc<SharedBufferLedger>,
+    /// 阻塞等待表：字节偏移 → 等待表。
+    waits: Mutex<HashMap<usize, WaitList>>,
 }
 
 // 九操作乘四宽度 SeqCst 原子方法生成宏。
@@ -166,6 +191,7 @@ impl SharedBuffer {
             length: AtomicUsize::new(len),
             max_length: len,
             ledger,
+            waits: Mutex::new(HashMap::new()),
         }
     }
 
@@ -185,6 +211,7 @@ impl SharedBuffer {
             length: AtomicUsize::new(initial_len),
             max_length: max_len,
             ledger,
+            waits: Mutex::new(HashMap::new()),
         }
     }
 
@@ -254,6 +281,77 @@ impl SharedBuffer {
                 Err(next) => cur = next,
             }
         }
+    }
+
+    /// 在 `offset` 登记一个阻塞 waiter，返回登记序号（`wait_block` /
+    /// `wait_unregister` 的钥匙）。
+    pub fn wait_register(&self, offset: usize) -> u64 {
+        let mut waits = self.waits.lock();
+        let list = waits.entry(offset).or_default();
+        list.next_seq += 1;
+        let seq = list.next_seq;
+        list.slots.push(WaitSlot {
+            seq,
+            condvar: Condvar::new(),
+            notified: false,
+        });
+        seq
+    }
+
+    /// 注销 `offset` 处序号 `seq` 的 waiter；该偏移等待表空时移除条目。
+    pub fn wait_unregister(&self, offset: usize, seq: u64) {
+        let mut waits = self.waits.lock();
+        let Some(list) = waits.get_mut(&offset) else { return };
+        if let Some(pos) = list.slots.iter().position(|s| s.seq == seq) {
+            list.slots.swap_remove(pos);
+        }
+        if list.slots.is_empty() {
+            waits.remove(&offset);
+        }
+    }
+
+    /// 阻塞等待 `offset` 处序号 `seq` 的 waiter 被唤醒：被 `notify` 唤醒返
+    /// `true`，到达 `deadline`（`None` 为无限期）返 `false`。醒来即移除本槽。
+    pub fn wait_block(&self, offset: usize, seq: u64, deadline: Option<Instant>) -> bool {
+        let mut waits = self.waits.lock();
+        loop {
+            let Some(list) = waits.get_mut(&offset) else { return true };
+            let Some(pos) = list.slots.iter().position(|s| s.seq == seq) else {
+                return true;
+            };
+            if list.slots[pos].notified {
+                list.slots.swap_remove(pos);
+                if list.slots.is_empty() {
+                    waits.remove(&offset);
+                }
+                return true;
+            }
+            // condvar 在槽内：锁守卫移交 wait 期间表不经本锁变更，槽指针恒有效。
+            let condvar: &Condvar = &list.slots[pos].condvar;
+            let condvar_ptr: *const Condvar = condvar;
+            match deadline {
+                None => unsafe { (*condvar_ptr).wait(&mut waits) },
+                Some(deadline) => {
+                    if Instant::now() >= deadline {
+                        return false;
+                    }
+                    unsafe { (*condvar_ptr).wait_until(&mut waits, deadline) };
+                }
+            }
+        }
+    }
+
+    /// 唤醒 `offset` 处登记序前 `count` 个 waiter（`usize::MAX` 为全部），
+    /// 返回唤醒数。
+    pub fn notify(&self, offset: usize, count: usize) -> usize {
+        let mut waits = self.waits.lock();
+        let Some(list) = waits.get_mut(&offset) else { return 0 };
+        let n = count.min(list.slots.len());
+        for slot in list.slots.iter_mut().take(n) {
+            slot.notified = true;
+            slot.condvar.notify_one();
+        }
+        n
     }
 
     // 九操作乘四宽度（u8 / u16 / u32 / u64）SeqCst 原子方法，宏生成。
@@ -495,5 +593,52 @@ mod tests {
     #[test]
     fn error_display_string() {
         assert_eq!(SharedBufferError::OutOfRange.to_string(), "共享缓冲越界");
+    }
+
+    #[test]
+    fn wait_notify_wakes_blocked_thread() {
+        let ledger = new_ledger();
+        let buf = Arc::new(SharedBuffer::new(ledger, vec![0u8; 8]));
+        let seq = buf.wait_register(0);
+        let waiter = {
+            let buf = Arc::clone(&buf);
+            std::thread::spawn(move || {
+                let notified = buf.wait_block(0, seq, None);
+                (notified, buf.load_u32(0))
+            })
+        };
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        buf.store_u32(0, 7);
+        assert_eq!(buf.notify(0, 1), 1);
+        let (notified, value) = waiter.join().unwrap();
+        assert!(notified, "waiter 应被唤醒");
+        assert_eq!(value, 7, "醒后应读到对端写入值");
+    }
+
+    #[test]
+    fn wait_block_times_out_without_notify() {
+        let ledger = new_ledger();
+        let buf = SharedBuffer::new(ledger, vec![0u8; 4]);
+        let seq = buf.wait_register(0);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(30);
+        assert!(!buf.wait_block(0, seq, Some(deadline)), "无唤醒应超时返回");
+        // 超时注销后重登记：旧槽移除，新槽可被唤醒。
+        buf.wait_unregister(0, seq);
+        let seq2 = buf.wait_register(0);
+        assert_eq!(buf.notify(0, 1), 1);
+        assert!(buf.wait_block(0, seq2, None), "重登记槽应被唤醒");
+    }
+
+    #[test]
+    fn notify_count_limits_woken_waiters() {
+        let ledger = new_ledger();
+        let buf = SharedBuffer::new(ledger, vec![0u8; 4]);
+        let seq_a = buf.wait_register(0);
+        let seq_b = buf.wait_register(0);
+        assert_eq!(buf.notify(0, 1), 1, "count=1 只唤醒登记序第一个");
+        assert!(buf.wait_block(0, seq_a, None), "被唤醒者应返回 true");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(20);
+        assert!(!buf.wait_block(0, seq_b, Some(deadline)), "未唤醒者应超时");
+        buf.wait_unregister(0, seq_b);
     }
 }

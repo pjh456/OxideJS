@@ -13,13 +13,14 @@
 //! - `MessageValue` 是树形（无共享引用间接），值图内循环引用报 DataCloneError；
 //!   共享引用（有向无环）复制为多份。
 //! - 装箱对象（Boolean/Number/String 盒、BigInt 包装）传递时解箱为原始值。
-//! - SharedArrayBuffer / TypedArray / DataView 报 DataCloneError（共享缓冲机制
-//!   落地前的统一策略）。
+//! - SharedArrayBuffer 经 `Arc<SharedBuffer>` 共享传递（两端同一共享缓冲）；
+//!   TypedArray / DataView 报 DataCloneError（视图传递后续子批）。
 
 use std::collections::HashSet;
 use std::sync::Arc;
 
 use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
+use oxide_kernel::SharedBuffer;
 use oxide_types::object::{JsObject, NativeFnPtr, PropAttributes};
 use oxide_types::private_key::{decode_symbol_key, int_key_value, is_int_key, WELL_KNOWN_SYMBOL_COUNT};
 use oxide_types::value::JsValue;
@@ -47,8 +48,8 @@ pub enum MessageValue {
     BigInt(Box<num_bigint::BigInt>),
     /// ArrayBuffer：transfer 转移（源 detach）或未命中克隆（字节拷贝）。
     ArrayBuffer(Arc<Vec<u8>>),
-    /// SharedArrayBuffer：预留臂，当前 detach/rehydrate 均报 DataCloneError。
-    SharedArrayBuffer(Arc<Vec<u8>>),
+    /// SharedArrayBuffer：共享缓冲 Arc 共享（两端同一 `SharedBuffer`）+ growable 位。
+    SharedArrayBuffer(Arc<SharedBuffer>, bool),
     Array(Vec<MessageValue>),
     /// (key, value)，key 为 String（含整数键的文本形态）或 Symbol。
     Object(Vec<(MessageValue, MessageValue)>),
@@ -126,7 +127,7 @@ pub fn parse_transfer_list<H: VmHost>(vm: &mut H, transfer: JsValue) -> Result<H
 /// # 边界与前提
 /// - 源对象由调用方寄存器保活；
 /// - 不可克隆类型（function/Promise/迭代器/模块命名空间/装箱 Symbol 盒/
-///   SharedArrayBuffer/TypedArray/DataView/循环引用）报 DataCloneError；
+///   TypedArray/DataView/循环引用）报 DataCloneError；
 /// - 装箱对象解箱为原始值。
 ///
 /// # 返回值
@@ -229,7 +230,16 @@ fn detach_object<H: VmHost>(
         return detach_array_buffer(vm, src, transfer);
     }
     if src.is_shared_array_buffer_obj() {
-        return Err(data_clone_error(vm, "SharedArrayBuffer is not cloneable"));
+        let Some(payload_ptr) = oxide_builtins_typed_arrays::array_buffer::shared_array_buffer_payload_ptr(src) else {
+            return Err(data_clone_error(vm, "SharedArrayBuffer internal state invalid"));
+        };
+        // SAFETY: payload_ptr 经 shared_array_buffer_payload_ptr 校验为存活载荷盒；
+        // Arc 克隆只增计数，借用止于本块。
+        let (buffer, growable) = {
+            let payload = unsafe { &*payload_ptr };
+            (Arc::clone(&payload.buffer), payload.growable)
+        };
+        return Ok(MessageValue::SharedArrayBuffer(buffer, growable));
     }
     if src.is_typed_array_obj() || src.is_data_view_obj() {
         return Err(data_clone_error(vm, "typed array view is not cloneable"));
@@ -502,7 +512,7 @@ fn is_enumerable_own(src: &JsObject, store: u32) -> bool {
 ///
 /// # 边界与前提
 /// - 目标 realm 为当前 VM 的 realm；
-/// - `SharedArrayBuffer` 臂不可达（detach 报 DataCloneError）。
+/// - `SharedArrayBuffer` 臂在目标 realm 重建 SAB 对象，共享同一 `Arc<SharedBuffer>`。
 ///
 /// # 返回值
 /// 目标 realm 的 rehydrate 后 `JsValue`。
@@ -520,7 +530,16 @@ fn rehydrate_value<H: VmHost>(vm: &mut H, value: &MessageValue) -> JsValue {
         MessageValue::String(units) => vm.new_string_units_owned(units.to_vec()),
         MessageValue::BigInt(bigint) => vm.new_bigint((**bigint).clone()),
         MessageValue::ArrayBuffer(bytes) => rehydrate_array_buffer(vm, bytes),
-        MessageValue::SharedArrayBuffer(_) => JsValue::undefined(),
+        MessageValue::SharedArrayBuffer(buffer, growable) => {
+            let proto = oxide_builtins_typed_arrays::array_buffer::default_shared_array_buffer_proto(vm);
+            let ptr = oxide_builtins_typed_arrays::array_buffer::new_shared_array_buffer_shared(
+                vm,
+                Arc::clone(buffer),
+                *growable,
+                proto,
+            );
+            JsValue::from_js_object(ptr)
+        }
         MessageValue::Array(elems) => {
             let ptr = create_new_array(vm, elems.len());
             // SAFETY: ptr 是本函数新分配的数组对象，存活且本段无别名。

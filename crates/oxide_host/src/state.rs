@@ -4,8 +4,11 @@
 //! trait 实现（`HostWaiterHost` / `HostListenerHost` 包装）。未注入槽的 Vm
 //! 走 oxide_vm 侧直读直写路径，语义相同。
 
+use std::sync::Arc;
+
 use oxide_builtins_host::event_target::ListenerEntry;
 use oxide_builtins_host::host::HostEventTarget;
+use oxide_kernel::SharedBuffer;
 use oxide_runtime_api::HostAtomics;
 use oxide_types::object::JsObject;
 use oxide_types::value::JsValue;
@@ -21,23 +24,25 @@ pub fn host_atomics_slot() -> HostAtomicsSlot {
     }
 }
 
-fn register_waiter(vm: &mut Vm, buffer: *mut JsObject, offset: usize, promise: JsValue) {
-    vm.host_waiters.register(buffer, offset, promise);
+fn register_waiter(vm: &mut Vm, buffer: &Arc<SharedBuffer>, offset: usize, promise: JsValue) {
+    let realm = vm.realm_id();
+    vm.host_waiters.register(buffer, offset, promise, realm);
 }
 
-fn wake_waiters(vm: &mut Vm, buffer: *mut JsObject, offset: usize, count: f64) -> usize {
+fn wake_waiters(vm: &mut Vm, buffer: &Arc<SharedBuffer>, offset: usize, count: f64) -> usize {
     // 存储借用与结算用的 Vm 借用是不相干字段，经裸指针拆开双借。
     let this: *mut Vm = vm;
     // SAFETY: vm 独占借用，wake 期间 Vm 不移动。
     unsafe { (*this).host_waiters.wake(&mut *this, buffer, offset, count) }
 }
 
-fn clear_waiters(vm: &mut Vm) {
-    vm.host_waiters.clear();
+fn clear_waiters(vm: &mut Vm, realm: u32) {
+    vm.host_waiters.clear(realm);
 }
 
 fn mark_waiters(vm: &Vm, f: &mut dyn FnMut(JsValue)) {
-    vm.host_waiters.mark(f);
+    let realm = vm.realm_id();
+    vm.host_waiters.mark(realm, f);
 }
 
 /// 建 `HostEventSlot`：指向本 crate 的监听器存储入口。
@@ -97,22 +102,12 @@ impl HostAtomics for HostWaiterHost {
         // 服务宿主侧不经 Vm 的登记路径，返回 undefined 占位。
         JsValue::undefined()
     }
-    fn atomics_register_waiter(&mut self, buffer: *mut JsObject, offset: usize, promise: JsValue) {
-        self.waiters.register(buffer, offset, promise);
+    fn atomics_register_waiter(&mut self, buffer: &Arc<SharedBuffer>, offset: usize, promise: JsValue) {
+        self.waiters.register(buffer, offset, promise, 0);
     }
-    fn atomics_wake_waiters(&mut self, buffer: *mut JsObject, offset: usize, count: f64) -> usize {
+    fn atomics_wake_waiters(&mut self, buffer: &Arc<SharedBuffer>, offset: usize, count: f64) -> usize {
         // 存储层无 Vm：只出队计数不结算；真实唤醒经 Vm 槽路径结算 "ok"。
-        let Some(waiters) = self.waiters.waiters.get_mut(&(buffer as u64, offset)) else {
-            return 0;
-        };
-        let n = if count <= 0.0 {
-            0
-        } else if count.is_infinite() {
-            waiters.len()
-        } else {
-            (count as usize).min(waiters.len())
-        };
-        waiters.drain(..n).count()
+        oxide_async::atomics::host_waiters_drain_realm0(Arc::as_ptr(buffer) as usize, offset, count)
     }
 }
 

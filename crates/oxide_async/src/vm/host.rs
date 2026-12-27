@@ -8,12 +8,14 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::thread::JoinHandle;
 
 use oxide_builtins_host::event_target::{EventTargetState, ListenerEntry};
 use oxide_builtins_host::host::{HostError, WorkerMail, WorkerOutMail, WorkerPoll};
 use oxide_builtins_host::message_value::MessageValue;
 use oxide_kernel::message_queue::{Receiver, Sender};
+use oxide_kernel::SharedBuffer;
 use oxide_types::object::JsObject;
 use oxide_types::value::JsValue;
 
@@ -59,62 +61,156 @@ pub struct HostWorkerSlot {
     pub shutdown_workers: fn(&mut Vm),
 }
 
-/// Atomics 等待者存储：键 = (登记时刻缓冲对象现指针, 元素字节偏移)，值 =
-/// 登记的 promise FIFO。存储由 Vm 持有，读写、标根与清表逻辑在 oxide_host
-/// （经 `HostAtomicsSlot` 注入）；未注入时 Vm 方法直读直写本存储。
-#[derive(Default)]
-pub struct HostWaiterStore {
-    /// 等待者表：同键 FIFO 追加；run 边界清空，清位后 promise 无强根自然回收。
-    pub waiters: HashMap<(u64, usize), Vec<JsValue>>,
+/// waitAsync 表条目：promise（属单 realm 线程）+ 登记 realm 编号 + 共享缓冲
+/// 弱引用（地址复用防误醒）。
+pub(crate) struct WaiterEntry {
+    pub(crate) promise: SendPromise,
+    pub(crate) realm: u32,
+    pub(crate) buffer: std::sync::Weak<SharedBuffer>,
 }
 
+/// 跨线程包装：promise 是 session 堆指针，只属登记它的那一个 realm 线程；
+/// 进程全局表经本包装跨线程存取，各线程只触碰本 realm 条目。
+pub(crate) struct SendPromise(JsValue);
+// SAFETY: promise 只属登记 realm 的线程，跨线程移交仅经全局表与 Wake 邮件。
+unsafe impl Send for SendPromise {}
+
+/// 进程全局 waitAsync 表：键 = (SharedBuffer 地址, 元素字节偏移)，值 = 条目
+/// FIFO。跨 realm 共享（SAB 经 Arc 共享，地址恒同），run 边界清本 realm 条目。
+type WaiterTable = std::collections::HashMap<(usize, usize), Vec<WaiterEntry>>;
+pub(crate) static GLOBAL_WAITERS: std::sync::LazyLock<parking_lot::Mutex<WaiterTable>> =
+    std::sync::LazyLock::new(|| parking_lot::Mutex::new(WaiterTable::new()));
+
+/// Atomics 等待者存储：进程全局表的无字段薄壳（表在 `GLOBAL_WAITERS` 静态，
+/// 存储类型留本侧供 Vm 字段与 oxide_host 注入表引用）。
+#[derive(Default)]
+pub struct HostWaiterStore;
+
 impl HostWaiterStore {
-    /// 登记 waitAsync waiter：同键 FIFO 追加。
-    pub fn register(&mut self, buffer: *mut JsObject, offset: usize, promise: JsValue) {
-        self.waiters.entry((buffer as u64, offset)).or_default().push(promise);
+    /// 登记 waitAsync waiter：同键 FIFO 追加，条目带 realm 编号与缓冲弱引用。
+    pub fn register(&self, buffer: &Arc<SharedBuffer>, offset: usize, promise: JsValue, realm: u32) {
+        let mut table = GLOBAL_WAITERS.lock();
+        table
+            .entry((Arc::as_ptr(buffer) as usize, offset))
+            .or_default()
+            .push(WaiterEntry {
+                promise: SendPromise(promise),
+                realm,
+                buffer: Arc::downgrade(buffer),
+            });
     }
 
-    /// 唤醒 (缓冲, 偏移) 处登记的前 `count` 个 waiter：出队后逐个以 "ok" 结算，
-    /// 返回唤醒数。`count <= 0` 不唤醒、`+Inf` 全唤醒；结算经 Vm 的
-    /// `fulfill_promise`（反应入队随 run 收尾 FIFO drain）。
-    pub fn wake(&mut self, vm: &mut Vm, buffer: *mut JsObject, offset: usize, count: f64) -> usize {
-        // 唤醒数先独立判定（借用即时结束），结算串创建不跨表借用。
+    /// 唤醒 (共享缓冲, 偏移) 处登记的前 `count` 个 waiter：本 realm 条目出队后
+    /// 逐个以 "ok" 结算（反应入队随 run 收尾 drain）；远端 realm 条目留在表中
+    /// 计数，并向全部活跃 worker 发 `WorkerMail::Wake`。返回本 realm 结算数 +
+    /// 远端计数。`count <= 0` 不唤醒、`+Inf` 全唤醒。
+    pub fn wake(&self, vm: &mut Vm, buffer: &Arc<SharedBuffer>, offset: usize, count: f64) -> usize {
+        let key = (Arc::as_ptr(buffer) as usize, offset);
+        let realm = vm.realm_id();
+        let ok = vm.new_string("ok");
+        let mut table = GLOBAL_WAITERS.lock();
+        let Some(entries) = table.get_mut(&key) else { return 0 };
+        // 缓冲已死的条目先丢弃（地址复用防误醒），再算唤醒数。
+        entries.retain(|e| e.buffer.strong_count() > 0);
         let n = {
-            let Some(waiters) = self.waiters.get_mut(&(buffer as u64, offset)) else {
-                return 0;
-            };
             if count <= 0.0 {
                 0
             } else if count.is_infinite() {
-                waiters.len()
+                entries.len()
             } else {
-                (count as usize).min(waiters.len())
+                (count as usize).min(entries.len())
             }
         };
         if n == 0 {
             return 0;
         }
-        let ok = vm.new_string("ok");
-        let Some(waiters) = self.waiters.get_mut(&(buffer as u64, offset)) else {
-            return 0;
-        };
-        let woken: Vec<JsValue> = waiters.drain(..n).collect();
+        // 前 n 个活条目按登记序分流：本 realm 结算，远端计数留表待 Wake。
+        let mut local: Vec<usize> = Vec::new();
+        let mut remote = 0usize;
+        for (i, entry) in entries.iter().take(n).enumerate() {
+            if entry.realm == realm {
+                local.push(i);
+            } else {
+                remote += 1;
+            }
+        }
+        // 本 realm 条目逆序出队（保前序条目下标稳定），逐个结算。
+        let woken: Vec<JsValue> = local
+            .iter()
+            .rev()
+            .map(|&i| {
+                let entry = entries.remove(i);
+                entry.promise.0
+            })
+            .collect();
         for promise in woken {
             let _ = vm.fulfill_promise(promise, ok);
         }
-        n
+        // 远端计数：Wake 邮件发全部活跃 worker，worker 按本 realm 结算。
+        if remote > 0 {
+            for worker in vm.worker_registry.values() {
+                let _ = worker.tx.send(oxide_builtins_host::host::WorkerMail::Wake {
+                    buffer: key.0,
+                    offset,
+                    count: n as f64,
+                });
+            }
+        }
+        local.len() + remote
     }
 
-    /// 清空等待者表（run 边界 `clear_execution_state`）。
-    pub fn clear(&mut self) {
-        self.waiters.clear();
+    /// worker Wake 邮件到达：结算本 realm 在 (缓冲地址, 偏移) 处至多 `count`
+    /// 个 waiter（逐个 "ok"），返回结算数。
+    pub fn wake_realm(&self, buffer_addr: usize, offset: usize, count: f64, vm: &mut Vm) {
+        let key = (buffer_addr, offset);
+        let realm = vm.realm_id();
+        let ok = vm.new_string("ok");
+        let mut table = GLOBAL_WAITERS.lock();
+        let Some(entries) = table.get_mut(&key) else { return };
+        entries.retain(|e| e.buffer.strong_count() > 0);
+        let n = if count <= 0.0 {
+            0
+        } else if count.is_infinite() {
+            entries.len()
+        } else {
+            (count as usize).min(entries.len())
+        };
+        let woken: Vec<JsValue> = {
+            let mut out = Vec::new();
+            let mut i = 0;
+            while out.len() < n && i < entries.len() {
+                if entries[i].realm == realm {
+                    out.push(entries.remove(i).promise.0);
+                } else {
+                    i += 1;
+                }
+            }
+            out
+        };
+        for promise in woken {
+            let _ = vm.fulfill_promise(promise, ok);
+        }
     }
 
-    /// 顺序枚举登记的 promise（GC 根标根，调用方包 `RootGroup::AtomicsWaiters`）。
-    pub fn mark(&self, mut f: impl FnMut(JsValue)) {
-        for promises in self.waiters.values() {
-            for p in promises {
-                f(*p);
+    /// 清空 `realm` 的等待者条目（run 边界 `clear_execution_state` 与 worker
+    /// 退出路径）；清位后 promise 无强根自然回收。
+    pub fn clear(&self, realm: u32) {
+        let mut table = GLOBAL_WAITERS.lock();
+        for entries in table.values_mut() {
+            entries.retain(|e| e.realm != realm);
+        }
+        table.retain(|_, entries| !entries.is_empty());
+    }
+
+    /// 顺序枚举 `realm` 登记的 promise（GC 根标根，调用方包
+    /// `RootGroup::AtomicsWaiters`）。
+    pub fn mark(&self, realm: u32, mut f: impl FnMut(JsValue)) {
+        let table = GLOBAL_WAITERS.lock();
+        for entries in table.values() {
+            for entry in entries {
+                if entry.realm == realm {
+                    f(entry.promise.0);
+                }
             }
         }
     }
@@ -192,13 +288,14 @@ impl HostListenerStore {
 /// 方法直读直写 Vm 持有的存储（同一语义）。
 #[derive(Clone, Copy)]
 pub struct HostAtomicsSlot {
-    /// 登记 waiter（同键 FIFO 追加）。
-    pub register_waiter: fn(&mut Vm, *mut JsObject, usize, JsValue),
-    /// 唤醒 (缓冲, 偏移) 处前 count 个 waiter，逐个以 "ok" 结算，返回唤醒数。
-    pub wake_waiters: fn(&mut Vm, *mut JsObject, usize, f64) -> usize,
-    /// 清空等待者表（run 边界）。
-    pub clear_waiters: fn(&mut Vm),
-    /// 顺序枚举登记的 promise（GC 根标根）。
+    /// 登记 waitAsync waiter（同键 FIFO 追加，条目带登记 realm）。
+    pub register_waiter: fn(&mut Vm, &Arc<SharedBuffer>, usize, JsValue),
+    /// 唤醒 (共享缓冲, 偏移) 处前 count 个 waiter：本 realm 逐个以 "ok" 结算，
+    /// 远端计数并发 Wake 邮件，返回唤醒数。
+    pub wake_waiters: fn(&mut Vm, &Arc<SharedBuffer>, usize, f64) -> usize,
+    /// 清空 `realm` 的等待者条目（run 边界与 worker 退出路径）。
+    pub clear_waiters: fn(&mut Vm, u32),
+    /// 顺序枚举 `realm` 登记的 promise（GC 根标根）。
     pub mark_waiters: fn(&Vm, &mut dyn FnMut(JsValue)),
 }
 
