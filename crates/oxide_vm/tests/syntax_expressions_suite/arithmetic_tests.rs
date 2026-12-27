@@ -132,14 +132,14 @@ fn eval_exp_bigint() {
 fn eval_exp_bigint_negative_exponent_throws() {
     // BigInt::exponentiate 禁止负指数，抛 RangeError（规范 §6.1.6.1.19）。
     let err = eval("2n ** -1n");
-    assert!(err.contains("RangeError"), "expected RangeError, got: {err}");
+    assert!(err.to_string().contains("RangeError"), "expected RangeError, got: {err}");
 }
 
 #[test]
 fn eval_exp_mixed_bigint_number_throws() {
     // ToNumeric 类型不一致：Number 与 BigInt 混合幂抛 TypeError（与 ADD/SUB 同）。
     let err = eval("2 ** 2n");
-    assert!(err.contains("TypeError"), "expected TypeError, got: {err}");
+    assert!(err.to_string().contains("TypeError"), "expected TypeError, got: {err}");
     let err2 = eval("2n ** 2");
     assert!(err2.contains("TypeError"), "expected TypeError, got: {err2}");
 }
@@ -149,7 +149,7 @@ fn eval_exp_compound_bigint() {
     // 复合 **= 与二元 ** 共享幂语义（BigInt 结果保持 BigInt，不再降 f64）。
     assert_eq!(eval("var x = 2n; x **= 3n; x"), "BigInt(8)");
     let err = eval("var x = 2n; x **= 3; x");
-    assert!(err.contains("TypeError"), "expected TypeError, got: {err}");
+    assert!(err.to_string().contains("TypeError"), "expected TypeError, got: {err}");
 }
 
 #[test]

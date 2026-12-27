@@ -4,6 +4,7 @@
 
 use oxide_bytecode::opcode::{Instr, OpCode};
 use oxide_types::arguments_map::ArgumentsMapState;
+use oxide_types::error::VmError;
 use oxide_types::object::{JsObject, PropAttributes};
 use oxide_types::value::JsValue;
 
@@ -55,84 +56,85 @@ pub trait PropOps {
     // vm_props：ordinary get/set、defineProperty、setter 压帧、代理不变量。
     fn arguments_mapping_alive(&self, state: &ArgumentsMapState) -> bool;
     fn is_top_frame(&self, frame_depth: u32) -> bool;
-    fn ordinary_get(&mut self, obj: &JsObject, prop_name_si: u32, receiver: JsValue) -> Result<JsValue, String>;
+    fn ordinary_get(&mut self, obj: &JsObject, prop_name_si: u32, receiver: JsValue) -> Result<JsValue, VmError>;
     fn ordinary_get_with_target(
         &mut self, obj: &JsObject, prop_name_si: u32, receiver: JsValue, target_reg: u8,
-    ) -> Result<JsValue, String>;
+    ) -> Result<JsValue, VmError>;
     fn push_bytecode_getter_frame(
         &mut self, getter: JsValue, receiver: JsValue, target_reg: u8,
-    ) -> Result<bool, String>;
+    ) -> Result<bool, VmError>;
     fn sync_global_builtin_mirror(&mut self, obj: &JsObject, key_si: u32, val: JsValue);
     fn sync_global_builtin_mirror_slot(&mut self, obj: &JsObject, shape_id: u32, slot: u32, depth: u8, val: JsValue);
     fn reload_active_module_mirror_slots(&mut self, pack_end: usize);
     fn reload_builtin_mirror_slots(&mut self, map: &[(String, u32)], pack_end: usize);
     fn ordinary_set(
         &mut self, obj: &mut JsObject, prop_name_si: u32, val: JsValue, receiver: JsValue, strict: bool,
-    ) -> Result<(), String>;
+    ) -> Result<(), VmError>;
     fn ordinary_set_builtin(
         &mut self, obj: &mut JsObject, prop_name_si: u32, val: JsValue, receiver: JsValue, strict: bool,
-    ) -> Result<(), String>;
+    ) -> Result<(), VmError>;
     fn ordinary_set_dispatch(
         &mut self, obj: &mut JsObject, prop_name_si: u32, val: JsValue, receiver: JsValue, strict: bool,
-    ) -> Result<(), String>;
-    fn proxy_trap_call_failure(&mut self, err: String) -> Result<(), String>;
+    ) -> Result<(), VmError>;
+    fn proxy_trap_call_failure(&mut self, err: VmError) -> Result<(), VmError>;
     fn proxy_set_via_receiver(
         &mut self, receiver_proxy: &JsObject, prop_name_si: u32, val: JsValue, strict: bool, builtin: bool,
-    ) -> Result<bool, String>;
+    ) -> Result<bool, VmError>;
     fn call_or_push_setter(
         &mut self, setter: JsValue, receiver: JsValue, val: JsValue, use_frame_push: bool,
-    ) -> Result<(), String>;
+    ) -> Result<(), VmError>;
     fn read_member_prop(
         &mut self, obj: &JsObject, prop_name_si: u32, receiver: JsValue,
-    ) -> Result<(JsValue, usize), String>;
-    fn proto_chain_ic_get(&mut self, obj: &JsObject, prop_name_si: u32, receiver: JsValue) -> Result<JsValue, String>;
+    ) -> Result<(JsValue, usize), VmError>;
+    fn proto_chain_ic_get(&mut self, obj: &JsObject, prop_name_si: u32, receiver: JsValue) -> Result<JsValue, VmError>;
     fn set_member_prop(
         &mut self, obj: &mut JsObject, prop_name_si: u32, val: JsValue, receiver: JsValue, ext_pc: usize,
-    ) -> Result<(), String>;
+    ) -> Result<(), VmError>;
     fn create_named_prop_fast(
         &mut self, obj: &mut JsObject, prop_name_si: u32, val: JsValue, receiver: JsValue, ext_pc: usize,
         contract: SetContract,
-    ) -> Result<(), String>;
+    ) -> Result<(), VmError>;
     fn named_prop_create_needs_ordinary_set(&self, obj: &JsObject, prop_name_si: u32) -> bool;
     fn set_or_create_prop_value(&mut self, obj: &mut JsObject, prop_name_si: u32, val: JsValue);
     fn define_data_property(
         &mut self, obj: &mut JsObject, prop_name_si: u32, val: JsValue, attributes: PropAttributes,
-    ) -> Result<(), String>;
+    ) -> Result<(), VmError>;
     fn define_accessor_property(
         &mut self, obj: &mut JsObject, prop_name_si: u32, get: JsValue, set: JsValue, attributes: PropAttributes,
-    ) -> Result<(), String>;
+    ) -> Result<(), VmError>;
 
     // props：键解析与属性查找。
-    fn property_key_si(&mut self, val: JsValue) -> Result<u32, String>;
+    fn property_key_si(&mut self, val: JsValue) -> Result<u32, VmError>;
     fn string_key_text(&self, text: &str) -> u32;
     fn string_key_units(&self, units: &[u16]) -> u32;
     fn array_index_from_property_key(&self, prop_name_si: u32) -> Option<u32>;
-    fn delete_prop_non_object_base(&mut self, base: JsValue, rd: usize, key_si: u32) -> Result<bool, String>;
+    fn delete_prop_non_object_base(&mut self, base: JsValue, rd: usize, key_si: u32) -> Result<bool, VmError>;
     fn resolve_property_getter(&self, obj: &JsObject, prop_name_si: u32) -> Option<JsValue>;
     fn resolve_property(&self, obj: &JsObject, prop_name_si: u32) -> Option<JsValue>;
     fn resolve_own_property(&self, obj: &JsObject, prop_name_si: u32) -> Option<JsValue>;
-    fn has_property(&mut self, obj: &JsObject, prop_name_si: u32) -> Result<bool, String>;
+    fn has_property(&mut self, obj: &JsObject, prop_name_si: u32) -> Result<bool, VmError>;
     fn get_own_property_slot(&self, obj: &JsObject, prop_name_si: u32) -> Option<u32>;
 
     // property：属性字节码分发。
-    fn dispatch_property_op(&mut self, op: OpCode, rd: usize, a: usize, b: usize) -> Result<(), String>;
-    fn dispatch_delete_prop_static(&mut self, rd: usize) -> Result<bool, String>;
-    fn dispatch_delete_prop_dynamic(&mut self, rd: usize, b: usize) -> Result<bool, String>;
-    fn dispatch_delete_global_prop_c(&mut self, rd: usize, slot: usize, key_idx: u16) -> Result<(), String>;
+    fn dispatch_property_op(&mut self, op: OpCode, rd: usize, a: usize, b: usize) -> Result<(), VmError>;
+    fn dispatch_delete_prop_static(&mut self, rd: usize) -> Result<bool, VmError>;
+    fn dispatch_delete_prop_dynamic(&mut self, rd: usize, b: usize) -> Result<bool, VmError>;
+    fn dispatch_delete_global_prop_c(&mut self, rd: usize, slot: usize, key_idx: u16) -> Result<(), VmError>;
 
     // proxy：GC 接线与 trap 派发（无 self 入口，oxide_vm 的 GC 钩子与调用点直接引用）。
     fn proxy_native_edges(obj: &JsObject) -> Vec<JsValue>;
     fn proxy_native_size(obj: &JsObject) -> u64;
     fn drop_proxy_native(obj: &JsObject) -> u64;
-    fn call_trap(vm: &mut Vm, proxy: &JsObject, trap_name_si: u32, args: &[JsValue])
-        -> Result<Option<JsValue>, String>;
-    fn trap_bool_result(result: JsValue, trap_name: &str) -> Result<bool, String>;
+    fn call_trap(
+        vm: &mut Vm, proxy: &JsObject, trap_name_si: u32, args: &[JsValue],
+    ) -> Result<Option<JsValue>, VmError>;
+    fn trap_bool_result(result: JsValue, trap_name: &str) -> Result<bool, VmError>;
     fn proxy_apply_call(
         vm: &mut Vm, proxy: &JsObject, this_value: JsValue, args: &[JsValue],
-    ) -> Result<JsValue, String>;
+    ) -> Result<JsValue, VmError>;
     fn proxy_construct_trap(
         vm: &mut Vm, proxy: &JsObject, args: &[JsValue], new_target: JsValue,
-    ) -> Result<Option<JsValue>, String>;
+    ) -> Result<Option<JsValue>, VmError>;
 
     // ic_helper：IC 字节码流读写。
     fn clear_ic_caches(bytecode: &mut [Instr]);

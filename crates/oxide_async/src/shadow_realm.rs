@@ -18,6 +18,7 @@
 //!   包装主 realm 函数（包装在影子 realm），嵌套影子 realm 沿属主链上溯解析。
 
 use crate::PropOps;
+use oxide_types::error::VmError;
 use std::sync::Arc;
 
 use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
@@ -107,11 +108,11 @@ pub fn evaluate(vm: &mut Vm, args: &[u8]) -> NativeResult {
     };
 
     // 在影子 realm 内编译并执行：编译期 SyntaxError 原样透传，运行期异常包 TypeError。
-    let raw_result: Result<JsValue, String> = {
+    let raw_result: Result<JsValue, VmError> = {
         let shadow_vm = &mut vm.shadow_realm_objects.get_mut(&realm_id).unwrap().1;
         let script = match shadow_vm.create_plain_dynamic_script(&source) {
             Ok(s) => s,
-            Err(msg) => return NativeResult::Err(error::create_syntax_error(vm, &msg)),
+            Err(msg) => return NativeResult::Err(error::create_syntax_error(vm, &msg.to_string())),
         };
         let global = shadow_vm.global_object();
         let global_val = JsValue::from_js_object(global.as_ptr() as *mut JsObject);
@@ -157,7 +158,10 @@ pub fn import_value(vm: &mut Vm, args: &[u8]) -> NativeResult {
     let specifier = match oxide_runtime_api::to_string_full(specifier_val, vm) {
         Ok(s) => s,
         Err(e) => {
-            let exc = vm.exception_value.take().unwrap_or_else(|| error::create_from_text(vm, &e));
+            let exc = vm
+                .exception_value
+                .take()
+                .unwrap_or_else(|| error::create_from_text(vm, &e.to_string()));
             return NativeResult::Err(exc);
         }
     };
@@ -201,12 +205,12 @@ pub fn import_value(vm: &mut Vm, args: &[u8]) -> NativeResult {
                 .compiler
                 .compile_module(&source_with_result, &module_path_str, &mut loader)
         }
-        .map_err(|msg| error::create_type_error(vm, &msg))?;
+        .map_err(|msg| error::create_type_error(vm, &msg.to_string()))?;
         {
             let shadow_vm = &mut vm.shadow_realm_objects.get_mut(&realm_id).unwrap().1;
             shadow_vm
                 .run(&Arc::new(module))
-                .map_err(|msg| error::create_type_error(vm, &msg))?;
+                .map_err(|msg| error::create_type_error(vm, &msg.to_string()))?;
         }
 
         // 读导出值（追加语句在模块求值末执行，导出绑定已初始化）。
@@ -220,7 +224,7 @@ pub fn import_value(vm: &mut Vm, args: &[u8]) -> NativeResult {
             let result_si = shadow_vm.perm_intern("__oxide_import_result");
             shadow_vm.ordinary_get(global_obj, result_si, global_val)
         }
-        .map_err(|msg| error::create_type_error(vm, &msg))?;
+        .map_err(|msg| error::create_type_error(vm, &msg.to_string()))?;
 
         // 导出值结算：GetWrappedValue(callerRealm, exportValue)。
         settle_value(vm, vm.realm_id() as u64, realm_id, export_value)

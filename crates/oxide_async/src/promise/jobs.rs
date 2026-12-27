@@ -54,7 +54,7 @@ impl Vm {
                         let exc = self
                             .last_uncaught_value
                             .take()
-                            .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e));
+                            .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e.to_string()));
                         let _ = self.call_function_sync(reject, JsValue::undefined(), &[exc]);
                     }
                 }
@@ -72,7 +72,7 @@ impl Vm {
                         let exc = self
                             .last_uncaught_value
                             .take()
-                            .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e));
+                            .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e.to_string()));
                         let _ = self.call_function_sync(reject, JsValue::undefined(), &[exc]);
                     }
                 }

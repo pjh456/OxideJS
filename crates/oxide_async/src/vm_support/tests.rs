@@ -191,8 +191,8 @@ fn run_alloc_cap_stops_runaway_allocation() {
     let err = vm
         .run(&Arc::new(module))
         .expect_err("runaway allocation must hit the alloc cap");
-    assert!(err.contains("memory limit"), "unexpected error: {err}");
-    assert!(!err.contains("step limit"), "cap 应先于步数上限生效: {err}");
+    assert!(err.to_string().contains("memory limit"), "unexpected error: {err}");
+    assert!(!err.to_string().contains("step limit"), "cap 应先于步数上限生效: {err}");
 }
 
 /// 上限不误伤正常规模分配：同配置下 1 万元素数组构造正常完成。
@@ -225,7 +225,7 @@ fn reentry_pump_hits_alloc_cap() {
         .compile(&program)
         .expect("compile failed");
     let err = vm.run(&Arc::new(module)).expect_err("reentry pump must hit the alloc cap");
-    assert!(err.contains("memory limit"), "unexpected error: {err}");
+    assert!(err.to_string().contains("memory limit"), "unexpected error: {err}");
 }
 
 /// 直接恢复生成器一步：等价 `it.next()`——回归聚焦 GC 收集后的状态盒
@@ -1282,7 +1282,7 @@ fn max_steps_override_exceeded_returns_err() {
     let result = vm.run(&module);
     assert!(result.is_err(), "无限循环带步数覆盖应返回 Err：{result:?}");
     let err = result.unwrap_err();
-    assert!(err.contains("step limit"), "错误文本应含 step limit：{err}");
+    assert!(err.to_string().contains("step limit"), "错误文本应含 step limit：{err}");
 }
 
 /// 覆盖随 `full_reset` 清除：`Some(100)` 超限失败后 `full_reset`，再跑 50 轮循环
@@ -1314,7 +1314,7 @@ fn max_steps_none_falls_back_to_kernel_config() {
     let result = vm.run(&module);
     assert!(result.is_err(), "内核配置限步下无限循环应返回 Err：{result:?}");
     let err = result.unwrap_err();
-    assert!(err.contains("step limit"), "错误文本应含 step limit：{err}");
+    assert!(err.to_string().contains("step limit"), "错误文本应含 step limit：{err}");
 }
 
 /// 重复 full_reset：注册表幂等安装，global 函数槽、Object 构造器槽与 Object

@@ -101,7 +101,7 @@ pub fn worker_constructor(vm: &mut Vm, args: &[u8]) -> NativeResult {
         let si_name = vm.perm_intern("name");
         let name_val = match vm.ordinary_get(opts_obj, si_name, options_val) {
             Ok(v) => v,
-            Err(e) => return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &e)),
+            Err(e) => return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &e.to_string())),
         };
         vm.lookup_str(name_val).unwrap_or_default()
     } else {
@@ -201,7 +201,7 @@ fn read_worker_id(vm: &mut Vm, this_val: JsValue) -> Result<u64, JsValue> {
     let id_val = this_obj.get_prop_at(store);
     let n = vm
         .coerce_number_bounded(id_val)
-        .map_err(|e| oxide_runtime_api::error::create_type_error(vm, &e))?;
+        .map_err(|e| oxide_runtime_api::error::create_type_error(vm, &e.to_string()))?;
     Ok(n.max(0.0) as u64)
 }
 

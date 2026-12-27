@@ -75,7 +75,7 @@ fn worker_event_loop(
     // 运行脚本（worker 的程序）。运行期未捕获异常经错误面上报，不中断循环。
     if let Some(module) = script_module {
         if let Err(err) = vm.run(&Arc::new(module)) {
-            let _ = out_tx.send(WorkerOutMail::Error(err));
+            let _ = out_tx.send(WorkerOutMail::Error(err.to_string()));
         }
     }
 

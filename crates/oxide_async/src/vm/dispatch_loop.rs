@@ -2,6 +2,7 @@
 //! 步数/分配上限采样。二元运算宏骨架 `binary_arith!` 在 dispatch/arithmetic。
 
 use crate::PropOps;
+use oxide_types::error::VmError;
 use std::io::Write;
 
 use oxide_bytecode::opcode::{self, OpCode, STORE_GLOBAL_LEX_CONST_BIT, STORE_GLOBAL_LEX_UNINIT_BIT};
@@ -68,7 +69,7 @@ impl Vm {
     /// # 注意事项
     /// - GC 安全点不得下移到嵌套 dispatch：调用方寄存器窗口副本存于 inline
     ///   状态、非 GC 根，此时回收会把调用方 regs 中的活值当死值释放。
-    pub fn dispatch(&mut self) -> Result<JsValue, String> {
+    pub fn dispatch(&mut self) -> Result<JsValue, VmError> {
         // config.max_steps / max_alloc_bytes 逐指令只读且循环内不变：提到循环外，
         // 免每次经 kernel_core Arc 指针追寻读取（热点内仅有的 config 访问）。
         // 步数上限取每请求覆盖值.or(内核配置)：覆盖优先、None 回退内核配置，
@@ -114,7 +115,10 @@ impl Vm {
                             self.reentry_hops,
                             self.pc
                         );
-                        return Err(format!("VM memory limit {cap} exceeded (used {used}) at pc={}", self.pc));
+                        return Err(VmError::Internal(format!(
+                            "VM memory limit {cap} exceeded (used {used}) at pc={}",
+                            self.pc
+                        )));
                     }
                 }
             }
@@ -218,7 +222,7 @@ impl Vm {
                         if steps > max_steps {
                             vm_warn!("dispatch: step limit {} exceeded at pc={}", max_steps, pc);
                             self.profiling.set_instruction_count(steps);
-                            return Err(format!("VM step limit exceeded at pc={pc}"));
+                            return Err(VmError::Internal(format!("VM step limit exceeded at pc={pc}")));
                         }
                     }
                 }
@@ -234,7 +238,9 @@ impl Vm {
                             if used > cap {
                                 vm_warn!("dispatch: memory limit {cap} exceeded (used {used}) at pc={pc}");
                                 self.profiling.set_instruction_count(steps);
-                                return Err(format!("VM memory limit {cap} exceeded (used {used}) at pc={pc}"));
+                                return Err(VmError::Internal(format!(
+                                    "VM memory limit {cap} exceeded (used {used}) at pc={pc}"
+                                )));
                             }
                         }
                     }

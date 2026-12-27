@@ -30,7 +30,7 @@ fn expect_reference_error(source: &str) {
     let mut vm = support::new_vm();
     let err = vm.run(&Arc::new(module)).expect_err("expected ReferenceError");
     assert!(
-        err.to_lowercase().contains("referenceerror"),
+        err.to_string().to_lowercase().contains("referenceerror"),
         "expected ReferenceError, got: {err}\nsource: {source}"
     );
 }

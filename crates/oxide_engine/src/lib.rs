@@ -167,7 +167,7 @@ impl Engine {
         let module = self.compile(source)?;
         let mut guard = self.pool.spawn();
         set_host_worker_slot(guard.vm_mut());
-        let value = guard.vm_mut().run(&module)?;
+        let value = guard.vm_mut().run(&module).map_err(|e| e.to_string())?;
         // guard drop 即 full_reset，回收 session 串；返回的 JsValue 指向 session
         // JsString，不物化即悬垂。字符串结果拷入 leaked JsString 跨过 reset。
         Ok(materialize_eval_result(value))

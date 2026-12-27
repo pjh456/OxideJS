@@ -12,7 +12,7 @@ fn eval_in(vm: &mut Vm, source: &str) -> Result<oxide_types::value::JsValue, Str
     let allocator = oxide_parser::Allocator::default();
     let program = oxide_parser::parse(&allocator, source).map_err(|e| format!("Parse: {:?}", e))?;
     let module = Compiler::new().compile(&program).map_err(|e| format!("Compile: {}", e))?;
-    vm.run(&Arc::new(module))
+    vm.run(&Arc::new(module)).map_err(|e| e.to_string())
 }
 
 /// 断言 eval 返回字符串值（session 串在 Vm 内解析）。

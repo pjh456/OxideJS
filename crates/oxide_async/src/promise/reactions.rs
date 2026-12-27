@@ -141,7 +141,7 @@ impl Vm {
                 let exc = self
                     .last_uncaught_value
                     .take()
-                    .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e));
+                    .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e.to_string()));
                 return Err(exc);
             }
         };
@@ -163,7 +163,7 @@ impl Vm {
                 let exc = self
                     .last_uncaught_value
                     .take()
-                    .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e));
+                    .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e.to_string()));
                 return Err(exc);
             }
         };
@@ -249,7 +249,7 @@ impl Vm {
         } else {
             match oxide_runtime_api::to_object(this_val, self) {
                 Ok(o) => o,
-                Err(e) => return Err(oxide_runtime_api::error::create_type_error(self, &e)),
+                Err(e) => return Err(oxide_runtime_api::error::create_type_error(self, &e.to_string())),
             }
         };
         // SAFETY: get_receiver 两分支均为对象（is_object 原值或 to_object 返回对象），指针非空且存活；此处只读 then 属性。
@@ -260,7 +260,7 @@ impl Vm {
                 let exc = self
                     .last_uncaught_value
                     .take()
-                    .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e));
+                    .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e.to_string()));
                 return Err(exc);
             }
         };
@@ -272,7 +272,7 @@ impl Vm {
             Err(e) => Err(self
                 .last_uncaught_value
                 .take()
-                .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e))),
+                .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e.to_string()))),
         }
     }
 
@@ -366,7 +366,7 @@ fn promise_finally_handler(vm: &mut Vm, args: &[u8]) -> NativeResult {
             let exc = vm
                 .last_uncaught_value
                 .take()
-                .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &e));
+                .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &e.to_string()));
             return NativeResult::Err(exc);
         }
     };

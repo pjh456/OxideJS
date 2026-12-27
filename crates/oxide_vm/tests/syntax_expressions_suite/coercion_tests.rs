@@ -108,11 +108,11 @@ fn primitive_property_write_strict_throws_clean_type_error() {
     // strict 模式：原始值接收者抛 clean TypeError（非内部 opcode 消息）。
     for source in ["'abc'.x = 1", "(5).foo = 1", "true.foo = 1"] {
         let err = eval(&format!("\"use strict\"; {source}"));
-        assert!(err.contains("TypeError"), "expected TypeError for {source}, got {err}");
+        assert!(err.to_string().contains("TypeError"), "expected TypeError for {source}, got {err}");
         assert!(
-            !err.contains("IC_SET_PROP on non-object")
-                && !err.contains("SET_PROP on non-object")
-                && !err.contains("SET_PROP_DYNAMIC on non-object"),
+            !err.to_string().contains("IC_SET_PROP on non-object")
+                && !err.to_string().contains("SET_PROP on non-object")
+                && !err.to_string().contains("SET_PROP_DYNAMIC on non-object"),
             "unexpected internal opcode message for {source}: {err}"
         );
     }
@@ -155,7 +155,7 @@ fn to_number_full_symbol_throws() {
 #[test]
 fn unary_plus_symbol_throws() {
     let err = eval("+Symbol('x')");
-    assert!(err.contains("TypeError"), "expected TypeError for unary +symbol, got {err}");
+    assert!(err.to_string().contains("TypeError"), "expected TypeError for unary +symbol, got {err}");
 }
 
 // 运算符层：二元 `+` 的数值与字符串两条分支对 Symbol 均抛 TypeError。
@@ -170,7 +170,7 @@ fn add_symbol_throws_both_branches() {
         "Symbol.iterator + {}",
     ] {
         let err = eval(source);
-        assert!(err.contains("TypeError"), "expected TypeError for {source}, got {err}");
+        assert!(err.to_string().contains("TypeError"), "expected TypeError for {source}, got {err}");
     }
 }
 
@@ -189,7 +189,7 @@ fn numeric_operators_symbol_throw() {
         "var v = Symbol('x'); v -= 1",
     ] {
         let err = eval(source);
-        assert!(err.contains("TypeError"), "expected TypeError for {source}, got {err}");
+        assert!(err.to_string().contains("TypeError"), "expected TypeError for {source}, got {err}");
     }
 }
 
@@ -197,7 +197,7 @@ fn numeric_operators_symbol_throw() {
 #[test]
 fn number_constructor_symbol_throws() {
     let err = eval("Number(Symbol('x'))");
-    assert!(err.contains("TypeError"), "expected TypeError for Number(symbol), got {err}");
+    assert!(err.to_string().contains("TypeError"), "expected TypeError for Number(symbol), got {err}");
 }
 
 // String 构造器的 Symbol 专属分支保留：返回 `Symbol(desc)`，不经 ToString。
@@ -209,7 +209,7 @@ fn string_constructor_and_template_symbol() {
     let (vm, result) = eval_ty("Symbol('x').description").expect("description 求值失败");
     assert_eq!(vm.lookup_str(result).as_deref(), Some("x"));
     let err = eval("`v=${Symbol('x')}`");
-    assert!(err.contains("TypeError"), "expected TypeError for template symbol, got {err}");
+    assert!(err.to_string().contains("TypeError"), "expected TypeError for template symbol, got {err}");
 }
 
 // 抽象相等：字符串与数字互相强转。
@@ -318,7 +318,7 @@ fn eval_ty(source: &str) -> Result<(Vm, JsValue), String> {
     let module = Compiler::new().compile(&program).map_err(|e| format!("Compile error: {}", e))?;
     let mut vm = Vm::new();
     vm.set_compiler_service(Arc::new(DefaultCompilerService));
-    let result = vm.run(&Arc::new(module))?;
+    let result = vm.run(&Arc::new(module)).map_err(|e| e.to_string())?;
     Ok((vm, result))
 }
 

@@ -37,7 +37,7 @@ fn eval_str(source: &str) -> Result<String, String> {
 /// 断言整程序编译失败且错消息为重复声明错形（声明实例化期拒绝）。
 fn assert_compile_err(source: &str) {
     let err = eval(source).unwrap_err();
-    assert!(err.contains("already been declared"), "got: {err}");
+    assert!(err.to_string().contains("already been declared"), "got: {err}");
 }
 
 /// 断言编译 + 运行均成功，返回完成值。
@@ -62,7 +62,7 @@ fn eval_module(source: &str) -> Result<JsValue, String> {
         .compile_module(&program, "test.mjs", &mut Loader)
         .map_err(|e| format!("Compile: {}", e))?;
     let mut vm = support::new_vm_with_default_service();
-    vm.run(&Arc::new(module))
+    vm.run(&Arc::new(module)).map_err(|e| e.to_string())
 }
 
 // ── 声明形 × builtin 名矩阵：编译过 + 读回声明值（修前全格编译期拒） ──
@@ -146,13 +146,13 @@ fn nested_fn_write_top_level_let_shadow() {
 #[test]
 fn top_level_let_shadow_tdz_read_throws() {
     let err = eval("Math; let Math=1;").unwrap_err();
-    assert!(err.contains("before initialization"), "got: {err}");
+    assert!(err.to_string().contains("before initialization"), "got: {err}");
 }
 
 #[test]
 fn top_level_let_shadow_tdz_second_read_throws() {
     let err = eval("Math; let Math=1; Math").unwrap_err();
-    assert!(err.contains("before initialization"), "got: {err}");
+    assert!(err.to_string().contains("before initialization"), "got: {err}");
 }
 
 // ── 回归约束：受限名已合法化（对齐 V8），重复声明拒面不翻 ──
@@ -260,5 +260,5 @@ fn module_class_promise_shadow_runs() {
 #[test]
 fn module_let_shadow_tdz_read_throws() {
     let err = eval_module("Math; let Math=1;").unwrap_err();
-    assert!(err.contains("before initialization"), "got: {err}");
+    assert!(err.to_string().contains("before initialization"), "got: {err}");
 }

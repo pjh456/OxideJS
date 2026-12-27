@@ -176,7 +176,7 @@ fn computed_key_call_expression_throw_propagates() {
         "function thrower() { throw new TypeError('boom'); } const { [thrower()]: a } = {};",
     )
     .unwrap_err();
-    assert!(err.contains("boom"), "expected thrown error, got {err:?}");
+    assert!(err.to_string().contains("boom"), "expected thrown error, got {err:?}");
 }
 
 #[test]
@@ -344,7 +344,7 @@ fn computed_key_binding_undeclared_key_throws_reference_error() {
     // 未声明标识符计算键：读取抛 ReferenceError，而非静默读全局槽错值。
     let mut vm = Vm::new();
     let err = eval(&mut vm, "const {[undeclaredKey]: a} = {x:1};").unwrap_err();
-    assert!(err.contains("ReferenceError"), "expected ReferenceError, got {err:?}");
+    assert!(err.to_string().contains("ReferenceError"), "expected ReferenceError, got {err:?}");
 }
 
 // 跨作用域：声明语句模式内嵌默认值引用外层绑定须走闭包捕获（修复前默认值 right

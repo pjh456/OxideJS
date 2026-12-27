@@ -430,14 +430,14 @@ fn ab_resizable_accessor_pins() {
 fn ab_bigint_argument_type_error() {
     let mut vm = support::new_vm();
     let err = eval(&mut vm, "new ArrayBuffer(8n)").unwrap_err();
-    assert!(err.contains("TypeError"), "ctor: {}", err);
+    assert!(err.to_string().contains("TypeError"), "ctor: {}", err);
     for src in [
         "new ArrayBuffer(8).slice(2n)",
         "new ArrayBuffer(8).slice(2n, 4n)",
         "new ArrayBuffer(8).slice(1n, 2n)",
     ] {
         let err = eval(&mut vm, src).unwrap_err();
-        assert!(err.contains("TypeError"), "{}: {}", src, err);
+        assert!(err.to_string().contains("TypeError"), "{}: {}", src, err);
     }
 }
 

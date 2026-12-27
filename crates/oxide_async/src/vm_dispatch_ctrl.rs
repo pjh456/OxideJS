@@ -3,6 +3,7 @@ use crate::vm_dispatch_misc::DisposePhase;
 use crate::PropOps;
 use oxide_bytecode::opcode;
 use oxide_runtime_api::HostCalls;
+use oxide_types::error::VmError;
 use oxide_types::object::{JsObject, PropAttributes};
 use oxide_types::private_key::make_private_name_id;
 use oxide_types::value::JsValue;
@@ -18,7 +19,7 @@ pub enum CloseEscapeOutcome {
 }
 
 impl Vm {
-    pub fn dispatch_call(&mut self, rd: usize, a: usize, b: usize) -> Result<bool, String> {
+    pub fn dispatch_call(&mut self, rd: usize, a: usize, b: usize) -> Result<bool, VmError> {
         let callee_reg = rd;
         let this_reg = a as u8;
         let first_arg_reg = b as u8;
@@ -144,7 +145,7 @@ impl Vm {
         self.raise_type_error("CALL target is not callable").map(|_| true)
     }
 
-    pub fn dispatch_call_native(&mut self, rd: usize, a: usize, b: usize) -> Result<(), String> {
+    pub fn dispatch_call_native(&mut self, rd: usize, a: usize, b: usize) -> Result<(), VmError> {
         let callee_reg = rd;
         let this_reg = a as u8;
         let first_arg_reg = b as u8;
@@ -175,7 +176,7 @@ impl Vm {
         self.dispatch_native_call(obj, callee, this_reg, first_arg_reg, arg_count)
     }
 
-    pub fn dispatch_define_accessor(&mut self, rd: usize, a: usize, b: usize) -> Result<(), String> {
+    pub fn dispatch_define_accessor(&mut self, rd: usize, a: usize, b: usize) -> Result<(), VmError> {
         vm_trace!("DEFINE_ACCESSOR rd={} getter={} setter={}", rd, a, b);
         let prop_idx = self.bytecode[self.pc] as usize;
         self.pc += 1;
@@ -195,7 +196,7 @@ impl Vm {
     }
 
     /// 计算键访问器：ext[0] 高位标记 `0x8000_0000 | key_reg`，键值运行时从寄存器读取。
-    pub fn dispatch_define_accessor_dynamic(&mut self, rd: usize, a: usize, b: usize) -> Result<(), String> {
+    pub fn dispatch_define_accessor_dynamic(&mut self, rd: usize, a: usize, b: usize) -> Result<(), VmError> {
         vm_trace!("DEFINE_ACCESSOR_DYNAMIC rd={} getter={} setter={}", rd, a, b);
         let key_word = self.bytecode[self.pc];
         self.pc += 1;
@@ -211,7 +212,7 @@ impl Vm {
     /// enumerable=false）。
     pub fn dispatch_define_accessor_attrs_dynamic(
         &mut self, rd: usize, a: usize, b: usize, key_word: u32, attrs: u8,
-    ) -> Result<(), String> {
+    ) -> Result<(), VmError> {
         vm_trace!("DEFINE_ACCESSOR_ATTRS_DYNAMIC rd={} getter={} setter={} attrs={:#04b}", rd, a, b, attrs);
         let key_reg = (key_word & 0x7FFF_FFFF) as usize;
         let prop_name_si = self.property_key_si(self.regs[key_reg])?;
@@ -221,7 +222,7 @@ impl Vm {
     /// 访问器定义公共路径：读 get/set 槽、合并已有访问器、按 `attrs` 写属性。
     fn dispatch_define_accessor_common(
         &mut self, rd: usize, a: usize, b: usize, prop_name_si: u32, attrs: PropAttributes,
-    ) -> Result<(), String> {
+    ) -> Result<(), VmError> {
         let obj_val = self.regs[rd];
         if !obj_val.is_object() {
             return self.raise_type_error("DEFINE_ACCESSOR target is not object");
@@ -245,13 +246,13 @@ impl Vm {
         };
         match self.define_accessor_property(obj, prop_name_si, get, set, attrs) {
             Ok(()) => Ok(()),
-            Err(msg) => self.raise_error_kind("TypeError", &msg),
+            Err(msg) => self.raise_error_kind("TypeError", &msg.to_string()),
         }
     }
 
     /// define 数据属性：rd=目标对象，a=值，b=键。与 SET_PROP 不同，不触发原型链
     /// setter，走 `define_data_property`（默认属性 writable/enumerable/configurable）。
-    pub fn dispatch_define_prop(&mut self, rd: usize, a: usize, b: usize) -> Result<(), String> {
+    pub fn dispatch_define_prop(&mut self, rd: usize, a: usize, b: usize) -> Result<(), VmError> {
         vm_trace!("DEFINE_PROP rd={} value={} key={}", rd, a, b);
         let obj_val = self.regs[rd];
         if !obj_val.is_object() {
@@ -263,17 +264,17 @@ impl Vm {
         // [[DefineOwnProperty]] 触发（类字段初始化 CreateDataPropertyOrThrow 路径）：
         // deferred namespace 先求值，触发失败走可捕获异常展开。
         if let Err(msg) = self.ensure_deferred_ns_evaluation(obj, Some(prop_name_si)) {
-            self.raise_call_error(&msg)?;
+            self.raise_call_error(&msg.into())?;
             return Ok(());
         }
         match self.define_data_property(obj, prop_name_si, value, PropAttributes::DEFAULT_DATA) {
             Ok(()) => Ok(()),
-            Err(msg) => self.raise_error_kind("TypeError", &msg),
+            Err(msg) => self.raise_error_kind("TypeError", &msg.to_string()),
         }
     }
 
     /// define 数据属性并指定描述符：ext 字为 attrs（bit0=writable, bit1=enumerable, bit2=configurable，与 PropAttributes 位一致）。
-    pub fn dispatch_define_prop_attrs(&mut self, rd: usize, a: usize, b: usize, attrs: u8) -> Result<(), String> {
+    pub fn dispatch_define_prop_attrs(&mut self, rd: usize, a: usize, b: usize, attrs: u8) -> Result<(), VmError> {
         vm_trace!("DEFINE_PROP_ATTRS rd={} value={} key={} attrs={:#04b}", rd, a, b, attrs);
         let obj_val = self.regs[rd];
         if !obj_val.is_object() {
@@ -284,19 +285,19 @@ impl Vm {
         let obj = unsafe { &mut *obj_val.as_js_object_ptr() };
         // [[DefineOwnProperty]] 触发（同 `dispatch_define_prop`，带描述符形态）。
         if let Err(msg) = self.ensure_deferred_ns_evaluation(obj, Some(prop_name_si)) {
-            self.raise_call_error(&msg)?;
+            self.raise_call_error(&msg.into())?;
             return Ok(());
         }
         match self.define_data_property(obj, prop_name_si, value, PropAttributes(attrs)) {
             Ok(()) => Ok(()),
-            Err(msg) => self.raise_error_kind("TypeError", &msg),
+            Err(msg) => self.raise_error_kind("TypeError", &msg.to_string()),
         }
     }
 
     /// 定义访问器属性并指定描述符：ext = [key 常量下标, attrs]，key 编码同 DEFINE_ACCESSOR。
     pub fn dispatch_define_accessor_attrs(
         &mut self, rd: usize, a: usize, b: usize, key_word: u32, attrs: u8,
-    ) -> Result<(), String> {
+    ) -> Result<(), VmError> {
         vm_trace!("DEFINE_ACCESSOR_ATTRS rd={} getter={} setter={} attrs={:#04b}", rd, a, b, attrs);
         let prop_idx = key_word as usize;
         if prop_idx >= self.immutables().len() {
@@ -333,7 +334,7 @@ impl Vm {
         };
         match self.define_accessor_property(obj, prop_name_si, get, set, PropAttributes(attrs)) {
             Ok(()) => Ok(()),
-            Err(msg) => self.raise_error_kind("TypeError", &msg),
+            Err(msg) => self.raise_error_kind("TypeError", &msg.to_string()),
         }
     }
 
@@ -352,7 +353,7 @@ impl Vm {
     ///
     /// # 边界与前提
     /// - rd 非对象（非对象 this）时按 no-op 处理，不抛错。
-    pub fn dispatch_define_global_prop(&mut self, rd: usize, a: usize, b: usize) -> Result<(), String> {
+    pub fn dispatch_define_global_prop(&mut self, rd: usize, a: usize, b: usize) -> Result<(), VmError> {
         vm_trace!("DEFINE_GLOBAL_PROP rd={} value={} key={}", rd, a, b);
         let obj_val = self.regs[rd];
         if !obj_val.is_object() {
@@ -416,12 +417,14 @@ impl Vm {
     ///
     /// # 边界与前提
     /// - 键常量必须是字符串（emit 侧保证）；非字符串按错误返回。
-    pub fn dispatch_define_global_prop_c(&mut self, a: usize, key_idx: u16) -> Result<(), String> {
+    pub fn dispatch_define_global_prop_c(&mut self, a: usize, key_idx: u16) -> Result<(), VmError> {
         let idx = key_idx as usize;
         vm_trace!("DEFINE_GLOBAL_PROP_C value={} idx={}", a, idx);
         let key_val = self.immutables().get(idx).copied().unwrap_or(JsValue::undefined());
         if !key_val.is_string() {
-            return Err(format!("DEFINE_GLOBAL_PROP_C constant index {idx} is not a string key"));
+            return Err(VmError::Internal(format!(
+                "DEFINE_GLOBAL_PROP_C constant index {idx} is not a string key"
+            )));
         }
         let si = self.property_key_si(key_val)?;
         self.define_global_prop_c_body(a, si, key_val)
@@ -443,12 +446,14 @@ impl Vm {
     ///
     /// # 边界与前提
     /// - 键常量必须是字符串（emit 侧保证）；非字符串按错误返回。
-    pub fn dispatch_define_global_prop_c_strict(&mut self, a: usize, key_idx: u16) -> Result<(), String> {
+    pub fn dispatch_define_global_prop_c_strict(&mut self, a: usize, key_idx: u16) -> Result<(), VmError> {
         let idx = key_idx as usize;
         vm_trace!("DEFINE_GLOBAL_PROP_C_STRICT value={} idx={}", a, idx);
         let key_val = self.immutables().get(idx).copied().unwrap_or(JsValue::undefined());
         if !key_val.is_string() {
-            return Err(format!("DEFINE_GLOBAL_PROP_C_STRICT constant index {idx} is not a string key"));
+            return Err(VmError::Internal(format!(
+                "DEFINE_GLOBAL_PROP_C_STRICT constant index {idx} is not a string key"
+            )));
         }
         let si = self.property_key_si(key_val)?;
         let global_ptr = self.realm.session.borrow().global_object().as_ptr() as *mut JsObject;
@@ -482,12 +487,14 @@ impl Vm {
     /// 词法镜像（顶层 let/const/class 真源）自有属性。命中抛 SyntaxError（var/函数声明
     /// 名撞全局词法绑定，规范 EvalDeclarationInstantiation 的 HasLexicalDeclaration
     /// 检查）；未命中放行。镜像用 resolve_own_property 只查自身，原型链方法名不假命中。
-    pub fn dispatch_check_var_lex_collision(&mut self, instr: u32) -> Result<(), String> {
+    pub fn dispatch_check_var_lex_collision(&mut self, instr: u32) -> Result<(), VmError> {
         let idx = (instr >> 16) as usize;
         vm_trace!("CHECK_VAR_LEX_COLLISION idx={}", idx);
         let key_val = self.immutables().get(idx).copied().unwrap_or(JsValue::undefined());
         if !key_val.is_string() {
-            return Err(format!("CHECK_VAR_LEX_COLLISION constant index {idx} is not a string key"));
+            return Err(VmError::Internal(format!(
+                "CHECK_VAR_LEX_COLLISION constant index {idx} is not a string key"
+            )));
         }
         let si = self.property_key_si(key_val)?;
         let lexical_hit = {
@@ -506,13 +513,15 @@ impl Vm {
     /// imm16 = 键常量池下标。读环境对象 @@eval_lexical 名字集数组（调用方帧词法绑定的
     /// 物化快照），线性扫描键名，命中抛 SyntaxError（消息与 0xF6 逐字一致）；未命中
     /// 放行。属性缺失（旧编译产物的环境对象）与非数组值宽容放行。
-    pub fn dispatch_check_var_lex_collision_env(&mut self, instr: u32) -> Result<(), String> {
+    pub fn dispatch_check_var_lex_collision_env(&mut self, instr: u32) -> Result<(), VmError> {
         let env_reg = opcode::rd(instr) as usize;
         let idx = opcode::imm16(instr) as usize;
         vm_trace!("CHECK_VAR_LEX_COLLISION_ENV env={env_reg} idx={idx}");
         let key_val = self.immutables().get(idx).copied().unwrap_or(JsValue::undefined());
         if !key_val.is_string() {
-            return Err(format!("CHECK_VAR_LEX_COLLISION_ENV constant index {idx} is not a string key"));
+            return Err(VmError::Internal(format!(
+                "CHECK_VAR_LEX_COLLISION_ENV constant index {idx} is not a string key"
+            )));
         }
         let env_val = self.regs[env_reg];
         if !env_val.is_object() {
@@ -554,7 +563,7 @@ impl Vm {
     /// 线性扫描键名，命中写 true——eval 帧内 delete 命中名集时空操作返回 false 且
     /// 属性保留，写回读现值；未命中写 false。环境对象非对象、属性缺失（用户 with
     /// 对象或旧编译产物的环境对象）与非数组值宽容写 false。
-    pub fn dispatch_check_eval_no_del(&mut self, rd: usize, a: usize, b: usize) -> Result<(), String> {
+    pub fn dispatch_check_eval_no_del(&mut self, rd: usize, a: usize, b: usize) -> Result<(), VmError> {
         let obj_val = self.regs[a];
         let key_val = self.regs[b];
         if !obj_val.is_object() {
@@ -602,12 +611,14 @@ impl Vm {
     /// resolve_own_property 查镜像自有属性（顶层 let/const/class 真源），命中写
     /// true 未命中写 false。泄漏名撞全局词法的探测：命中时泄漏声明写跳过全局
     /// 属性落点（函数对象丢弃，镜像保留调用方词法值）。
-    pub fn dispatch_check_var_lex_mirror_member(&mut self, rd: usize, instr: u32) -> Result<(), String> {
+    pub fn dispatch_check_var_lex_mirror_member(&mut self, rd: usize, instr: u32) -> Result<(), VmError> {
         let idx = (instr >> 16) as usize;
         vm_trace!("CHECK_VAR_LEX_MIRROR_MEMBER rd={rd} idx={idx}");
         let key_val = self.immutables().get(idx).copied().unwrap_or(JsValue::undefined());
         if !key_val.is_string() {
-            return Err(format!("CHECK_VAR_LEX_MIRROR_MEMBER constant index {idx} is not a string key"));
+            return Err(VmError::Internal(format!(
+                "CHECK_VAR_LEX_MIRROR_MEMBER constant index {idx} is not a string key"
+            )));
         }
         let si = self.property_key_si(key_val)?;
         let lexical_hit = {
@@ -623,7 +634,7 @@ impl Vm {
     /// 物化快照），线性扫描键名，命中写 true 未命中写 false。泄漏名撞调用方
     /// 词法的探测：命中时声明写跳过环境同步（函数对象丢弃，写回保留调用方值）。
     /// 环境对象非对象、属性缺失（旧编译产物的环境对象）与非数组值宽容写 false。
-    pub fn dispatch_check_var_lex_env_member(&mut self, rd: usize, a: usize, b: usize) -> Result<(), String> {
+    pub fn dispatch_check_var_lex_env_member(&mut self, rd: usize, a: usize, b: usize) -> Result<(), VmError> {
         vm_trace!("CHECK_VAR_LEX_ENV_MEMBER rd={rd} env={a} key={b}");
         let obj_val = self.regs[a];
         let key_val = self.regs[b];
@@ -672,7 +683,7 @@ impl Vm {
     /// 自有属性命中时写镜像槽位并返回（顶层词法绑定遮蔽同名全局对象属性，词法
     /// 写的唯一真源是镜像）；未命中按描述符分流既有全局对象属性（accessor 走
     /// Set 语义、数据属性按可写性），缺失新建可写/可枚举/可配置属性。
-    fn define_global_prop_c_body(&mut self, a: usize, si: u32, key_val: JsValue) -> Result<(), String> {
+    fn define_global_prop_c_body(&mut self, a: usize, si: u32, key_val: JsValue) -> Result<(), VmError> {
         let _ = key_val;
         let value = self.regs[a];
         // 镜像查询：顶层词法绑定（let/const/class）在镜像有自有属性时，写落镜像
@@ -737,7 +748,7 @@ impl Vm {
         // 属性缺失：新建；唯一失败面是全局对象不可扩展（两模式均抛 TypeError）。
         match self.define_data_property(obj, si, value, PropAttributes::new(true, true, true)) {
             Ok(()) => Ok(()),
-            Err(msg) => self.raise_error_kind("TypeError", &msg),
+            Err(msg) => self.raise_error_kind("TypeError", &msg.to_string()),
         }
     }
 
@@ -752,7 +763,7 @@ impl Vm {
     /// - rd 槽固定为顶层 `this`：本形以所有脚本（含严格模式）顶层 this 即全局
     ///   对象为成立前提。
     /// - rd 非对象（非对象 this）时按 no-op 处理，不抛错。
-    pub fn dispatch_define_global_prop_if_absent(&mut self, rd: usize, a: usize, b: usize) -> Result<(), String> {
+    pub fn dispatch_define_global_prop_if_absent(&mut self, rd: usize, a: usize, b: usize) -> Result<(), VmError> {
         vm_trace!("DEFINE_GLOBAL_PROP_IF_ABSENT rd={} value={} key={}", rd, a, b);
         let obj_val = self.regs[rd];
         if !obj_val.is_object() {
@@ -774,7 +785,7 @@ impl Vm {
         // 均抛 TypeError，GDI CanDeclareGlobalVar 面，同形 eval 变体）。
         match self.define_data_property(obj, prop_name_si, value, PropAttributes::new(true, true, false)) {
             Ok(()) => Ok(()),
-            Err(msg) => self.raise_error_kind("TypeError", &msg),
+            Err(msg) => self.raise_error_kind("TypeError", &msg.to_string()),
         }
     }
 
@@ -786,12 +797,14 @@ impl Vm {
     ///
     /// # 边界与前提
     /// - 键常量必须是字符串（emit 侧保证）；非字符串按错误返回。
-    pub fn dispatch_define_global_prop_c_if_absent(&mut self, a: usize, key_idx: u16) -> Result<(), String> {
+    pub fn dispatch_define_global_prop_c_if_absent(&mut self, a: usize, key_idx: u16) -> Result<(), VmError> {
         let idx = key_idx as usize;
         vm_trace!("DEFINE_GLOBAL_PROP_C_IF_ABSENT value={} idx={}", a, idx);
         let key_val = self.immutables().get(idx).copied().unwrap_or(JsValue::undefined());
         if !key_val.is_string() {
-            return Err(format!("DEFINE_GLOBAL_PROP_C_IF_ABSENT constant index {idx} is not a string key"));
+            return Err(VmError::Internal(format!(
+                "DEFINE_GLOBAL_PROP_C_IF_ABSENT constant index {idx} is not a string key"
+            )));
         }
         let si = self.property_key_si(key_val)?;
         let value = self.regs[a];
@@ -805,7 +818,7 @@ impl Vm {
         // 缺失：新建；唯一失败面是全局对象不可扩展（两模式均抛 TypeError）。
         match self.define_data_property(obj, si, value, PropAttributes::new(true, true, true)) {
             Ok(()) => Ok(()),
-            Err(msg) => self.raise_error_kind("TypeError", &msg),
+            Err(msg) => self.raise_error_kind("TypeError", &msg.to_string()),
         }
     }
 
@@ -823,7 +836,7 @@ impl Vm {
     ///   对象为成立前提。
     /// - rd 非对象（非对象 this）时按 no-op 处理，不抛错（同 0x99 族）。
     /// - 检查阶段发射于任何绑定实例化之前，抛错即整脚本无部分绑定。
-    pub fn dispatch_can_declare_global_func(&mut self, rd: usize, b: usize) -> Result<(), String> {
+    pub fn dispatch_can_declare_global_func(&mut self, rd: usize, b: usize) -> Result<(), VmError> {
         vm_trace!("CAN_DECLARE_GLOBAL_FUNC rd={} key={}", rd, b);
         let obj_val = self.regs[rd];
         if !obj_val.is_object() {
@@ -831,7 +844,7 @@ impl Vm {
         }
         let key_val = self.regs[b];
         if !key_val.is_string() {
-            return Err(format!("CAN_DECLARE_GLOBAL_FUNC key register {b} is not a string"));
+            return Err(VmError::Internal(format!("CAN_DECLARE_GLOBAL_FUNC key register {b} is not a string")));
         }
         let si = self.property_key_si(key_val)?;
         // SAFETY: key_val 已校验为字符串值；错误消息走 lossy 文本（不可解析名
@@ -877,7 +890,7 @@ impl Vm {
     ///
     /// # 边界与前提
     /// - rd 槽固定为顶层 `this`（同 0x99 族前提）；rd 非对象时 no-op。
-    pub fn dispatch_define_global_func_bind(&mut self, rd: usize, a: usize, b: usize) -> Result<(), String> {
+    pub fn dispatch_define_global_func_bind(&mut self, rd: usize, a: usize, b: usize) -> Result<(), VmError> {
         vm_trace!("DEFINE_GLOBAL_FUNC_BIND rd={} value={} key={}", rd, a, b);
         let obj_val = self.regs[rd];
         if !obj_val.is_object() {
@@ -885,7 +898,7 @@ impl Vm {
         }
         let key_val = self.regs[b];
         if !key_val.is_string() {
-            return Err(format!("DEFINE_GLOBAL_FUNC_BIND key register {b} is not a string"));
+            return Err(VmError::Internal(format!("DEFINE_GLOBAL_FUNC_BIND key register {b} is not a string")));
         }
         let si = self.property_key_si(key_val)?;
         let value = self.regs[a];
@@ -901,14 +914,14 @@ impl Vm {
                     // 既有可配置属性：全重配 {可写, 可枚举, 不可配置}。
                     return match self.define_data_property(obj, si, value, PropAttributes::new(true, true, false)) {
                         Ok(()) => Ok(()),
-                        Err(msg) => self.raise_error_kind("TypeError", &msg),
+                        Err(msg) => self.raise_error_kind("TypeError", &msg.to_string()),
                     };
                 }
                 if !current.is_accessor && current.attributes.writable() {
                     // 不可配置可写数据：保描述符仅更值（0x98 同形）。
                     return match self.define_data_property(obj, si, value, current.attributes) {
                         Ok(()) => Ok(()),
-                        Err(msg) => self.raise_error_kind("TypeError", &msg),
+                        Err(msg) => self.raise_error_kind("TypeError", &msg.to_string()),
                     };
                 }
                 // 不可写数据 / accessor：检查阶段后不可达，对称防御抛 TypeError。
@@ -922,7 +935,7 @@ impl Vm {
         // 属性缺失：新建可写/可枚举/不可配置；唯一失败面是全局对象不可扩展。
         match self.define_data_property(obj, si, value, PropAttributes::new(true, true, false)) {
             Ok(()) => Ok(()),
-            Err(msg) => self.raise_error_kind("TypeError", &msg),
+            Err(msg) => self.raise_error_kind("TypeError", &msg.to_string()),
         }
     }
 
@@ -942,12 +955,14 @@ impl Vm {
     ///
     /// # 边界与前提
     /// - 键常量必须是字符串（emit 侧保证）；非字符串按错误返回。
-    pub fn dispatch_define_global_func_bind_c(&mut self, a: usize, key_idx: u16) -> Result<(), String> {
+    pub fn dispatch_define_global_func_bind_c(&mut self, a: usize, key_idx: u16) -> Result<(), VmError> {
         let idx = key_idx as usize;
         vm_trace!("DEFINE_GLOBAL_FUNC_BIND_C value={} idx={}", a, idx);
         let key_val = self.immutables().get(idx).copied().unwrap_or(JsValue::undefined());
         if !key_val.is_string() {
-            return Err(format!("DEFINE_GLOBAL_FUNC_BIND_C constant index {idx} is not a string key"));
+            return Err(VmError::Internal(format!(
+                "DEFINE_GLOBAL_FUNC_BIND_C constant index {idx} is not a string key"
+            )));
         }
         let si = self.property_key_si(key_val)?;
         // SAFETY: key_val 已校验为字符串值；错误消息走 lossy 文本（不可解析名
@@ -963,14 +978,14 @@ impl Vm {
                     // 既有可配置属性：全重配 {可写, 可枚举, 可配置}（eval 面 c:true）。
                     return match self.define_data_property(obj, si, value, PropAttributes::new(true, true, true)) {
                         Ok(()) => Ok(()),
-                        Err(msg) => self.raise_error_kind("TypeError", &msg),
+                        Err(msg) => self.raise_error_kind("TypeError", &msg.to_string()),
                     };
                 }
                 if !current.is_accessor && current.attributes.writable() {
                     // 不可配置可写数据：保描述符仅更值（0x98 同形）。
                     return match self.define_data_property(obj, si, value, current.attributes) {
                         Ok(()) => Ok(()),
-                        Err(msg) => self.raise_error_kind("TypeError", &msg),
+                        Err(msg) => self.raise_error_kind("TypeError", &msg.to_string()),
                     };
                 }
                 // 不可写数据 / accessor：检查阶段后不可达，对称防御抛 TypeError。
@@ -984,7 +999,7 @@ impl Vm {
         // 属性缺失：新建可写/可枚举/可配置；唯一失败面是全局对象不可扩展。
         match self.define_data_property(obj, si, value, PropAttributes::new(true, true, true)) {
             Ok(()) => Ok(()),
-            Err(msg) => self.raise_error_kind("TypeError", &msg),
+            Err(msg) => self.raise_error_kind("TypeError", &msg.to_string()),
         }
     }
 
@@ -992,7 +1007,7 @@ impl Vm {
     /// 逐个穿越 finally 后跳转到目标；crossed 为 0 时直接跳转。
     /// ext 字携带逃出的迭代器层数：无 finally 穿越时立即关闭后跳转，有 finally
     /// 时计数随 Completion 悬挂，由 TRY_FINALLY_END 在穿越完成后消费。
-    pub fn dispatch_break(&mut self, instr: u32) -> Result<(), String> {
+    pub fn dispatch_break(&mut self, instr: u32) -> Result<(), VmError> {
         let (for_of_count, for_in_count, dispose_count) = self.read_escape_counts();
         let offset = opcode::offset16(instr) as isize;
         let target_pc = ((self.pc as isize) + offset - 1) as usize;
@@ -1020,7 +1035,7 @@ impl Vm {
     }
 
     /// continue 完成：同 break，目标为循环继续位置。
-    pub fn dispatch_continue(&mut self, instr: u32) -> Result<(), String> {
+    pub fn dispatch_continue(&mut self, instr: u32) -> Result<(), VmError> {
         let (for_of_count, for_in_count, dispose_count) = self.read_escape_counts();
         let offset = opcode::offset16(instr) as isize;
         let target_pc = ((self.pc as isize) + offset - 1) as usize;
@@ -1115,7 +1130,7 @@ impl Vm {
     /// return 完成：`crossed` = 当前帧深度内全部 finally handler 数（return 逃出整个
     /// 函数，途中被覆盖的 finally 体也在内），穿越后实际返回。
     /// ext 字携带逃出的迭代器层数，由 TRY_FINALLY_END 在穿越完成后关闭。
-    pub fn dispatch_return(&mut self, instr: u32) -> Result<Option<JsValue>, String> {
+    pub fn dispatch_return(&mut self, instr: u32) -> Result<Option<JsValue>, VmError> {
         let rd = opcode::rd(instr) as usize;
         let result = self.regs[rd];
         let (for_of_count, for_in_count, dispose_count) = self.read_escape_counts();
@@ -1175,7 +1190,7 @@ impl Vm {
 
     /// 实际执行返回：弹出当前帧并交付返回值（供 dispatch_return 与 finally 完成
     /// 恢复共用）。
-    pub fn do_return(&mut self, result: JsValue) -> Result<Option<JsValue>, String> {
+    pub fn do_return(&mut self, result: JsValue) -> Result<Option<JsValue>, VmError> {
         // 兜底：return 完成恢复路径（dispatch_try_finally_end 直达）也可能携带
         // 未清理的纯 catch handler，先弹出再弹帧。
         self.pop_frame_catch_handlers();
@@ -1247,7 +1262,7 @@ impl Vm {
         }
     }
 
-    pub fn dispatch_throw(&mut self, rd: usize) -> Result<bool, String> {
+    pub fn dispatch_throw(&mut self, rd: usize) -> Result<bool, VmError> {
         let exc_value = self.regs[rd];
         let kind = self.thrown_error_kind(exc_value);
         vm_trace!("THROW pc={} kind={}", self.pc, kind);
@@ -1317,7 +1332,7 @@ impl Vm {
     ///
     /// # 返回值
     /// `Ok(Some(value))` = 函数返回；`Ok(None)` = 正常继续 dispatch。
-    pub fn dispatch_try_finally_end(&mut self) -> Result<Option<JsValue>, String> {
+    pub fn dispatch_try_finally_end(&mut self) -> Result<Option<JsValue>, VmError> {
         vm_trace!("TRY_FINALLY_END has_pending_exc={}", self.pending_exception.is_some());
         self.try_stack.pop();
         if self.pending_exception.is_some() && self.exception_value.is_none() {
@@ -1370,7 +1385,7 @@ impl Vm {
     /// 异常已被外围 catch/finally 接管（unwind 已改写 pc），调用方须丢弃原完成动作；
     /// `Suspended` = 异步关闭已登记挂起，调用方须早退（由结算闭包续）；`Err` = 无
     /// 处理器，异常逃逸。
-    pub fn close_escaped_iters(&mut self, completion: Completion) -> Result<CloseEscapeOutcome, String> {
+    pub fn close_escaped_iters(&mut self, completion: Completion) -> Result<CloseEscapeOutcome, VmError> {
         let for_in_count = completion.for_in_count();
         let for_of_count = completion.for_of_count();
         for _ in 0..for_in_count {
@@ -1437,7 +1452,7 @@ impl Vm {
     /// 过程出错。
     pub fn register_async_escape_close(
         &mut self, iterator: JsValue, completion: Completion, remaining: Vec<JsValue>,
-    ) -> Result<bool, String> {
+    ) -> Result<bool, VmError> {
         if !iterator.is_object() {
             return Ok(false);
         }

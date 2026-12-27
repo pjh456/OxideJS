@@ -14,7 +14,7 @@ fn eval(source: &str) -> Result<(Vm, JsValue), String> {
     let module = Compiler::new().compile(&program).map_err(|e| format!("Compile error: {}", e))?;
     let mut vm = Vm::new();
     vm.set_compiler_service(Arc::new(DefaultCompilerService));
-    let result = vm.run(&Arc::new(module))?;
+    let result = vm.run(&Arc::new(module)).map_err(|e| e.to_string())?;
     Ok((vm, result))
 }
 

@@ -41,7 +41,7 @@ fn expect_re(source: &str, name: &str) {
         Err(e) => e,
         Ok(_) => panic!("expected ReferenceError, got ok: {source}"),
     };
-    let lower = err.to_lowercase();
+    let lower = err.to_string().to_lowercase();
     assert!(lower.contains("referenceerror"), "expected ReferenceError, got: {err}\nsource: {source}");
     assert!(lower.contains(name), "expected name in message, got: {err}\nsource: {source}");
 }

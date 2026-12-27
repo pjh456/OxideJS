@@ -11,6 +11,7 @@ use oxide_kernel::prop_forge::PropTemplate;
 use oxide_runtime_api as coercion;
 use oxide_runtime_api::{HostCalls, HostKernel, HostProperties};
 use oxide_types::arguments_map::ArgumentsMapState;
+use oxide_types::error::VmError;
 use oxide_types::object::{JsObject, PropAttributes};
 use oxide_types::private_key::{int_key_value, is_int_key, make_int_key, INT_KEY_COUNT};
 use oxide_types::value::JsValue;
@@ -23,28 +24,28 @@ impl PropOps for Vm {
     fn is_top_frame(&self, frame_depth: u32) -> bool {
         self.frames.len() == frame_depth as usize + 1
     }
-    fn ordinary_get(&mut self, obj: &JsObject, prop_name_si: u32, receiver: JsValue) -> Result<JsValue, String> {
+    fn ordinary_get(&mut self, obj: &JsObject, prop_name_si: u32, receiver: JsValue) -> Result<JsValue, VmError> {
         self.ordinary_get_inner(obj, prop_name_si, receiver, None)
     }
     fn ordinary_get_with_target(
         &mut self, obj: &JsObject, prop_name_si: u32, receiver: JsValue, target_reg: u8,
-    ) -> Result<JsValue, String> {
+    ) -> Result<JsValue, VmError> {
         self.ordinary_get_inner(obj, prop_name_si, receiver, Some(target_reg))
     }
     fn push_bytecode_getter_frame(
         &mut self, getter: JsValue, receiver: JsValue, target_reg: u8,
-    ) -> Result<bool, String> {
+    ) -> Result<bool, VmError> {
         vm_trace!(
             "push_bytecode_getter_frame: target_reg={} native={}",
             target_reg,
             getter.is_object() && unsafe { &*getter.as_js_object_ptr() }.native_fn().is_some()
         );
         if !getter.is_object() {
-            return Err(self.error_message_text("TypeError", "getter is not callable"));
+            return Err(self.error_message_text("TypeError", "getter is not callable").into());
         }
         let getter_obj = unsafe { &*getter.as_js_object_ptr() };
         if !getter_obj.is_function() {
-            return Err(self.error_message_text("TypeError", "getter is not callable"));
+            return Err(self.error_message_text("TypeError", "getter is not callable").into());
         }
 
         if getter_obj.native_fn().is_some() {
@@ -125,20 +126,20 @@ impl PropOps for Vm {
     }
     fn ordinary_set(
         &mut self, obj: &mut JsObject, prop_name_si: u32, val: JsValue, receiver: JsValue, strict: bool,
-    ) -> Result<(), String> {
+    ) -> Result<(), VmError> {
         self.ordinary_set_inner(obj, prop_name_si, val, receiver, SetContract::bytecode(strict), 0)
     }
     fn ordinary_set_builtin(
         &mut self, obj: &mut JsObject, prop_name_si: u32, val: JsValue, receiver: JsValue, strict: bool,
-    ) -> Result<(), String> {
+    ) -> Result<(), VmError> {
         self.ordinary_set_inner(obj, prop_name_si, val, receiver, SetContract::builtin(strict), 0)
     }
     fn ordinary_set_dispatch(
         &mut self, obj: &mut JsObject, prop_name_si: u32, val: JsValue, receiver: JsValue, strict: bool,
-    ) -> Result<(), String> {
+    ) -> Result<(), VmError> {
         self.ordinary_set_inner(obj, prop_name_si, val, receiver, SetContract::dispatch(strict), 0)
     }
-    fn proxy_trap_call_failure(&mut self, err: String) -> Result<(), String> {
+    fn proxy_trap_call_failure(&mut self, err: VmError) -> Result<(), VmError> {
         if self.native_call_depth == 0 {
             self.raise_call_error(&err).map(|_| ())
         } else {
@@ -147,7 +148,7 @@ impl PropOps for Vm {
     }
     fn proxy_set_via_receiver(
         &mut self, receiver_proxy: &JsObject, prop_name_si: u32, val: JsValue, strict: bool, builtin: bool,
-    ) -> Result<bool, String> {
+    ) -> Result<bool, VmError> {
         let existing = self.proxy_receiver_own_descriptor(receiver_proxy, prop_name_si)?;
         match existing {
             None => self.proxy_create_data_property(receiver_proxy, prop_name_si, val),
@@ -178,11 +179,11 @@ impl PropOps for Vm {
     }
     fn call_or_push_setter(
         &mut self, setter: JsValue, receiver: JsValue, val: JsValue, use_frame_push: bool,
-    ) -> Result<(), String> {
+    ) -> Result<(), VmError> {
         vm_trace!("call_or_push_setter: frame_push={}", use_frame_push);
         // native setter 抛错经 call_function_sync 以 String 返回（未 unwind）——
         // 在此经 raise_call_error 恢复为可捕获的 JS 异常（与 getter 路径对称）。
-        let call_native = |vm: &mut Self| -> Result<(), String> {
+        let call_native = |vm: &mut Self| -> Result<(), VmError> {
             if let Err(err) = vm.call_function_sync(setter, receiver, &[val]) {
                 vm.raise_call_error(&err)?;
             }
@@ -213,7 +214,7 @@ impl PropOps for Vm {
     }
     fn read_member_prop(
         &mut self, obj: &JsObject, prop_name_si: u32, receiver: JsValue,
-    ) -> Result<(JsValue, usize), String> {
+    ) -> Result<(JsValue, usize), VmError> {
         vm_trace!("read_member_prop: shape_id={} prop_name_si={}", obj.shape_id(), prop_name_si);
         let (cached_shape_id, cached_slot, cached_depth) =
             crate::ic_helper::read_ic_slot0(&self.bytecode, &mut self.pc);
@@ -242,7 +243,7 @@ impl PropOps for Vm {
         };
         Ok((val, ic_pc))
     }
-    fn proto_chain_ic_get(&mut self, obj: &JsObject, prop_name_si: u32, receiver: JsValue) -> Result<JsValue, String> {
+    fn proto_chain_ic_get(&mut self, obj: &JsObject, prop_name_si: u32, receiver: JsValue) -> Result<JsValue, VmError> {
         let ic_pc = self.pc;
         let resolved = PropOps::ordinary_get(self, obj, prop_name_si, receiver)?;
         // 快路径：自身属性（depth=0）。
@@ -275,7 +276,7 @@ impl PropOps for Vm {
     }
     fn set_member_prop(
         &mut self, obj: &mut JsObject, prop_name_si: u32, val: JsValue, receiver: JsValue, ext_pc: usize,
-    ) -> Result<(), String> {
+    ) -> Result<(), VmError> {
         ic_trace!("set_member_prop: shape_id={} prop_name_si={}", obj.shape_id(), prop_name_si);
         // 写方即当前执行函数（赋值语义），strict/sloppy 判定取当前上下文。
         let strict = self.current_strict();
@@ -313,7 +314,7 @@ impl PropOps for Vm {
     fn create_named_prop_fast(
         &mut self, obj: &mut JsObject, prop_name_si: u32, val: JsValue, receiver: JsValue, ext_pc: usize,
         contract: SetContract,
-    ) -> Result<(), String> {
+    ) -> Result<(), VmError> {
         let strict = contract.strict;
         let use_frame_push = contract.use_frame_push;
         // 原型链同名 accessor 须触发 setter、只读 data 须报错（与 ordinary_set 一致），
@@ -444,7 +445,7 @@ impl PropOps for Vm {
     }
     fn define_data_property(
         &mut self, obj: &mut JsObject, prop_name_si: u32, val: JsValue, attributes: PropAttributes,
-    ) -> Result<(), String> {
+    ) -> Result<(), VmError> {
         vm_trace!("define_data_property: shape={} prop_si={}", obj.shape_id(), prop_name_si);
         // Proxy [[DefineOwnProperty]]：defineProperty trap 以（target、P、Desc）
         // 调用；trap 缺失落穿 target 的普通定义路径（target 自身为代理时经
@@ -475,7 +476,7 @@ impl PropOps for Vm {
                         None,
                     );
                 }
-                return Err("Proxy defineProperty trap reported false".to_string());
+                return Err("Proxy defineProperty trap reported false".to_string().into());
             }
             // SAFETY: target 由构造器校验为非空对象指针。
             return PropOps::define_data_property(
@@ -492,10 +493,11 @@ impl PropOps for Vm {
         if obj.is_typed_array_obj() {
             match oxide_builtins_typed_arrays::typed_array::ta_index_gate(self, obj, prop_name_si) {
                 oxide_builtins_typed_arrays::typed_array::TaIndexGate::NumericValid(index) => {
-                    return oxide_builtins_typed_arrays::typed_array::typed_array_element_define(self, obj, index, val);
+                    return oxide_builtins_typed_arrays::typed_array::typed_array_element_define(self, obj, index, val)
+                        .map_err(|e| e.into());
                 }
                 oxide_builtins_typed_arrays::typed_array::TaIndexGate::NumericInvalid => {
-                    return Err("cannot define property: TypedArray index out of range".to_string());
+                    return Err("cannot define property: TypedArray index out of range".to_string().into());
                 }
                 oxide_builtins_typed_arrays::typed_array::TaIndexGate::Ordinary => {}
             }
@@ -507,7 +509,7 @@ impl PropOps for Vm {
                     // 扩展（2^32-1 不扩展 length）；length 不可写时与元素区
                     // 定义同口径拒绝，落穿下方通用命名属性定义路径。
                     if index >= obj.logical_len() && !obj.is_length_writable() {
-                        return Err("cannot define property beyond non-writable length".to_string());
+                        return Err("cannot define property beyond non-writable length".to_string().into());
                     }
                     if index < u32::MAX {
                         let new_len = index + 1;
@@ -543,7 +545,7 @@ impl PropOps for Vm {
             .is_none()
             && !obj.is_extensible()
         {
-            return Err("object is not extensible".to_string());
+            return Err("object is not extensible".to_string().into());
         }
         let pos = if let Some(pos) = self.kernel_core.shape_forge().lookup_position(obj.shape_id(), prop_name_si) {
             // shape 槽位 → 存储索引（数组属性在元素区之后）。
@@ -560,18 +562,18 @@ impl PropOps for Vm {
         if let Some(current) = obj.prop_meta_at(pos) {
             if !current.attributes.configurable() {
                 if current.is_accessor {
-                    return Err("cannot redefine non-configurable property".to_string());
+                    return Err("cannot redefine non-configurable property".to_string().into());
                 }
                 if current.attributes.enumerable() != attributes.enumerable() {
-                    return Err("cannot redefine non-configurable property".to_string());
+                    return Err("cannot redefine non-configurable property".to_string().into());
                 }
                 if !current.attributes.writable()
                     && (attributes.writable() || !coercion::same_value(obj.get_prop_at(pos), val))
                 {
-                    return Err("cannot redefine non-configurable property".to_string());
+                    return Err("cannot redefine non-configurable property".to_string().into());
                 }
                 if current.attributes.configurable() != attributes.configurable() {
-                    return Err("cannot redefine non-configurable property".to_string());
+                    return Err("cannot redefine non-configurable property".to_string().into());
                 }
             }
         }
@@ -583,7 +585,7 @@ impl PropOps for Vm {
     }
     fn define_accessor_property(
         &mut self, obj: &mut JsObject, prop_name_si: u32, get: JsValue, set: JsValue, attributes: PropAttributes,
-    ) -> Result<(), String> {
+    ) -> Result<(), VmError> {
         vm_trace!("define_accessor_property: shape={} prop_si={}", obj.shape_id(), prop_name_si);
         // Proxy [[DefineOwnProperty]]：访问器形态同 `define_data_property` 的
         // trap 路由（trap 缺失落穿 target，报 false 定义失败，报 true 做不变量
@@ -601,7 +603,7 @@ impl PropOps for Vm {
                 if crate::proxy::trap_bool_result(r, "defineProperty")? {
                     return self.proxy_define_invariant_check(target, prop_name_si, attributes, None, Some((get, set)));
                 }
-                return Err("Proxy defineProperty trap reported false".to_string());
+                return Err("Proxy defineProperty trap reported false".to_string().into());
             }
             // SAFETY: target 由构造器校验为非空对象指针。
             return PropOps::define_accessor_property(
@@ -619,7 +621,9 @@ impl PropOps for Vm {
             match oxide_builtins_typed_arrays::typed_array::ta_index_gate(self, obj, prop_name_si) {
                 oxide_builtins_typed_arrays::typed_array::TaIndexGate::NumericValid(_)
                 | oxide_builtins_typed_arrays::typed_array::TaIndexGate::NumericInvalid => {
-                    return Err("cannot define property: TypedArray index only accepts a data descriptor".to_string());
+                    return Err("cannot define property: TypedArray index only accepts a data descriptor"
+                        .to_string()
+                        .into());
                 }
                 oxide_builtins_typed_arrays::typed_array::TaIndexGate::Ordinary => {}
             }
@@ -631,7 +635,7 @@ impl PropOps for Vm {
                     // 扩展（2^32-1 不扩展 length）；length 不可写时与元素区
                     // 定义同口径拒绝，落穿下方通用命名属性定义路径。
                     if index >= obj.logical_len() && !obj.is_length_writable() {
-                        return Err("cannot define property beyond non-writable length".to_string());
+                        return Err("cannot define property beyond non-writable length".to_string().into());
                     }
                     if index < u32::MAX {
                         let new_len = index + 1;
@@ -654,7 +658,7 @@ impl PropOps for Vm {
         }
         // 数组 length 当前为不可配置数据属性，禁止转为访问器属性。
         if obj.is_array() && prop_name_si == self.length_si {
-            return Err("cannot redefine non-configurable property".to_string());
+            return Err("cannot redefine non-configurable property".to_string().into());
         }
         // 新命名属性（shape 链 lookup miss）且对象不可扩展 → 拒绝定义。
         if self
@@ -664,7 +668,7 @@ impl PropOps for Vm {
             .is_none()
             && !obj.is_extensible()
         {
-            return Err("object is not extensible".to_string());
+            return Err("object is not extensible".to_string().into());
         }
         let pos = if let Some(pos) = self.kernel_core.shape_forge().lookup_position(obj.shape_id(), prop_name_si) {
             // shape 槽位 → 存储索引（数组属性在元素区之后）。
@@ -686,7 +690,7 @@ impl PropOps for Vm {
                     || current.get != get
                     || current.set != set)
             {
-                return Err("cannot redefine non-configurable property".to_string());
+                return Err("cannot redefine non-configurable property".to_string().into());
             }
         }
         obj.set_prop_storage(pos, JsValue::undefined());
@@ -697,7 +701,7 @@ impl PropOps for Vm {
         PropOps::sync_global_builtin_mirror(self, obj, prop_name_si, JsValue::undefined());
         Ok(())
     }
-    fn property_key_si(&mut self, val: JsValue) -> Result<u32, String> {
+    fn property_key_si(&mut self, val: JsValue) -> Result<u32, VmError> {
         if val.is_int() {
             let i = val.as_int();
             if i >= 0 && (i as u32) < INT_KEY_COUNT {
@@ -768,7 +772,7 @@ impl PropOps for Vm {
         }
         key.parse::<u32>().ok()
     }
-    fn delete_prop_non_object_base(&mut self, base: JsValue, rd: usize, key_si: u32) -> Result<bool, String> {
+    fn delete_prop_non_object_base(&mut self, base: JsValue, rd: usize, key_si: u32) -> Result<bool, VmError> {
         if base.is_null() || base.is_undefined() {
             self.raise_type_error("delete on non-object")?;
             return Ok(true);
@@ -892,7 +896,7 @@ impl PropOps for Vm {
         }
         None
     }
-    fn has_property(&mut self, obj: &JsObject, prop_name_si: u32) -> Result<bool, String> {
+    fn has_property(&mut self, obj: &JsObject, prop_name_si: u32) -> Result<bool, VmError> {
         // Proxy [[HasProperty]]：has trap 以（target、P）调用；trap 缺失落穿
         // target 的普通存在性判定（target 自身为代理时经递归再路由）；trap
         // 报 true 即存在；报 false 时 target 自身属性不可配置或 target 不可
@@ -913,10 +917,14 @@ impl PropOps for Vm {
                 if let Some(pos) = PropOps::get_own_property_slot(self, target_obj, prop_name_si) {
                     let meta = target_obj.prop_meta_at(pos);
                     if meta.is_some_and(|m| !m.attributes.configurable()) {
-                        self.raise_call_error(&self.error_message_text(
-                            "TypeError",
-                            "Proxy has trap reported false for a non-configurable target property",
-                        ))?;
+                        self.raise_call_error(
+                            &self
+                                .error_message_text(
+                                    "TypeError",
+                                    "Proxy has trap reported false for a non-configurable target property",
+                                )
+                                .into(),
+                        )?;
                         return Ok(false);
                     }
                 }
@@ -924,10 +932,12 @@ impl PropOps for Vm {
                 // （规范步 11，targetDesc 缺失同样抛错）。
                 if !target_obj.is_extensible() {
                     self.raise_call_error(
-                        &self.error_message_text(
-                            "TypeError",
-                            "Proxy has trap reported false for a non-extensible target",
-                        ),
+                        &self
+                            .error_message_text(
+                                "TypeError",
+                                "Proxy has trap reported false for a non-extensible target",
+                            )
+                            .into(),
                     )?;
                     return Ok(false);
                 }
@@ -948,7 +958,7 @@ impl PropOps for Vm {
             // deferred namespace 求值触发（symbol-like 键内部 no-op）：链上每层
             // 独立判定，`key in obj`（obj 原型为 deferred ns）在 ns 层触发。
             if let Err(msg) = self.ensure_deferred_ns_evaluation(obj, Some(prop_name_si)) {
-                self.raise_call_error(&msg)?;
+                self.raise_call_error(&msg.into())?;
                 return Ok(false);
             }
             if obj.is_array() && prop_name_si == length_si {
@@ -1009,7 +1019,7 @@ impl PropOps for Vm {
                 }
             })
     }
-    fn dispatch_property_op(&mut self, op: OpCode, rd: usize, a: usize, b: usize) -> Result<(), String> {
+    fn dispatch_property_op(&mut self, op: OpCode, rd: usize, a: usize, b: usize) -> Result<(), VmError> {
         vm_trace!("PROPERTY_OP {:?} rd={} a={} b={}", op, rd, a, b);
         match op {
             OpCode::IC_GET_PROP => self.dispatch_ic_get_prop(a, b),
@@ -1028,7 +1038,7 @@ impl PropOps for Vm {
             _ => unreachable!("non-property opcode passed to dispatch_property_op"),
         }
     }
-    fn dispatch_delete_prop_static(&mut self, rd: usize) -> Result<bool, String> {
+    fn dispatch_delete_prop_static(&mut self, rd: usize) -> Result<bool, VmError> {
         vm_trace!("DELETE_PROP_STATIC rd={}", rd);
         let prop_idx = self.bytecode[self.pc] as usize;
         self.pc += 1;
@@ -1052,7 +1062,7 @@ impl PropOps for Vm {
             Ok(outcome) => self.finish_member_delete(rd, outcome),
         }
     }
-    fn dispatch_delete_prop_dynamic(&mut self, rd: usize, b: usize) -> Result<bool, String> {
+    fn dispatch_delete_prop_dynamic(&mut self, rd: usize, b: usize) -> Result<bool, VmError> {
         vm_trace!("DELETE_PROP_DYNAMIC rd={}", rd);
         let prop_name_si = PropOps::property_key_si(self, self.regs[b])?;
         if !self.regs[rd].is_object() {
@@ -1073,12 +1083,14 @@ impl PropOps for Vm {
             Ok(outcome) => self.finish_member_delete(rd, outcome),
         }
     }
-    fn dispatch_delete_global_prop_c(&mut self, rd: usize, slot: usize, key_idx: u16) -> Result<(), String> {
+    fn dispatch_delete_global_prop_c(&mut self, rd: usize, slot: usize, key_idx: u16) -> Result<(), VmError> {
         vm_trace!("DELETE_GLOBAL_PROP_C slot={} idx={}", slot, key_idx);
         let idx = key_idx as usize;
         let key_val = self.immutables().get(idx).copied().unwrap_or(JsValue::undefined());
         if !key_val.is_string() {
-            return Err(format!("DELETE_GLOBAL_PROP_C constant index {idx} is not a string key"));
+            return Err(VmError::Internal(format!(
+                "DELETE_GLOBAL_PROP_C constant index {idx} is not a string key"
+            )));
         }
         let si = PropOps::property_key_si(self, key_val)?;
         // 全局词法环境绑定（顶层 let/const）不可删除：镜像命中恒 false 且属性保留。
@@ -1117,20 +1129,20 @@ impl PropOps for Vm {
     }
     fn call_trap(
         vm: &mut Vm, proxy: &JsObject, trap_name_si: u32, args: &[JsValue],
-    ) -> Result<Option<JsValue>, String> {
+    ) -> Result<Option<JsValue>, VmError> {
         crate::proxy::call_trap(vm, proxy, trap_name_si, args)
     }
-    fn trap_bool_result(result: JsValue, trap_name: &str) -> Result<bool, String> {
+    fn trap_bool_result(result: JsValue, trap_name: &str) -> Result<bool, VmError> {
         crate::proxy::trap_bool_result(result, trap_name)
     }
     fn proxy_apply_call(
         vm: &mut Vm, proxy: &JsObject, this_value: JsValue, args: &[JsValue],
-    ) -> Result<JsValue, String> {
+    ) -> Result<JsValue, VmError> {
         crate::proxy::proxy_apply_call(vm, proxy, this_value, args)
     }
     fn proxy_construct_trap(
         vm: &mut Vm, proxy: &JsObject, args: &[JsValue], new_target: JsValue,
-    ) -> Result<Option<JsValue>, String> {
+    ) -> Result<Option<JsValue>, VmError> {
         crate::proxy::proxy_construct_trap(vm, proxy, args, new_target)
     }
     fn clear_ic_caches(bytecode: &mut [Instr]) {

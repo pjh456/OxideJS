@@ -48,9 +48,9 @@ fn block_function_decl_call_before_decl() {
 fn block_function_decl_conflicts_with_let() {
     // 块内函数与块内 let 同名：早期错误（重复声明），顺序无关。
     let err = eval("{ let g; function g(){} }").unwrap_err();
-    assert!(err.contains("already been declared"), "got: {err}");
+    assert!(err.to_string().contains("already been declared"), "got: {err}");
     let err = eval("{ function g(){} let g; }").unwrap_err();
-    assert!(err.contains("already been declared"), "got: {err}");
+    assert!(err.to_string().contains("already been declared"), "got: {err}");
 }
 
 #[test]
@@ -116,7 +116,7 @@ fn block_fn_if_arm_decl_leaks_outer_from_taken_branch() {
 fn block_fn_if_arm_call_before_decl_throws() {
     // 声明点前调用：块槽未物化，调用未初始化值抛错（入口不预物化支臂）。
     let err = eval("{ g(); if (true) function g(){return 1} }").unwrap_err();
-    assert!(err.contains("not callable"), "got: {err}");
+    assert!(err.to_string().contains("not callable"), "got: {err}");
 }
 
 #[test]

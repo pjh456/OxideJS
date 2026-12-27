@@ -34,6 +34,7 @@ fn run_module(source: &str) -> Vm {
         .expect("compile module");
     let mut vm = support::new_vm_with_default_service();
     vm.run(&Arc::new(module))
+        .map_err(|e| e.to_string())
         .unwrap_or_else(|e| panic!("module run failed: {e}\nsource: {source}"));
     vm
 }

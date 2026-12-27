@@ -7,6 +7,7 @@
 use crate::PropOps;
 use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
 use oxide_runtime_api::NativeResult;
+use oxide_types::error::VmError;
 use oxide_types::object::{JsObject, NativeFnPtr};
 use oxide_types::value::JsValue;
 
@@ -176,7 +177,7 @@ impl Vm {
                     let exc = self
                         .last_uncaught_value
                         .take()
-                        .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e));
+                        .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e.to_string()));
                     return Err(exc);
                 }
             };
@@ -189,7 +190,7 @@ impl Vm {
             let exc = self
                 .last_uncaught_value
                 .take()
-                .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e));
+                .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e.to_string()));
             return Err(exc);
         }
         Ok(promise)
@@ -201,7 +202,7 @@ impl Vm {
     /// # 副作用
     /// - 可能入队 Thenable 微任务，或直接 settle 目标 promise。
     /// - then getter 抛错时拒绝目标 promise（错误在内部消化，调用方无需处理）。
-    pub fn resolve_promise(&mut self, promise: JsValue, x: JsValue) -> Result<(), String> {
+    pub fn resolve_promise(&mut self, promise: JsValue, x: JsValue) -> Result<(), VmError> {
         // alreadyResolved 守卫在 resolve 闭包层（首次调用置位，含 thenable 委托期间）。
         // 本函数自身不检查：委托闭包调用它时须放行（委托才是真正结算路径）；
         // 二次结算由 fulfill/reject 的 state != Pending 守卫兜底。
@@ -219,7 +220,7 @@ impl Vm {
                     let exc = self
                         .last_uncaught_value
                         .take()
-                        .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e));
+                        .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e.to_string()));
                     return self.reject_promise(promise, exc);
                 }
             };
@@ -246,7 +247,7 @@ impl Vm {
     }
 
     /// 以 `value` 完成 promise：只 settle 一次，完成后触发该态反应入队。
-    pub fn fulfill_promise(&mut self, promise: JsValue, value: JsValue) -> Result<(), String> {
+    pub fn fulfill_promise(&mut self, promise: JsValue, value: JsValue) -> Result<(), VmError> {
         let state_ptr = self.promise_state_ptr(promise);
         let settled = {
             // SAFETY: `state_ptr` 取自 promise_state_ptr，盒非空且随 promise 存活；本块唯一可变借用，块末释放。
@@ -272,7 +273,7 @@ impl Vm {
     }
 
     /// 以 `reason` 拒绝 promise：只 settle 一次，完成后触发该态反应入队。
-    pub fn reject_promise(&mut self, promise: JsValue, reason: JsValue) -> Result<(), String> {
+    pub fn reject_promise(&mut self, promise: JsValue, reason: JsValue) -> Result<(), VmError> {
         let state_ptr = self.promise_state_ptr(promise);
         let settled = {
             // SAFETY: `state_ptr` 取自 promise_state_ptr，盒非空且随 promise 存活；本块唯一可变借用，块末释放。
@@ -311,7 +312,7 @@ impl Vm {
                     let exc = self
                         .last_uncaught_value
                         .take()
-                        .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e));
+                        .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e.to_string()));
                     return Err(exc);
                 }
             };
@@ -325,7 +326,7 @@ impl Vm {
             let exc = self
                 .last_uncaught_value
                 .take()
-                .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e));
+                .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e.to_string()));
             return Err(exc);
         }
         Ok(promise)
@@ -355,7 +356,7 @@ fn promise_resolve_closure(vm: &mut Vm, args: &[u8]) -> NativeResult {
         let exc = vm
             .last_uncaught_value
             .take()
-            .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &e));
+            .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &e.to_string()));
         let _ = vm.reject_promise(promise, exc);
     }
     NativeResult::Ok(JsValue::undefined())

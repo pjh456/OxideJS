@@ -1,10 +1,11 @@
 use crate::vm::Vm;
 use oxide_runtime_api as coercion;
+use oxide_types::error::VmError;
 use oxide_types::value::JsValue;
 
 impl Vm {
     #[inline(always)]
-    pub fn dispatch_eq(&mut self, rd: usize, a: usize, b: usize) -> Result<(), String> {
+    pub fn dispatch_eq(&mut self, rd: usize, a: usize, b: usize) -> Result<(), VmError> {
         vm_trace!("EQ rd={} r{}={:?} r{}={:?}", rd, a, self.regs[a], b, self.regs[b]);
         let lhs = self.regs[a];
         let rhs = self.regs[b];
@@ -14,7 +15,7 @@ impl Vm {
     }
 
     #[inline(always)]
-    pub fn dispatch_neq(&mut self, rd: usize, a: usize, b: usize) -> Result<(), String> {
+    pub fn dispatch_neq(&mut self, rd: usize, a: usize, b: usize) -> Result<(), VmError> {
         vm_trace!("NEQ rd={} r{}={:?} r{}={:?}", rd, a, self.regs[a], b, self.regs[b]);
         let lhs = self.regs[a];
         let rhs = self.regs[b];
@@ -24,7 +25,7 @@ impl Vm {
     }
 
     #[inline(always)]
-    pub fn dispatch_lt(&mut self, rd: usize, a: usize, b: usize) -> Result<(), String> {
+    pub fn dispatch_lt(&mut self, rd: usize, a: usize, b: usize) -> Result<(), VmError> {
         vm_trace!("LT rd={} r{}={:?} r{}={:?}", rd, a, self.regs[a], b, self.regs[b]);
         let va = self.coerce_primitive_bounded(self.regs[a], coercion::ToPrimitiveHint::Number)?;
         let vb = self.coerce_primitive_bounded(self.regs[b], coercion::ToPrimitiveHint::Number)?;
@@ -42,7 +43,7 @@ impl Vm {
     }
 
     #[inline(always)]
-    pub fn dispatch_gt(&mut self, rd: usize, a: usize, b: usize) -> Result<(), String> {
+    pub fn dispatch_gt(&mut self, rd: usize, a: usize, b: usize) -> Result<(), VmError> {
         vm_trace!("GT rd={} r{}={:?} r{}={:?}", rd, a, self.regs[a], b, self.regs[b]);
         let va = self.coerce_primitive_bounded(self.regs[a], coercion::ToPrimitiveHint::Number)?;
         let vb = self.coerce_primitive_bounded(self.regs[b], coercion::ToPrimitiveHint::Number)?;
@@ -60,7 +61,7 @@ impl Vm {
     }
 
     #[inline(always)]
-    pub fn dispatch_lte(&mut self, rd: usize, a: usize, b: usize) -> Result<(), String> {
+    pub fn dispatch_lte(&mut self, rd: usize, a: usize, b: usize) -> Result<(), VmError> {
         vm_trace!("LTE rd={} r{}={:?} r{}={:?}", rd, a, self.regs[a], b, self.regs[b]);
         let va = self.coerce_primitive_bounded(self.regs[a], coercion::ToPrimitiveHint::Number)?;
         let vb = self.coerce_primitive_bounded(self.regs[b], coercion::ToPrimitiveHint::Number)?;
@@ -78,7 +79,7 @@ impl Vm {
     }
 
     #[inline(always)]
-    pub fn dispatch_gte(&mut self, rd: usize, a: usize, b: usize) -> Result<(), String> {
+    pub fn dispatch_gte(&mut self, rd: usize, a: usize, b: usize) -> Result<(), VmError> {
         vm_trace!("GTE rd={} r{}={:?} r{}={:?}", rd, a, self.regs[a], b, self.regs[b]);
         let va = self.coerce_primitive_bounded(self.regs[a], coercion::ToPrimitiveHint::Number)?;
         let vb = self.coerce_primitive_bounded(self.regs[b], coercion::ToPrimitiveHint::Number)?;

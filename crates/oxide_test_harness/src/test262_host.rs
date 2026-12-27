@@ -48,7 +48,7 @@ pub fn eval_script(vm: &mut Vm, args: &[u8]) -> NativeResult {
             let global = JsValue::from_js_object(vm.realm.session.borrow().global_object().as_ptr() as *mut JsObject);
             match vm.call_function_sync(func, global, &[]) {
                 Ok(val) => NativeResult::Ok(val),
-                Err(e) => NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e)),
+                Err(e) => NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e.to_string())),
             }
         }
         Err(e) => NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &format!("SyntaxError: {e}"))),

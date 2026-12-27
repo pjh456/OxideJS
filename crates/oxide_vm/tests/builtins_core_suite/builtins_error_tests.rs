@@ -19,7 +19,7 @@ fn eval(source: &str) -> Result<JsValue, String> {
     let program = oxide_parser::parse(&allocator, source).map_err(|e| format!("Parse: {:?}", e))?;
     let module = Compiler::new().compile(&program).map_err(|e| format!("Compile: {}", e))?;
     let mut vm = make_vm();
-    vm.run(&Arc::new(module))
+    vm.run(&Arc::new(module)).map_err(|e| e.to_string())
 }
 
 /// 在既有 Vm 内编译执行：结果字符串须在同一 Vm 上下文解析（session 串随 Vm 释放）。
@@ -27,7 +27,7 @@ fn eval_in(vm: &mut Vm, source: &str) -> Result<JsValue, String> {
     let allocator = oxide_parser::Allocator::default();
     let program = oxide_parser::parse(&allocator, source).map_err(|e| format!("Parse: {:?}", e))?;
     let module = Compiler::new().compile(&program).map_err(|e| format!("Compile: {}", e))?;
-    vm.run(&Arc::new(module))
+    vm.run(&Arc::new(module)).map_err(|e| e.to_string())
 }
 
 #[test]

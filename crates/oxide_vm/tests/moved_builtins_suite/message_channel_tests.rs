@@ -100,7 +100,7 @@ fn eval(source: &str) -> Result<(Vm, JsValue), String> {
     register_host_hook();
     let mut vm = Vm::new();
     vm.set_host_worker_slot(oxide_host::host_worker_slot());
-    let result = vm.run(&std::sync::Arc::new(module))?;
+    let result = vm.run(&std::sync::Arc::new(module)).map_err(|e| e.to_string())?;
     Ok((vm, result))
 }
 

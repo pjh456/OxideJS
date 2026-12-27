@@ -2,6 +2,7 @@ use crate::PropOps;
 use oxide_bytecode::opcode::IC_EXT_WORDS;
 use oxide_runtime_api as coercion;
 use oxide_runtime_api::HostProperties;
+use oxide_types::error::VmError;
 use oxide_types::object::JsObject;
 use oxide_types::private_key::{int_key_value, is_int_key, make_int_key, make_private_name_id};
 use oxide_types::value::JsValue;
@@ -14,7 +15,7 @@ use crate::SetContract;
 fn prop_cache_miss() {}
 
 impl Vm {
-    pub fn set_prop_base(&mut self, receiver: JsValue) -> Result<Option<*mut JsObject>, String> {
+    pub fn set_prop_base(&mut self, receiver: JsValue) -> Result<Option<*mut JsObject>, VmError> {
         if receiver.is_object() {
             return self.checked_object_ptr(receiver, "Cannot create property on non-object");
         }
@@ -42,7 +43,7 @@ impl Vm {
         };
         make_private_name_id(local_id)
     }
-    pub fn primitive_property_get(&mut self, val: JsValue, prop_name_si: u32) -> Result<Option<JsValue>, String> {
+    pub fn primitive_property_get(&mut self, val: JsValue, prop_name_si: u32) -> Result<Option<JsValue>, VmError> {
         if val.is_string() {
             let length_si = self.length_si;
             if prop_name_si == length_si {
@@ -96,7 +97,7 @@ impl Vm {
     }
     pub fn find_private_method_slot(
         &mut self, obj: &JsObject, private_key: u32,
-    ) -> Result<Option<*mut JsObject>, String> {
+    ) -> Result<Option<*mut JsObject>, VmError> {
         let mut proto = self.get_prototype_of(obj)?;
         let mut depth = 0usize;
         while proto.is_object() && depth < MAX_PROTO_CHAIN_DEPTH {
@@ -114,7 +115,7 @@ impl Vm {
         }
         Ok(None)
     }
-    pub fn private_brand_check(&mut self, obj: &JsObject, brand_reg: usize, brand_key: u32) -> Result<(), String> {
+    pub fn private_brand_check(&mut self, obj: &JsObject, brand_reg: usize, brand_key: u32) -> Result<(), VmError> {
         let Some(pos) = self.private_slot(obj, brand_key) else {
             return self.raise_type_error("private field brand check failed");
         };
@@ -124,7 +125,7 @@ impl Vm {
         }
         Ok(())
     }
-    pub fn dispatch_get_private(&mut self, rd: usize, a: usize, b: usize) -> Result<(), String> {
+    pub fn dispatch_get_private(&mut self, rd: usize, a: usize, b: usize) -> Result<(), VmError> {
         vm_trace!("GET_PRIVATE rd={} a={} b={}", rd, a, b);
         let obj_val = self.regs[a];
         let Some(obj_ptr) = self.checked_object_ptr(obj_val, "private field access on non-object")? else {
@@ -177,7 +178,7 @@ impl Vm {
         self.regs[rd] = home.get_prop_at(pos);
         Ok(())
     }
-    pub fn dispatch_set_private(&mut self, rd: usize, a: usize, b: usize) -> Result<(), String> {
+    pub fn dispatch_set_private(&mut self, rd: usize, a: usize, b: usize) -> Result<(), VmError> {
         vm_trace!("SET_PRIVATE rd={} a={} b={}", rd, a, b);
         let obj_val = self.regs[rd];
         let Some(obj_ptr) = self.checked_object_ptr(obj_val, "private field assignment on non-object")? else {
@@ -239,7 +240,7 @@ impl Vm {
         home.set_prop_shape(pos, value);
         Ok(())
     }
-    pub fn dispatch_init_private(&mut self, rd: usize, a: usize, b: usize) -> Result<(), String> {
+    pub fn dispatch_init_private(&mut self, rd: usize, a: usize, b: usize) -> Result<(), VmError> {
         vm_trace!("INIT_PRIVATE rd={} a={} b={}", rd, a, b);
         let Some(obj_ptr) = self.checked_object_ptr(self.regs[rd], "private field initialization on non-object")?
         else {
@@ -276,7 +277,7 @@ impl Vm {
         }
         Ok(())
     }
-    pub fn dispatch_private_brand_in(&mut self, rd: usize, a: usize, b: usize) -> Result<(), String> {
+    pub fn dispatch_private_brand_in(&mut self, rd: usize, a: usize, b: usize) -> Result<(), VmError> {
         vm_trace!("PRIVATE_BRAND_IN rd={} a={} b={}", rd, a, b);
         let obj_val = self.regs[a];
         if !obj_val.is_object() {
@@ -300,7 +301,7 @@ impl Vm {
         self.regs[rd] = JsValue::bool(has_brand);
         Ok(())
     }
-    pub fn dispatch_ic_get_prop(&mut self, a: usize, b: usize) -> Result<(), String> {
+    pub fn dispatch_ic_get_prop(&mut self, a: usize, b: usize) -> Result<(), VmError> {
         let val = self.regs[a];
         let obj_ptr = val.as_object_ptr() as *mut JsObject;
         if obj_ptr.is_null() {
@@ -464,7 +465,7 @@ impl Vm {
 
         Ok(())
     }
-    pub fn dispatch_ic_set_prop(&mut self, rd: usize, a: usize, b: usize) -> Result<(), String> {
+    pub fn dispatch_ic_set_prop(&mut self, rd: usize, a: usize, b: usize) -> Result<(), VmError> {
         let Some(obj_ptr) = self.set_prop_base(self.regs[rd])? else {
             return Ok(());
         };
@@ -537,7 +538,7 @@ impl Vm {
 
         Ok(())
     }
-    pub fn dispatch_get_prop(&mut self, rd: usize, a: usize, b: usize) -> Result<(), String> {
+    pub fn dispatch_get_prop(&mut self, rd: usize, a: usize, b: usize) -> Result<(), VmError> {
         vm_trace!("GET_PROP rd={} a={} b={}", rd, a, b);
         let prop_name_si = PropOps::property_key_si(self, self.regs[b])?;
         if let Some(value) = self.primitive_property_get(self.regs[rd], prop_name_si)? {
@@ -566,7 +567,7 @@ impl Vm {
     /// 非 null 抛 TypeError，其余换原型。已处理返回 true，调用方直接返回。
     fn proto_assign_guard(
         &mut self, obj_ptr: *mut JsObject, prop_name_si: u32, proto_value: JsValue,
-    ) -> Result<bool, String> {
+    ) -> Result<bool, VmError> {
         if self.kernel_core.perm_interner().lookup(prop_name_si) != Some("__proto__") {
             return Ok(false);
         }
@@ -579,7 +580,7 @@ impl Vm {
         Ok(true)
     }
 
-    pub fn dispatch_set_prop(&mut self, rd: usize, a: usize, b: usize) -> Result<(), String> {
+    pub fn dispatch_set_prop(&mut self, rd: usize, a: usize, b: usize) -> Result<(), VmError> {
         vm_trace!("SET_PROP rd={} a={} b={}", rd, a, b);
         let Some(obj_ptr) = self.set_prop_base(self.regs[rd])? else {
             return Ok(());
@@ -593,7 +594,7 @@ impl Vm {
         self.ordinary_set_dispatch(obj, prop_name_si, value, self.regs[rd], self.current_strict())?;
         Ok(())
     }
-    pub fn dispatch_set_prop_batch(&mut self, rd: usize, a: usize, b: usize) -> Result<(), String> {
+    pub fn dispatch_set_prop_batch(&mut self, rd: usize, a: usize, b: usize) -> Result<(), VmError> {
         vm_trace!("SET_PROP_BATCH rd={} slot={}", rd, b);
         let Some(obj_ptr) = self.checked_object_ptr(self.regs[rd], "Cannot create property on non-object")? else {
             return Ok(());
@@ -603,7 +604,7 @@ impl Vm {
         obj.set_prop_storage(b, value);
         Ok(())
     }
-    pub fn dispatch_get_prop_dynamic(&mut self, rd: usize, a: usize, b: usize) -> Result<(), String> {
+    pub fn dispatch_get_prop_dynamic(&mut self, rd: usize, a: usize, b: usize) -> Result<(), VmError> {
         vm_trace!("GET_PROP_DYNAMIC rd={} a={} b={}", rd, a, b);
         let receiver = self.regs[rd];
         // 基 ToObject 先于键 ToPropertyKey（规范 GetV 步序）：null/undefined 基在
@@ -662,7 +663,7 @@ impl Vm {
         self.regs[b] = val;
         Ok(())
     }
-    pub fn dispatch_set_prop_dynamic(&mut self, rd: usize, a: usize, b: usize) -> Result<(), String> {
+    pub fn dispatch_set_prop_dynamic(&mut self, rd: usize, a: usize, b: usize) -> Result<(), VmError> {
         vm_trace!("SET_PROP_DYNAMIC rd={} a={} b={}", rd, a, b);
         let Some(obj_ptr) = self.set_prop_base(self.regs[rd])? else {
             return Ok(());
@@ -701,7 +702,7 @@ impl Vm {
         self.ordinary_set_dispatch(obj, prop_name_si, value, self.regs[rd], self.current_strict())?;
         Ok(())
     }
-    pub fn dispatch_set_prop_dynamic_strict(&mut self, rd: usize, a: usize, b: usize) -> Result<(), String> {
+    pub fn dispatch_set_prop_dynamic_strict(&mut self, rd: usize, a: usize, b: usize) -> Result<(), VmError> {
         vm_trace!("SET_PROP_DYNAMIC_STRICT rd={} a={} b={}", rd, a, b);
         let Some(obj_ptr) = self.set_prop_base(self.regs[rd])? else {
             return Ok(());
@@ -737,7 +738,7 @@ impl Vm {
         self.ordinary_set_dispatch(obj, prop_name_si, value, self.regs[rd], self.current_strict())?;
         Ok(())
     }
-    pub fn dispatch_set_elem(&mut self, rd: usize, a: usize, b: usize) -> Result<(), String> {
+    pub fn dispatch_set_elem(&mut self, rd: usize, a: usize, b: usize) -> Result<(), VmError> {
         vm_trace!("SET_ELEM rd={} a={} b={}", rd, a, b);
         let Some(obj_ptr) = self.checked_object_ptr(self.regs[rd], "Cannot create property on non-object")? else {
             return Ok(());
@@ -780,7 +781,7 @@ impl Vm {
 impl Vm {
     pub fn finish_member_delete(
         &mut self, rd: usize, outcome: oxide_builtins_core::object::DeleteOutcome,
-    ) -> Result<bool, String> {
+    ) -> Result<bool, VmError> {
         if outcome == oxide_builtins_core::object::DeleteOutcome::NonConfigurable && self.current_strict() {
             self.raise_type_error("Cannot delete property")?;
             return Ok(true);

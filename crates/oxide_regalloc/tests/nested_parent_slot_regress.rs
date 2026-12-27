@@ -37,7 +37,7 @@ fn run_source(src: &str, regalloc: bool) -> (bool, String) {
     let mut vm = Vm::new();
     match vm.run(&Arc::new(module)) {
         Ok(v) => (true, v.to_string()),
-        Err(e) => (false, e),
+        Err(e) => (false, e.to_string()),
     }
 }
 

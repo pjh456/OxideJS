@@ -5,6 +5,7 @@
 //! 不含调度标志（generator_dispatch/async_*_dispatch/async_context 等仍由各
 //! 恢复包装函数管理，避免跨状态机污染）。
 
+use oxide_types::error::VmError;
 use oxide_types::value::JsValue;
 
 use crate::vm::Vm;
@@ -20,7 +21,7 @@ pub use oxide_heap::suspended::SuspendedFrame;
 ///
 /// # 边界
 /// frames 为空返回 Err（挂起点缺帧）。
-pub fn save_from(snap: &mut SuspendedFrame, vm: &mut Vm, callee: JsValue) -> Result<(), String> {
+pub fn save_from(snap: &mut SuspendedFrame, vm: &mut Vm, callee: JsValue) -> Result<(), VmError> {
     let frame = vm.frames.pop().ok_or_else(|| "frame missing on suspend".to_string())?;
     snap.frame = Some(frame);
     // 挂起弹帧不经 restore_frame：帧已弹入状态盒，活动镜像清零（null 空切片）。
@@ -70,7 +71,7 @@ pub fn save_from(snap: &mut SuspendedFrame, vm: &mut Vm, callee: JsValue) -> Res
 /// - builtin 镜像槽按 A 侧全局对象属性重载：挂起窗口内发生的全局 builtin
 ///   写在快照里不反映，恢复体继续执行前把槽拉回 A 侧原始存储值，维持
 ///   「槽 = A 侧原始存储」不变式。
-pub fn restore_into(snap: &mut SuspendedFrame, vm: &mut Vm, callee: JsValue) -> Result<(), String> {
+pub fn restore_into(snap: &mut SuspendedFrame, vm: &mut Vm, callee: JsValue) -> Result<(), VmError> {
     vm.regs = *snap.regs;
     vm.pc = snap.pc;
     vm.bytecode = std::mem::take(&mut snap.bytecode);

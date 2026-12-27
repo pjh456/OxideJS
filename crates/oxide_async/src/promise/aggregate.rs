@@ -326,7 +326,7 @@ pub(super) fn promise_static_resolve(vm: &mut Vm, args: &[u8]) -> NativeResult {
                 let exc = vm
                     .last_uncaught_value
                     .take()
-                    .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &e));
+                    .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &e.to_string()));
                 return NativeResult::Err(exc);
             }
         };
@@ -345,7 +345,7 @@ pub(super) fn promise_static_resolve(vm: &mut Vm, args: &[u8]) -> NativeResult {
             let exc = vm
                 .last_uncaught_value
                 .take()
-                .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &e));
+                .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &e.to_string()));
             NativeResult::Err(exc)
         }
     }
@@ -372,7 +372,7 @@ pub(super) fn promise_static_reject(vm: &mut Vm, args: &[u8]) -> NativeResult {
             let exc = vm
                 .last_uncaught_value
                 .take()
-                .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &e));
+                .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &e.to_string()));
             NativeResult::Err(exc)
         }
     }
@@ -502,7 +502,7 @@ fn perform_promise_combine(
                 let exc = vm
                     .last_uncaught_value
                     .take()
-                    .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &e));
+                    .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &e.to_string()));
                 let _ = vm.call_function_sync(reject, JsValue::undefined(), &[exc]);
                 return Ok(promise);
             }
@@ -549,11 +549,11 @@ fn perform_promise_combine(
         let iter_obj = unsafe { &*iterator.as_js_object_ptr() };
         let next_fn = vm
             .ordinary_get(iter_obj, next_si, iterator)
-            .map_err(|e| IterAbrupt::Close(agg_engine_error(vm, &e)))?;
+            .map_err(|e| IterAbrupt::Close(agg_engine_error(vm, &e.to_string())))?;
         loop {
             let step = vm
                 .call_function_sync(next_fn, iterator, &[])
-                .map_err(|e| IterAbrupt::Close(agg_engine_error(vm, &e)))?;
+                .map_err(|e| IterAbrupt::Close(agg_engine_error(vm, &e.to_string())))?;
             if !step.is_object() {
                 return Err(IterAbrupt::NoClose(oxide_runtime_api::error::create_type_error(
                     vm,
@@ -564,16 +564,16 @@ fn perform_promise_combine(
             let step_obj = unsafe { &*step.as_js_object_ptr() };
             let done = vm
                 .ordinary_get(step_obj, done_si, step)
-                .map_err(|e| IterAbrupt::NoClose(agg_engine_error(vm, &e)))?;
+                .map_err(|e| IterAbrupt::NoClose(agg_engine_error(vm, &e.to_string())))?;
             if oxide_runtime_api::to_boolean(done) {
                 return Ok(());
             }
             let elem = vm
                 .ordinary_get(step_obj, value_si, step)
-                .map_err(|e| IterAbrupt::NoClose(agg_engine_error(vm, &e)))?;
+                .map_err(|e| IterAbrupt::NoClose(agg_engine_error(vm, &e.to_string())))?;
             let next_promise = vm
                 .call_function_sync(promise_resolve, ctor, &[elem])
-                .map_err(|e| IterAbrupt::Close(agg_engine_error(vm, &e)))?;
+                .map_err(|e| IterAbrupt::Close(agg_engine_error(vm, &e.to_string())))?;
 
             // 剩余计数先 +1 再注册：thenable 同步结算时 handler 依赖该计数已含自身。
             let cur = agg_read_remaining(vm, record);
@@ -679,7 +679,7 @@ fn perform_promise_combine_keyed(
         match vm.ordinary_get(ctor_obj, resolve_si, ctor) {
             Ok(v) => v,
             Err(e) => {
-                let exc = agg_engine_error(vm, &e);
+                let exc = agg_engine_error(vm, &e.to_string());
                 let _ = vm.call_function_sync(reject, JsValue::undefined(), &[exc]);
                 return Ok(promise);
             }
@@ -737,7 +737,7 @@ fn perform_promise_combine_keyed(
         let en = match vm.ordinary_get(desc_obj, en_si, desc) {
             Ok(v) => v,
             Err(e) => {
-                let exc = agg_engine_error(vm, &e);
+                let exc = agg_engine_error(vm, &e.to_string());
                 let _ = vm.call_function_sync(reject, JsValue::undefined(), &[exc]);
                 return Ok(promise);
             }
@@ -751,7 +751,7 @@ fn perform_promise_combine_keyed(
         let value = match vm.ordinary_get(promises_obj, si, promises) {
             Ok(v) => v,
             Err(e) => {
-                let exc = agg_engine_error(vm, &e);
+                let exc = agg_engine_error(vm, &e.to_string());
                 let _ = vm.call_function_sync(reject, JsValue::undefined(), &[exc]);
                 return Ok(promise);
             }
@@ -766,7 +766,7 @@ fn perform_promise_combine_keyed(
         let next_promise = match vm.call_function_sync(promise_resolve, ctor, &[value]) {
             Ok(p) => p,
             Err(e) => {
-                let exc = agg_engine_error(vm, &e);
+                let exc = agg_engine_error(vm, &e.to_string());
                 let _ = vm.call_function_sync(reject, JsValue::undefined(), &[exc]);
                 return Ok(promise);
             }
@@ -905,7 +905,7 @@ fn agg_call_resolve(vm: &mut Vm, record: JsValue, arg: JsValue) {
         let exc = vm
             .last_uncaught_value
             .take()
-            .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &e));
+            .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &e.to_string()));
         let reject = agg_record_val(vm, record, AGG_REJECT_PROP);
         let _ = vm.call_function_sync(reject, JsValue::undefined(), &[exc]);
     }
@@ -1111,7 +1111,7 @@ fn aggregate_error_constructor(vm: &mut Vm, args: &[u8]) -> NativeResult {
                 let exc = vm
                     .last_uncaught_value
                     .take()
-                    .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &e));
+                    .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &e.to_string()));
                 return NativeResult::Err(exc);
             }
         };
@@ -1195,7 +1195,7 @@ fn promise_try_wrapper(vm: &mut Vm, args: &[u8]) -> NativeResult {
             let exc = vm
                 .last_uncaught_value
                 .take()
-                .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &e));
+                .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &e.to_string()));
             let _ = vm.call_function_sync(reject, JsValue::undefined(), &[exc]);
         }
     }

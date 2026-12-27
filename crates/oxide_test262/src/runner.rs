@@ -238,7 +238,7 @@ fn run_and_judge(
         match result {
             Ok(v) => run_result = Ok(v),
             Err(e) => {
-                run_result = Err(e);
+                run_result = Err(e.to_string());
                 break;
             }
         }

@@ -58,7 +58,7 @@ fn assert_run_error(source: &str, needle: &str) {
     let err = run_module_result(source)
         .err()
         .unwrap_or_else(|| panic!("应抛错但成功\nsource: {source}"));
-    assert!(err.contains(needle), "错误应含 {needle:?}，实得 {err:?}\nsource: {source}");
+    assert!(err.to_string().contains(needle), "错误应含 {needle:?}，实得 {err:?}\nsource: {source}");
 }
 
 // ── 撞模块 let：严格 eval 跳过撞词法检查，var 落 eval 自身新环境 ──

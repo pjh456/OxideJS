@@ -52,7 +52,7 @@ fn expect_re(source: &str, name: &str) {
         Err(e) => e,
         Ok(_) => panic!("expected ReferenceError, got ok: {source}"),
     };
-    let lower = err.to_lowercase();
+    let lower = err.to_string().to_lowercase();
     assert!(lower.contains("referenceerror"), "expected ReferenceError, got: {err}\nsource: {source}");
     assert!(lower.contains(name), "expected name in message, got: {err}\nsource: {source}");
 }
@@ -161,7 +161,10 @@ fn delete_array_across_runs_reference_error() {
     let (mut vm, _first) = eval_js("delete Array").expect("first run should succeed");
     let module = compile_module("Array");
     let err = vm.run(&module).expect_err("expected ReferenceError");
-    assert!(err.to_lowercase().contains("referenceerror"), "expected ReferenceError, got: {err}");
+    assert!(
+        err.to_string().to_lowercase().contains("referenceerror"),
+        "expected ReferenceError, got: {err}"
+    );
 }
 
 // ── 绿族：修后须保真（17 钉）──

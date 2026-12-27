@@ -87,7 +87,7 @@ impl Vm {
                     return Err(self
                         .last_uncaught_value
                         .take()
-                        .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e)));
+                        .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e.to_string())));
                 }
             }
         }
@@ -156,7 +156,7 @@ impl Vm {
                 Err(e) => Err(self
                     .last_uncaught_value
                     .take()
-                    .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e))),
+                    .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e.to_string()))),
             };
         }
         self.call_constructor_bytecode_inline(ctor, ctor_obj, nt_obj, new_target, args)
@@ -201,7 +201,7 @@ impl Vm {
                     return Err(self
                         .last_uncaught_value
                         .take()
-                        .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &err)));
+                        .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &err.to_string())));
                 }
             }
         };
@@ -261,7 +261,7 @@ impl Vm {
             Err(e) => Err(self
                 .last_uncaught_value
                 .take()
-                .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e))),
+                .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e.to_string()))),
         }
     }
 
@@ -437,7 +437,7 @@ fn promise_constructor(vm: &mut Vm, args: &[u8]) -> NativeResult {
                 return NativeResult::Err(
                     vm.last_uncaught_value
                         .take()
-                        .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &err)),
+                        .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &err.to_string())),
                 );
             }
         }
@@ -470,7 +470,7 @@ fn promise_constructor(vm: &mut Vm, args: &[u8]) -> NativeResult {
             let exc = vm
                 .last_uncaught_value
                 .take()
-                .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &e));
+                .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &e.to_string()));
             let _ = vm.reject_promise(this_val, exc);
             NativeResult::Ok(this_val)
         }

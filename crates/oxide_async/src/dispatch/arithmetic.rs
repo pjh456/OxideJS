@@ -1,5 +1,6 @@
 use crate::vm::Vm;
 use oxide_runtime_api as coercion;
+use oxide_types::error::VmError;
 use oxide_types::value::JsValue;
 use smallvec::SmallVec;
 
@@ -172,7 +173,7 @@ macro_rules! reject_symbol_number {
 
 impl Vm {
     #[inline(always)]
-    pub fn dispatch_add(&mut self, rd: usize, a: usize, b: usize) -> Result<(), String> {
+    pub fn dispatch_add(&mut self, rd: usize, a: usize, b: usize) -> Result<(), VmError> {
         vm_trace!("ADD rd={} r{}={:?} r{}={:?}", rd, a, self.regs[a], b, self.regs[b]);
         binary_arith!(self, a, b, rd, +, int_add, false, true);
         Ok(())
@@ -249,7 +250,7 @@ impl Vm {
     /// # 副作用
     /// 写 regs[rd]；字符串路径新建一个会话字符串。
     #[inline(never)]
-    pub fn dispatch_concat_n(&mut self, rd: usize, a: usize) -> Result<(), String> {
+    pub fn dispatch_concat_n(&mut self, rd: usize, a: usize) -> Result<(), VmError> {
         vm_trace!("CONCAT_N rd={}", rd);
         let n = self.bytecode[self.pc] as usize;
         self.pc += 1;
@@ -322,7 +323,7 @@ impl Vm {
     ///
     /// # 副作用
     /// 新建一个会话字符串。
-    fn concat_n_strings(&mut self, lhs: JsValue, rhs: JsValue, rest: &[usize]) -> Result<JsValue, String> {
+    fn concat_n_strings(&mut self, lhs: JsValue, rhs: JsValue, rest: &[usize]) -> Result<JsValue, VmError> {
         let mut parts = SmallVec::<[JsValue; 8]>::new();
         parts.push(lhs);
         parts.push(rhs);
@@ -356,7 +357,7 @@ impl Vm {
     }
 
     #[inline(always)]
-    pub fn dispatch_neg(&mut self, rd: usize, a: usize) -> Result<(), String> {
+    pub fn dispatch_neg(&mut self, rd: usize, a: usize) -> Result<(), VmError> {
         vm_trace!("NEG rd={} r{}={:?}", rd, a, self.regs[a]);
         let v = self.regs[a];
         if v.is_bigint() {
@@ -369,7 +370,7 @@ impl Vm {
     }
 
     #[inline(always)]
-    pub fn dispatch_unary_plus(&mut self, rd: usize, a: usize) -> Result<(), String> {
+    pub fn dispatch_unary_plus(&mut self, rd: usize, a: usize) -> Result<(), VmError> {
         vm_trace!("UNARY_PLUS rd={} r{}={:?}", rd, a, self.regs[a]);
         let v = self.regs[a];
         // ToPrimitive 先解盒（BigInt 包装对象如 Object(1n) 的 valueOf 返回 BigInt），
@@ -384,35 +385,35 @@ impl Vm {
         Ok(())
     }
 
-    pub fn dispatch_compound_add(&mut self, rd: usize, a: usize) -> Result<(), String> {
+    pub fn dispatch_compound_add(&mut self, rd: usize, a: usize) -> Result<(), VmError> {
         vm_trace!("COMPOUND_ADD rd={} r{}={:?}", rd, a, self.regs[a]);
         binary_arith!(self, rd, a, rd, +, int_add, false, true);
         Ok(())
     }
 
     #[inline(always)]
-    pub fn dispatch_compound_sub(&mut self, rd: usize, a: usize) -> Result<(), String> {
+    pub fn dispatch_compound_sub(&mut self, rd: usize, a: usize) -> Result<(), VmError> {
         vm_trace!("COMPOUND_SUB rd={} r{}={:?}", rd, a, self.regs[a]);
         binary_arith!(self, rd, a, rd, -, int_sub, false, false);
         Ok(())
     }
 
     #[inline(always)]
-    pub fn dispatch_compound_mul(&mut self, rd: usize, a: usize) -> Result<(), String> {
+    pub fn dispatch_compound_mul(&mut self, rd: usize, a: usize) -> Result<(), VmError> {
         vm_trace!("COMPOUND_MUL rd={} r{}={:?}", rd, a, self.regs[a]);
         binary_arith!(self, rd, a, rd, *, int_mul, false, false);
         Ok(())
     }
 
     #[inline(always)]
-    pub fn dispatch_compound_div(&mut self, rd: usize, a: usize) -> Result<(), String> {
+    pub fn dispatch_compound_div(&mut self, rd: usize, a: usize) -> Result<(), VmError> {
         vm_trace!("COMPOUND_DIV rd={} r{}={:?}", rd, a, self.regs[a]);
         binary_arith!(self, rd, a, rd, /, int_div, true, false);
         Ok(())
     }
 
     #[inline(always)]
-    pub fn dispatch_compound_mod(&mut self, rd: usize, a: usize) -> Result<(), String> {
+    pub fn dispatch_compound_mod(&mut self, rd: usize, a: usize) -> Result<(), VmError> {
         vm_trace!("COMPOUND_MOD rd={} r{}={:?}", rd, a, self.regs[a]);
         binary_arith!(self, rd, a, rd, %, int_mod, true, false);
         Ok(())
@@ -431,7 +432,7 @@ impl Vm {
     ///
     /// # 副作用
     /// - 可能新建 BigInt 会话值（new_bigint）。
-    fn exp_result(&mut self, lv: JsValue, rv: JsValue) -> Result<JsValue, String> {
+    fn exp_result(&mut self, lv: JsValue, rv: JsValue) -> Result<JsValue, VmError> {
         if lv.is_int() && rv.is_int() {
             return Ok(JsValue::float((lv.as_int() as f64).powf(rv.as_int() as f64)));
         }
@@ -466,7 +467,7 @@ impl Vm {
     }
 
     /// BigInt 幂：负指数或超 u32 抛 RangeError，否则 `base.pow(exp)`。
-    fn bigint_exp(&mut self, base: &num_bigint::BigInt, exp: &num_bigint::BigInt) -> Result<JsValue, String> {
+    fn bigint_exp(&mut self, base: &num_bigint::BigInt, exp: &num_bigint::BigInt) -> Result<JsValue, VmError> {
         let exp_u32 = match u32::try_from(exp) {
             Ok(e) => e,
             Err(_) => {
@@ -479,7 +480,7 @@ impl Vm {
 
     /// 二元幂运算：`regs[rd] = regs[a] ** regs[b]`。
     #[inline(always)]
-    pub fn dispatch_exp(&mut self, rd: usize, a: usize, b: usize) -> Result<(), String> {
+    pub fn dispatch_exp(&mut self, rd: usize, a: usize, b: usize) -> Result<(), VmError> {
         vm_trace!("EXP rd={} r{}={:?} r{}={:?}", rd, a, self.regs[a], b, self.regs[b]);
         let lv = self.regs[a];
         let rv = self.regs[b];
@@ -488,7 +489,7 @@ impl Vm {
     }
 
     #[inline(always)]
-    pub fn dispatch_compound_exp(&mut self, rd: usize, a: usize) -> Result<(), String> {
+    pub fn dispatch_compound_exp(&mut self, rd: usize, a: usize) -> Result<(), VmError> {
         vm_trace!("COMPOUND_EXP rd={} r{}={:?}", rd, a, self.regs[a]);
         let lv = self.regs[rd];
         let rv = self.regs[a];
@@ -497,7 +498,7 @@ impl Vm {
     }
 
     #[inline(always)]
-    pub fn dispatch_inc_pre(&mut self, rd: usize, a: usize) -> Result<(), String> {
+    pub fn dispatch_inc_pre(&mut self, rd: usize, a: usize) -> Result<(), VmError> {
         vm_trace!("INC_PRE rd={} a={}", rd, a);
         if self.regs[rd].is_bigint() {
             let v = self.bigint_value(self.regs[rd]) + 1;
@@ -520,7 +521,7 @@ impl Vm {
     }
 
     #[inline(always)]
-    pub fn dispatch_inc_post(&mut self, rd: usize, a: usize) -> Result<(), String> {
+    pub fn dispatch_inc_post(&mut self, rd: usize, a: usize) -> Result<(), VmError> {
         vm_trace!("INC_POST rd={} a={}", rd, a);
         if self.regs[rd].is_bigint() {
             let v = self.bigint_value(self.regs[rd]).clone();
@@ -541,7 +542,7 @@ impl Vm {
     }
 
     #[inline(always)]
-    pub fn dispatch_dec_pre(&mut self, rd: usize, a: usize) -> Result<(), String> {
+    pub fn dispatch_dec_pre(&mut self, rd: usize, a: usize) -> Result<(), VmError> {
         vm_trace!("DEC_PRE rd={} a={}", rd, a);
         if self.regs[rd].is_bigint() {
             let v = self.bigint_value(self.regs[rd]).clone() - 1;
@@ -564,7 +565,7 @@ impl Vm {
     }
 
     #[inline(always)]
-    pub fn dispatch_dec_post(&mut self, rd: usize, a: usize) -> Result<(), String> {
+    pub fn dispatch_dec_post(&mut self, rd: usize, a: usize) -> Result<(), VmError> {
         vm_trace!("DEC_POST rd={} a={}", rd, a);
         if self.regs[rd].is_bigint() {
             let v = self.bigint_value(self.regs[rd]).clone();

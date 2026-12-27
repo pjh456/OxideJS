@@ -305,7 +305,7 @@ fn string_symbol_argument_throws_type_error() {
         "'abc'.normalize(Symbol('x'))",
     ] {
         let err = eval(&mut vm, src).unwrap_err();
-        assert!(err.contains("TypeError"), "{src} 应抛 TypeError，实际: {err}");
+        assert!(err.to_string().contains("TypeError"), "{src} 应抛 TypeError，实际: {err}");
     }
 }
 
@@ -533,7 +533,7 @@ fn string_replace_all_nonglobal_regex_throws() {
         "String.prototype.replaceAll.call('abc', /b/)",
     ] {
         let err = eval(&mut vm, src).unwrap_err();
-        assert!(err.contains("TypeError"), "{src} 应抛 TypeError，实际: {err}");
+        assert!(err.to_string().contains("TypeError"), "{src} 应抛 TypeError，实际: {err}");
     }
     let s = eval(&mut vm, "'abc'.replaceAll(/b/g, 'X')").unwrap();
     assert_eq!(to_str(&vm, s), "aXc");
@@ -552,7 +552,7 @@ fn string_replace_regex_proto_subclass_fallback() {
         "var sp = Object.create(RegExp.prototype); 'aXb'.replace(sp, function(m){ return 'Z' })",
     ] {
         let err = eval(&mut vm, src).unwrap_err();
-        assert!(err.contains("TypeError"), "{src} 应抛 TypeError，实际: {err}");
+        assert!(err.to_string().contains("TypeError"), "{src} 应抛 TypeError，实际: {err}");
     }
 }
 
@@ -569,7 +569,7 @@ fn string_replace_regex_proto_subclass_custom_tostring() {
         "var sp = Object.create(RegExp.prototype); sp.toString = function(){ return 'X' }; 'aXb'.replaceAll(sp, function(){ return 'Z' })",
     ] {
         let err = eval(&mut vm, src).unwrap_err();
-        assert!(err.contains("TypeError"), "{src} 应抛 TypeError，实际: {err}");
+        assert!(err.to_string().contains("TypeError"), "{src} 应抛 TypeError，实际: {err}");
     }
 }
 
@@ -672,7 +672,7 @@ fn string_split_regex_proto_subclass_fallback() {
     // TypeError（RegExp.prototype.toString 校验 receiver），split 按规范传播异常。
     let mut vm = support::new_vm();
     let err = eval(&mut vm, "var sp = Object.create(RegExp.prototype); 'aXb'.split(sp)").unwrap_err();
-    assert!(err.contains("TypeError"), "类正则分隔符应抛 TypeError，实际: {err}");
+    assert!(err.to_string().contains("TypeError"), "类正则分隔符应抛 TypeError，实际: {err}");
 }
 
 #[test]
@@ -772,7 +772,7 @@ fn string_split_limit_object_full_tonumber() {
         "'a|b'.split('|', { valueOf: function () { throw new RangeError('limit-boom'); } })",
     )
     .unwrap_err();
-    assert!(err.contains("RangeError"), "limit 对象转换异常应传播，实际: {err}");
+    assert!(err.to_string().contains("RangeError"), "limit 对象转换异常应传播，实际: {err}");
 }
 
 #[test]
@@ -788,7 +788,7 @@ fn string_split_order_limit_before_separator_tostring() {
         ),
     )
     .unwrap_err();
-    assert!(err.contains("limit-boom"), "limit 转换应先于 separator 转换，实际: {err}");
+    assert!(err.to_string().contains("limit-boom"), "limit 转换应先于 separator 转换，实际: {err}");
 }
 
 #[test]
@@ -1097,7 +1097,7 @@ fn string_methods_null_receiver_throw_type_error() {
         "String.prototype.codePointAt.call(null, 0)",
     ] {
         let err = eval(&mut vm, src).unwrap_err();
-        assert!(err.contains("TypeError"), "{src} 应抛 TypeError，实际: {err}");
+        assert!(err.to_string().contains("TypeError"), "{src} 应抛 TypeError，实际: {err}");
     }
 }
 
@@ -1657,7 +1657,7 @@ fn string_methods_bigint_position_type_error() {
         "'abc'.endsWith('c', 2n)",
     ] {
         let err = eval(&mut vm, src).unwrap_err();
-        assert!(err.contains("TypeError"), "{}: {}", src, err);
+        assert!(err.to_string().contains("TypeError"), "{}: {}", src, err);
     }
 }
 
@@ -1676,9 +1676,9 @@ fn string_methods_value_of_abort_passes_through() {
 fn string_repeat_count_range_error() {
     let mut vm = support::new_vm();
     let err = eval(&mut vm, "'ab'.repeat(-1)").unwrap_err();
-    assert!(err.contains("RangeError"), "got: {}", err);
+    assert!(err.to_string().contains("RangeError"), "got: {}", err);
     let err = eval(&mut vm, "'ab'.repeat(Infinity)").unwrap_err();
-    assert!(err.contains("RangeError"), "got: {}", err);
+    assert!(err.to_string().contains("RangeError"), "got: {}", err);
 }
 
 #[test]

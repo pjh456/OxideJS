@@ -115,7 +115,7 @@ impl oxide_types::promise::PromiseVmExt for Vm {
         Vm::add_fn_name_length(self, obj, name, length);
     }
     fn fulfill_promise(&mut self, promise: JsValue, value: JsValue) -> Result<(), String> {
-        Vm::fulfill_promise(self, promise, value)
+        Vm::fulfill_promise(self, promise, value).map_err(|e| e.to_string())
     }
     fn module_wait_all(&mut self, args: &[u8]) -> oxide_runtime_api::NativeResult {
         Vm::module_wait_all(self, args)
@@ -124,10 +124,10 @@ impl oxide_types::promise::PromiseVmExt for Vm {
         Vm::promise_resolve(self, value)
     }
     fn reject_promise(&mut self, promise: JsValue, reason: JsValue) -> Result<(), String> {
-        Vm::reject_promise(self, promise, reason)
+        Vm::reject_promise(self, promise, reason).map_err(|e| e.to_string())
     }
     fn resolve_promise(&mut self, promise: JsValue, x: JsValue) -> Result<(), String> {
-        Vm::resolve_promise(self, promise, x)
+        Vm::resolve_promise(self, promise, x).map_err(|e| e.to_string())
     }
     fn is_promise_value(&self, v: JsValue) -> bool {
         Vm::is_promise_value(self, v)

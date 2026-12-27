@@ -16,7 +16,7 @@ fn eval(source: &str) -> Result<JsValue, String> {
     let program = oxide_parser::parse(&allocator, source).map_err(|e| format!("Parse: {:?}", e))?;
     let module = Compiler::new().compile(&program).map_err(|e| format!("Compile: {}", e))?;
     let mut vm = support::new_vm_with_default_service();
-    vm.run(&Arc::new(module))
+    vm.run(&Arc::new(module)).map_err(|e| e.to_string())
 }
 
 /// 求值为字符串的用例：在 VM 存活期内拷出内容，避免借用随 VM 析构失效。

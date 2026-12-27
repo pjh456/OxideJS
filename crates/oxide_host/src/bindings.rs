@@ -175,7 +175,7 @@ pub fn import_scripts(vm: &mut Vm, args: &[u8]) -> NativeResult {
         // 编译（失败抛 SyntaxError）。
         let func = match vm.create_plain_dynamic_script(&code) {
             Ok(f) => f,
-            Err(e) => return NativeResult::Err(oxide_runtime_api::error::create_syntax_error(vm, &e)),
+            Err(e) => return NativeResult::Err(oxide_runtime_api::error::create_syntax_error(vm, &e.to_string())),
         };
 
         // 以 global 为 this 同步执行（运行异常原值透传）。
@@ -185,7 +185,7 @@ pub fn import_scripts(vm: &mut Vm, args: &[u8]) -> NativeResult {
             // （内部不变量违例）按文本恢复错误对象兜底。
             return NativeResult::Err(
                 vm.take_uncaught_value()
-                    .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &e)),
+                    .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &e.to_string())),
             );
         }
     }

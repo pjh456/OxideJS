@@ -11,6 +11,7 @@
 use crate::PropOps;
 use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
 use oxide_runtime_api::{to_boolean, NativeResult};
+use oxide_types::error::VmError;
 use oxide_types::object::{JsObject, NativeFnPtr, PropAttributes};
 use oxide_types::value::JsValue;
 
@@ -60,7 +61,7 @@ impl Vm {
     /// - 参数默认值副作用、body 到首个 await 的同步执行在调用时刻完成。
     pub fn create_async_object(
         &mut self, callee: JsValue, this_value: JsValue, args: &[JsValue],
-    ) -> Result<JsValue, String> {
+    ) -> Result<JsValue, VmError> {
         let (promise, resolve, reject) = self.new_promise_capability();
         let ctx_val = self.create_async_context(callee, this_value, args, promise, resolve, reject);
         self.start_async(ctx_val)?;
@@ -103,7 +104,7 @@ impl Vm {
     /// 1. 用 `InlineSyncState` 保存调用方 VM 状态，清空 VM 后压入异步帧。
     /// 2. 嵌套 `dispatch()` 运行 body；AWAIT 置 `async_suspended` 使 dispatch 返回。
     /// 3. 挂起则快照；完成则 resolve capability；异常则 reject。恢复调用方状态。
-    fn start_async(&mut self, ctx_val: JsValue) -> Result<(), String> {
+    fn start_async(&mut self, ctx_val: JsValue) -> Result<(), VmError> {
         let state_ptr = self.async_state_ptr(ctx_val);
         let saved = self.save_inline_state(256);
         self.async_suspended = false;
@@ -154,7 +155,7 @@ impl Vm {
                 let exc = self
                     .last_uncaught_value
                     .take()
-                    .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e));
+                    .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e.to_string()));
                 self.finish_async(state_ptr, Err(exc))?;
                 self.restore_inline_state(saved);
                 Ok(())
@@ -169,7 +170,7 @@ impl Vm {
     /// 2. 注入 await 结果（fulfilled 写 reg 0 / rejected 注入异常并展开）。
     /// 3. 嵌套 `dispatch()` 运行 body 到下一个 AWAIT/RETURN/异常。
     /// 4. 挂起则快照新状态；完成/异常则结算 capability。恢复调用方状态。
-    pub fn resume_async(&mut self, ctx_val: JsValue, mode: AsyncResumeMode) -> Result<(), String> {
+    pub fn resume_async(&mut self, ctx_val: JsValue, mode: AsyncResumeMode) -> Result<(), VmError> {
         let state_ptr = self.async_state_ptr(ctx_val);
         let saved = self.save_inline_state(256);
         self.async_suspended = false;
@@ -237,7 +238,7 @@ impl Vm {
                 let exc = self
                     .last_uncaught_value
                     .take()
-                    .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e));
+                    .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e.to_string()));
                 self.finish_async(state_ptr, Err(exc))?;
                 self.restore_inline_state(saved);
                 Ok(())
@@ -257,7 +258,7 @@ impl Vm {
     }
 
     /// 结算异步函数：正常结束 resolve capability，异常结束 reject capability。
-    fn finish_async(&mut self, state_ptr: *mut AsyncState, outcome: Result<JsValue, JsValue>) -> Result<(), String> {
+    fn finish_async(&mut self, state_ptr: *mut AsyncState, outcome: Result<JsValue, JsValue>) -> Result<(), VmError> {
         let (promise, value) = {
             let state = unsafe { &mut *state_ptr };
             state.phase = AsyncPhase::Completed;
@@ -290,7 +291,7 @@ impl Vm {
     /// - 经 `perform_promise_then` 登记 fulfill/reject 恢复反应（微任务入队）。
     /// - 异步生成器内（`async_gen_dispatch`）登记异步生成器恢复闭包并置
     ///   `async_gen_suspended`；普通异步函数走 `async_suspended`。
-    pub fn dispatch_await(&mut self, rd: usize) -> Result<(), String> {
+    pub fn dispatch_await(&mut self, rd: usize) -> Result<(), VmError> {
         let value = self.regs[rd];
         self.perform_await(value)
     }
@@ -304,7 +305,7 @@ impl Vm {
     /// - 经 `perform_promise_then` 登记 fulfill/reject 恢复反应（微任务入队）。
     /// - 异步生成器内（`async_gen_dispatch`）登记异步生成器恢复闭包并置
     ///   `async_gen_suspended`；普通异步函数走 `async_suspended`。
-    pub fn perform_await(&mut self, value: JsValue) -> Result<(), String> {
+    pub fn perform_await(&mut self, value: JsValue) -> Result<(), VmError> {
         let ctx = match self.async_context {
             Some(c) => c,
             None => return Err("AWAIT executed outside async function".into()),
@@ -395,7 +396,7 @@ impl Vm {
     ///
     /// 异步帧弹出存 `suspended.frame`，其余栈段整段搬入（嵌套循环期间这些栈
     /// 只含异步数据）。
-    fn snapshot_async(&mut self, state: &mut AsyncState) -> Result<(), String> {
+    fn snapshot_async(&mut self, state: &mut AsyncState) -> Result<(), VmError> {
         crate::suspended::save_from(&mut state.suspended, self, state.callee)?;
         state.phase = AsyncPhase::Suspended;
         Ok(())
@@ -417,7 +418,7 @@ impl Vm {
     ///   外围 catch/finally 接管；无处理器时异步函数以拒绝原因拒绝。
     fn resume_async_escape(
         &mut self, ctx: JsValue, promise: JsValue, is_reject: bool, value: JsValue,
-    ) -> Result<(), String> {
+    ) -> Result<(), VmError> {
         let state_ptr = self.async_state_ptr(ctx);
         let saved = self.save_inline_state(256);
         // 清上一轮多层关闭残留的挂起信号（多层逐层结算每轮清零，防陈旧信号误消费）。
@@ -512,7 +513,7 @@ impl Vm {
                     let exc = self
                         .last_uncaught_value
                         .take()
-                        .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e));
+                        .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e.to_string()));
                     self.finish_async(state_ptr, Err(exc))?;
                 }
             }
@@ -547,7 +548,7 @@ impl Vm {
                         let exc = self
                             .last_uncaught_value
                             .take()
-                            .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e));
+                            .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e.to_string()));
                         self.finish_async(state_ptr, Err(exc))?;
                     }
                 }
@@ -563,7 +564,7 @@ impl Vm {
     /// 完成/异常则结算 capability。恢复调用方状态。
     fn dispatch_and_finish_async(
         &mut self, state_ptr: *mut AsyncState, saved: Box<InlineSyncState>, prev: AsyncDispatchFlags,
-    ) -> Result<(), String> {
+    ) -> Result<(), VmError> {
         let result = self.dispatch();
         if std::mem::take(&mut self.async_suspended) {
             self.snapshot_async(unsafe { &mut *state_ptr })?;
@@ -578,7 +579,7 @@ impl Vm {
                 let exc = self
                     .last_uncaught_value
                     .take()
-                    .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e));
+                    .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e.to_string()));
                 self.finish_async(state_ptr, Err(exc))?;
             }
         }
@@ -603,7 +604,7 @@ impl Vm {
     /// 6. 再挂起则快照新状态；完成 / 异常则结算 capability。恢复调用方状态。
     pub fn resume_async_dispose(
         &mut self, ctx: JsValue, promise: JsValue, is_reject: bool, value: JsValue,
-    ) -> Result<(), String> {
+    ) -> Result<(), VmError> {
         let state_ptr = self.async_state_ptr(ctx);
         let saved = self.save_inline_state(256);
         // 清上一轮残留的挂起信号（防陈旧信号误消费）。
@@ -756,7 +757,7 @@ fn async_await_resume_closure(vm: &mut Vm, args: &[u8]) -> NativeResult {
     };
     match vm.resume_async(ctx, mode) {
         Ok(()) => NativeResult::Ok(JsValue::undefined()),
-        Err(e) => NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e)),
+        Err(e) => NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e.to_string())),
     }
 }
 
@@ -777,7 +778,7 @@ fn async_escape_close_closure(vm: &mut Vm, args: &[u8]) -> NativeResult {
     let value = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
     match vm.resume_async_escape(ctx, promise, is_reject, value) {
         Ok(()) => NativeResult::Ok(JsValue::undefined()),
-        Err(e) => NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e)),
+        Err(e) => NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e.to_string())),
     }
 }
 
@@ -798,7 +799,7 @@ fn async_dispose_resume_closure(vm: &mut Vm, args: &[u8]) -> NativeResult {
     let value = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
     match vm.resume_async_dispose(ctx, promise, is_reject, value) {
         Ok(()) => NativeResult::Ok(JsValue::undefined()),
-        Err(e) => NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e)),
+        Err(e) => NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e.to_string())),
     }
 }
 

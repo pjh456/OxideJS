@@ -18,7 +18,7 @@ fn eval(source: &str) -> Result<JsValue, String> {
     let program = oxide_parser::parse(&allocator, source).map_err(|e| format!("Parse: {:?}", e))?;
     let module = Compiler::new().compile(&program).map_err(|e| format!("Compile: {}", e))?;
     let mut vm = support::new_vm_with_default_service();
-    vm.run(&Arc::new(module))
+    vm.run(&Arc::new(module)).map_err(|e| e.to_string())
 }
 
 /// 求值为字符串的用例：字符串值经 support::to_str 读内容，其余走 Display。
@@ -64,7 +64,7 @@ fn switch_case_duplicate_function_last_wins() {
 fn switch_case_lexical_not_leaked() {
     // case 内 lexical 属 CaseBlock，switch 外读取抛 ReferenceError。
     let err = eval("switch(0){default:const x=1;} x").unwrap_err();
-    assert!(err.contains("is not defined"), "got: {err}");
+    assert!(err.to_string().contains("is not defined"), "got: {err}");
 }
 
 #[test]
@@ -76,7 +76,7 @@ fn switch_case_let_shadows_outer() {
 #[test]
 fn switch_case_const_not_leaked() {
     let err = eval("switch(0){case 0:const c=1;} c").unwrap_err();
-    assert!(err.contains("is not defined"), "got: {err}");
+    assert!(err.to_string().contains("is not defined"), "got: {err}");
 }
 
 #[test]
@@ -88,7 +88,7 @@ fn switch_case_class_not_leaked() {
 fn switch_case_lexical_tdz_before_decl() {
     // 声明点前读 case 内 let：命中 TDZ 占位而非隐式全局。
     let err = eval("function f(){ switch(0){case 0: return x; case 1: let x=1;} } f()").unwrap_err();
-    assert!(err.contains("before initialization"), "got: {err}");
+    assert!(err.to_string().contains("before initialization"), "got: {err}");
 }
 
 #[test]
@@ -156,7 +156,7 @@ fn switch_case_function_binding_independent_of_outer_var() {
 fn switch_case_function_let_conflict_rejected() {
     // case 内 let 与函数声明同名：重复声明早期错误。
     let err = eval("switch(0){case 0:let g; function g(){}}").unwrap_err();
-    assert!(err.contains("already been declared"), "got: {err}");
+    assert!(err.to_string().contains("already been declared"), "got: {err}");
 }
 
 #[test]

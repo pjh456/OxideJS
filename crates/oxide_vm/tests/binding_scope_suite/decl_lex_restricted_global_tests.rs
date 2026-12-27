@@ -174,7 +174,7 @@ fn top_level_let_undefined_nested_capture() {
 fn top_level_let_undefined_tdz_read_throws() {
     // 声明点前裸读是 TDZ 运行期 ReferenceError（错消息含 before initialization）。
     let err = eval("undefined; let undefined;").unwrap_err();
-    assert!(err.contains("before initialization"), "got: {err}");
+    assert!(err.to_string().contains("before initialization"), "got: {err}");
 }
 
 #[test]

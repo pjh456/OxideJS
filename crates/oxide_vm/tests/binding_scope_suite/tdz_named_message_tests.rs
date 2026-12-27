@@ -20,7 +20,7 @@ fn eval(source: &str) -> Result<oxide_types::value::JsValue, String> {
     let module = Compiler::new().compile(&program).map_err(|e| format!("compile error: {e}"))?;
     let mut vm = Vm::new();
     vm.set_compiler_service(Arc::new(DefaultCompilerService));
-    vm.run(&Arc::new(module))
+    vm.run(&Arc::new(module)).map_err(|e| e.to_string())
 }
 
 /// 断言程序抛错且未捕获错误消息含带名 TDZ 形态。
@@ -30,7 +30,7 @@ fn assert_tdz_message(source: &str, binding: &str) {
         Err(e) => e,
     };
     let expected = format!("Cannot access '{binding}' before initialization");
-    assert!(err.contains(&expected), "expected {expected} in: {err}\nsource: {source}");
+    assert!(err.to_string().contains(&expected), "expected {expected} in: {err}\nsource: {source}");
 }
 
 #[test]
@@ -66,7 +66,7 @@ fn tdz_top_level_read_falls_back_to_generic_message() {
         Err(e) => e,
     };
     assert!(
-        err.contains("Cannot access variable before initialization"),
+        err.to_string().contains("Cannot access variable before initialization"),
         "expected generic TDZ message in: {err}"
     );
 }

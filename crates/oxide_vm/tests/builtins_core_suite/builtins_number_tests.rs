@@ -10,7 +10,7 @@ fn eval(vm: &mut Vm, source: &str) -> Result<JsValue, String> {
     let allocator = oxide_parser::Allocator::default();
     let program = oxide_parser::parse(&allocator, source).map_err(|e| format!("Parse error: {:?}", e))?;
     let module = Compiler::new().compile(&program).map_err(|e| format!("Compile error: {}", e))?;
-    vm.run(&Arc::new(module))
+    vm.run(&Arc::new(module)).map_err(|e| e.to_string())
 }
 
 #[test]
@@ -161,9 +161,9 @@ fn parse_parse_int_object_arg_tostring() {
     assert!((result.as_double() - expected).abs() < 0.001);
     // Symbol 参数按规范抛 TypeError。
     let err = eval(&mut vm, "parseInt(Symbol())").unwrap_err();
-    assert!(err.contains("TypeError"), "got: {}", err);
+    assert!(err.to_string().contains("TypeError"), "got: {}", err);
     let err = eval(&mut vm, "parseFloat(Symbol('x'))").unwrap_err();
-    assert!(err.contains("TypeError"), "got: {}", err);
+    assert!(err.to_string().contains("TypeError"), "got: {}", err);
     // 对象 toString 抛出的原始异常原样传播（保留异常对象）。
     let err = eval(&mut vm, "try { parseInt({toString(){ throw 42 }}) } catch (e) { e }").unwrap();
     assert_eq!(err.as_int(), 42);
@@ -239,10 +239,10 @@ fn to_string_radix_and_range_error() {
     assert_eq!(vm.lookup_str(result).unwrap_or_default(), "10");
 
     let err = eval(&mut vm, "(10).toString(1)").unwrap_err();
-    assert!(err.contains("RangeError"), "got: {}", err);
+    assert!(err.to_string().contains("RangeError"), "got: {}", err);
 
     let err = eval(&mut vm, "(10).toString(37)").unwrap_err();
-    assert!(err.contains("RangeError"), "got: {}", err);
+    assert!(err.to_string().contains("RangeError"), "got: {}", err);
 }
 
 #[test]
@@ -340,12 +340,12 @@ fn number_proto_methods_this_number_value() {
     for method in ["toString", "toFixed", "toExponential", "toPrecision"] {
         let src = format!("Number.prototype.{}.call({{}})", method);
         let err = eval(&mut vm, &src).unwrap_err();
-        assert!(err.contains("TypeError"), "for {}: {}", method, err);
+        assert!(err.to_string().contains("TypeError"), "for {}: {}", method, err);
     }
     let err = eval(&mut vm, "Number.prototype.toFixed.call(new String('1'))").unwrap_err();
-    assert!(err.contains("TypeError"), "got: {}", err);
+    assert!(err.to_string().contains("TypeError"), "got: {}", err);
     let err = eval(&mut vm, "Number.prototype.toPrecision.call(null)").unwrap_err();
-    assert!(err.contains("TypeError"), "got: {}", err);
+    assert!(err.to_string().contains("TypeError"), "got: {}", err);
 }
 
 #[test]
@@ -354,30 +354,30 @@ fn number_methods_argument_coercion_and_ordering() {
     // 参数走完整 ToNumber：Symbol/BigInt 抛 TypeError。
     for method in ["toFixed", "toExponential", "toPrecision"] {
         let err = eval(&mut vm, &format!("(0).{}(0n)", method)).unwrap_err();
-        assert!(err.contains("TypeError"), "bigint for {}: {}", method, err);
+        assert!(err.to_string().contains("TypeError"), "bigint for {}: {}", method, err);
         let err = eval(&mut vm, &format!("(0).{}(Symbol())", method)).unwrap_err();
-        assert!(err.contains("TypeError"), "symbol for {}: {}", method, err);
+        assert!(err.to_string().contains("TypeError"), "symbol for {}: {}", method, err);
     }
     // 参数 valueOf 抛出的原始异常原样传播（保留异常值）。
     let v = eval(&mut vm, "try { (0).toFixed({valueOf(){ throw 42 }}) } catch (e) { e }").unwrap();
     assert_eq!(v.as_int(), 42);
     // toFixed：范围检查先于 NaN 短路。
     let err = eval(&mut vm, "NaN.toFixed(Infinity)").unwrap_err();
-    assert!(err.contains("RangeError"), "got: {}", err);
+    assert!(err.to_string().contains("RangeError"), "got: {}", err);
     assert_eq!(str_of(&mut vm, "NaN.toFixed(0)"), "NaN");
     // toPrecision：NaN/±∞ 专名先于范围检查。
     assert_eq!(str_of(&mut vm, "NaN.toPrecision(1000)"), "NaN");
     assert_eq!(str_of(&mut vm, "(Infinity).toPrecision(1000)"), "Infinity");
     assert_eq!(str_of(&mut vm, "(-Infinity).toPrecision(1000)"), "-Infinity");
     let err = eval(&mut vm, "(10).toPrecision(0)").unwrap_err();
-    assert!(err.contains("RangeError"), "got: {}", err);
+    assert!(err.to_string().contains("RangeError"), "got: {}", err);
     // toExponential：NaN/±∞ 专名先于范围检查。
     assert_eq!(str_of(&mut vm, "NaN.toExponential(101)"), "NaN");
     assert_eq!(str_of(&mut vm, "(Infinity).toExponential(101)"), "Infinity");
     let err = eval(&mut vm, "(3).toExponential(101)").unwrap_err();
-    assert!(err.contains("RangeError"), "got: {}", err);
+    assert!(err.to_string().contains("RangeError"), "got: {}", err);
     let err = eval(&mut vm, "(3).toExponential(-1)").unwrap_err();
-    assert!(err.contains("RangeError"), "got: {}", err);
+    assert!(err.to_string().contains("RangeError"), "got: {}", err);
     // toExponential 的 undefined 走最短式，非按 0 位处理。
     assert_eq!(str_of(&mut vm, "(123.456).toExponential(undefined)"), "1.23456e+2");
 }

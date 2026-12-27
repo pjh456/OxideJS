@@ -70,7 +70,7 @@ pub fn handle_eval(code: &str, max_steps: Option<u64>, kernel: &Arc<KernelCore>,
                     format_js_value(guard.vm(), kernel.perm_interner().as_ref(), kernel.shape_forge().as_ref(), value);
                 ServerResponse::eval_ok(text)
             }
-            Err(message) => ServerResponse::eval_err(message),
+            Err(message) => ServerResponse::eval_err(message.to_string()),
         }
         // drop：guard 在闭包出口 drop，干净 VM 经 full_reset 回池复用、dirty 丢弃。
     }));

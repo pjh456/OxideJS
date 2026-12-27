@@ -694,7 +694,7 @@ fn eval_compiled(
         }
         Err(err) => {
             vm_error!("runtime error: {}", err);
-            eprintln!("{}", Red.paint(err));
+            eprintln!("{}", Red.paint(err.to_string()));
             ExitCode::FAILURE
         }
     }
@@ -885,7 +885,7 @@ fn eval_repl(code: &str, engine: &Engine, vm: &mut Vm) -> ExitCode {
         }
         Err(err) => {
             vm_error!("runtime error: {}", err);
-            eprintln!("{}", Red.paint(err));
+            eprintln!("{}", Red.paint(err.to_string()));
             ExitCode::FAILURE
         }
     }

@@ -11,6 +11,7 @@
 #[cfg(test)]
 use oxide_builtins_core::proxy::ProxyState;
 use oxide_runtime_api::HostKernel;
+use oxide_types::error::VmError;
 use oxide_types::object::{JsObject, PropAttributes};
 use oxide_types::value::JsValue;
 
@@ -40,10 +41,10 @@ pub use oxide_heap::state::{drop_proxy_native, proxy_native_edges, proxy_native_
 /// - 逐 trap 返回值校验（布尔投影、不变量）由各卡守卫补全，本助手只给通用形态。
 pub fn call_trap(
     vm: &mut Vm, proxy: &JsObject, trap_name_si: u32, args: &[JsValue],
-) -> Result<Option<JsValue>, String> {
+) -> Result<Option<JsValue>, VmError> {
     let state = oxide_builtins_core::proxy::proxy_state_ref(proxy).expect("proxy state box must exist");
     if state.revoked {
-        return Err(vm.error_message_text("TypeError", "Proxy is revoked"));
+        return Err(vm.error_message_text("TypeError", "Proxy is revoked").into());
     }
     let handler = state.handler;
     // SAFETY: handler 由构造器校验为非空对象指针。
@@ -55,10 +56,10 @@ pub fn call_trap(
     // trap 值须可调用（规范 Call 语义）：非可调用抛 TypeError 而非落入
     // call_function_sync 的通用「accessor is not callable」文本（kind 丢失）。
     if !trap_val.is_object() {
-        return Err(oxide_runtime_api::format_error_message("TypeError", "Proxy trap is not callable"));
+        return Err(oxide_runtime_api::format_error_message("TypeError", "Proxy trap is not callable").into());
     }
     if !unsafe { &*trap_val.as_js_object_ptr() }.is_function() {
-        return Err(oxide_runtime_api::format_error_message("TypeError", "Proxy trap is not callable"));
+        return Err(oxide_runtime_api::format_error_message("TypeError", "Proxy trap is not callable").into());
     }
     let result = vm.call_function_sync(trap_val, handler, args)?;
     Ok(Some(result))
@@ -66,7 +67,7 @@ pub fn call_trap(
 
 /// 布尔 trap 返回值投影（规范 ToBoolean 形态）：trap 返回值经 ToBoolean
 /// 投影为布尔，任意值均可投影（0/null/undefined/空串等 falsy 值为 false）。
-pub fn trap_bool_result(result: JsValue, _trap_name: &str) -> Result<bool, String> {
+pub fn trap_bool_result(result: JsValue, _trap_name: &str) -> Result<bool, VmError> {
     Ok(oxide_runtime_api::to_boolean(result))
 }
 
@@ -102,7 +103,7 @@ pub fn materialize_args_array(vm: &mut Vm, args: &[JsValue]) -> JsValue {
 ///   `call_function_sync` 依赖该前提。
 pub fn proxy_apply_call(
     vm: &mut Vm, proxy: &JsObject, this_value: JsValue, args: &[JsValue],
-) -> Result<JsValue, String> {
+) -> Result<JsValue, VmError> {
     let state = oxide_builtins_core::proxy::proxy_state_ref(proxy).expect("状态盒");
     let target = state.target;
     let args_array = materialize_args_array(vm, args);
@@ -126,7 +127,7 @@ pub fn proxy_apply_call(
 /// - `new_target` 为调用点 newTarget（代理自身），落穿时原样透传给 target。
 pub fn proxy_construct_trap(
     vm: &mut Vm, proxy: &JsObject, args: &[JsValue], new_target: JsValue,
-) -> Result<Option<JsValue>, String> {
+) -> Result<Option<JsValue>, VmError> {
     let state = oxide_builtins_core::proxy::proxy_state_ref(proxy).expect("状态盒");
     let target = state.target;
     let args_array = materialize_args_array(vm, args);
@@ -136,7 +137,8 @@ pub fn proxy_construct_trap(
         Some(_) => Err(oxide_runtime_api::format_error_message(
             "TypeError",
             "a [[Construct]] trap returned a non-object",
-        )),
+        )
+        .into()),
         None => Ok(None),
     }
 }
@@ -355,8 +357,8 @@ mod tests {
         }
         let get_si = vm.perm_intern("get");
         let err = call_trap(&mut vm, unsafe { &*proxy }, get_si, &[]).expect_err("已撤销代理须抛错");
-        assert!(err.contains("TypeError"), "已撤销代理须抛 TypeError：{err}");
-        assert!(err.contains("Proxy is revoked"), "错误文本须带撤销标记：{err}");
+        assert!(err.to_string().contains("TypeError"), "已撤销代理须抛 TypeError：{err}");
+        assert!(err.to_string().contains("Proxy is revoked"), "错误文本须带撤销标记：{err}");
     }
 
     /// 函数代理不变量：target 可调用且不可扩展时构造器抛 TypeError。
@@ -466,8 +468,8 @@ mod tests {
         );
         let err = proxy_construct_trap(&mut vm, unsafe { &*proxy }, &[], JsValue::from_js_object(proxy))
             .expect_err("非对象返回值须抛 TypeError");
-        assert!(err.contains("TypeError"), "须抛 TypeError：{err}");
-        assert!(err.contains("non-object"), "错误文本须带非对象标记：{err}");
+        assert!(err.to_string().contains("TypeError"), "须抛 TypeError：{err}");
+        assert!(err.to_string().contains("non-object"), "错误文本须带非对象标记：{err}");
     }
 
     /// construct trap 路由：trap 以 (target, argumentsList, newTarget) 调用，
@@ -796,7 +798,7 @@ mod tests {
 
         // getPrototypeOf trap 返非对象非 null 抛 TypeError。
         let err = vm.get_prototype_of(proxy_ref).expect_err("须抛 TypeError");
-        assert!(err.contains("TypeError"), "须抛 TypeError：{err}");
+        assert!(err.to_string().contains("TypeError"), "须抛 TypeError：{err}");
 
         // setPrototypeOf trap 报 false 投影为 false（非错误）。
         assert!(
@@ -807,7 +809,7 @@ mod tests {
 
         // ownKeys trap 返非数组抛 TypeError。
         let err = vm.own_keys(proxy_ref).expect_err("须抛 TypeError");
-        assert!(err.contains("TypeError"), "须抛 TypeError：{err}");
+        assert!(err.to_string().contains("TypeError"), "须抛 TypeError：{err}");
     }
 
     /// setPrototypeOf 不变量（规范 10.5.2 步 10-12）：trap 报 true 且 target
@@ -834,7 +836,7 @@ mod tests {
         let err = vm
             .set_prototype_of(unsafe { &mut *proxy }, JsValue::from_js_object(other))
             .expect_err("须抛 TypeError");
-        assert!(err.contains("TypeError"), "须抛 TypeError：{err}");
+        assert!(err.to_string().contains("TypeError"), "须抛 TypeError：{err}");
         // 同 proto（null）：不变量通过，返 true。
         assert!(
             vm.set_prototype_of(unsafe { &mut *proxy }, JsValue::null())
@@ -902,7 +904,7 @@ mod tests {
         let proxy = proxy_with_state(&mut vm, JsValue::from_js_object(target), JsValue::from_js_object(handler));
         // 可扩展 target + trap 报 true：抛 TypeError。
         let err = vm.prevent_extensions(unsafe { &mut *proxy }).expect_err("须抛 TypeError");
-        assert!(err.contains("TypeError"), "须抛 TypeError：{err}");
+        assert!(err.to_string().contains("TypeError"), "须抛 TypeError：{err}");
         // 不可扩展 target + trap 报 true：返 true。
         unsafe { (*target).set_extensible(false) };
         assert!(
@@ -931,7 +933,7 @@ mod tests {
         );
         let proxy = proxy_with_state(&mut vm, JsValue::from_js_object(target), JsValue::from_js_object(handler));
         let err = vm.get_prototype_of(unsafe { &*proxy }).expect_err("须抛 TypeError");
-        assert!(err.contains("TypeError"), "须抛 TypeError：{err}");
+        assert!(err.to_string().contains("TypeError"), "须抛 TypeError：{err}");
     }
 
     #[test]

@@ -6,6 +6,7 @@ use oxide_builtins_iterators::iterator::make_iterator_for_value;
 use oxide_bytecode::opcode;
 use oxide_runtime_api::{runtime_api_debug, runtime_api_trace};
 use oxide_runtime_api::{to_boolean, EvalCallForm, HostProperties, NativeResult};
+use oxide_types::error::VmError;
 use oxide_types::object::{Cell, JsObject, PropAttributes};
 use oxide_types::value::JsValue;
 
@@ -51,7 +52,7 @@ impl Vm {
     #[inline(never)]
     fn dispatch_direct_eval_call(
         &mut self, _obj: &JsObject, callee: JsValue, this_reg: u8, first_arg_reg: u8, arg_count: usize,
-    ) -> Result<(), String> {
+    ) -> Result<(), VmError> {
         let user_arg_count = arg_count.saturating_sub(3);
         // 环境寄存器是追加实参域的首位：下标 = first_arg_reg + 用户实参数（回绕口径
         // 与 build_native_args 一致），with 链寄存器紧随其后。
@@ -85,7 +86,7 @@ impl Vm {
 
     /// native 调用的三态结果回写：Ok 写结果寄存器；Err 恢复 JS 异常并 unwind；
     /// TailCall 按目标类型分流（同步调用、内联入口或压帧）。
-    fn write_native_result(&mut self, result: NativeResult) -> Result<(), String> {
+    fn write_native_result(&mut self, result: NativeResult) -> Result<(), VmError> {
         match result {
             NativeResult::Ok(val) => {
                 runtime_api_trace!("native_call ok depth={}", self.native_call_depth);
@@ -131,10 +132,9 @@ impl Vm {
                                 // 使外围 try/catch 能捕获（而非作为引擎错误上抛）；
                                 // 无原值时从展平文本恢复 kind，泛型回退会把种类
                                 // 降级为普通 Error。
-                                let exc = self
-                                    .last_uncaught_value
-                                    .take()
-                                    .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e));
+                                let exc = self.last_uncaught_value.take().unwrap_or_else(|| {
+                                    oxide_runtime_api::error::create_from_text(self, &e.to_string())
+                                });
                                 let kind = self.thrown_error_kind(exc);
                                 self.exception_value = Some(exc);
                                 self.pending_error_kind = Some(kind);
@@ -226,7 +226,7 @@ impl Vm {
     #[inline(always)]
     pub fn dispatch_native_call(
         &mut self, obj: &JsObject, callee: JsValue, this_reg: u8, first_arg_reg: u8, arg_count: usize,
-    ) -> Result<(), String> {
+    ) -> Result<(), VmError> {
         if self.native_call_depth >= self.kernel_core.config.max_call_depth {
             return self.raise_range_error("Maximum call stack size exceeded");
         }
@@ -303,10 +303,9 @@ impl Vm {
                                 // 使外围 try/catch 能捕获（而非作为引擎错误上抛）；
                                 // 无原值时从展平文本恢复 kind，泛型回退会把种类
                                 // 降级为普通 Error。
-                                let exc = self
-                                    .last_uncaught_value
-                                    .take()
-                                    .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e));
+                                let exc = self.last_uncaught_value.take().unwrap_or_else(|| {
+                                    oxide_runtime_api::error::create_from_text(self, &e.to_string())
+                                });
                                 let kind = self.thrown_error_kind(exc);
                                 self.exception_value = Some(exc);
                                 self.pending_error_kind = Some(kind);
@@ -350,7 +349,7 @@ impl Vm {
 }
 
 impl Vm {
-    pub fn dispatch_create_closure(&mut self, rd: usize, instr: u32) -> Result<(), String> {
+    pub fn dispatch_create_closure(&mut self, rd: usize, instr: u32) -> Result<(), VmError> {
         let sub_idx = opcode::imm16(instr) as u32;
         vm_trace!("CREATE_CLOSURE rd={} sub_idx={}", rd, sub_idx);
         // 指令操作数是发射期 flat_id，口径为执行帧字节码所属代际的平表：跨 run
@@ -360,11 +359,11 @@ impl Vm {
         if sub_idx == 0 || (sub_idx as usize) >= table.modules.len() {
             // sub_idx 超出执行帧代际平表：定义模块缺失或发射期编号错位——按
             // 运行时错误处理而非索引越界 panic。
-            return Err(format!(
+            return Err(VmError::Internal(format!(
                 "CREATE_CLOSURE: sub_module_index {} out of bounds (max {})",
                 sub_idx,
                 table.modules.len()
-            ));
+            )));
         }
         let sub = &table.modules[sub_idx as usize];
         let is_arrow = sub.is_arrow;
@@ -423,11 +422,11 @@ impl Vm {
                             // parent_uv_idx 由编译期按父 upvalue 表位置计算，越界即
                             // 捕获编码错位——Err 早暴露，避免落惰性路径读到错层 cell。
                             None => {
-                                return Err(format!(
+                                return Err(VmError::Internal(format!(
                                     "CREATE_CLOSURE: parent upvalue index {} out of bounds (parent has {})",
                                     puv,
                                     parent_upvalues.len()
-                                ));
+                                )));
                             }
                         }
                     } else {
@@ -474,7 +473,7 @@ impl Vm {
     /// # 注意事项
     /// - 手写 IR 路径保留的指令，常规编译不发射，故标 `#[allow(dead_code)]`。
     #[allow(dead_code)]
-    pub fn dispatch_make_cell(&mut self, rd: usize, instr: u32) -> Result<(), String> {
+    pub fn dispatch_make_cell(&mut self, rd: usize, instr: u32) -> Result<(), VmError> {
         // a 槽为 cell 索引；b 槽承载未初始化标志（1 = 绑定永不被初始化，
         // 读写抛 ReferenceError，for-in/for-of 词法头 TDZ 环境建模用）。
         let cell_idx = opcode::a(instr) as usize;
@@ -513,7 +512,7 @@ impl Vm {
     /// CREATE_CLOSURE 捕获新 cell（旧闭包仍指向旧 cell，值保持）。与
     /// `dispatch_make_cell` 的唯一区别是恒新建、不复用占位 cell。
     #[allow(dead_code)]
-    pub fn dispatch_make_cell_fresh(&mut self, rd: usize, instr: u32) -> Result<(), String> {
+    pub fn dispatch_make_cell_fresh(&mut self, rd: usize, instr: u32) -> Result<(), VmError> {
         let cell_idx = opcode::imm16(instr) as usize;
         let value = self.regs[rd];
         let current = self.cell_stack.last_mut().unwrap();
@@ -537,7 +536,7 @@ impl Vm {
     /// # 注意事项
     /// - 手写 IR 保留指令（同 `dispatch_make_cell`）。
     #[allow(dead_code)]
-    pub fn dispatch_cell_get(&mut self, rd: usize, a: usize, b: usize) -> Result<(), String> {
+    pub fn dispatch_cell_get(&mut self, rd: usize, a: usize, b: usize) -> Result<(), VmError> {
         let cell_idx = b;
         let current = self.cell_stack.last_mut().unwrap();
         while current.len() <= cell_idx {
@@ -573,7 +572,7 @@ impl Vm {
     /// # 注意事项
     /// - 手写 IR 保留指令（同 `dispatch_make_cell`）。
     #[allow(dead_code)]
-    pub fn dispatch_cell_get_tolerant(&mut self, rd: usize, a: usize, b: usize) -> Result<(), String> {
+    pub fn dispatch_cell_get_tolerant(&mut self, rd: usize, a: usize, b: usize) -> Result<(), VmError> {
         let cell_idx = b;
         let current = self.cell_stack.last_mut().unwrap();
         while current.len() <= cell_idx {
@@ -610,7 +609,7 @@ impl Vm {
     /// # 注意事项
     /// - 手写 IR 保留指令（同 `dispatch_make_cell`）。
     #[allow(dead_code)]
-    pub fn dispatch_cell_set(&mut self, a: usize, b: usize) -> Result<(), String> {
+    pub fn dispatch_cell_set(&mut self, a: usize, b: usize) -> Result<(), VmError> {
         let cell_idx = b;
         let src_val = self.regs[a];
         let current = self.cell_stack.last_mut().unwrap();
@@ -683,7 +682,7 @@ impl Vm {
     /// - `uv_idx` 越界或当前无 callee 时同样走惰性路径，最终回退 undefined。
     /// - 镜像指针跨 GC 恒有效：callee 对象是 GC 根，`upvalues` Box
     ///   创建后不替换。
-    pub fn dispatch_load_upvalue(&mut self, rd: usize, instr: u32) -> Result<(), String> {
+    pub fn dispatch_load_upvalue(&mut self, rd: usize, instr: u32) -> Result<(), VmError> {
         let uv_idx = opcode::imm16(instr) as usize;
         // 活动镜像是当前执行函数的表（压帧/内联/弹帧/挂起恢复边界置位）：
         // 直接解引用安全（callee 是 GC 根、Box 创建后不替换）。
@@ -715,7 +714,7 @@ impl Vm {
     /// 1. 命中 upvalue 槽且非空：未初始化写 [`opcode::EVAL_TDZ_SENTINEL`] 哨兵串，
     ///    否则值写入 `regs[rd]`。
     /// 2. 未命中/空槽：委托 `lazy_create_upvalue_cell` 建 cell 并回读。
-    pub fn dispatch_load_upvalue_tolerant(&mut self, rd: usize, instr: u32) -> Result<(), String> {
+    pub fn dispatch_load_upvalue_tolerant(&mut self, rd: usize, instr: u32) -> Result<(), VmError> {
         let uv_idx = opcode::imm16(instr) as usize;
         let upvals = unsafe { &*self.active_upvalues };
         if uv_idx < upvals.len() {
@@ -739,7 +738,7 @@ impl Vm {
     ///
     /// 服务于 `CREATE_CLOSURE` 早于 `MAKE_CELL` 的 hoisting 顺序。cell 建好后写回闭包
     /// `upvalues[uv_idx]` 并把值读回 `regs[rd]`；无 callee 或下标越界时 `regs[rd]` 置 undefined。
-    fn lazy_create_upvalue_cell(&mut self, rd: usize, uv_idx: usize) -> Result<(), String> {
+    fn lazy_create_upvalue_cell(&mut self, rd: usize, uv_idx: usize) -> Result<(), VmError> {
         if let Some(callee) = self.current_callee() {
             if callee.is_object() {
                 let obj = unsafe { &mut *callee.as_js_object_ptr() };
@@ -780,7 +779,7 @@ impl Vm {
     /// # 注意事项
     /// - 手写 IR 保留指令（同 `dispatch_make_cell`）。
     #[allow(dead_code)]
-    pub fn dispatch_store_upvalue(&mut self, rd: usize, a: usize, b: usize) -> Result<(), String> {
+    pub fn dispatch_store_upvalue(&mut self, rd: usize, a: usize, b: usize) -> Result<(), VmError> {
         let const_flag = rd;
         let uv_idx = b;
         let src_val = self.regs[a];
@@ -818,7 +817,7 @@ impl Vm {
 }
 
 impl Vm {
-    pub fn dispatch_create_regexp(&mut self, rd: usize, a: usize, b: usize) -> Result<Option<JsValue>, String> {
+    pub fn dispatch_create_regexp(&mut self, rd: usize, a: usize, b: usize) -> Result<Option<JsValue>, VmError> {
         vm_trace!("CREATE_REGEXP rd={}", rd);
         let pat_val = self.regs[a];
         let flags_val = self.regs[b];
@@ -844,7 +843,7 @@ impl Vm {
                 return self.unwind().map(|_| None);
             }
             NativeResult::TailCall { .. } => {
-                return Err(self.error_message_text("TypeError", "unexpected tail call"));
+                return Err(self.error_message_text("TypeError", "unexpected tail call").into());
             }
         };
         self.regs[0] = saved_0;
@@ -854,7 +853,7 @@ impl Vm {
         Ok(None)
     }
 
-    pub fn dispatch_super_call(&mut self, rd: usize, a: usize) -> Result<bool, String> {
+    pub fn dispatch_super_call(&mut self, rd: usize, a: usize) -> Result<bool, VmError> {
         vm_debug!("SUPER_CALL depth={}", self.frames.len());
         let first_arg_reg = a as u8;
         let ext = self.bytecode[self.pc];
@@ -958,11 +957,11 @@ impl Vm {
             let sub_idx = super_obj.sub_module_index() as usize;
             if self.callee_module(super_obj).is_none() {
                 // 上界取 super 目标自身代际平表长度（跨 run 调用时可异于当前代际）。
-                return Err(format!(
+                return Err(VmError::Internal(format!(
                     "SUPER_CALL: sub_module_index {} out of bounds (max {})",
                     sub_idx,
                     self.tables.get(&super_obj.table_gen()).map(|t| t.modules.len()).unwrap_or(0)
-                ));
+                )));
             }
             // 收敛到统一压帧入口：this = derived_this（super() 把实例交予父构造器），
             // new.target 保持外层类；构造结果写回 regs[254]。
@@ -986,7 +985,7 @@ impl Vm {
     }
 
     /// super() 返回的构造实例其 [[Prototype]] 设为 new.target.prototype。
-    fn set_constructed_proto(&mut self, instance: JsValue, new_target_obj: &JsObject) -> Result<(), String> {
+    fn set_constructed_proto(&mut self, instance: JsValue, new_target_obj: &JsObject) -> Result<(), VmError> {
         let proto_si = self.kernel_core.perm_interner().intern("prototype").0;
         if let Some(proto_val) = PropOps::resolve_property(self, new_target_obj, proto_si) {
             if proto_val.is_object() {
@@ -1007,7 +1006,7 @@ impl Vm {
         }
     }
 
-    pub fn dispatch_super_get_prop(&mut self, rd: usize, a: usize, b: usize) -> Result<bool, String> {
+    pub fn dispatch_super_get_prop(&mut self, rd: usize, a: usize, b: usize) -> Result<bool, VmError> {
         vm_trace!("SUPER_GET_PROP rd={} a={} b={}", rd, a, b);
         let Some(frame) = self.frames.last() else {
             self.raise_error_kind("ReferenceError", "super property used outside function")?;
@@ -1054,7 +1053,7 @@ impl Vm {
     /// super 属性写：GetSuperBase 先于 ToPropertyKey（与 super 读同步序），基非对象
     /// 抛 TypeError（RequireObjectCoercible 面），写经 ordinary_set（strict 由
     /// current_strict 判定，失败抛 TypeError）。rd=值、a=this（receiver）、b=键。
-    pub fn dispatch_super_put_prop(&mut self, rd: usize, a: usize, b: usize) -> Result<bool, String> {
+    pub fn dispatch_super_put_prop(&mut self, rd: usize, a: usize, b: usize) -> Result<bool, VmError> {
         vm_trace!("SUPER_PUT_PROP rd={} a={} b={}", rd, a, b);
         let Some(frame) = self.frames.last() else {
             self.raise_error_kind("ReferenceError", "super property used outside function")?;
@@ -1089,7 +1088,7 @@ impl Vm {
         Ok(false)
     }
 
-    pub fn dispatch_set_home_object(&mut self, rd: usize, a: usize) -> Result<bool, String> {
+    pub fn dispatch_set_home_object(&mut self, rd: usize, a: usize) -> Result<bool, VmError> {
         vm_trace!("SET_HOME_OBJECT rd={} a={}", rd, a);
         let func_val = self.regs[rd];
         let home_val = self.regs[a];
@@ -1137,7 +1136,7 @@ impl Vm {
     /// - `Ok(Some(vec))` 成功；
     /// - `Ok(None)` 异常已展开（调用方按 continue 处理）；
     /// - `Err` 引擎错误直接传播。
-    fn materialize_spread_args(&mut self, words: &[usize]) -> Result<Option<Vec<JsValue>>, String> {
+    fn materialize_spread_args(&mut self, words: &[usize]) -> Result<Option<Vec<JsValue>>, VmError> {
         let mut args = Vec::with_capacity(words.len());
         let next_si = self.kernel_core.perm_interner().intern("next").0;
         let done_si = self.kernel_core.perm_interner().intern("done").0;
@@ -1166,7 +1165,7 @@ impl Vm {
                     if !result.is_object() {
                         return self.spread_iter_error(
                             iterator,
-                            self.error_message_text("TypeError", "iterator result is not an object"),
+                            self.error_message_text("TypeError", "iterator result is not an object").into(),
                             "TypeError",
                         );
                     }
@@ -1202,12 +1201,12 @@ impl Vm {
     /// spread 迭代中途异常：先关闭当前迭代器（suppress return 自身错误，保留在途异常），
     /// 再把原异常（native 错误经 last_uncaught_value 恢复）重新抛出并展开。
     fn spread_iter_error(
-        &mut self, iterator: JsValue, msg: String, fallback_kind: &'static str,
-    ) -> Result<Option<Vec<JsValue>>, String> {
+        &mut self, iterator: JsValue, msg: VmError, fallback_kind: &'static str,
+    ) -> Result<Option<Vec<JsValue>>, VmError> {
         let exc = self
             .last_uncaught_value
             .take()
-            .unwrap_or_else(|| oxide_runtime_api::error::create_kind_error(self, fallback_kind, &msg));
+            .unwrap_or_else(|| oxide_runtime_api::error::create_kind_error(self, fallback_kind, &msg.to_string()));
         self.close_for_of_iterator(iterator, true)?;
         self.exception_value = Some(exc);
         self.pending_error_kind = Some(self.thrown_error_kind(exc));
@@ -1215,7 +1214,7 @@ impl Vm {
     }
 
     /// CALL_SPREAD：运行期物化完整实参后按目标分派（native 走值传递，字节码走帧）。
-    pub fn dispatch_call_spread(&mut self, rd: usize, a: usize, _b: usize) -> Result<bool, String> {
+    pub fn dispatch_call_spread(&mut self, rd: usize, a: usize, _b: usize) -> Result<bool, VmError> {
         let callee = self.regs[rd];
         let this_value = self.regs[a];
         let words = self.read_spread_ext();
@@ -1320,7 +1319,7 @@ impl Vm {
     }
 
     /// NEW_EXPRESSION_SPREAD：物化实参后按构造函数目标分派（native 走值传递，字节码走帧）。
-    pub fn dispatch_new_expression_spread(&mut self, rd: usize, a: usize, _b: usize) -> Result<bool, String> {
+    pub fn dispatch_new_expression_spread(&mut self, rd: usize, a: usize, _b: usize) -> Result<bool, VmError> {
         let constructor_reg = a;
         let constructor = self.regs[constructor_reg];
 
@@ -1374,7 +1373,7 @@ impl Vm {
     }
 
     /// SUPER_CALL_SPREAD：物化实参后按父构造器目标分派（native 走值传递，字节码走帧）。
-    pub fn dispatch_super_call_spread(&mut self, rd: usize, _a: usize) -> Result<bool, String> {
+    pub fn dispatch_super_call_spread(&mut self, rd: usize, _a: usize) -> Result<bool, VmError> {
         let words = self.read_spread_ext();
 
         let Some(frame) = self.frames.last() else {

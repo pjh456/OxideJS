@@ -88,11 +88,11 @@ fn script_fn_decl_three_constants_sloppy_throws_type_error() {
     // GDI step 9 检查阶段先于任何代码运行：撞三常量（c:false）抛声明期 TypeError，
     // sloppy 面。
     let err = script_err_text("function undefined(){} typeof undefined");
-    assert!(err.contains("TypeError"), "sloppy undefined 声明应抛 TypeError，实际: {err}");
+    assert!(err.to_string().contains("TypeError"), "sloppy undefined 声明应抛 TypeError，实际: {err}");
     let err = script_err_text("function NaN(){} typeof NaN");
-    assert!(err.contains("TypeError"), "sloppy NaN 声明应抛 TypeError，实际: {err}");
+    assert!(err.to_string().contains("TypeError"), "sloppy NaN 声明应抛 TypeError，实际: {err}");
     let err = script_err_text("function Infinity(){} typeof Infinity");
-    assert!(err.contains("TypeError"), "sloppy Infinity 声明应抛 TypeError，实际: {err}");
+    assert!(err.to_string().contains("TypeError"), "sloppy Infinity 声明应抛 TypeError，实际: {err}");
     // A 侧保留：抛后探针脚本读三常量仍见原类型。
     assert_eq!(
         err_then_script_str(
@@ -107,11 +107,11 @@ fn script_fn_decl_three_constants_sloppy_throws_type_error() {
 fn script_fn_decl_three_constants_strict_throws_type_error() {
     // GDI 无严格性区分：strict 面同形抛 TypeError。
     let err = script_err_text("'use strict'; function undefined(){} typeof undefined");
-    assert!(err.contains("TypeError"), "strict undefined 声明应抛 TypeError，实际: {err}");
+    assert!(err.to_string().contains("TypeError"), "strict undefined 声明应抛 TypeError，实际: {err}");
     let err = script_err_text("'use strict'; function NaN(){} typeof NaN");
-    assert!(err.contains("TypeError"), "strict NaN 声明应抛 TypeError，实际: {err}");
+    assert!(err.to_string().contains("TypeError"), "strict NaN 声明应抛 TypeError，实际: {err}");
     let err = script_err_text("'use strict'; function Infinity(){} typeof Infinity");
-    assert!(err.contains("TypeError"), "strict Infinity 声明应抛 TypeError，实际: {err}");
+    assert!(err.to_string().contains("TypeError"), "strict Infinity 声明应抛 TypeError，实际: {err}");
 }
 
 #[test]
@@ -119,7 +119,7 @@ fn script_fn_decl_nan_infinity_self_equality_preserved() {
     // 抛点在前置检查阶段，函数体与尾表达式均不可达；A 侧值不动，探针脚本的
     // 自反不等/自相等性仍成立。
     let err = script_err_text("'use strict'; function NaN(){}; NaN !== NaN");
-    assert!(err.contains("TypeError"), "NaN 声明应抛 TypeError，实际: {err}");
+    assert!(err.to_string().contains("TypeError"), "NaN 声明应抛 TypeError，实际: {err}");
     assert_eq!(err_then_script_str("function NaN(){}", "NaN !== NaN && Infinity === Infinity",), "true",);
 }
 

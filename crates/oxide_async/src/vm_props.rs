@@ -5,13 +5,14 @@ use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
 use oxide_runtime_api as coercion;
 use oxide_runtime_api::{HostCalls, HostKernel, HostProperties};
 use oxide_types::arguments_map::ArgumentsMapState;
+use oxide_types::error::VmError;
 use oxide_types::object::{JsObject, PropAttributes, PropMetaEntry};
 use oxide_types::value::JsValue;
 
 impl Vm {
     pub fn ordinary_get_inner(
         &mut self, obj: &JsObject, prop_name_si: u32, receiver: JsValue, target_reg: Option<u8>,
-    ) -> Result<JsValue, String> {
+    ) -> Result<JsValue, VmError> {
         vm_trace!("ordinary_get_inner: shape={} prop_si={}", obj.shape_id(), prop_name_si);
         let length_si = self.length_si;
         let mut current = Some(obj);
@@ -59,7 +60,7 @@ impl Vm {
                 // 失败（cyclic / 失败缓存重抛）走可捕获异常展开，外围 try/catch
                 // 可收到原错误值。
                 if let Err(msg) = self.ensure_deferred_ns_evaluation(obj, Some(prop_name_si)) {
-                    return self.raise_call_error(&msg);
+                    return self.raise_call_error(&msg.into());
                 }
                 // 求值后活值在真实 ns 条目表，deferred 对象自身槽位是预注册占位。
                 let target = oxide_runtime_api::module_ns::deferred_ns_read_target(obj);
@@ -71,7 +72,7 @@ impl Vm {
                             if self.native_call_depth == 0 {
                                 self.raise_error_kind("ReferenceError", msg)?;
                             } else {
-                                return Err(self.error_message_text("ReferenceError", msg));
+                                return Err(self.error_message_text("ReferenceError", msg).into());
                             }
                             Ok(JsValue::undefined())
                         }
@@ -117,7 +118,8 @@ impl Vm {
             if obj.is_typed_array_obj() {
                 match oxide_builtins_typed_arrays::typed_array::ta_index_gate(self, obj, prop_name_si) {
                     oxide_builtins_typed_arrays::typed_array::TaIndexGate::NumericValid(index) => {
-                        return oxide_builtins_typed_arrays::typed_array::typed_array_element_get(self, obj, index);
+                        return oxide_builtins_typed_arrays::typed_array::typed_array_element_get(self, obj, index)
+                            .map_err(|e| e.into());
                     }
                     oxide_builtins_typed_arrays::typed_array::TaIndexGate::NumericInvalid => {
                         return Ok(JsValue::undefined());
@@ -163,7 +165,7 @@ impl Vm {
     }
     pub fn inherited_property_meta(
         &mut self, obj: &JsObject, prop_name_si: u32,
-    ) -> Result<Option<PropMetaEntry>, String> {
+    ) -> Result<Option<PropMetaEntry>, VmError> {
         vm_trace!("inherited_property_meta: shape={} prop_si={}", obj.shape_id(), prop_name_si);
         let mut proto = self.get_prototype_of(obj)?;
         let mut depth = 0usize;
@@ -190,7 +192,7 @@ impl Vm {
     pub fn ordinary_set_inner(
         &mut self, obj: &mut JsObject, prop_name_si: u32, val: JsValue, receiver: JsValue, contract: SetContract,
         depth: usize,
-    ) -> Result<(), String> {
+    ) -> Result<(), VmError> {
         let strict = contract.strict;
         let builtin = contract.builtin;
         let use_frame_push = contract.use_frame_push;
@@ -285,7 +287,8 @@ impl Vm {
                     if receiver_is_obj {
                         return oxide_builtins_typed_arrays::typed_array::typed_array_element_set(
                             self, obj, index, val,
-                        );
+                        )
+                        .map_err(|e| e.into());
                     }
                     // 界判先于 receiver consult：越界直接返回零副作用（门
                     // 保证界内，此处为防御背板）。
@@ -304,11 +307,13 @@ impl Vm {
                         if let Some(index) = self.array_index_from_property_key(prop_name_si) {
                             return oxide_builtins_typed_arrays::typed_array::typed_array_element_set(
                                 self, obj, index, val,
-                            );
+                            )
+                            .map_err(|e| e.into());
                         }
                         return oxide_builtins_typed_arrays::typed_array::typed_array_numeric_key_convert_only(
                             self, obj, val,
-                        );
+                        )
+                        .map_err(|e| e.into());
                     }
                     return Ok(());
                 }
@@ -381,7 +386,8 @@ impl Vm {
                         unsafe { &mut *receiver_ptr },
                         prop_name_si,
                         val,
-                    );
+                    )
+                    .map_err(|e| e.into());
                 }
                 let existing_meta = PropOps::get_own_property_slot(self, receiver_obj, prop_name_si)
                     .and_then(|p| receiver_obj.prop_meta_at(p));
@@ -495,7 +501,8 @@ impl Vm {
                 unsafe { &mut *receiver_ptr },
                 prop_name_si,
                 val,
-            );
+            )
+            .map_err(|e| e.into());
         }
         // 数组索引增长（index >= 当前 length）过 length 可写性检查：与 define 侧
         // `define_array_index_element` 同序；length 不可写时严格抛 TypeError、
@@ -514,7 +521,7 @@ impl Vm {
     }
     pub fn set_array_length_value(
         &mut self, obj: &mut JsObject, val: JsValue, strict: bool, builtin: bool,
-    ) -> Result<(), String> {
+    ) -> Result<(), VmError> {
         // 可写位判定先于 ArrayLength：入口即不可写时不执行强转——用户强转副作用
         // 不触发，强转期抛出的自定义错误也不得穿透 kind。
         if !obj.is_length_writable() {
@@ -539,7 +546,7 @@ impl Vm {
         }
         if new_len as f64 != number_len {
             if builtin {
-                return Err(self.error_message_text("RangeError", "Invalid array length"));
+                return Err(self.error_message_text("RangeError", "Invalid array length").into());
             }
             return self.raise_range_error("Invalid array length");
         }
@@ -559,15 +566,15 @@ impl Vm {
         }
         Ok(())
     }
-    pub fn array_length_write_failure(&mut self, strict: bool, builtin: bool, msg: &str) -> Result<(), String> {
+    pub fn array_length_write_failure(&mut self, strict: bool, builtin: bool, msg: &str) -> Result<(), VmError> {
         if !strict {
             return Ok(());
         }
         self.write_protection_failure(builtin, msg)
     }
-    pub fn write_protection_failure(&mut self, builtin: bool, msg: &str) -> Result<(), String> {
+    pub fn write_protection_failure(&mut self, builtin: bool, msg: &str) -> Result<(), VmError> {
         if builtin {
-            Err(self.error_message_text("TypeError", msg))
+            Err(self.error_message_text("TypeError", msg).into())
         } else {
             self.raise_type_error(msg)
         }
@@ -586,7 +593,7 @@ impl Vm {
     }
     pub fn proxy_set_invariant_check(
         &mut self, target: JsValue, prop_name_si: u32, val: JsValue, builtin: bool,
-    ) -> Result<(), String> {
+    ) -> Result<(), VmError> {
         let Some((target_val, is_accessor, attrs, _, set)) = self.proxy_target_desc(target, prop_name_si) else {
             return Ok(());
         };
@@ -609,7 +616,7 @@ impl Vm {
     }
     pub fn proxy_get_invariant_check(
         &mut self, target: JsValue, prop_name_si: u32, trap_result: JsValue, builtin: bool,
-    ) -> Result<(), String> {
+    ) -> Result<(), VmError> {
         let Some((target_val, is_accessor, attrs, get, _)) = self.proxy_target_desc(target, prop_name_si) else {
             return Ok(());
         };
@@ -630,11 +637,11 @@ impl Vm {
         }
         Ok(())
     }
-    pub fn proxy_invariant_failure(&mut self, builtin: bool, msg: &str) -> Result<(), String> {
+    pub fn proxy_invariant_failure(&mut self, builtin: bool, msg: &str) -> Result<(), VmError> {
         if builtin {
             let exc = oxide_runtime_api::error::create_type_error(self, msg);
             self.last_uncaught_value = Some(exc);
-            Err(self.error_message_text("TypeError", msg))
+            Err(self.error_message_text("TypeError", msg).into())
         } else {
             self.raise_type_error(msg)
         }
@@ -642,13 +649,13 @@ impl Vm {
     pub fn proxy_define_invariant_check(
         &mut self, target: JsValue, prop_name_si: u32, attributes: PropAttributes, data: Option<(JsValue, bool)>,
         accessor: Option<(JsValue, JsValue)>,
-    ) -> Result<(), String> {
+    ) -> Result<(), VmError> {
         // SAFETY: target 由构造器校验为非空对象指针。
         let target_obj = unsafe { &*target.as_js_object_ptr() };
         let extensible = target_obj.is_extensible();
         let desc_configurable = attributes.configurable();
         let desc_enumerable = attributes.enumerable();
-        let fail = |msg: &str| Err(self.error_message_text("TypeError", msg));
+        let fail = |msg: &str| Err(self.error_message_text("TypeError", msg).into());
         match self.proxy_target_desc(target, prop_name_si) {
             None => {
                 if !extensible {
@@ -721,7 +728,7 @@ impl Vm {
     }
     pub fn proxy_receiver_own_descriptor(
         &mut self, receiver_proxy: &JsObject, prop_name_si: u32,
-    ) -> Result<Option<JsValue>, String> {
+    ) -> Result<Option<JsValue>, VmError> {
         let target = oxide_builtins_core::proxy::proxy_state_ref(receiver_proxy)
             .expect("状态盒")
             .target;
@@ -751,7 +758,7 @@ impl Vm {
             Ok(desc) => Ok(desc),
             Err(exc) => {
                 self.last_uncaught_value = Some(exc);
-                Err(self.error_message_text("Error", "deferred namespace evaluation failed"))
+                Err(self.error_message_text("Error", "deferred namespace evaluation failed").into())
             }
         }
     }
@@ -769,7 +776,7 @@ impl Vm {
         };
         (is_accessor, writable)
     }
-    pub fn is_extensible_through_proxy(&mut self, obj: &JsObject) -> Result<bool, String> {
+    pub fn is_extensible_through_proxy(&mut self, obj: &JsObject) -> Result<bool, VmError> {
         if !obj.is_proxy_obj() {
             return Ok(obj.is_extensible());
         }
@@ -795,7 +802,7 @@ impl Vm {
     }
     pub fn define_on_target_bool(
         &mut self, target: JsValue, prop_name_si: u32, val: JsValue, attrs: PropAttributes,
-    ) -> Result<bool, String> {
+    ) -> Result<bool, VmError> {
         // SAFETY: target 由构造器校验为非空对象指针。
         let target_obj = unsafe { &*target.as_js_object_ptr() };
         match PropOps::define_data_property(self, unsafe { &mut *target.as_js_object_ptr() }, prop_name_si, val, attrs)
@@ -813,7 +820,7 @@ impl Vm {
     }
     pub fn proxy_define_on_receiver(
         &mut self, receiver_proxy: &JsObject, prop_name_si: u32, val: JsValue, receiver_configurable: bool,
-    ) -> Result<bool, String> {
+    ) -> Result<bool, VmError> {
         let target = oxide_builtins_core::proxy::proxy_state_ref(receiver_proxy)
             .expect("状态盒")
             .target;
@@ -848,7 +855,7 @@ impl Vm {
     }
     pub fn proxy_create_data_property(
         &mut self, receiver_proxy: &JsObject, prop_name_si: u32, val: JsValue,
-    ) -> Result<bool, String> {
+    ) -> Result<bool, VmError> {
         let target = oxide_builtins_core::proxy::proxy_state_ref(receiver_proxy)
             .expect("状态盒")
             .target;
@@ -894,7 +901,7 @@ impl Vm {
     }
     pub fn set_to_receiver(
         &mut self, prop_name_si: u32, val: JsValue, receiver: JsValue, index: usize, builtin: bool,
-    ) -> Result<(), String> {
+    ) -> Result<(), VmError> {
         let receiver_ptr = receiver.as_js_object_ptr();
         if receiver_ptr.is_null() {
             return self.write_protection_failure(builtin, "Cannot set property on a primitive receiver");
@@ -912,7 +919,8 @@ impl Vm {
                 receiver_obj,
                 index as u32,
                 val,
-            );
+            )
+            .map_err(|e| e.into());
         }
         if let Some(pos) = PropOps::get_own_property_slot(self, receiver_obj, prop_name_si) {
             if let Some(meta) = receiver_obj.prop_meta_at(pos) {
@@ -937,42 +945,42 @@ impl Vm {
     pub(crate) fn define_array_index_element(
         &mut self, obj: &mut JsObject, index: u32, val: JsValue, attributes: PropAttributes, is_accessor: bool,
         get: JsValue, set: JsValue,
-    ) -> Result<(), String> {
+    ) -> Result<(), VmError> {
         let pos = index as usize;
         if pos > oxide_types::object::MAX_DENSE_PROPS {
-            return Err("array index out of dense range".to_string());
+            return Err("array index out of dense range".to_string().into());
         }
         // 数组 exotic [[DefineOwnProperty]]：索引达到/超过当前 length 时须增长 length，
         // length 不可写则拒绝；索引小于 length 的元素重定义不受此限。
         if pos as u32 >= obj.logical_len() && !obj.is_length_writable() {
-            return Err("cannot define property beyond non-writable length".to_string());
+            return Err("cannot define property beyond non-writable length".to_string().into());
         }
         // 新元素（越界或 hole 空洞）要求对象可扩展；已有元素重定义不受限（走下方
         // non-configurable 校验）。
         let is_new = pos >= obj.array_prop_count as usize || obj.prop_meta_at(pos).is_some_and(|m| m.is_hole());
         if is_new && !obj.is_extensible() {
-            return Err("object is not extensible".to_string());
+            return Err("object is not extensible".to_string().into());
         }
         let pos = pos as u32;
         if let Some(current) = obj.prop_meta_at(pos) {
             if !current.attributes.configurable() {
                 if current.is_accessor != is_accessor {
-                    return Err("cannot redefine non-configurable property".to_string());
+                    return Err("cannot redefine non-configurable property".to_string().into());
                 }
                 if current.attributes.enumerable() != attributes.enumerable() {
-                    return Err("cannot redefine non-configurable property".to_string());
+                    return Err("cannot redefine non-configurable property".to_string().into());
                 }
                 if current.attributes.configurable() != attributes.configurable() {
-                    return Err("cannot redefine non-configurable property".to_string());
+                    return Err("cannot redefine non-configurable property".to_string().into());
                 }
                 if is_accessor {
                     if current.get != get || current.set != set {
-                        return Err("cannot redefine non-configurable property".to_string());
+                        return Err("cannot redefine non-configurable property".to_string().into());
                     }
                 } else if !current.attributes.writable()
                     && (attributes.writable() || !coercion::same_value(obj.get_prop_at(pos), val))
                 {
-                    return Err("cannot redefine non-configurable property".to_string());
+                    return Err("cannot redefine non-configurable property".to_string().into());
                 }
             }
         }
@@ -987,11 +995,13 @@ impl Vm {
     }
     pub fn define_array_length(
         &mut self, obj: &mut JsObject, val: JsValue, attributes: PropAttributes,
-    ) -> Result<(), String> {
+    ) -> Result<(), VmError> {
         // BigInt 无 ToNumber 语义（ToNumber(BigInt) 抛 TypeError）：在强转前拦截，
         // 避免通用 to_number 的近似分支把 1n 当作 1.0 接受。
         if val.is_bigint() {
-            return Err(self.error_message_text("TypeError", "Cannot convert a BigInt value to a number"));
+            return Err(self
+                .error_message_text("TypeError", "Cannot convert a BigInt value to a number")
+                .into());
         }
 
         // [[Value]] 两次强转都要实际执行（可触发用户代码），且须早于描述符校验；
@@ -1014,16 +1024,16 @@ impl Vm {
             }
         };
         if new_len as f64 != number_len {
-            return Err(self.error_message_text("RangeError", "Invalid array length"));
+            return Err(self.error_message_text("RangeError", "Invalid array length").into());
         }
 
         let old_logical = obj.logical_len();
         // 当前 length 是不可配置、不可枚举的数据属性；writable 由冻结标志与独立位决定。
         if attributes.configurable() || attributes.enumerable() {
-            return Err("cannot redefine non-configurable property".to_string());
+            return Err("cannot redefine non-configurable property".to_string().into());
         }
         if !obj.is_length_writable() && (attributes.writable() || new_len != old_logical) {
-            return Err("cannot redefine non-configurable property".to_string());
+            return Err("cannot redefine non-configurable property".to_string().into());
         }
 
         // 收缩按 ArraySetLength 删除循环语义求目标长度（部分截断 / 完整截断）。
@@ -1034,7 +1044,7 @@ impl Vm {
         obj.bump_generation();
 
         if target_len != new_len {
-            return Err("cannot redefine non-configurable property".to_string());
+            return Err("cannot redefine non-configurable property".to_string().into());
         }
         Ok(())
     }
@@ -1438,7 +1448,7 @@ mod tests {
         let err = vm
             .set_array_length_value(unsafe { &mut *a.as_js_object_ptr() }, JsValue::int(1), true, true)
             .expect_err("截断被阻挡");
-        assert!(err.starts_with("TypeError"), "阻挡截断须按 TypeError 失败，实际: {err}");
+        assert!(err.to_string().starts_with("TypeError"), "阻挡截断须按 TypeError 失败，实际: {err}");
         let obj = unsafe { &*a.as_js_object_ptr() };
         assert_eq!(obj.logical_len(), 2_000_001, "length 不变");
         assert_eq!(PropOps::ordinary_get(&mut vm, obj, si, a).expect("get"), JsValue::int(1));
@@ -1471,7 +1481,7 @@ mod tests {
         let err = vm
             .set_array_length_value(unsafe { &mut *a.as_js_object_ptr() }, JsValue::int(1), true, true)
             .expect_err("截断被阻挡");
-        assert!(err.starts_with("TypeError"), "阻挡截断须按 TypeError 失败，实际: {err}");
+        assert!(err.to_string().starts_with("TypeError"), "阻挡截断须按 TypeError 失败，实际: {err}");
         let obj = unsafe { &*a.as_js_object_ptr() };
         assert_eq!(obj.logical_len(), 2_000_001, "length 取命名阻挡点 + 1");
         assert_eq!(
@@ -1595,7 +1605,7 @@ mod tests {
             PropAttributes::new(false, false, false),
         )
         .expect_err("数组 length 禁转访问器");
-        assert!(err.contains("cannot redefine"), "实际: {err}");
+        assert!(err.to_string().contains("cannot redefine"), "实际: {err}");
         let obj = unsafe { &*a.as_js_object_ptr() };
         assert_eq!(obj.logical_len(), 1, "length 不变");
     }
@@ -1616,7 +1626,7 @@ mod tests {
             PropAttributes::new(false, false, false),
         )
         .expect_err("字符串 length 不可重定义");
-        assert!(err.contains("cannot redefine"), "实际: {err}");
+        assert!(err.to_string().contains("cannot redefine"), "实际: {err}");
         let obj = unsafe { &*boxed.as_js_object_ptr() };
         assert_eq!(
             PropOps::ordinary_get(&mut vm, obj, length_si, boxed).expect("get"),

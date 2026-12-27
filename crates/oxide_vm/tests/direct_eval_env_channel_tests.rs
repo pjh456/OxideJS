@@ -593,7 +593,10 @@ fn assert_collision(source: &str, name: &str) {
         Err(e) => e,
     };
     assert!(
-        err.contains("SyntaxError") && err.contains(&format!("Identifier '{name}' has already been declared")),
+        err.to_string().contains("SyntaxError")
+            && err
+                .to_string()
+                .contains(&format!("Identifier '{name}' has already been declared")),
         "expected SyntaxError Identifier '{name}' has already been declared, got {err:?}\nsource: {source}"
     );
 }
@@ -856,7 +859,8 @@ fn eval_script_frame_tdz_read_via_inner_eval() {
         Err(e) => e,
     };
     assert!(
-        err.contains("ReferenceError") && err.contains("Cannot access 'zz' before initialization"),
+        err.to_string().contains("ReferenceError")
+            && err.to_string().contains("Cannot access 'zz' before initialization"),
         "expected ReferenceError Cannot access 'zz' before initialization, got {err:?}\nsource: {source}"
     );
 }
@@ -938,11 +942,12 @@ fn with_chain_eval_captured_tdz_message_uses_lexical_name() {
         Err(e) => e,
     };
     assert!(
-        err.contains("ReferenceError") && err.contains("Cannot access 'g' before initialization"),
+        err.to_string().contains("ReferenceError")
+            && err.to_string().contains("Cannot access 'g' before initialization"),
         "expected ReferenceError Cannot access 'g' before initialization, got {err:?}\nsource: {source}"
     );
     assert!(
-        !err.contains("@@with"),
+        !err.to_string().contains("@@with"),
         "internal with name leaked into TDZ message: {err:?}\nsource: {source}"
     );
 }

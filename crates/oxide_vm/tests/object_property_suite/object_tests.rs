@@ -100,7 +100,7 @@ fn eval_dynamic_key_compound_exp_uses_rhs() {
     assert_eq!(eval("var o={a:5n}; var k='a'; o[k]**=3n, o.a"), "BigInt(125)");
     // 负 BigInt 指数抛 RangeError；BigInt/Number 混合抛 TypeError。
     let err = eval("var o={a:5n}; var k='a'; o[k]**=-1n");
-    assert!(err.contains("RangeError"), "expected RangeError, got: {err}");
+    assert!(err.to_string().contains("RangeError"), "expected RangeError, got: {err}");
     let err2 = eval("var o={a:5}; var k='a'; o[k]**=2n");
     assert!(err2.contains("TypeError"), "expected TypeError, got: {err2}");
     // 求值序：先读旧值再求值 RHS——RHS 副作用改写属性不影响被求幂的旧值。

@@ -53,7 +53,7 @@ fn fn_decl_data_writable_nonenumerable_nonconfigurable_throws_preserves() {
     let phase1 =
         "Object.defineProperty(globalThis, 'f', {value: 0, writable: true, enumerable: false, configurable: false})";
     let err = phase2_err_text(phase1, "function f(){ return 1; }");
-    assert!(err.contains("TypeError"), "声明应抛 TypeError，实际: {err}");
+    assert!(err.to_string().contains("TypeError"), "声明应抛 TypeError，实际: {err}");
     assert_eq!(
         phase2_err_then_probe(
             phase1,
@@ -74,7 +74,7 @@ fn fn_decl_data_nowritable_enumerable_nonconfigurable_throws() {
         "Object.defineProperty(globalThis, 'f', {value: 0, writable: false, enumerable: true, configurable: false})",
         "function f(){}",
     );
-    assert!(err.contains("TypeError"), "声明应抛 TypeError，实际: {err}");
+    assert!(err.to_string().contains("TypeError"), "声明应抛 TypeError，实际: {err}");
 }
 
 #[test]
@@ -83,7 +83,7 @@ fn fn_decl_three_constant_shape_user_name_throws_preserves() {
     let phase1 =
         "Object.defineProperty(globalThis, 'f', {value: 0, writable: false, enumerable: false, configurable: false})";
     let err = phase2_err_text(phase1, "function f(){}");
-    assert!(err.contains("TypeError"), "声明应抛 TypeError，实际: {err}");
+    assert!(err.to_string().contains("TypeError"), "声明应抛 TypeError，实际: {err}");
     assert_eq!(
         phase2_err_then_probe(
             phase1,
@@ -103,7 +103,7 @@ fn fn_decl_accessor_nonconfigurable_throws() {
         "Object.defineProperty(globalThis, 'f', {get: function () { return 1; }, set: function (v) {}, enumerable: true, configurable: false})",
         "function f(){}",
     );
-    assert!(err.contains("TypeError"), "声明应抛 TypeError，实际: {err}");
+    assert!(err.to_string().contains("TypeError"), "声明应抛 TypeError，实际: {err}");
 }
 
 #[test]
@@ -153,7 +153,7 @@ fn fn_decl_nonextensible_global_throws_no_partial_binding() {
     // 名缺失 ∧ 全局不可扩展：CanDeclareGlobalFunction 缺失分支抛 TypeError；
     // 同脚本 var 名不进序言（检查先于任何绑定实例化）。
     let err = phase2_err_text("Object.preventExtensions(globalThis)", "var marker; function f(){ return 1; }");
-    assert!(err.contains("TypeError"), "声明应抛 TypeError，实际: {err}");
+    assert!(err.to_string().contains("TypeError"), "声明应抛 TypeError，实际: {err}");
     assert_eq!(
         phase2_err_then_probe(
             "Object.preventExtensions(globalThis)",
@@ -173,7 +173,7 @@ fn fn_decl_nonconfigurable_sloppy_no_partial_var_binding() {
     let phase1 =
         "Object.defineProperty(globalThis, 'f', {value: 1, writable: false, enumerable: false, configurable: false})";
     let err = phase2_err_text(phase1, "var shouldNotBeDefined; function f(){ return 1; }");
-    assert!(err.contains("TypeError"), "声明应抛 TypeError，实际: {err}");
+    assert!(err.to_string().contains("TypeError"), "声明应抛 TypeError，实际: {err}");
     assert_eq!(
         phase2_err_then_probe(
             phase1,
@@ -191,7 +191,7 @@ fn fn_decl_nonconfigurable_strict_same_throw() {
     let phase1 =
         "Object.defineProperty(globalThis, 'f', {value: 1, writable: false, enumerable: false, configurable: false})";
     let err = phase2_err_text(phase1, "'use strict'; var shouldNotBeDefined; function f(){ return 1; }");
-    assert!(err.contains("TypeError"), "strict 声明应抛 TypeError，实际: {err}");
+    assert!(err.to_string().contains("TypeError"), "strict 声明应抛 TypeError，实际: {err}");
     assert_eq!(
         phase2_err_then_probe(
             phase1,
@@ -212,9 +212,9 @@ fn fn_decl_multi_name_error_identity_is_last_declared() {
          Object.defineProperty(globalThis, 'b', {value: 2, writable: true, enumerable: false, configurable: false})",
         "function a(){ return 1; } function b(){ return 2; }",
     );
-    assert!(err.contains("TypeError"), "应抛 TypeError，实际: {err}");
-    assert!(err.contains("'b'"), "错误身份应为源序最后声明者 b，实际: {err}");
-    assert!(!err.contains("'a'"), "错误身份不应为源序首声明者 a，实际: {err}");
+    assert!(err.to_string().contains("TypeError"), "应抛 TypeError，实际: {err}");
+    assert!(err.to_string().contains("'b'"), "错误身份应为源序最后声明者 b，实际: {err}");
+    assert!(!err.to_string().contains("'a'"), "错误身份不应为源序首声明者 a，实际: {err}");
 }
 
 // ── 双形回归：新建描述符 + var 臂既有属性零动作锁定 ──

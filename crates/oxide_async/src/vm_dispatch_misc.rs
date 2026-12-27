@@ -5,6 +5,7 @@ use crate::vm::{
 use crate::PropOps;
 use oxide_runtime_api::is_callable;
 use oxide_runtime_api::{push_units_to, to_boolean, to_units_full, HostCalls, HostProperties};
+use oxide_types::error::VmError;
 use oxide_types::object::{JsObject, PropAttributes};
 use oxide_types::private_key::{
     encode_symbol_key, int_key_value, is_int_key, is_private_name_key, is_symbol_key, make_int_key, INT_KEY_COUNT,
@@ -33,7 +34,7 @@ pub enum DisposePhase {
 }
 
 impl Vm {
-    pub fn dispatch_new_expression(&mut self, rd: usize, a: usize, b: usize) -> Result<bool, String> {
+    pub fn dispatch_new_expression(&mut self, rd: usize, a: usize, b: usize) -> Result<bool, VmError> {
         let constructor_reg = a;
         let first_arg_reg = b as u8;
         vm_trace!("NEW_EXPRESSION rd={}", rd);
@@ -112,7 +113,7 @@ impl Vm {
     pub fn dispatch_new_target(
         &mut self, ctor_obj: &JsObject, constructor: JsValue, new_target: JsValue, rd: usize, args: &[JsValue],
         call_window: u8,
-    ) -> Result<bool, String> {
+    ) -> Result<bool, VmError> {
         // Proxy [[Construct]]：construct trap 权威（target, argumentsList,
         // newTarget）；trap 缺失落穿 target 的普通 [[Construct]] 路径。
         if ctor_obj.is_proxy_obj() {
@@ -164,7 +165,7 @@ impl Vm {
                     let exc = self
                         .last_uncaught_value
                         .take()
-                        .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &err));
+                        .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &err.to_string()));
                     self.exception_value = Some(exc);
                     self.pending_error_kind = Some(self.thrown_error_kind(exc));
                     return self.unwind().map(|_| true);
@@ -215,11 +216,11 @@ impl Vm {
                 Some(m) => m,
                 None => {
                     // 上界取构造器自身代际平表长度（跨 run 调用时可异于当前代际）。
-                    return Err(format!(
+                    return Err(VmError::Internal(format!(
                         "NEW_EXPRESSION: sub_module_index {} out of bounds (max {})",
                         sub_idx,
                         self.tables.get(&ctor_obj.table_gen()).map(|t| t.modules.len()).unwrap_or(0)
-                    ));
+                    )));
                 }
             };
             // 生成器函数不是构造器：`new g()` 抛 TypeError。
@@ -275,7 +276,7 @@ impl Vm {
     pub(crate) fn dispatch_new_bound(
         &mut self, rd: usize, wrapper_val: JsValue, new_obj: *mut JsObject, mut call_args: Vec<JsValue>,
         call_window: u8,
-    ) -> Result<bool, String> {
+    ) -> Result<bool, VmError> {
         // 逐层解包 bound 链，绑定实参前置拼接。
         let mut target_val = wrapper_val;
         loop {
@@ -329,7 +330,7 @@ impl Vm {
                     let exc = self
                         .last_uncaught_value
                         .take()
-                        .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &err));
+                        .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &err.to_string()));
                     self.exception_value = Some(exc);
                     self.pending_error_kind = Some(self.thrown_error_kind(exc));
                     return self.unwind().map(|_| true);
@@ -394,7 +395,7 @@ impl Vm {
         }
     }
 
-    pub fn dispatch_template_str(&mut self, rd: usize) -> Result<(), String> {
+    pub fn dispatch_template_str(&mut self, rd: usize) -> Result<(), VmError> {
         vm_trace!("TEMPLATE_STR rd={}", rd);
         let header = self.bytecode[self.pc];
         self.pc += 1;
@@ -428,7 +429,7 @@ impl Vm {
                             }
                             units.extend(seg_units);
                         }
-                        Err(e) => return self.raise_call_error(&e).map(|_| ()),
+                        Err(e) => return self.raise_call_error(&e.into()).map(|_| ()),
                     }
                 } else {
                     // 原始值直写结果缓冲，免中间 String。
@@ -451,7 +452,7 @@ impl Vm {
         Ok(())
     }
 
-    pub fn dispatch_instanceof(&mut self, rd: usize, a: usize, b: usize) -> Result<(), String> {
+    pub fn dispatch_instanceof(&mut self, rd: usize, a: usize, b: usize) -> Result<(), VmError> {
         vm_trace!("INSTANCEOF rd={}", rd);
         let lhs_val = self.regs[a];
         let rhs_val = self.regs[b];
@@ -535,7 +536,7 @@ impl Vm {
         Ok(())
     }
 
-    pub fn dispatch_in(&mut self, rd: usize, a: usize, b: usize) -> Result<(), String> {
+    pub fn dispatch_in(&mut self, rd: usize, a: usize, b: usize) -> Result<(), VmError> {
         vm_trace!("IN rd={}", rd);
         let key_val = self.regs[a];
         let obj_ptr = self.regs[b].as_object_ptr() as *mut JsObject;
@@ -551,7 +552,7 @@ impl Vm {
         Ok(())
     }
 
-    pub fn dispatch_for_in_init(&mut self, a: usize) -> Result<(), String> {
+    pub fn dispatch_for_in_init(&mut self, a: usize) -> Result<(), VmError> {
         vm_trace!("FOR_IN_INIT r{}={:?}", a, self.regs[a]);
         let mut obj_val = self.regs[a];
         if obj_val.is_null() || obj_val.is_undefined() {
@@ -571,7 +572,7 @@ impl Vm {
         if !obj_ptr.is_null() {
             let obj = unsafe { &*obj_ptr };
             if let Err(msg) = self.ensure_deferred_ns_evaluation(obj, None) {
-                self.raise_call_error(&msg)?;
+                self.raise_call_error(&msg.into())?;
                 return Ok(());
             }
         }
@@ -742,7 +743,7 @@ impl Vm {
         Ok(())
     }
 
-    pub fn dispatch_for_in_next(&mut self, rd: usize) -> Result<(), String> {
+    pub fn dispatch_for_in_next(&mut self, rd: usize) -> Result<(), VmError> {
         vm_trace!("FOR_IN_NEXT rd={}", rd);
         let iter_ptr = self.iters.last_for_in();
         if iter_ptr.is_null() {
@@ -807,7 +808,7 @@ impl Vm {
     /// - 释放栈截断到水位、水位栈弹出；释放方法是任意 JS 调用（可再入，
     ///   嵌套 using 声明会在其内再压释放栈）。
     /// - 有合并错误时改写 `exception_value`/`pending_error_kind` 并触发 `unwind`。
-    pub fn dispatch_dispose_pop(&mut self) -> Result<(), String> {
+    pub fn dispatch_dispose_pop(&mut self) -> Result<(), VmError> {
         // 重入守卫：只拦 unwind 重入（同一水位被重复弹出），嵌套作用域的 DISPOSE_POP
         // 照常执行（弹自己的水位、释放自己的资源）。
         if self.disposing && self.active_dispose_mark == self.dispose_marks.last().copied() {
@@ -879,7 +880,7 @@ impl Vm {
     /// - 挂起路径基线水位暂不弹（恢复续循环后统一弹）。
     pub fn dispose_above_core(
         &mut self, depth: usize, kind: DisposeResumeKind, seed: Option<JsValue>,
-    ) -> Result<DisposePhase, String> {
+    ) -> Result<DisposePhase, VmError> {
         if self.disposing {
             return Ok(DisposePhase::Clean);
         }
@@ -928,14 +929,14 @@ impl Vm {
     /// 异常穿越释放：逆序释放 `depth` 以上资源。在途异常作 completion 种子（被折叠
     /// 进 suppressed）。挂起时携 `Unwind(handler)`（handler 已弹出，恢复时重压再入
     /// unwind）。
-    pub fn dispose_above(&mut self, depth: usize, handler: Option<TryHandler>) -> Result<DisposePhase, String> {
+    pub fn dispose_above(&mut self, depth: usize, handler: Option<TryHandler>) -> Result<DisposePhase, VmError> {
         self.dispose_above_core(depth, DisposeResumeKind::Unwind(handler), self.exception_value)
     }
 
     /// 释放栈顶部 `n` 条资源（逃出释放：return/break/continue 完成值逃出作用域时
     /// 逆序释放被逃出的资源）。`n` 超过栈长时按全量释放。在途 completion 初值为
     /// None（完成值非 throw），挂起时携 `Escape(completion)` 供恢复后执行。
-    pub fn dispose_top_n(&mut self, n: usize, completion: Completion) -> Result<DisposePhase, String> {
+    pub fn dispose_top_n(&mut self, n: usize, completion: Completion) -> Result<DisposePhase, VmError> {
         let depth = self.dispose_stack.len().saturating_sub(n);
         self.dispose_above_core(depth, DisposeResumeKind::Escape(completion), None)
     }
@@ -954,7 +955,7 @@ impl Vm {
     /// - 取方法 / 调用方法任一步抛错均归入 `Err`（getter 抛错与调用抛错同处置）。
     /// - 异步提示恒挂起：方法未定义时结果取 undefined，仍经 PromiseResolve 包成新
     ///   promise 让出一次微任务（规范 `await using` 的 Await 步无条件执行）。
-    fn dispose_value(&mut self, value: JsValue, hint: u16) -> Result<DisposeOutcome, String> {
+    fn dispose_value(&mut self, value: JsValue, hint: u16) -> Result<DisposeOutcome, VmError> {
         // 取方法抛错（getter 抛错）归入 Err 结局（合并进链）。
         let method = match self.lookup_dispose_method(value, hint) {
             Ok(m) => m,
@@ -1023,7 +1024,7 @@ impl Vm {
     /// - 异步生成器派发（`async_gen_dispatch`）走异步生成器状态盒与结算闭包，置
     ///   `async_gen_suspended`；普通异步函数走异步上下文，置 `async_suspended`。
     /// - 无对应上下文（非异步上下文内的异步释放）返回 Err，不静默降级。
-    fn register_dispose_suspend(&mut self, promise: JsValue) -> Result<(), String> {
+    fn register_dispose_suspend(&mut self, promise: JsValue) -> Result<(), VmError> {
         if self.async_gen_dispatch {
             let Some(ctx) = self.async_gen_context else {
                 return Err("async dispose in async generator without context".into());
@@ -1046,13 +1047,13 @@ impl Vm {
 
     /// 释放路径抛错时恢复原始异常值（经 `last_uncaught_value`，无则按错误文本建
     /// 普通 Error）。
-    fn dispose_exc(&mut self, e: String) -> JsValue {
+    fn dispose_exc(&mut self, e: VmError) -> JsValue {
         self.last_uncaught_value
             .take()
-            .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e))
+            .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e.to_string()))
     }
 
-    pub fn dispatch_for_of_init(&mut self, a: usize) -> Result<(), String> {
+    pub fn dispatch_for_of_init(&mut self, a: usize) -> Result<(), VmError> {
         vm_trace!("FOR_OF_INIT r{}={:?}", a, self.regs[a]);
         let iterable = self.regs[a];
         let pc_before = self.pc;
@@ -1089,7 +1090,7 @@ impl Vm {
 
     /// for-await-of 初始化：按 GetAsyncIterator 协议取异步迭代器（缺失 `@@asyncIterator`
     /// 时回退同步迭代器并包 AsyncFromSyncIterator），压入 for-of 迭代器栈。
-    pub fn dispatch_for_await_of_init(&mut self, a: usize) -> Result<(), String> {
+    pub fn dispatch_for_await_of_init(&mut self, a: usize) -> Result<(), VmError> {
         vm_trace!("FOR_AWAIT_OF_INIT r{}={:?}", a, self.regs[a]);
         let iterable = self.regs[a];
         match crate::async_from_sync::make_async_iterator(self, iterable) {
@@ -1108,7 +1109,7 @@ impl Vm {
 
     /// for-await-of 步进：调用迭代器 `next()`，把返回的 promise 写入 rd。
     /// 随后的 `AWAIT` 负责挂起等待；next() 抛出时弹出迭代器并透传（与同步 for-of 一致）。
-    pub fn dispatch_for_await_of_next(&mut self, rd: usize) -> Result<(), String> {
+    pub fn dispatch_for_await_of_next(&mut self, rd: usize) -> Result<(), VmError> {
         vm_trace!("FOR_AWAIT_OF_NEXT rd={}", rd);
         self.last_uncaught_value = None;
         let Some(iterator) = self.iters.last_for_of() else {
@@ -1133,7 +1134,7 @@ impl Vm {
 
     /// for-await-of 步进完成检查：读取 `AWAIT` 恢复值（a 槽，即迭代器结果对象）的
     /// `done`，写入本迭代器条目结果并把 `!done` 写 rd（供 JMP_IF_FALSE 分支）。
-    pub fn dispatch_for_await_of_done(&mut self, rd: usize, a: usize) -> Result<(), String> {
+    pub fn dispatch_for_await_of_done(&mut self, rd: usize, a: usize) -> Result<(), VmError> {
         vm_trace!("FOR_AWAIT_OF_DONE rd={} r{}={:?}", rd, a, self.regs[a]);
         let result = self.regs[a];
         if !result.is_object() {
@@ -1152,7 +1153,7 @@ impl Vm {
 
     /// for-await-of 收尾：迭代器自然 done 时跳过；否则执行异步 IteratorClose——
     /// 调用 `return()`，其返回的 promise 经 await 挂起，恢复后继续循环后的指令。
-    pub fn dispatch_for_await_of_close(&mut self) -> Result<(), String> {
+    pub fn dispatch_for_await_of_close(&mut self) -> Result<(), VmError> {
         vm_trace!("FOR_AWAIT_OF_CLOSE");
         let Some(entry) = self.iters.pop_for_of() else {
             return Ok(());
@@ -1195,7 +1196,7 @@ impl Vm {
         self.perform_await(inner)
     }
 
-    pub fn dispatch_for_of_done(&mut self, rd: usize) -> Result<(), String> {
+    pub fn dispatch_for_of_done(&mut self, rd: usize) -> Result<(), VmError> {
         vm_trace!("FOR_OF_DONE rd={}", rd);
         let Some(iterator) = self.iters.last_for_of() else {
             return Err("FOR_OF_DONE without active iterator".into());
@@ -1266,7 +1267,7 @@ impl Vm {
         Ok(())
     }
 
-    pub fn dispatch_for_of_next(&mut self, rd: usize) -> Result<(), String> {
+    pub fn dispatch_for_of_next(&mut self, rd: usize) -> Result<(), VmError> {
         vm_trace!("FOR_OF_NEXT rd={}", rd);
         self.last_uncaught_value = None;
         // 快路径：元素值由前一次 DONE 快步产出，直写寄存器。
@@ -1292,16 +1293,16 @@ impl Vm {
     /// next()/value 访问抛出：经 unwind 走异常展开，使外围 try/catch 能捕获，并尽可能
     /// 重新抛出原始值。按 ECMA-262，next() 抛出时不会经 return() 关闭迭代器——
     /// 先弹出它，使展开时的 IteratorClose 遍历跳过该迭代器。
-    fn throw_for_of_error(&mut self, msg: String) -> Result<(), String> {
+    fn throw_for_of_error(&mut self, msg: VmError) -> Result<(), VmError> {
         let exc = match self.last_uncaught_value.take() {
             Some(v) => v,
-            None => oxide_runtime_api::error::create_from_text(self, &msg),
+            None => oxide_runtime_api::error::create_from_text(self, &msg.to_string()),
         };
         self.throw_for_of_error_value(exc)
     }
 
     /// 以指定异常值展开（慢路径文本重建与快路径原值透传共用）。
-    fn throw_for_of_error_value(&mut self, exc: JsValue) -> Result<(), String> {
+    fn throw_for_of_error_value(&mut self, exc: JsValue) -> Result<(), VmError> {
         self.iters.pop_for_of();
         self.exception_value = Some(exc);
         self.pending_error_kind = Some(self.thrown_error_kind(exc));
@@ -1317,17 +1318,17 @@ impl Vm {
     /// 直接 unwind 而非经 raise_call_error：后者以 native_call_depth 门控展开，
     /// 异步函数恢复期深度恒大于零会误判为不展开，使异常绕过循环内 catch 直接
     /// 拒绝 capability promise。
-    fn throw_for_of_close_error(&mut self, msg: &str) -> Result<(), String> {
+    fn throw_for_of_close_error(&mut self, msg: &VmError) -> Result<(), VmError> {
         let exc = self
             .last_uncaught_value
             .take()
-            .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, msg));
+            .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &msg.to_string()));
         self.exception_value = Some(exc);
         self.pending_error_kind = Some(self.thrown_error_kind(exc));
         self.unwind()
     }
 
-    pub fn dispatch_for_of_close(&mut self) -> Result<(), String> {
+    pub fn dispatch_for_of_close(&mut self) -> Result<(), VmError> {
         vm_trace!("FOR_OF_CLOSE");
         let Some(entry) = self.iters.pop_for_of() else {
             return Ok(());
@@ -1355,7 +1356,7 @@ impl Vm {
     /// - `suppress_return_error` 为 true 时表示正在展开某个外围突然完成：return() 的
     ///   自身结果被丢弃，并保留在途异常跨调用存活。
     /// - 为 false 时（正常 for-of 退出）return() 的错误向外传播。
-    pub fn close_for_of_iterator(&mut self, iterator: JsValue, suppress_return_error: bool) -> Result<(), String> {
+    pub fn close_for_of_iterator(&mut self, iterator: JsValue, suppress_return_error: bool) -> Result<(), VmError> {
         if !iterator.is_object() {
             return Ok(());
         }
@@ -1412,7 +1413,7 @@ impl Vm {
         }
     }
 
-    pub fn dispatch_rest_object(&mut self, rd: usize, a: usize, b: usize) -> Result<(), String> {
+    pub fn dispatch_rest_object(&mut self, rd: usize, a: usize, b: usize) -> Result<(), VmError> {
         vm_trace!("REST_OBJECT rd={}", rd);
         // ext 字（excluded 常量下标）在任何路径都先消费，防止 ToObject 早返回后
         // pc 错位把 ext 字当下一条指令解码（曾误读成 UNSPILL slot）。
@@ -1545,7 +1546,7 @@ impl Vm {
     ///
     /// # 副作用
     /// - 原地修改 rd 指向的对象；取值可能触发 getter 并抛异常（异常传播）
-    pub fn dispatch_spread_object(&mut self, rd: usize, a: usize) -> Result<(), String> {
+    pub fn dispatch_spread_object(&mut self, rd: usize, a: usize) -> Result<(), VmError> {
         vm_trace!("SPREAD_OBJECT rd={}", rd);
         let target_val = self.regs[rd];
         let src = self.regs[a];
@@ -1614,7 +1615,7 @@ impl Vm {
     /// # 副作用
     /// - 首次构建时分配 cooked/raw 数组并写入 `template_objects` 缓存（GC 根）；
     ///   缓存命中时零分配。
-    pub fn dispatch_get_template_object(&mut self, rd: usize) -> Result<(), String> {
+    pub fn dispatch_get_template_object(&mut self, rd: usize) -> Result<(), VmError> {
         vm_trace!("GET_TEMPLATE_OBJECT rd={}", rd);
         let n = self.bytecode[self.pc] as usize;
         self.pc += 1;

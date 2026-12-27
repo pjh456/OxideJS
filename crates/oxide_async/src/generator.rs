@@ -11,6 +11,7 @@ use oxide_builtins_iterators::iterator::make_iter_result;
 use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
 use oxide_runtime_api::is_callable;
 use oxide_runtime_api::{to_boolean, NativeResult};
+use oxide_types::error::VmError;
 use oxide_types::object::{JsObject, NativeFnPtr};
 use oxide_types::value::JsValue;
 
@@ -66,7 +67,7 @@ impl Vm {
     /// （GetPrototypeFromConstructor 语义，`default-proto`/`prototype-value` 测试）。
     pub fn create_generator_object(
         &mut self, callee: JsValue, this_value: JsValue, args: &[JsValue],
-    ) -> Result<JsValue, String> {
+    ) -> Result<JsValue, VmError> {
         let gen_proto_val = JsValue::from_js_object(self.realm.generator_proto.borrow().as_ptr() as *mut JsObject);
         let obj = self.alloc_object(JsObject::new_empty(EMPTY_SHAPE_ID, gen_proto_val));
         let obj_ref = unsafe { &mut *obj };
@@ -106,7 +107,7 @@ impl Vm {
     /// # 副作用
     /// - 生成器对象状态从 `New` 转为 `Suspended`（body 起点）。
     /// - 参数默认值的副作用、`arguments` 创建、解构的迭代副作用在调用时刻完成。
-    fn initialize_generator(&mut self, gen_val: JsValue) -> Result<(), String> {
+    fn initialize_generator(&mut self, gen_val: JsValue) -> Result<(), VmError> {
         let state_ptr = self.generator_state_ptr(gen_val);
         let saved = self.save_inline_state(256);
         self.generator_suspended = None;
@@ -153,7 +154,7 @@ impl Vm {
             Ok(v) => {
                 oxide_runtime_api::error::create_from_text(self, &format!("generator initialization failed: {v:?}"))
             }
-            Err(e) => oxide_runtime_api::error::create_from_text(self, &e),
+            Err(e) => oxide_runtime_api::error::create_from_text(self, &e.to_string()),
         });
         let kind = self.thrown_error_kind(exc);
         unsafe { (*state_ptr).phase = GeneratorPhase::Completed };
@@ -179,7 +180,7 @@ impl Vm {
     /// # 副作用
     /// - 修改生成器对象 `native_data` 中的快照。
     /// - 嵌套 dispatch 期间 VM 完全被生成器状态占据。
-    pub fn resume_generator(&mut self, gen_val: JsValue, mode: GeneratorResumeMode) -> Result<GeneratorStep, String> {
+    pub fn resume_generator(&mut self, gen_val: JsValue, mode: GeneratorResumeMode) -> Result<GeneratorStep, VmError> {
         if !gen_val.is_object() {
             let err = oxide_runtime_api::error::create_type_error(self, "Generator methods called on non-object");
             return Ok(GeneratorStep::Thrown { value: err });
@@ -261,7 +262,7 @@ impl Vm {
                         let exc = self
                             .last_uncaught_value
                             .take()
-                            .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e));
+                            .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e.to_string()));
                         self.restore_inline_state(saved);
                         self.native_call_depth -= 1;
                         let state = unsafe { &mut *state_ptr };
@@ -374,7 +375,7 @@ impl Vm {
                 let exc = self
                     .last_uncaught_value
                     .take()
-                    .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e));
+                    .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e.to_string()));
                 let state = unsafe { &mut *state_ptr };
                 state.phase = GeneratorPhase::Completed;
                 state.result = JsValue::undefined();
@@ -395,7 +396,7 @@ impl Vm {
     /// # 副作用
     /// - 内层 next 同步执行，可能压入/弹出调用帧。
     /// - 挂起时设置 `delegated_iterator`，由 snapshot_generator 存入生成器状态。
-    pub fn dispatch_yield_star(&mut self, rd: usize) -> Result<YieldStarOutcome, String> {
+    pub fn dispatch_yield_star(&mut self, rd: usize) -> Result<YieldStarOutcome, VmError> {
         // 异步生成器委托走异步迭代协议（GetAsyncIterator + promise 结算），
         // 同步路径原样保留。
         if self.async_gen_dispatch {
@@ -406,7 +407,7 @@ impl Vm {
             Ok(it) => it,
             Err(exc) => {
                 self.last_uncaught_value = Some(exc);
-                return self.yield_star_raise(String::new());
+                return self.yield_star_raise(String::new().into());
             }
         };
         let iter_obj = unsafe { &*iterator.as_js_object_ptr() };
@@ -421,10 +422,11 @@ impl Vm {
                 Err(e) => return self.yield_star_raise(e),
             }
         } else {
-            return self.yield_star_raise(self.error_message_text("TypeError", "iterator.next is not callable"));
+            return self.yield_star_raise(self.error_message_text("TypeError", "iterator.next is not callable").into());
         };
         if !result.is_object() {
-            return self.yield_star_raise(self.error_message_text("TypeError", "iterator result is not an object"));
+            return self
+                .yield_star_raise(self.error_message_text("TypeError", "iterator result is not an object").into());
         }
         let result_obj = unsafe { &*result.as_js_object_ptr() };
         let done_si = self.kernel_core.perm_interner().intern("done").0;
@@ -465,13 +467,13 @@ impl Vm {
     /// - 内层 next 同步执行，可能压入/弹出调用帧。
     /// - 登记步进取续闭包（微任务队列 GC 根持有）。
     /// - 置 `delegated_iterator`、`delegate_pending` 与 `async_gen_suspended`。
-    pub fn dispatch_yield_star_async(&mut self, rd: usize) -> Result<YieldStarOutcome, String> {
+    pub fn dispatch_yield_star_async(&mut self, rd: usize) -> Result<YieldStarOutcome, VmError> {
         let inner = self.regs[rd];
         let iterator = match crate::async_from_sync::make_async_iterator(self, inner) {
             Ok(it) => it,
             Err(exc) => {
                 self.last_uncaught_value = Some(exc);
-                return self.yield_star_raise(String::new());
+                return self.yield_star_raise(String::new().into());
             }
         };
         let iter_obj = unsafe { &*iterator.as_js_object_ptr() };
@@ -486,7 +488,7 @@ impl Vm {
                 Err(e) => return self.yield_star_raise(e),
             }
         } else {
-            return self.yield_star_raise(self.error_message_text("TypeError", "iterator.next is not callable"));
+            return self.yield_star_raise(self.error_message_text("TypeError", "iterator.next is not callable").into());
         };
         // Await：结果 promise 直通，非 promise 经 PromiseResolve 包装。
         let result_promise = if self.is_promise_value(result) {
@@ -496,7 +498,7 @@ impl Vm {
                 Ok(p) => p,
                 Err(exc) => {
                     self.last_uncaught_value = Some(exc);
-                    return self.yield_star_raise(String::new());
+                    return self.yield_star_raise(String::new().into());
                 }
             }
         };
@@ -524,7 +526,7 @@ impl Vm {
     /// # 副作用
     /// - 内层调用抛错时经 unwind 展开（可被外层 catch/finally 捕获，返回 Unwind）。
     /// - 委托结束时清空 `self.delegated_iterator`，挂起透传时保留。
-    pub fn delegate_forward(&mut self, mode: GeneratorResumeMode) -> Result<DelegateOutcome, String> {
+    pub fn delegate_forward(&mut self, mode: GeneratorResumeMode) -> Result<DelegateOutcome, VmError> {
         let iterator = match self.delegated_iterator {
             Some(it) => it,
             None => return Ok(DelegateOutcome::Unwind),
@@ -554,7 +556,8 @@ impl Vm {
         } else {
             match mode {
                 GeneratorResumeMode::Next(_) => {
-                    return self.delegate_raise(self.error_message_text("TypeError", "iterator.next is not callable"))
+                    return self
+                        .delegate_raise(self.error_message_text("TypeError", "iterator.next is not callable").into())
                 }
                 GeneratorResumeMode::Return(v) => {
                     // 内层无 return 方法：外层直接完成，值为请求值。
@@ -576,20 +579,24 @@ impl Vm {
                         };
                         if !close_result.is_object() {
                             return self.delegate_raise(
-                                self.error_message_text("TypeError", "IteratorResult is not an object"),
+                                self.error_message_text("TypeError", "IteratorResult is not an object").into(),
                             );
                         }
                     }
                     self.delegated_iterator = None;
-                    return self.delegate_raise(self.error_message_text(
-                        "TypeError",
-                        "yield* protocol violation: iterator does not have a throw method",
-                    ));
+                    return self.delegate_raise(
+                        self.error_message_text(
+                            "TypeError",
+                            "yield* protocol violation: iterator does not have a throw method",
+                        )
+                        .into(),
+                    );
                 }
             }
         };
         if !inner_result.is_object() {
-            return self.delegate_raise(self.error_message_text("TypeError", "iterator result is not an object"));
+            return self
+                .delegate_raise(self.error_message_text("TypeError", "iterator result is not an object").into());
         }
         let result_obj = unsafe { &*inner_result.as_js_object_ptr() };
         let done_si = self.kernel_core.perm_interner().intern("done").0;
@@ -636,11 +643,11 @@ impl Vm {
     /// # 返回值
     /// - `Ok(Unwind)`：异常被外层 catch/finally 捕获，可继续 dispatch；
     /// - `Err`：异常逃逸出外层（unwind 失败），调用方按 Thrown 交付。
-    fn delegate_raise(&mut self, msg: String) -> Result<DelegateOutcome, String> {
+    fn delegate_raise(&mut self, msg: VmError) -> Result<DelegateOutcome, VmError> {
         let exc = self
             .last_uncaught_value
             .take()
-            .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(self, &msg));
+            .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(self, &msg.to_string()));
         self.exception_value = Some(exc);
         self.pending_error_kind = Some(self.thrown_error_kind(exc));
         match self.unwind() {
@@ -651,11 +658,11 @@ impl Vm {
 
     /// `yield*` 首次推进的异常注入：与 [`delegate_raise`] 同路径，结局为
     /// [`YieldStarOutcome`] 的 Unwind。
-    fn yield_star_raise(&mut self, msg: String) -> Result<YieldStarOutcome, String> {
+    fn yield_star_raise(&mut self, msg: VmError) -> Result<YieldStarOutcome, VmError> {
         let exc = self
             .last_uncaught_value
             .take()
-            .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(self, &msg));
+            .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(self, &msg.to_string()));
         self.exception_value = Some(exc);
         self.pending_error_kind = Some(self.thrown_error_kind(exc));
         match self.unwind() {
@@ -668,7 +675,7 @@ impl Vm {
     ///
     /// 生成器帧弹出存 `suspended.frame`，其余栈段整段搬入（嵌套循环期间这些栈
     /// 只含生成器数据）。
-    fn snapshot_generator(&mut self, state: &mut GeneratorState) -> Result<(), String> {
+    fn snapshot_generator(&mut self, state: &mut GeneratorState) -> Result<(), VmError> {
         crate::suspended::save_from(&mut state.suspended, self, state.callee)?;
         state.phase = GeneratorPhase::Suspended;
         Ok(())
@@ -679,7 +686,7 @@ impl Vm {
     /// # 返回值
     /// - `Ok(Some(value))`：直接完成，无需再 dispatch（`value` 为返回值）；
     /// - `Ok(None)`：进入 finally 穿越，调用方须继续 `dispatch()`。
-    pub fn complete_generator_return(&mut self, value: JsValue) -> Result<Option<JsValue>, String> {
+    pub fn complete_generator_return(&mut self, value: JsValue) -> Result<Option<JsValue>, VmError> {
         // 纯 catch handler 的清理延后到完成消费处：record_completion 在 finally
         // 穿越路径弹出逃出的 catch-only handler；无 finally 时 do_return 弹帧前
         // 兜底清理。若提前弹出，return() 抛错经 unwind 展开时将找不到外围 catch。
@@ -746,7 +753,7 @@ pub fn generator_symbol_iterator(vm: &mut Vm, args: &[u8]) -> NativeResult {
 
 /// 把恢复结局折叠为迭代器结果 `{value, done}` 或传播异常。
 /// 委托让出（SuspendedRaw）原样透传内层结果对象，不做二次包装。
-fn generator_step_result(vm: &mut Vm, step: Result<GeneratorStep, String>) -> NativeResult {
+fn generator_step_result(vm: &mut Vm, step: Result<GeneratorStep, VmError>) -> NativeResult {
     match step {
         Ok(GeneratorStep::SuspendedRaw { value }) => NativeResult::Ok(value),
         Ok(GeneratorStep::Suspended { value }) | Ok(GeneratorStep::Completed { value }) => {
@@ -754,7 +761,7 @@ fn generator_step_result(vm: &mut Vm, step: Result<GeneratorStep, String>) -> Na
             NativeResult::Ok(make_iter_result(vm, value, done))
         }
         Ok(GeneratorStep::Thrown { value }) => NativeResult::Err(value),
-        Err(e) => NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &e)),
+        Err(e) => NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &e.to_string())),
     }
 }
 

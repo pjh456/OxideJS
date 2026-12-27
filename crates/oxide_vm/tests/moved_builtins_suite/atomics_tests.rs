@@ -11,7 +11,7 @@ fn eval_atomics(vm: &mut Vm, source: &str) -> Result<JsValue, String> {
     let module = oxide_compiler::compiler::Compiler::new()
         .compile(&program)
         .map_err(|e| format!("compile: {e}"))?;
-    vm.run(&std::sync::Arc::new(module))
+    vm.run(&std::sync::Arc::new(module)).map_err(|e| e.to_string())
 }
 
 /// SAB 承载 Uint8Array 上九方法返回值与槽值钉（真原子性面）。

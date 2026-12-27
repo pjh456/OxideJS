@@ -169,7 +169,7 @@ fn strict_this_write_throws() {
     let mut vm = Vm::new();
     let err = eval(&mut vm, "function f(){ 'use strict'; this.strict_marker = 1; } f()").unwrap_err();
     assert!(
-        err.contains("TypeError"),
+        err.to_string().contains("TypeError"),
         "strict 函数 this 为 undefined，写属性应抛 TypeError，got: {err}"
     );
 }

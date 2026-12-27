@@ -26,7 +26,11 @@ fn const_reassignment_throws() {
     let result = eval("const x = 1; x = 2");
     assert!(result.is_err());
     let err = result.unwrap_err();
-    assert!(err.contains("TypeError") || err.contains("constant"), "got: {}", err);
+    assert!(
+        err.to_string().contains("TypeError") || err.to_string().contains("constant"),
+        "got: {}",
+        err
+    );
 }
 
 #[test]
@@ -119,35 +123,35 @@ fn for_let_per_iteration_independent() {
 fn tdz_access_before_init_throws() {
     // 块级预声明后声明点前读取：TDZ 读抛 ReferenceError。
     let err = eval("x; let x=1").unwrap_err();
-    assert!(err.contains("ReferenceError"), "got: {}", err);
+    assert!(err.to_string().contains("ReferenceError"), "got: {}", err);
 }
 
 #[test]
 fn tdz_write_throws() {
     // TDZ 写：赋值引用解析先于 RHS，`x=1; let x;` 抛 ReferenceError。
     let err = eval("x=1; let x;").unwrap_err();
-    assert!(err.contains("ReferenceError"), "got: {}", err);
+    assert!(err.to_string().contains("ReferenceError"), "got: {}", err);
 }
 
 #[test]
 fn tdz_compound_write_throws() {
     // 复合赋值路径 TDZ：`x += 1` 在读旧值前解析赋值引用。
     let err = eval("{ x += 1; let x; }").unwrap_err();
-    assert!(err.contains("ReferenceError"), "got: {}", err);
+    assert!(err.to_string().contains("ReferenceError"), "got: {}", err);
 }
 
 #[test]
 fn tdz_update_throws() {
     // 自增/自减路径 TDZ：`x++` 同样抛 ReferenceError。
     let err = eval("{ x++; let x; }").unwrap_err();
-    assert!(err.contains("ReferenceError"), "got: {}", err);
+    assert!(err.to_string().contains("ReferenceError"), "got: {}", err);
 }
 
 #[test]
 fn tdz_destructuring_throws() {
     // 解构赋值目标 TDZ：`[a]=[1]` 写未初始化 a 抛 ReferenceError。
     let err = eval("[a]=[1]; let a;").unwrap_err();
-    assert!(err.contains("ReferenceError"), "got: {}", err);
+    assert!(err.to_string().contains("ReferenceError"), "got: {}", err);
 }
 
 #[test]
@@ -161,28 +165,28 @@ fn tdz_write_rhs_side_effect_not_evaluated() {
 fn typeof_tdz_throws() {
     // typeof 对 TDZ 绑定抛 ReferenceError（非 "undefined"）。
     let err = eval("typeof x; let x;").unwrap_err();
-    assert!(err.contains("ReferenceError"), "got: {}", err);
+    assert!(err.to_string().contains("ReferenceError"), "got: {}", err);
 }
 
 #[test]
 fn tdz_nested_block_read_throws() {
     // 嵌套块读：块内声明点前的读命中块级 TDZ 占位，抛 ReferenceError。
     let err = eval("{ x; let x; }").unwrap_err();
-    assert!(err.contains("ReferenceError"), "got: {}", err);
+    assert!(err.to_string().contains("ReferenceError"), "got: {}", err);
 }
 
 #[test]
 fn tdz_declaration_self_reference_throws() {
     // 声明语句自引用：初始化器读 x 时 x 尚未初始化，抛 ReferenceError。
     let err = eval("let x = x + 1").unwrap_err();
-    assert!(err.contains("ReferenceError"), "got: {}", err);
+    assert!(err.to_string().contains("ReferenceError"), "got: {}", err);
 }
 
 #[test]
 fn tdz_hoisted_function_reads_later_let_throws() {
     // hoisted 函数读声明点之后的 let：调用时 x 仍在 TDZ，抛 ReferenceError。
     let err = eval("function f(){return x} f(); let x;").unwrap_err();
-    assert!(err.contains("ReferenceError"), "got: {}", err);
+    assert!(err.to_string().contains("ReferenceError"), "got: {}", err);
 }
 
 #[test]
@@ -192,11 +196,11 @@ fn lexical_decl_in_single_statement_body_rejected_at_parse() {
     // 不会进入 emit——TDZ 窗口读在该形状上不可达。此前提若被未来 parser 变更
     // 打破（开始接受这些形状），须同步补 lexical 预声明的体递归覆盖。
     let err = eval("if (true) let x = 5;").unwrap_err();
-    assert!(err.contains("Parse"), "got: {}", err);
+    assert!(err.to_string().contains("Parse"), "got: {}", err);
     let err = eval("if (true) const x = 5;").unwrap_err();
-    assert!(err.contains("Parse"), "got: {}", err);
+    assert!(err.to_string().contains("Parse"), "got: {}", err);
     let err = eval("for (let i = 0; i < 1; i++) let x = 5;").unwrap_err();
-    assert!(err.contains("Parse"), "got: {}", err);
+    assert!(err.to_string().contains("Parse"), "got: {}", err);
     let err = eval("lab: let x = 5;").unwrap_err();
-    assert!(err.contains("Parse"), "got: {}", err);
+    assert!(err.to_string().contains("Parse"), "got: {}", err);
 }

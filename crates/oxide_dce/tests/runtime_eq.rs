@@ -21,7 +21,7 @@ fn run_source(src: &str, dce: bool) -> Result<JsValue, String> {
     }
     let module = oxide_ir::lower::lower(&ir).expect("lower failed");
     let mut vm = Vm::new();
-    vm.run(&Arc::new(module))
+    vm.run(&Arc::new(module)).map_err(|e| e.to_string())
 }
 
 /// 结果规约成可断言形态：`(是否 Ok, 字符串化结果或错误消息)`。

@@ -2,6 +2,7 @@ use crate::vm::Vm;
 use num_bigint::{BigInt, Sign};
 use num_traits::ToPrimitive;
 use oxide_runtime_api as coercion;
+use oxide_types::error::VmError;
 use oxide_types::value::JsValue;
 
 impl Vm {
@@ -17,7 +18,7 @@ impl Vm {
     /// 位运算操作数公共路径：先 ToPrimitive（对象解盒，valueOf/toString 只触发一次），
     /// 返回原始值对；调用方再按 BigInt/Number 分流。混合 BigInt 与其它类型按规范抛 TypeError。
     #[inline(always)]
-    fn coerce_primitive_pair(&mut self, lv: JsValue, rv: JsValue) -> Result<(JsValue, JsValue), String> {
+    fn coerce_primitive_pair(&mut self, lv: JsValue, rv: JsValue) -> Result<(JsValue, JsValue), VmError> {
         let saved_pc = self.pc;
         let l = self.coerce_primitive_bounded(lv, coercion::ToPrimitiveHint::Number)?;
         if self.pc != saved_pc {
@@ -61,7 +62,7 @@ impl Vm {
     }
 
     #[inline(always)]
-    pub fn dispatch_bit_and(&mut self, rd: usize, a: usize, b: usize) -> Result<(), String> {
+    pub fn dispatch_bit_and(&mut self, rd: usize, a: usize, b: usize) -> Result<(), VmError> {
         vm_trace!("BIT_AND rd={} r{},r{}", rd, a, b);
         let saved_pc = self.pc;
         let (l, r) = self.coerce_primitive_pair(self.regs[a], self.regs[b])?;
@@ -80,7 +81,7 @@ impl Vm {
     }
 
     #[inline(always)]
-    pub fn dispatch_bit_or(&mut self, rd: usize, a: usize, b: usize) -> Result<(), String> {
+    pub fn dispatch_bit_or(&mut self, rd: usize, a: usize, b: usize) -> Result<(), VmError> {
         vm_trace!("BIT_OR rd={} r{},r{}", rd, a, b);
         let saved_pc = self.pc;
         let (l, r) = self.coerce_primitive_pair(self.regs[a], self.regs[b])?;
@@ -99,7 +100,7 @@ impl Vm {
     }
 
     #[inline(always)]
-    pub fn dispatch_bit_xor(&mut self, rd: usize, a: usize, b: usize) -> Result<(), String> {
+    pub fn dispatch_bit_xor(&mut self, rd: usize, a: usize, b: usize) -> Result<(), VmError> {
         vm_trace!("BIT_XOR rd={} r{},r{}", rd, a, b);
         let saved_pc = self.pc;
         let (l, r) = self.coerce_primitive_pair(self.regs[a], self.regs[b])?;
@@ -118,7 +119,7 @@ impl Vm {
     }
 
     #[inline(always)]
-    pub fn dispatch_shl(&mut self, rd: usize, a: usize, b: usize) -> Result<(), String> {
+    pub fn dispatch_shl(&mut self, rd: usize, a: usize, b: usize) -> Result<(), VmError> {
         vm_trace!("SHL rd={} r{},r{}", rd, a, b);
         let saved_pc = self.pc;
         let (l, r) = self.coerce_primitive_pair(self.regs[a], self.regs[b])?;
@@ -140,7 +141,7 @@ impl Vm {
     }
 
     #[inline(always)]
-    pub fn dispatch_shr(&mut self, rd: usize, a: usize, b: usize) -> Result<(), String> {
+    pub fn dispatch_shr(&mut self, rd: usize, a: usize, b: usize) -> Result<(), VmError> {
         vm_trace!("SHR rd={} r{},r{}", rd, a, b);
         let saved_pc = self.pc;
         let (l, r) = self.coerce_primitive_pair(self.regs[a], self.regs[b])?;
@@ -162,7 +163,7 @@ impl Vm {
     }
 
     #[inline(always)]
-    pub fn dispatch_ushr(&mut self, rd: usize, a: usize, b: usize) -> Result<(), String> {
+    pub fn dispatch_ushr(&mut self, rd: usize, a: usize, b: usize) -> Result<(), VmError> {
         vm_trace!("USHR rd={} r{},r{}", rd, a, b);
         let saved_pc = self.pc;
         let (l, r) = self.coerce_primitive_pair(self.regs[a], self.regs[b])?;
@@ -180,7 +181,7 @@ impl Vm {
     }
 
     #[inline(always)]
-    pub fn dispatch_bit_not(&mut self, rd: usize, a: usize) -> Result<(), String> {
+    pub fn dispatch_bit_not(&mut self, rd: usize, a: usize) -> Result<(), VmError> {
         vm_trace!("BIT_NOT rd={} r{}", rd, a);
         let saved_pc = self.pc;
         let v = self.coerce_primitive_bounded(self.regs[a], coercion::ToPrimitiveHint::Number)?;
@@ -196,7 +197,7 @@ impl Vm {
     }
 
     #[inline(always)]
-    pub fn dispatch_compound_bit_and(&mut self, rd: usize, a: usize) -> Result<(), String> {
+    pub fn dispatch_compound_bit_and(&mut self, rd: usize, a: usize) -> Result<(), VmError> {
         vm_trace!("COMPOUND_BIT_AND rd={} r{}", rd, a);
         let saved_pc = self.pc;
         let (l, r) = self.coerce_primitive_pair(self.regs[rd], self.regs[a])?;
@@ -215,7 +216,7 @@ impl Vm {
     }
 
     #[inline(always)]
-    pub fn dispatch_compound_bit_or(&mut self, rd: usize, a: usize) -> Result<(), String> {
+    pub fn dispatch_compound_bit_or(&mut self, rd: usize, a: usize) -> Result<(), VmError> {
         vm_trace!("COMPOUND_BIT_OR rd={} r{}", rd, a);
         let saved_pc = self.pc;
         let (l, r) = self.coerce_primitive_pair(self.regs[rd], self.regs[a])?;
@@ -234,7 +235,7 @@ impl Vm {
     }
 
     #[inline(always)]
-    pub fn dispatch_compound_bit_xor(&mut self, rd: usize, a: usize) -> Result<(), String> {
+    pub fn dispatch_compound_bit_xor(&mut self, rd: usize, a: usize) -> Result<(), VmError> {
         vm_trace!("COMPOUND_BIT_XOR rd={} r{}", rd, a);
         let saved_pc = self.pc;
         let (l, r) = self.coerce_primitive_pair(self.regs[rd], self.regs[a])?;
@@ -253,7 +254,7 @@ impl Vm {
     }
 
     #[inline(always)]
-    pub fn dispatch_compound_shl(&mut self, rd: usize, a: usize) -> Result<(), String> {
+    pub fn dispatch_compound_shl(&mut self, rd: usize, a: usize) -> Result<(), VmError> {
         vm_trace!("COMPOUND_SHL rd={} r{}", rd, a);
         let saved_pc = self.pc;
         let (l, r) = self.coerce_primitive_pair(self.regs[rd], self.regs[a])?;
@@ -275,7 +276,7 @@ impl Vm {
     }
 
     #[inline(always)]
-    pub fn dispatch_compound_shr(&mut self, rd: usize, a: usize) -> Result<(), String> {
+    pub fn dispatch_compound_shr(&mut self, rd: usize, a: usize) -> Result<(), VmError> {
         vm_trace!("COMPOUND_SHR rd={} r{}", rd, a);
         let saved_pc = self.pc;
         let (l, r) = self.coerce_primitive_pair(self.regs[rd], self.regs[a])?;
@@ -297,7 +298,7 @@ impl Vm {
     }
 
     #[inline(always)]
-    pub fn dispatch_compound_ushr(&mut self, rd: usize, a: usize) -> Result<(), String> {
+    pub fn dispatch_compound_ushr(&mut self, rd: usize, a: usize) -> Result<(), VmError> {
         vm_trace!("COMPOUND_USHR rd={} r{}", rd, a);
         let saved_pc = self.pc;
         let (l, r) = self.coerce_primitive_pair(self.regs[rd], self.regs[a])?;

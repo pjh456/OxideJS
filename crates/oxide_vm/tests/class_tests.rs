@@ -87,7 +87,7 @@ fn class_expression_inner_name_is_visible_in_method_body() {
 fn class_constructor_cannot_be_called_without_new() {
     let mut vm = support::new_vm();
     let err = eval(&mut vm, "class A {} ; A()").unwrap_err();
-    assert!(err.contains("TypeError"), "expected TypeError, got: {err}");
+    assert!(err.to_string().contains("TypeError"), "expected TypeError, got: {err}");
 }
 
 #[test]
@@ -130,7 +130,7 @@ fn derived_constructor_this_before_super_throws_reference_error() {
         "class A { constructor(){ this.x = 1 } } class B extends A { constructor(){ this.x = 2; super(); } } new B()",
     )
     .unwrap_err();
-    assert!(err.contains("ReferenceError"), "expected ReferenceError, got: {err}");
+    assert!(err.to_string().contains("ReferenceError"), "expected ReferenceError, got: {err}");
 }
 
 #[test]
@@ -156,14 +156,14 @@ fn intermediate_derived_returning_without_super_throws() {
         "class A{} class B extends A{ constructor(){ return; } } class C extends B{} new C()",
     )
     .unwrap_err();
-    assert!(err.contains("ReferenceError"), "expected ReferenceError, got: {err}");
+    assert!(err.to_string().contains("ReferenceError"), "expected ReferenceError, got: {err}");
 }
 
 #[test]
 fn derived_returning_without_super_throws_reference_error() {
     let mut vm = support::new_vm();
     let err = eval(&mut vm, "class A{} class B extends A{ constructor(){ return; } } new B()").unwrap_err();
-    assert!(err.contains("ReferenceError"), "expected ReferenceError, got: {err}");
+    assert!(err.to_string().contains("ReferenceError"), "expected ReferenceError, got: {err}");
 }
 
 #[test]
@@ -175,7 +175,7 @@ fn intermediate_derived_this_before_super_throws() {
         "class A{} class B extends A{ constructor(){ this.x = 1; super(); } } class C extends B{ constructor(){ super(); } } new C()",
     )
     .unwrap_err();
-    assert!(err.contains("ReferenceError"), "expected ReferenceError, got: {err}");
+    assert!(err.to_string().contains("ReferenceError"), "expected ReferenceError, got: {err}");
 }
 
 #[test]
@@ -188,7 +188,7 @@ fn intermediate_derived_double_super_throws() {
         "class A{} class B extends A{ constructor(){ super(); super(); } } class C extends B{} new C()",
     )
     .unwrap_err();
-    assert!(err.contains("ReferenceError"), "expected ReferenceError, got: {err}");
+    assert!(err.to_string().contains("ReferenceError"), "expected ReferenceError, got: {err}");
 }
 
 #[test]
@@ -197,14 +197,14 @@ fn derived_constructor_returning_primitive_without_super_throws() {
     // 而非静默回退构造 this。
     let mut vm = support::new_vm();
     let err = eval(&mut vm, "class A{} class B extends A{ constructor(){ return 42; } } new B()").unwrap_err();
-    assert!(err.contains("ReferenceError"), "expected ReferenceError, got: {err}");
+    assert!(err.to_string().contains("ReferenceError"), "expected ReferenceError, got: {err}");
 }
 
 #[test]
 fn derived_constructor_returning_null_without_super_throws() {
     let mut vm = support::new_vm();
     let err = eval(&mut vm, "class A{} class B extends A{ constructor(){ return null; } } new B()").unwrap_err();
-    assert!(err.contains("ReferenceError"), "expected ReferenceError, got: {err}");
+    assert!(err.to_string().contains("ReferenceError"), "expected ReferenceError, got: {err}");
 }
 
 #[test]
@@ -387,7 +387,7 @@ fn private_class_brand_in_checks_presence() {
 fn private_class_missing_brand_throws_type_error() {
     let mut vm = support::new_vm();
     let err = eval(&mut vm, "class C { #x = 1; get(o){ return o.#x; } } new C().get({})").unwrap_err();
-    assert!(err.contains("TypeError"), "expected TypeError, got: {err}");
+    assert!(err.to_string().contains("TypeError"), "expected TypeError, got: {err}");
 }
 
 #[test]
@@ -462,7 +462,7 @@ fn private_field_access_does_not_pierce_prototype() {
     // P4：Object.create(instance) 的对象访问 #x 抛 TypeError（字段不跨原型链）。
     let mut vm = support::new_vm();
     let err = eval(&mut vm, "class C { #x = 1; m() { return this.#x; } } Object.create(new C()).m()").unwrap_err();
-    assert!(err.contains("TypeError"), "expected TypeError, got: {err}");
+    assert!(err.to_string().contains("TypeError"), "expected TypeError, got: {err}");
 }
 
 #[test]
@@ -740,7 +740,7 @@ fn private_readonly_accessor_compound_assignment_throws_type_error() {
         "class C { static get #x(){ return 1; } static m(){ return this.#x += 1; } } C.m()",
     )
     .unwrap_err();
-    assert!(err.contains("TypeError"), "expected TypeError, got: {err}");
+    assert!(err.to_string().contains("TypeError"), "expected TypeError, got: {err}");
 }
 
 // 私有方法槽复合赋值：写方法槽抛 TypeError。
@@ -748,7 +748,7 @@ fn private_readonly_accessor_compound_assignment_throws_type_error() {
 fn private_method_compound_assignment_throws_type_error() {
     let mut vm = support::new_vm();
     let err = eval(&mut vm, "class C { #m(){ return 1; } m(){ return this.#m += 1; } } new C().m()").unwrap_err();
-    assert!(err.contains("TypeError"), "expected TypeError, got: {err}");
+    assert!(err.to_string().contains("TypeError"), "expected TypeError, got: {err}");
 }
 
 // 私有方法槽逻辑赋值（&&= 走写回路径）同样抛 TypeError。
@@ -756,7 +756,7 @@ fn private_method_compound_assignment_throws_type_error() {
 fn private_method_logical_assignment_throws_type_error() {
     let mut vm = support::new_vm();
     let err = eval(&mut vm, "class C { #m(){ return 1; } m(){ return this.#m &&= 2; } } new C().m()").unwrap_err();
-    assert!(err.contains("TypeError"), "expected TypeError, got: {err}");
+    assert!(err.to_string().contains("TypeError"), "expected TypeError, got: {err}");
 }
 
 // ||= 对 truthy 旧值短路：RHS 副作用不执行，字段保持原值。
@@ -858,7 +858,7 @@ fn class_expression_inner_name_preserves_outer_let_tdz() {
         "function g(){ return E; } var h = class E { m(){ return E; } }; var r = g(); let E = 5; r",
     )
     .unwrap_err();
-    assert!(err.contains("ReferenceError"), "expected ReferenceError, got: {err}");
+    assert!(err.to_string().contains("ReferenceError"), "expected ReferenceError, got: {err}");
 }
 
 // 类声明路径不回归：真实名 cell 仍须初始化（嵌套函数经 cell 读类值），
@@ -956,7 +956,7 @@ fn delete_super_property_in_derived_constructor_throws() {
     let mut vm = support::new_vm();
     let err =
         eval(&mut vm, "class C extends Object { constructor() { super(); delete super.x; } } new C()").unwrap_err();
-    assert!(err.contains("ReferenceError"), "expected ReferenceError, got: {err}");
+    assert!(err.to_string().contains("ReferenceError"), "expected ReferenceError, got: {err}");
 }
 
 // 实例方法/getter/setter 三种方法体内 delete super.x 均抛 ReferenceError。
@@ -989,7 +989,7 @@ fn delete_super_property_in_static_method_with_null_base_throws() {
         "class C { static m() { delete super.x; } } Object.setPrototypeOf(C, null); C.m()",
     )
     .unwrap_err();
-    assert!(err.contains("ReferenceError"), "expected ReferenceError, got: {err}");
+    assert!(err.to_string().contains("ReferenceError"), "expected ReferenceError, got: {err}");
 }
 
 // 计算键 delete super[key]：键表达式不得求值（toString 不执行即抛 ReferenceError）。
@@ -1002,7 +1002,7 @@ fn delete_super_property_computed_key_not_evaluated_throws() {
          var obj = { m() { delete super[key]; } }; obj.m()",
     )
     .unwrap_err();
-    assert!(err.contains("ReferenceError"), "expected ReferenceError, got: {err}");
+    assert!(err.to_string().contains("ReferenceError"), "expected ReferenceError, got: {err}");
 }
 
 // this 未初始化时 delete super[键]：键表达式不得求值，基构造器也不得执行。
@@ -1015,8 +1015,11 @@ fn delete_super_property_uninitialized_this_key_not_evaluated_throws() {
          class Derived extends Base { constructor() { delete super[(super(), 0)]; } } new Derived()",
     )
     .unwrap_err();
-    assert!(err.contains("ReferenceError"), "expected ReferenceError, got: {err}");
-    assert!(!err.contains("base constructor called"), "base constructor must not run: {err}");
+    assert!(err.to_string().contains("ReferenceError"), "expected ReferenceError, got: {err}");
+    assert!(
+        !err.to_string().contains("base constructor called"),
+        "base constructor must not run: {err}"
+    );
 }
 
 // ── 计算键访问器（get/set [dyn]）：类定义期键数组取键 + 运行期取键定义 ──
@@ -1107,7 +1110,7 @@ fn computed_accessor_constructor_key_overrides_prototype() {
 fn computed_static_accessor_prototype_key_throws() {
     let mut vm = support::new_vm();
     let err = eval(&mut vm, "class A { static get ['prototype']() { return 1; } }").unwrap_err();
-    assert!(err.contains("TypeError"), "expected TypeError, got: {err}");
+    assert!(err.to_string().contains("TypeError"), "expected TypeError, got: {err}");
 }
 
 // 键表达式副作用恰执行一次（类定义期键数组构建，方法发射不重求值）。

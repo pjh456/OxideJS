@@ -4,6 +4,7 @@ use oxide_bytecode::opcode;
 use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
 use oxide_runtime_api as coercion;
 use oxide_types::arguments_map::ArgumentsMapState;
+use oxide_types::error::VmError;
 use oxide_types::mem::P;
 use oxide_types::object::{JsObject, PropAttributes};
 use oxide_types::private_key::{encode_symbol_key, make_int_key, WELL_KNOWN_SYMBOL_UNSCOPABLES};
@@ -11,7 +12,7 @@ use oxide_types::value::{JsType, JsValue};
 
 impl Vm {
     #[inline(always)]
-    pub fn dispatch_load_const(&mut self, rd: usize, instr: u32) -> Result<(), String> {
+    pub fn dispatch_load_const(&mut self, rd: usize, instr: u32) -> Result<(), VmError> {
         let idx = (instr >> 16) as usize;
         vm_trace!("LOAD_CONST rd={} idx={}", rd, idx);
         let imm = self.immutables();
@@ -20,7 +21,7 @@ impl Vm {
             Ok(())
         } else {
             vm_error!("LOAD_CONST index {} out of bounds (len={})", idx, imm.len());
-            Err(format!("constant index {idx} out of bounds"))
+            Err(VmError::Internal(format!("constant index {idx} out of bounds")))
         }
     }
 
@@ -28,7 +29,7 @@ impl Vm {
     /// 全局对象为 receiver 调用 getter（getter 副作用先于后续写生效），返回
     /// getter 结果；命中数据属性返回槽值；未命中返回 None。getter 抛错经
     /// `raise_call_error` 就地展开（pc 已改写），调用方须按 pc 变化停行。
-    fn global_prop_read_with_getter(&mut self, global: &P<JsObject>, si: u32) -> Result<Option<JsValue>, String> {
+    fn global_prop_read_with_getter(&mut self, global: &P<JsObject>, si: u32) -> Result<Option<JsValue>, VmError> {
         let Some(val) = self.resolve_property(global, si) else {
             return Ok(None);
         };
@@ -56,12 +57,12 @@ impl Vm {
     /// # 边界与前提
     /// - key 常量必须是字符串（emit 侧保证）；非字符串按错误返回。
     /// - 属性存在但值为 undefined（显式赋 undefined）时返回 undefined，不抛。
-    pub fn dispatch_load_global(&mut self, rd: usize, instr: u32) -> Result<bool, String> {
+    pub fn dispatch_load_global(&mut self, rd: usize, instr: u32) -> Result<bool, VmError> {
         let idx = (instr >> 16) as usize;
         vm_trace!("LOAD_GLOBAL rd={} idx={}", rd, idx);
         let key_val = self.immutables().get(idx).copied().unwrap_or(JsValue::undefined());
         if !key_val.is_string() {
-            return Err(format!("LOAD_GLOBAL constant index {idx} is not a string key"));
+            return Err(VmError::Internal(format!("LOAD_GLOBAL constant index {idx} is not a string key")));
         }
         let si = self.property_key_si(key_val)?;
         let global = {
@@ -96,12 +97,12 @@ impl Vm {
     /// 2. 查镜像自身属性，命中写 rd 返回（顶层词法绑定的跨脚本更新经镜像可见）。
     /// 3. `resolve_property` 沿 shape 链 + 原型链解析 global 属性。
     /// 4. 命中写 rd；未命中写 undefined。
-    pub fn dispatch_load_global_typeof(&mut self, rd: usize, instr: u32) -> Result<(), String> {
+    pub fn dispatch_load_global_typeof(&mut self, rd: usize, instr: u32) -> Result<(), VmError> {
         let idx = (instr >> 16) as usize;
         vm_trace!("LOAD_GLOBAL_TYPEOF rd={} idx={}", rd, idx);
         let key_val = self.immutables().get(idx).copied().unwrap_or(JsValue::undefined());
         if !key_val.is_string() {
-            return Err(format!("LOAD_GLOBAL_TYPEOF constant index {idx} is not a string key"));
+            return Err(VmError::Internal(format!("LOAD_GLOBAL_TYPEOF constant index {idx} is not a string key")));
         }
         let si = self.property_key_si(key_val)?;
         // 镜像优先：只查镜像自身属性（原型是 Object.prototype，走原型链会让
@@ -140,12 +141,12 @@ impl Vm {
     /// # 边界与前提
     /// - key 常量必须是字符串（emit 侧保证）；非字符串按错误返回。
     /// - 镜像命中即返回（顶层词法绑定优先于全局对象属性，规范全局环境词法面）。
-    pub fn dispatch_load_global_lex(&mut self, rd: usize, instr: u32) -> Result<bool, String> {
+    pub fn dispatch_load_global_lex(&mut self, rd: usize, instr: u32) -> Result<bool, VmError> {
         let idx = (instr >> 16) as usize;
         vm_trace!("LOAD_GLOBAL_LEX rd={} idx={}", rd, idx);
         let key_val = self.immutables().get(idx).copied().unwrap_or(JsValue::undefined());
         if !key_val.is_string() {
-            return Err(format!("LOAD_GLOBAL_LEX constant index {idx} is not a string key"));
+            return Err(VmError::Internal(format!("LOAD_GLOBAL_LEX constant index {idx} is not a string key")));
         }
         let si = self.property_key_si(key_val)?;
         // 镜像优先：顶层 let/const 真源，命中即返回。只查镜像自身属性——镜像原型是
@@ -213,7 +214,7 @@ impl Vm {
     /// # 返回值
     /// - `Ok(true)`：异常在途，pc 已接管，不得续行。
     /// - `Ok(false)`：正常完成，rd 已写。
-    pub fn dispatch_with_has(&mut self, rd: usize, a: usize, b: usize) -> Result<bool, String> {
+    pub fn dispatch_with_has(&mut self, rd: usize, a: usize, b: usize) -> Result<bool, VmError> {
         vm_trace!("WITH_HAS rd={} r{}={:?} r{}={:?}", rd, a, self.regs[a], b, self.regs[b]);
         let key_val = self.regs[a];
         let obj_ptr = self.regs[b].as_js_object_ptr();
@@ -279,12 +280,12 @@ impl Vm {
     /// - 修改镜像对象 shape/属性表/generation、未初始化集合与 const 集。
     pub fn dispatch_store_global_lex(
         &mut self, a: usize, key_idx: u16, uninit: bool, const_flag: bool,
-    ) -> Result<(), String> {
+    ) -> Result<(), VmError> {
         let idx = key_idx as usize;
         vm_trace!("STORE_GLOBAL_LEX value={} idx={} uninit={} const={}", a, idx, uninit, const_flag);
         let key_val = self.immutables().get(idx).copied().unwrap_or(JsValue::undefined());
         if !key_val.is_string() {
-            return Err(format!("STORE_GLOBAL_LEX constant index {idx} is not a string key"));
+            return Err(VmError::Internal(format!("STORE_GLOBAL_LEX constant index {idx} is not a string key")));
         }
         let si = self.property_key_si(key_val)?;
         let value = self.regs[a];
@@ -353,7 +354,7 @@ impl Vm {
     /// ToObject：rd 原地转换。对象直接返回；null/undefined 抛 TypeError；
     /// 其余原始值包装为对应包装对象（with 对象环境需要）。
     #[inline(always)]
-    pub fn dispatch_to_object(&mut self, rd: usize) -> Result<(), String> {
+    pub fn dispatch_to_object(&mut self, rd: usize) -> Result<(), VmError> {
         vm_trace!("TO_OBJECT rd={} r{}={:?}", rd, rd, self.regs[rd]);
         let val = self.regs[rd];
         if val.is_object() {
@@ -379,7 +380,7 @@ impl Vm {
     /// # 副作用
     /// - 成功路径返回推导后的字符串/Symbol 值；抛错路径经 `unwind` 改写
     ///   pc / 异常通道并返回 undefined（调用方不得再使用）。
-    pub fn derive_property_key_value(&mut self, val: JsValue) -> Result<JsValue, String> {
+    pub fn derive_property_key_value(&mut self, val: JsValue) -> Result<JsValue, VmError> {
         vm_trace!("derive_property_key_value: {:?}", val);
         if val.is_symbol() {
             return Ok(val);
@@ -401,7 +402,7 @@ impl Vm {
         Ok(self.new_string_units_owned(units))
     }
 
-    pub fn dispatch_load_var(&mut self, rd: usize, a: usize) -> Result<bool, String> {
+    pub fn dispatch_load_var(&mut self, rd: usize, a: usize) -> Result<bool, VmError> {
         vm_trace!("LOAD_VAR rd={} r{}={:?}", rd, a, self.regs[a]);
         // a==254 即读 this：derived 构造帧在 super() 成功前读 this 抛 ReferenceError。
         if a == 254
@@ -418,7 +419,7 @@ impl Vm {
         Ok(false)
     }
 
-    pub fn dispatch_store_var(&mut self, rd: usize, a: usize, b: usize) -> Result<bool, String> {
+    pub fn dispatch_store_var(&mut self, rd: usize, a: usize, b: usize) -> Result<bool, VmError> {
         vm_trace!("STORE_VAR r{}={:?} const={}", rd, self.regs[a], b);
         if b != 0 {
             // const guard：检查目标槽是否已初始化。
@@ -493,11 +494,11 @@ impl Vm {
     /// # 副作用
     /// - 写 spill 栈，可能触发 resize 扩容。
     #[inline(always)]
-    pub fn dispatch_spill(&mut self, rd: usize) -> Result<(), String> {
+    pub fn dispatch_spill(&mut self, rd: usize) -> Result<(), VmError> {
         let slot = self.bytecode[self.pc] as usize;
         self.pc += 1;
         if slot > u16::MAX as usize {
-            return Err(format!("SPILL slot {slot} out of range (max 65535)"));
+            return Err(VmError::Internal(format!("SPILL slot {slot} out of range (max 65535)")));
         }
         let base = self.frames.last().map(|f| f.spill_offset as usize).unwrap_or(0);
         let idx = base + slot;
@@ -515,11 +516,11 @@ impl Vm {
     /// - slot 超 u16 范围返回错误。
     /// - 越界读返回 undefined（防御：slot 由 RegAlloc 保证在界内）。
     #[inline(always)]
-    pub fn dispatch_unspill(&mut self, rd: usize) -> Result<(), String> {
+    pub fn dispatch_unspill(&mut self, rd: usize) -> Result<(), VmError> {
         let slot = self.bytecode[self.pc] as usize;
         self.pc += 1;
         if slot > u16::MAX as usize {
-            return Err(format!("UNSPILL slot {slot} out of range (max 65535)"));
+            return Err(VmError::Internal(format!("UNSPILL slot {slot} out of range (max 65535)")));
         }
         let base = self.frames.last().map(|f| f.spill_offset as usize).unwrap_or(0);
         let idx = base + slot;
@@ -545,7 +546,7 @@ impl Vm {
     /// - `nprops = 0` 时退化为普通空对象（无 ext 键表）。
     /// - 侧表条目缺失（防御面，正常路径不出现）回退旧路径按键值重推 si。
     #[inline(always)]
-    pub fn dispatch_new_object(&mut self, rd: usize, instr: u32) -> Result<(), String> {
+    pub fn dispatch_new_object(&mut self, rd: usize, instr: u32) -> Result<(), VmError> {
         let nprops = opcode::a(instr) as usize;
         vm_trace!("NEW_OBJECT rd={} nprops={}", rd, nprops);
         let proto_ptr = self.realm.object_prototype.borrow().as_ptr() as *mut JsObject;
@@ -589,7 +590,7 @@ impl Vm {
     ///
     /// # 副作用
     /// - 登记 session 对象表并计入堆账目；回收由 session GC mark/sweep 承担。
-    pub fn dispatch_new_session_object(&mut self, rd: usize) -> Result<(), String> {
+    pub fn dispatch_new_session_object(&mut self, rd: usize) -> Result<(), VmError> {
         vm_trace!("NEW_SESSION_OBJECT rd={}", rd);
         let proto_ptr = self.realm.object_prototype.borrow().as_ptr() as *mut JsObject;
         let obj = JsObject::new_empty(EMPTY_SHAPE_ID, JsValue::from_js_object(proto_ptr));
@@ -606,7 +607,7 @@ impl Vm {
     /// - 实参区由统一压帧入口 `push_bytecode_frame` 在推帧时写入 spill 栈；
     ///   frames 为空（inline 同步调用）时读 `inline_args_*`。
     /// - 索引属性用 shape 槽存储（普通对象），length 为不可枚举数据属性。
-    pub fn dispatch_create_arguments(&mut self, rd: usize) -> Result<(), String> {
+    pub fn dispatch_create_arguments(&mut self, rd: usize) -> Result<(), VmError> {
         let (base, count) = match self.frames.last() {
             Some(frame) => (frame.arguments_base, frame.arguments_count),
             None => (self.inline_args_base, self.inline_args_count),
@@ -666,7 +667,7 @@ impl Vm {
             JsValue::int(count as i32),
             PropAttributes::new(true, false, true),
         ) {
-            return self.raise_error_kind("TypeError", &msg);
+            return self.raise_error_kind("TypeError", &msg.to_string());
         }
 
         // callee：按 strict 与 simple 参数列表四分流（规范 CreateMappedArgumentsObject /
@@ -683,7 +684,7 @@ impl Vm {
                 if let Err(msg) =
                     self.define_data_property(obj, callee_si, callee, PropAttributes::new(true, false, true))
                 {
-                    return self.raise_error_kind("TypeError", &msg);
+                    return self.raise_error_kind("TypeError", &msg.to_string());
                 }
             } else {
                 // SAFETY: thrower_ptr 由绑定层写入的存活对象，转 *mut 供 from_js_object 消费。
@@ -695,13 +696,13 @@ impl Vm {
                     thrower_val,
                     PropAttributes::new(false, false, false),
                 ) {
-                    return self.raise_error_kind("TypeError", &msg);
+                    return self.raise_error_kind("TypeError", &msg.to_string());
                 }
             }
         } else if let Err(msg) =
             self.define_data_property(obj, callee_si, callee, PropAttributes::new(true, false, true))
         {
-            return self.raise_error_kind("TypeError", &msg);
+            return self.raise_error_kind("TypeError", &msg.to_string());
         }
 
         // sloppy 函数：own caller/arguments 数据属性（ES5 遗留，node 行为）——
@@ -718,12 +719,12 @@ impl Vm {
             let arguments_si = self.kernel_core.perm_interner().intern("arguments").0;
             let data_attrs = PropAttributes::new(true, false, true);
             if let Err(msg) = self.define_data_property(callee_obj, caller_si, caller, data_attrs) {
-                return self.raise_error_kind("TypeError", &msg);
+                return self.raise_error_kind("TypeError", &msg.to_string());
             }
             if let Err(msg) =
                 self.define_data_property(callee_obj, arguments_si, JsValue::from_js_object(obj_ptr), data_attrs)
             {
-                return self.raise_error_kind("TypeError", &msg);
+                return self.raise_error_kind("TypeError", &msg.to_string());
             }
         }
 
@@ -735,11 +736,11 @@ impl Vm {
         let array_proto = self.realm.session.borrow().builtin_world().array_proto.as_ptr();
         let iter_val = match self.ordinary_get(unsafe { &*array_proto }, sym_iter_si, JsValue::undefined()) {
             Ok(v) => v,
-            Err(msg) => return self.raise_error_kind("TypeError", &msg),
+            Err(msg) => return self.raise_error_kind("TypeError", &msg.to_string()),
         };
         if let Err(msg) = self.define_data_property(obj, sym_iter_si, iter_val, PropAttributes::new(true, false, true))
         {
-            return self.raise_error_kind("TypeError", &msg);
+            return self.raise_error_kind("TypeError", &msg.to_string());
         }
 
         self.regs[rd] = JsValue::from_js_object(obj_ptr);
@@ -755,7 +756,7 @@ impl Vm {
     /// # 边界与前提
     /// - 实参来源与 CREATE_ARGUMENTS 相同（统一压帧入口 `push_bytecode_frame` 写入 spill 栈）。
     /// - 实参不足 `fixed_count` 时数组为空。
-    pub fn dispatch_create_rest_array(&mut self, rd: usize, fixed_count: usize) -> Result<(), String> {
+    pub fn dispatch_create_rest_array(&mut self, rd: usize, fixed_count: usize) -> Result<(), VmError> {
         let (base, count) = match self.frames.last() {
             Some(frame) => (frame.arguments_base, frame.arguments_count),
             None => (self.inline_args_base, self.inline_args_count),

@@ -75,6 +75,39 @@ impl From<JsError> for String {
     }
 }
 
+/// VM 执行错误：载荷为错误文本，`Display` 逐字节复刻迁移前的运行时文本。
+///
+/// 四个变体对应四种文本形态：`Flattened` 是原生调用内部展平的异常文本，
+/// `Uncaught` 是逃出 run 边界的未捕获异常，`TypeError` 是强转失败的
+/// `TypeError` 消息，`Internal` 是不属于任何 JS 错误 kind 的内部错误。
+#[derive(Debug, Clone, PartialEq, Error)]
+pub enum VmError {
+    /// 原生 builtin 调用内部（`native_call_depth > 0`）展平的异常文本，原样展示。
+    #[error("{0}")]
+    Flattened(String),
+    /// 未捕获异常逃出 run 边界，展示为 `uncaught {kind}: {message}`。
+    #[error("uncaught {0}")]
+    Uncaught(String),
+    /// 强转失败的 `TypeError`，展示为 `TypeError: {message}`。
+    #[error("TypeError: {0}")]
+    TypeError(String),
+    /// 内部错误（步进上限、槽位越界等），原样展示。
+    #[error("{0}")]
+    Internal(String),
+}
+
+impl From<&str> for VmError {
+    fn from(value: &str) -> Self {
+        Self::Internal(value.to_string())
+    }
+}
+
+impl From<String> for VmError {
+    fn from(value: String) -> Self {
+        Self::Flattened(value)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -90,5 +123,18 @@ mod tests {
         let err = JsError::type_error("not a function");
         assert_eq!(err.to_string(), "TypeError: not a function");
         assert_eq!(String::from(JsError::generic("boom")), "Error: boom");
+    }
+
+    #[test]
+    fn vm_error_variants_reproduce_runtime_text() {
+        assert_eq!(VmError::Flattened("TypeError: x".into()).to_string(), "TypeError: x");
+        assert_eq!(VmError::Uncaught("TypeError: x".into()).to_string(), "uncaught TypeError: x");
+        assert_eq!(VmError::TypeError("x".into()).to_string(), "TypeError: x");
+        assert_eq!(
+            VmError::Internal("VM step limit exceeded at pc=3".into()).to_string(),
+            "VM step limit exceeded at pc=3"
+        );
+        assert_eq!(VmError::from("plain").to_string(), "plain");
+        assert_eq!(VmError::from(String::from("plain")).to_string(), "plain");
     }
 }

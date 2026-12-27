@@ -175,7 +175,7 @@ fn container_do_if_arm_fn_keeps_outer_param_binding() {
 fn if_arm_fn_strict_is_early_error() {
     // strict 代码中 if 子句内的函数声明是早期错误（Annex B 仅 sloppy）。
     let err = eval("'use strict'; if(true) function g(){}").unwrap_err();
-    assert!(err.contains("Invalid function declaration"), "got: {err}");
+    assert!(err.to_string().contains("Invalid function declaration"), "got: {err}");
 }
 
 // ── 验收：对照表 8 行与 node v20.19.2 一致（任务 204）──
@@ -248,7 +248,7 @@ fn acceptance_row7_inner_block_let_only_shadows_inner() {
 fn acceptance_row8_same_block_fn_and_let_is_real_error() {
     // 行 8：同块直接成员的函数与 let 同名是真错，不得剔除。
     let err = eval("{ let g; function g(){} }").unwrap_err();
-    assert!(err.contains("already been declared"), "got: {err}");
+    assert!(err.to_string().contains("already been declared"), "got: {err}");
 }
 
 #[test]

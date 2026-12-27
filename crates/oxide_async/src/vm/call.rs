@@ -2,6 +2,7 @@
 //! 压帧窗口与形参回写、内联窗口上界与严格模式判定。
 
 use crate::PropOps;
+use oxide_types::error::VmError;
 use std::sync::Arc;
 
 use oxide_runtime_api::NativeResult;
@@ -96,14 +97,14 @@ impl Vm {
     ///   实参区在飞时跳过该域）。
     pub fn call_function_sync(
         &mut self, callee: JsValue, receiver: JsValue, args: &[JsValue],
-    ) -> Result<JsValue, String> {
+    ) -> Result<JsValue, VmError> {
         vm_debug!("call_function_sync: args={} callee_is_object={}", args.len(), callee.is_object());
         if !callee.is_object() {
-            return Err(self.error_message_text("TypeError", "accessor is not callable"));
+            return Err(self.error_message_text("TypeError", "accessor is not callable").into());
         }
         let callee_obj = unsafe { &*callee.as_js_object_ptr() };
         if !callee_obj.is_function() {
-            return Err(self.error_message_text("TypeError", "accessor is not callable"));
+            return Err(self.error_message_text("TypeError", "accessor is not callable").into());
         }
         // Proxy [[Call]]：apply trap 权威（target, thisArgument, argumentsList）；
         // trap 缺失落穿 target 的普通调用路径（嵌套代理经递归自然消解）。
@@ -170,7 +171,7 @@ impl Vm {
                 NativeResult::Ok(val) => Ok(val),
                 NativeResult::Err(err) => {
                     self.last_uncaught_value = Some(err);
-                    Err(self.error_text(err))
+                    Err(self.error_text(err).into())
                 }
                 NativeResult::TailCall { callee, this, args } => self.call_function_sync(callee, this, &args),
             };
@@ -244,7 +245,7 @@ impl Vm {
     pub fn push_bytecode_frame(
         &mut self, callee: JsValue, this_value: JsValue, args: FrameArgs, construct: ConstructArgs,
         continuation: FrameContinuation, call_window: u8,
-    ) -> Result<(), String> {
+    ) -> Result<(), VmError> {
         vm_trace!(
             "push_bytecode_frame: depth={}, args={}, continuation={:?}",
             self.frames.len(),
@@ -252,20 +253,24 @@ impl Vm {
             continuation
         );
         if !callee.is_object() {
-            return Err(self.error_message_text("TypeError", "CALL target is not callable"));
+            return Err(self.error_message_text("TypeError", "CALL target is not callable").into());
         }
         let obj = unsafe { &*callee.as_js_object_ptr() };
         if !obj.is_function() || obj.sub_module_index() == 0 {
-            return Err(self.error_message_text("TypeError", "CALL target is not callable"));
+            return Err(self.error_message_text("TypeError", "CALL target is not callable").into());
         }
         let sub_idx = obj.sub_module_index() as usize;
         let gen = obj.table_gen();
         let table = match self.tables.get(&gen) {
             Some(t) => t,
-            None => return Err(format!("CALL: module table gen {} not available", gen)),
+            None => return Err(VmError::Internal(format!("CALL: module table gen {} not available", gen))),
         };
         if sub_idx >= table.modules.len() {
-            return Err(format!("CALL: sub_module_index {} out of bounds (max {})", sub_idx, table.modules.len()));
+            return Err(VmError::Internal(format!(
+                "CALL: sub_module_index {} out of bounds (max {})",
+                sub_idx,
+                table.modules.len()
+            )));
         }
         if self.frames.len() >= self.kernel_core.config.max_call_depth {
             return self.raise_range_error("Maximum call stack size exceeded");

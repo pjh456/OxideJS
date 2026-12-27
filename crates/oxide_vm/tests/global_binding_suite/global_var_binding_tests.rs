@@ -40,7 +40,7 @@ fn run_two_phases(phase1: &str, phase2: &str) -> Result<JsValue, String> {
     let mut vm = support::new_vm_with_default_service();
     vm.run(&Arc::new(compile(phase1))).expect("run1");
     vm.reset();
-    vm.run(&Arc::new(compile(phase2)))
+    vm.run(&Arc::new(compile(phase2))).map_err(|e| e.to_string())
 }
 
 /// 两阶段真值断言：phase2 须以 true 完成。
@@ -447,7 +447,7 @@ fn top_level_function_decl_respects_nonwritable_property() {
         "Object.defineProperty(globalThis, 'f', {value: 1, writable: false, configurable: false})",
         "function f(){}",
     );
-    assert!(err.contains("TypeError"), "声明应抛 TypeError，实际: {err}");
+    assert!(err.to_string().contains("TypeError"), "声明应抛 TypeError，实际: {err}");
     assert_eq!(
         phase2_err_then_probe(
             "Object.defineProperty(globalThis, 'f', {value: 1, writable: false, configurable: false})",
@@ -480,7 +480,7 @@ fn top_level_function_decl_builtin_name_zero_pollution() {
          d.writable === true && d.enumerable === true && d.configurable === false",
     );
     let err = phase2_err_text("0", "function undefined(){ return 1; }");
-    assert!(err.contains("TypeError"), "undefined 声明应抛 TypeError，实际: {err}");
+    assert!(err.to_string().contains("TypeError"), "undefined 声明应抛 TypeError，实际: {err}");
 }
 
 // ── 声明带初始化的 A 侧写是 PutValue：strict 撞既有不可写用户属性抛 TypeError ──
@@ -493,8 +493,8 @@ fn strict_var_init_on_nonwritable_user_property_throws() {
         "Object.defineProperty(globalThis, 'u', {value: 1, writable: false, configurable: true})",
         "'use strict'; var u = 5;",
     );
-    assert!(err.contains("TypeError"), "应抛 TypeError，实际: {err}");
-    assert!(err.contains("read-only"), "消息应指明只读属性，实际: {err}");
+    assert!(err.to_string().contains("TypeError"), "应抛 TypeError，实际: {err}");
+    assert!(err.to_string().contains("read-only"), "消息应指明只读属性，实际: {err}");
 }
 
 #[test]
@@ -522,7 +522,10 @@ fn strict_var_init_on_nonconfigurable_nonwritable_user_property_throws() {
         "Object.defineProperty(globalThis, 'u', {value: 1, writable: false, configurable: false})",
         "'use strict'; var u = 5;",
     );
-    assert!(err.contains("TypeError") && err.contains("read-only"), "实际: {err}");
+    assert!(
+        err.to_string().contains("TypeError") && err.to_string().contains("read-only"),
+        "实际: {err}"
+    );
 }
 
 #[test]
@@ -551,7 +554,10 @@ fn strict_for_of_var_head_on_nonwritable_user_property_throws() {
         "Object.defineProperty(globalThis, 'p', {value: 1, writable: false, configurable: true})",
         "'use strict'; for (var p of [3]) {}",
     );
-    assert!(err.contains("TypeError") && err.contains("read-only"), "实际: {err}");
+    assert!(
+        err.to_string().contains("TypeError") && err.to_string().contains("read-only"),
+        "实际: {err}"
+    );
     assert_two_phases_truthy(
         "Object.defineProperty(globalThis, 'p', {value: 1, writable: false, configurable: true})",
         "for (var p of [3]) {} p === 1 && globalThis.p === 1",
@@ -580,6 +586,7 @@ fn nonextensible_global_strict_var_prologue_throws_before_body() {
     // 序言期抛：体副作用不执行（touched 未写入）。
     let mut vm = support::new_vm_with_default_service();
     vm.run(&Arc::new(compile("Object.preventExtensions(globalThis)")))
+        .map_err(|e| e.to_string())
         .expect("run1");
     vm.reset();
     let result = vm.run(&Arc::new(compile("'use strict'; var missing; touched = 1;")));
@@ -587,7 +594,7 @@ fn nonextensible_global_strict_var_prologue_throws_before_body() {
         Err(e) => e,
         Ok(v) => panic!("应抛 TypeError，实际: {v:?}"),
     };
-    assert!(err.contains("TypeError"), "应抛 TypeError，实际: {err}");
+    assert!(err.to_string().contains("TypeError"), "应抛 TypeError，实际: {err}");
     // 体未执行：隐式全局写点未触达，touched 未创建。
     vm.reset();
     let after = vm.run(&Arc::new(compile("typeof touched"))).expect("run3");
@@ -598,7 +605,7 @@ fn nonextensible_global_strict_var_prologue_throws_before_body() {
 fn nonextensible_global_sloppy_var_prologue_throws() {
     // var 臂无 strict 门：sloppy 同形抛 TypeError。
     let err = phase2_err_text("Object.preventExtensions(globalThis)", "var missing;");
-    assert!(err.contains("TypeError"), "应抛 TypeError，实际: {err}");
+    assert!(err.to_string().contains("TypeError"), "应抛 TypeError，实际: {err}");
 }
 
 #[test]
@@ -660,7 +667,7 @@ fn var_init_on_accessor_property_no_setter() {
         "Object.defineProperty(globalThis, 'acc3', {get() { return 1; }, configurable: true})",
         "'use strict'; var acc3 = 2;",
     );
-    assert!(err.contains("TypeError"), "应抛 TypeError，实际: {err}");
+    assert!(err.to_string().contains("TypeError"), "应抛 TypeError，实际: {err}");
 }
 
 #[test]
@@ -692,5 +699,5 @@ fn var_init_on_nonconfigurable_accessor_no_setter() {
         "Object.defineProperty(globalThis, 'accnc2', {get() { return 1; }, configurable: false})",
         "'use strict'; var accnc2 = 2;",
     );
-    assert!(err.contains("TypeError"), "应抛 TypeError，实际: {err}");
+    assert!(err.to_string().contains("TypeError"), "应抛 TypeError，实际: {err}");
 }

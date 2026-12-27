@@ -18,7 +18,7 @@ fn eval_on(vm: &mut Vm, source: &str) -> Result<JsValue, String> {
     let allocator = Allocator::default();
     let program = oxide_parser::parse(&allocator, source).map_err(|e| format!("parse error: {}", e[0].message))?;
     let module = Compiler::new().compile(&program).map_err(|e| format!("compile error: {e}"))?;
-    vm.run(&Arc::new(module))
+    vm.run(&Arc::new(module)).map_err(|e| e.to_string())
 }
 
 /// 带分配的短脚本：全局可达对象 + 100 次循环字符串分配（产生大量顶层指令边界）。

@@ -9,7 +9,7 @@ fn eval(vm: &mut Vm, source: &str) -> Result<JsValue, String> {
     let allocator = oxide_parser::Allocator::default();
     let program = oxide_parser::parse(&allocator, source).map_err(|e| format!("Parse error: {:?}", e))?;
     let module = Compiler::new().compile(&program).map_err(|e| format!("Compile error: {}", e))?;
-    vm.run(&Arc::new(module))
+    vm.run(&Arc::new(module)).map_err(|e| e.to_string())
 }
 
 /// 数值断言：整数运算保 int，容忍 int/double 两种表示。
@@ -83,7 +83,7 @@ fn function_bind_invokes_bytecode_function() {
 fn function_call_preserves_bytecode_throw_kind() {
     let mut vm = Vm::new();
     let err = eval(&mut vm, "function fail() { throw new TypeError('boom'); } fail.call(null)").unwrap_err();
-    assert!(err.contains("uncaught TypeError: boom"), "got: {err}");
+    assert!(err.to_string().contains("uncaught TypeError: boom"), "got: {err}");
 }
 
 #[test]
@@ -99,7 +99,7 @@ fn function_to_string_includes_function() {
 fn function_to_string_non_function_throws() {
     let mut vm = Vm::new();
     let err = eval(&mut vm, "Function.prototype.toString.call(1)").unwrap_err();
-    assert!(err.contains("TypeError"), "got: {}", err);
+    assert!(err.to_string().contains("TypeError"), "got: {}", err);
 }
 
 #[test]

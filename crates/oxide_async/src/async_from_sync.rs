@@ -9,6 +9,7 @@ use crate::PropOps;
 use oxide_builtins_iterators::iterator::make_iter_result;
 use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
 use oxide_runtime_api::NativeResult;
+use oxide_types::error::VmError;
 use oxide_types::object::{JsObject, NativeFnPtr};
 use oxide_types::private_key::encode_symbol_key;
 use oxide_types::value::JsValue;
@@ -39,7 +40,7 @@ pub fn make_async_iterator(vm: &mut Vm, value: JsValue) -> Result<JsValue, JsVal
     } else {
         match oxide_runtime_api::to_object(value, vm) {
             Ok(o) => o,
-            Err(e) => return Err(oxide_runtime_api::error::create_type_error(vm, &e)),
+            Err(e) => return Err(oxide_runtime_api::error::create_type_error(vm, &e.to_string())),
         }
     };
     let obj = unsafe { &*obj_value.as_js_object_ptr() };
@@ -50,7 +51,7 @@ pub fn make_async_iterator(vm: &mut Vm, value: JsValue) -> Result<JsValue, JsVal
             let exc = vm
                 .last_uncaught_value
                 .take()
-                .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &e));
+                .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &e.to_string()));
             return Err(exc);
         }
     };
@@ -61,7 +62,7 @@ pub fn make_async_iterator(vm: &mut Vm, value: JsValue) -> Result<JsValue, JsVal
                 let exc = vm
                     .last_uncaught_value
                     .take()
-                    .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &e));
+                    .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &e.to_string()));
                 return Err(exc);
             }
         };
@@ -157,7 +158,7 @@ const ASFS_INNER_PROP: &str = "__oxide_asfs_inner__";
 /// - `inner`：内层同步迭代器（关闭目标）。
 /// - `result`：内层同步方法调用结果（`Err` 为调用抛出的字符串展平文本）。
 fn continue_async_from_sync(
-    vm: &mut Vm, inner: JsValue, result: Result<JsValue, String>, close_on_rejection: bool,
+    vm: &mut Vm, inner: JsValue, result: Result<JsValue, VmError>, close_on_rejection: bool,
 ) -> NativeResult {
     let (promise, resolve, reject) = vm.new_promise_capability();
     let reject_with = |vm: &mut Vm, exc: JsValue| {
@@ -176,7 +177,7 @@ fn continue_async_from_sync(
                     let exc = vm
                         .last_uncaught_value
                         .take()
-                        .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &e));
+                        .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &e.to_string()));
                     reject_with(vm, exc);
                     return NativeResult::Ok(promise);
                 }
@@ -188,7 +189,7 @@ fn continue_async_from_sync(
                     let exc = vm
                         .last_uncaught_value
                         .take()
-                        .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &e));
+                        .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &e.to_string()));
                     reject_with(vm, exc);
                     return NativeResult::Ok(promise);
                 }
@@ -218,7 +219,7 @@ fn continue_async_from_sync(
             let exc = vm
                 .last_uncaught_value
                 .take()
-                .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &e));
+                .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &e.to_string()));
             reject_with(vm, exc);
             NativeResult::Ok(promise)
         }
@@ -332,7 +333,7 @@ fn async_from_sync_next(vm: &mut Vm, args: &[u8]) -> NativeResult {
             let exc = vm
                 .last_uncaught_value
                 .take()
-                .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &e));
+                .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &e.to_string()));
             return NativeResult::Err(exc);
         }
     };
@@ -360,7 +361,7 @@ fn async_from_sync_return(vm: &mut Vm, args: &[u8]) -> NativeResult {
             let exc = vm
                 .last_uncaught_value
                 .take()
-                .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &e));
+                .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &e.to_string()));
             return NativeResult::Err(exc);
         }
     };
@@ -393,7 +394,7 @@ fn async_from_sync_throw(vm: &mut Vm, args: &[u8]) -> NativeResult {
             let exc = vm
                 .last_uncaught_value
                 .take()
-                .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &e));
+                .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &e.to_string()));
             return NativeResult::Err(exc);
         }
     };

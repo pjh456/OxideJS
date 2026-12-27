@@ -184,6 +184,7 @@ fn map_native_box_dual_state_consistent() {
 fn cross_reset_boundary_clone_converges_identity() {
     let mut vm = vm_default();
     vm.run(&Arc::new(compile("globalThis.inner = [1, 2]; globalThis.g = globalThis.inner; 0")))
+        .map_err(|e| e.to_string())
         .expect("run1");
     vm.reset();
     let out = eval_string(

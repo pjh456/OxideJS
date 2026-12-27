@@ -13,6 +13,7 @@
 //! 快照挂起状态；`YIELD` 复用 `Vm::generator_suspended` 信号。
 
 use crate::PropOps;
+use oxide_types::error::VmError;
 use std::collections::VecDeque;
 
 use oxide_builtins_iterators::iterator::make_iter_result;
@@ -48,7 +49,7 @@ impl Vm {
     /// `%AsyncGeneratorPrototype%`（GetPrototypeFromConstructor 语义）。
     pub fn create_async_generator_object(
         &mut self, callee: JsValue, this_value: JsValue, args: &[JsValue],
-    ) -> Result<JsValue, String> {
+    ) -> Result<JsValue, VmError> {
         let gen_proto_val =
             JsValue::from_js_object(self.realm.async_generator_proto.borrow().as_ptr() as *mut JsObject);
         let obj = self.alloc_object(JsObject::new_empty(EMPTY_SHAPE_ID, gen_proto_val));
@@ -93,7 +94,7 @@ impl Vm {
     /// # 副作用
     /// - 异步生成器对象状态从 `New` 转为 `YieldSuspended`（body 起点）。
     /// - 参数默认值的副作用、`arguments` 创建、解构的迭代副作用在调用时刻完成。
-    fn initialize_async_generator(&mut self, gen_val: JsValue) -> Result<(), String> {
+    fn initialize_async_generator(&mut self, gen_val: JsValue) -> Result<(), VmError> {
         let state_ptr = self.async_gen_state_ptr(gen_val);
         let saved = self.save_inline_state(256);
         self.generator_suspended = None;
@@ -141,7 +142,7 @@ impl Vm {
                 self,
                 &format!("async generator initialization failed: {v:?}"),
             ),
-            Err(e) => oxide_runtime_api::error::create_from_text(self, &e),
+            Err(e) => oxide_runtime_api::error::create_from_text(self, &e.to_string()),
         });
         let kind = self.thrown_error_kind(exc);
         unsafe { (*state_ptr).phase = AsyncGenPhase::Completed };
@@ -192,7 +193,7 @@ impl Vm {
                 let exc = self
                     .last_uncaught_value
                     .take()
-                    .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e));
+                    .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e.to_string()));
                 return Err(exc);
             }
         }
@@ -202,7 +203,7 @@ impl Vm {
     /// 处理队首请求：New/YieldSuspended 恢复执行，Completed 直接结算。
     ///
     /// Running/AwaitSuspended 期间不启动（当前请求未结算，请求保持排队）。
-    pub fn async_generator_start(&mut self, gen_val: JsValue) -> Result<(), String> {
+    pub fn async_generator_start(&mut self, gen_val: JsValue) -> Result<(), VmError> {
         let state_ptr = self.async_gen_state_ptr(gen_val);
         let phase = unsafe { (*state_ptr).phase };
         if matches!(phase, AsyncGenPhase::Running | AsyncGenPhase::AwaitSuspended) {
@@ -257,7 +258,7 @@ impl Vm {
     /// # 副作用
     /// - 修改异步生成器对象 `native_data` 中的快照与请求状态。
     /// - 嵌套 dispatch 期间 VM 完全被异步生成器状态占据。
-    pub fn resume_async_generator(&mut self, gen_val: JsValue) -> Result<(), String> {
+    pub fn resume_async_generator(&mut self, gen_val: JsValue) -> Result<(), VmError> {
         let state_ptr = self.async_gen_state_ptr(gen_val);
         let saved = self.save_inline_state(256);
         self.generator_suspended = None;
@@ -312,7 +313,7 @@ impl Vm {
                     let exc = self
                         .last_uncaught_value
                         .take()
-                        .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e));
+                        .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e.to_string()));
                     self.restore_async_gen_flags(prev);
                     return self.finish_async_gen_exc(state_ptr, saved, gen_val, exc);
                 }
@@ -388,8 +389,8 @@ impl Vm {
     /// 恢复调用方内联状态。
     fn post_dispatch_async_gen(
         &mut self, state_ptr: *mut AsyncGeneratorState, saved: Box<crate::vm::InlineSyncState>, gen_val: JsValue,
-        result: Result<JsValue, String>,
-    ) -> Result<(), String> {
+        result: Result<JsValue, VmError>,
+    ) -> Result<(), VmError> {
         // YIELD 让出：快照挂起状态，让出值经 promise unwrap 后结算当前请求。
         if let Some(value) = self.generator_suspended.take() {
             // AsyncGeneratorYield：让出值 PromiseResolve 包装后 await 展开
@@ -435,7 +436,7 @@ impl Vm {
                 let exc = self
                     .last_uncaught_value
                     .take()
-                    .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e));
+                    .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &e.to_string()));
                 self.finish_async_gen_exc(state_ptr, saved, gen_val, exc)
             }
         }
@@ -459,7 +460,7 @@ impl Vm {
     /// - `Err`：内层调用同步抛错，调用方走既有 Err 通道。
     fn delegate_forward_async(
         &mut self, mode: GeneratorResumeMode, gen_val: JsValue,
-    ) -> Result<DelegateOutcome, String> {
+    ) -> Result<DelegateOutcome, VmError> {
         let iterator = match self.delegated_iterator {
             Some(it) => it,
             None => return Ok(DelegateOutcome::Unwind),
@@ -477,7 +478,7 @@ impl Vm {
         } else {
             match mode {
                 GeneratorResumeMode::Next(_) => {
-                    return Err(self.error_message_text("TypeError", "iterator.next is not callable"));
+                    return Err(self.error_message_text("TypeError", "iterator.next is not callable").into());
                 }
                 GeneratorResumeMode::Return(v) => {
                     // 内层无 return 方法：规范 return 分支的 Await 步——完成值是
@@ -490,7 +491,7 @@ impl Vm {
                             Ok(p) => p,
                             Err(exc) => {
                                 self.last_uncaught_value = Some(exc);
-                                return Err(String::new());
+                                return Err(String::new().into());
                             }
                         }
                     };
@@ -534,7 +535,7 @@ impl Vm {
                 Ok(p) => p,
                 Err(exc) => {
                     self.last_uncaught_value = Some(exc);
-                    return Err(String::new());
+                    return Err(String::new().into());
                 }
             }
         };
@@ -562,7 +563,7 @@ impl Vm {
     fn finish_async_gen_ok(
         &mut self, state_ptr: *mut AsyncGeneratorState, saved: Box<crate::vm::InlineSyncState>, gen_val: JsValue,
         value: JsValue,
-    ) -> Result<(), String> {
+    ) -> Result<(), VmError> {
         unsafe { (*state_ptr).phase = AsyncGenPhase::Completed };
         unsafe { (*state_ptr).result = value };
         self.restore_inline_state(saved);
@@ -577,7 +578,7 @@ impl Vm {
     fn finish_async_gen_exc(
         &mut self, state_ptr: *mut AsyncGeneratorState, saved: Box<crate::vm::InlineSyncState>, gen_val: JsValue,
         exc: JsValue,
-    ) -> Result<(), String> {
+    ) -> Result<(), VmError> {
         unsafe { (*state_ptr).phase = AsyncGenPhase::Completed };
         unsafe { (*state_ptr).result = JsValue::undefined() };
         self.restore_inline_state(saved);
@@ -598,7 +599,7 @@ impl Vm {
     /// 否则包装为 `{value, done}`（done 由调用方指定：yield 让出 false，完成 true）。
     fn settle_current_request(
         &mut self, state_ptr: *mut AsyncGeneratorState, value: Option<JsValue>, raw: bool, done: bool,
-    ) -> Result<(), String> {
+    ) -> Result<(), VmError> {
         let current = {
             let state = unsafe { &mut *state_ptr };
             state.current.take()
@@ -618,7 +619,7 @@ impl Vm {
     ///
     /// 异步生成器帧弹出存 `suspended.frame`，其余栈段整段搬入（嵌套循环期间这些栈
     /// 只含异步生成器数据）。请求队列与当前请求保留在状态盒中不动。
-    fn snapshot_async_generator(&mut self, state_ptr: *mut AsyncGeneratorState) -> Result<(), String> {
+    fn snapshot_async_generator(&mut self, state_ptr: *mut AsyncGeneratorState) -> Result<(), VmError> {
         let state = unsafe { &mut *state_ptr };
         crate::suspended::save_from(&mut state.suspended, self, state.callee)?;
         Ok(())
@@ -771,7 +772,7 @@ impl Vm {
     ///   外围 catch/finally 接管；无处理器时当前请求以拒绝原因拒绝。
     pub fn resume_async_gen_escape(
         &mut self, ctx: JsValue, promise: JsValue, is_reject: bool, value: JsValue,
-    ) -> Result<(), String> {
+    ) -> Result<(), VmError> {
         let state_ptr = self.async_gen_state_ptr(ctx);
         let saved = self.save_inline_state(256);
         // 清上一轮多层关闭残留的挂起信号（多层逐层结算每轮清零，防陈旧信号误消费）。
@@ -895,7 +896,7 @@ impl Vm {
     /// 6. 再挂起则快照新状态；完成 / 异常则结算当前请求。恢复调用方状态。
     pub fn resume_async_gen_dispose(
         &mut self, ctx: JsValue, promise: JsValue, is_reject: bool, value: JsValue,
-    ) -> Result<(), String> {
+    ) -> Result<(), VmError> {
         let state_ptr = self.async_gen_state_ptr(ctx);
         let saved = self.save_inline_state(256);
         // 清上一轮残留的挂起信号（防陈旧信号误消费）。
@@ -1061,7 +1062,7 @@ fn async_gen_await_resume_closure(vm: &mut Vm, args: &[u8]) -> NativeResult {
     }
     match vm.resume_async_generator(ctx) {
         Ok(()) => NativeResult::Ok(JsValue::undefined()),
-        Err(e) => NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e)),
+        Err(e) => NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e.to_string())),
     }
 }
 
@@ -1190,7 +1191,7 @@ fn async_gen_delegate_step_closure(vm: &mut Vm, args: &[u8]) -> NativeResult {
                     let exc = vm
                         .last_uncaught_value
                         .take()
-                        .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &e));
+                        .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &e.to_string()));
                     throw_delegate_into_body(vm, ctx, state_ptr, exc);
                     return NativeResult::Ok(JsValue::undefined());
                 }
@@ -1202,7 +1203,7 @@ fn async_gen_delegate_step_closure(vm: &mut Vm, args: &[u8]) -> NativeResult {
                     let exc = vm
                         .last_uncaught_value
                         .take()
-                        .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &e));
+                        .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &e.to_string()));
                     throw_delegate_into_body(vm, ctx, state_ptr, exc);
                     return NativeResult::Ok(JsValue::undefined());
                 }
@@ -1218,7 +1219,7 @@ fn async_gen_delegate_step_closure(vm: &mut Vm, args: &[u8]) -> NativeResult {
                 state.suspended.delegated_iterator = None;
                 match vm.resume_async_generator(ctx) {
                     Ok(()) => NativeResult::Ok(JsValue::undefined()),
-                    Err(e) => NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e)),
+                    Err(e) => NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e.to_string())),
                 }
             } else {
                 // 委托未 done：交付值原样让出（规范 yield* 不对值 Await），委托持续。
@@ -1247,7 +1248,7 @@ fn async_gen_delegate_step_closure(vm: &mut Vm, args: &[u8]) -> NativeResult {
                 state.suspended.delegated_iterator = None;
                 match vm.resume_async_generator(ctx) {
                     Ok(()) => NativeResult::Ok(JsValue::undefined()),
-                    Err(e) => NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e)),
+                    Err(e) => NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e.to_string())),
                 }
             } else {
                 delegate_yield_raw(vm, ctx, state_ptr, inner_value);
@@ -1322,7 +1323,7 @@ fn async_gen_delegate_return_await_closure(vm: &mut Vm, args: &[u8]) -> NativeRe
     state.suspended.delegated_iterator = None;
     match vm.resume_async_generator(ctx) {
         Ok(()) => NativeResult::Ok(JsValue::undefined()),
-        Err(e) => NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e)),
+        Err(e) => NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e.to_string())),
     }
 }
 
@@ -1349,7 +1350,7 @@ fn async_gen_escape_closure(vm: &mut Vm, args: &[u8]) -> NativeResult {
     let value = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
     match vm.resume_async_gen_escape(ctx, promise, is_reject, value) {
         Ok(()) => NativeResult::Ok(JsValue::undefined()),
-        Err(e) => NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e)),
+        Err(e) => NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e.to_string())),
     }
 }
 
@@ -1372,7 +1373,7 @@ fn async_gen_dispose_closure(vm: &mut Vm, args: &[u8]) -> NativeResult {
     let value = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
     match vm.resume_async_gen_dispose(ctx, promise, is_reject, value) {
         Ok(()) => NativeResult::Ok(JsValue::undefined()),
-        Err(e) => NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e)),
+        Err(e) => NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e.to_string())),
     }
 }
 
@@ -1399,7 +1400,7 @@ fn read_delegate_result(vm: &mut Vm, value: JsValue) -> DelegateResult {
             let exc = vm
                 .last_uncaught_value
                 .take()
-                .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &e));
+                .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &e.to_string()));
             return DelegateResult::Failure(exc);
         }
     };
@@ -1410,7 +1411,7 @@ fn read_delegate_result(vm: &mut Vm, value: JsValue) -> DelegateResult {
             let exc = vm
                 .last_uncaught_value
                 .take()
-                .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &e));
+                .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(vm, &e.to_string()));
             return DelegateResult::Failure(exc);
         }
     };

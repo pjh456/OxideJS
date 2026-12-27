@@ -16,7 +16,7 @@ fn eval(source: &str) -> Result<JsValue, String> {
     let module = Compiler::new().compile(&program).map_err(|e| format!("Compile: {}", e))?;
     let mut vm = Vm::new();
     vm.set_compiler_service(Arc::new(DefaultCompilerService));
-    vm.run(&Arc::new(module))
+    vm.run(&Arc::new(module)).map_err(|e| e.to_string())
 }
 
 /// 求值并取字符串结果内容（字符串值走 lookup_str，非字符串走 Display）。
@@ -26,7 +26,7 @@ fn eval_str(source: &str) -> Result<String, String> {
     let allocator = oxide_parser::Allocator::default();
     let program = oxide_parser::parse(&allocator, source).map_err(|e| format!("Parse: {:?}", e))?;
     let module = Compiler::new().compile(&program).map_err(|e| format!("Compile: {}", e))?;
-    let result = vm.run(&Arc::new(module))?;
+    let result = vm.run(&Arc::new(module)).map_err(|e| e.to_string())?;
     Ok(vm.lookup_str(result).unwrap_or_default())
 }
 
@@ -34,19 +34,31 @@ fn eval_str(source: &str) -> Result<String, String> {
 fn undeclared_read_throws_reference_error() {
     // 未声明标识符读取：ReferenceError 且消息含名字（与 V8 一致）。
     let err = eval("x").unwrap_err();
-    assert!(err.contains("ReferenceError") && err.contains("x is not defined"), "got: {}", err);
+    assert!(
+        err.to_string().contains("ReferenceError") && err.to_string().contains("x is not defined"),
+        "got: {}",
+        err
+    );
 }
 
 #[test]
 fn undeclared_read_throws_inside_block() {
     let err = eval("{ x; }").unwrap_err();
-    assert!(err.contains("ReferenceError") && err.contains("x is not defined"), "got: {}", err);
+    assert!(
+        err.to_string().contains("ReferenceError") && err.to_string().contains("x is not defined"),
+        "got: {}",
+        err
+    );
 }
 
 #[test]
 fn undeclared_read_throws_inside_function() {
     let err = eval("function f(){ return x; } f()").unwrap_err();
-    assert!(err.contains("ReferenceError") && err.contains("x is not defined"), "got: {}", err);
+    assert!(
+        err.to_string().contains("ReferenceError") && err.to_string().contains("x is not defined"),
+        "got: {}",
+        err
+    );
 }
 
 #[test]
@@ -93,7 +105,7 @@ fn typeof_undeclared_isolated_from_block_scope() {
 fn typeof_tdz_binding_throws() {
     // G2 回归防护：typeof 对 TDZ 绑定抛 ReferenceError（非 "undefined"）。
     let err = eval("typeof x; let x;").unwrap_err();
-    assert!(err.contains("ReferenceError"), "got: {}", err);
+    assert!(err.to_string().contains("ReferenceError"), "got: {}", err);
 }
 
 #[test]

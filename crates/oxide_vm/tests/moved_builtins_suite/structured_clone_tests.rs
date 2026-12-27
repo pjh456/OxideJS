@@ -23,7 +23,7 @@ fn eval(source: &str) -> Result<(Vm, JsValue), String> {
         .map_err(|e| format!("compile: {e}"))?;
     register_host_hook();
     let mut vm = Vm::new();
-    let result = vm.run(&Arc::new(module))?;
+    let result = vm.run(&Arc::new(module)).map_err(|e| e.to_string())?;
     Ok((vm, result))
 }
 

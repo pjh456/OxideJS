@@ -3,6 +3,7 @@
 //! 本 crate 生产代码不直接依赖 `oxide_compiler` / `oxide_parser`。
 
 use crate::PropOps;
+use oxide_types::error::VmError;
 use std::sync::{Arc, OnceLock};
 
 use oxide_bytecode::module::CompiledModule;
@@ -67,7 +68,7 @@ impl Vm {
     /// - 扩展当前代际平表（`tables[current_gen]`）与常量缓存。
     pub fn create_dynamic_function(
         &mut self, params: &[String], body: &str, is_generator: bool, is_async: bool,
-    ) -> Result<JsValue, String> {
+    ) -> Result<JsValue, VmError> {
         // wrap 源码：body 两端换行防止以行注释结尾吞掉右花括号；形参串后补
         // 换行，使形参以 HTML 注释（`<!--`/`-->`）结尾时注释在行末终止、
         // 右括号不被吞（规范按形参串与体串各自独立解析，此处以换行等价）。
@@ -161,7 +162,7 @@ impl Vm {
     /// - 扩展当前代际平表（`tables[current_gen]`）与常量缓存。
     pub fn create_dynamic_script(
         &mut self, code: &str, form: EvalCallForm, caller_env: JsValue, with_chain: JsValue,
-    ) -> Result<JsValue, String> {
+    ) -> Result<JsValue, VmError> {
         // eval 脚本：顶层 var/function 声明落全局属性 configurable:true。
         // 动态路径源契约同 `create_dynamic_function`（源码域转义形态传源）。
         // 调用方词法环境对象存在（对象形态）才接收：编译期声明合成形参，
@@ -283,7 +284,7 @@ impl Vm {
     ///
     /// # 副作用
     /// - 扩展当前代际平表（`tables[current_gen]`）与常量缓存。
-    pub fn create_plain_dynamic_script(&mut self, code: &str) -> Result<JsValue, String> {
+    pub fn create_plain_dynamic_script(&mut self, code: &str) -> Result<JsValue, VmError> {
         // 普通脚本：顶层 var/function 声明落全局属性 configurable:false，
         // let/const 落全局词法环境。动态路径源契约同 `create_dynamic_function`
         // （源码域转义形态传源）。

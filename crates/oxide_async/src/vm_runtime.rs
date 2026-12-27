@@ -1,4 +1,5 @@
 use crate::PropOps;
+use oxide_types::error::VmError;
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
@@ -365,7 +366,7 @@ impl Vm {
     /// callee 非函数 / sub_idx 越界 / 超调用深度时由 push_bytecode_frame 返回 Err。
     pub fn prepare_execution_initial(
         &mut self, callee: JsValue, this_value: JsValue, args: &[JsValue],
-    ) -> Result<(), String> {
+    ) -> Result<(), VmError> {
         self.regs = [JsValue::undefined(); 256];
         self.pc = 0;
         self.bytecode = Arc::default();
@@ -415,9 +416,9 @@ impl Vm {
     ///   结束前经 `restore_inline_state` 全部还原。
     pub fn call_bytecode_function_inline(
         &mut self, callee: JsValue, callee_obj: &JsObject, receiver: JsValue, args: &[JsValue],
-    ) -> Result<JsValue, String> {
+    ) -> Result<JsValue, VmError> {
         if callee_obj.sub_module_index() == 0 {
-            return Err(self.error_message_text("TypeError", "accessor is not callable"));
+            return Err(self.error_message_text("TypeError", "accessor is not callable").into());
         }
         let sub_idx = callee_obj.sub_module_index() as usize;
         let gen = callee_obj.table_gen();
@@ -429,14 +430,14 @@ impl Vm {
         );
         let table = match self.tables.get(&gen) {
             Some(t) => t,
-            None => return Err(format!("accessor: module table gen {} not available", gen)),
+            None => return Err(VmError::Internal(format!("accessor: module table gen {} not available", gen))),
         };
         if sub_idx >= table.modules.len() {
-            return Err(format!(
+            return Err(VmError::Internal(format!(
                 "accessor sub_module_index {} out of bounds (max {})",
                 sub_idx,
                 table.modules.len()
-            ));
+            )));
         }
         if self.frames.len() >= self.kernel_core.config.max_call_depth {
             self.raise_range_error("Maximum call stack size exceeded")?;
@@ -648,7 +649,7 @@ impl Vm {
     /// - 清空寄存器文件后按 run 初始状态恢复顶层 this（regs[254]）：不恢复则
     ///   重执行中依赖 this 的顶层写（顶层 var 全局同步写）在 undefined 上
     ///   静默 no-op，循环计数不推进。
-    pub fn rerun(&mut self) -> Result<JsValue, String> {
+    pub fn rerun(&mut self) -> Result<JsValue, VmError> {
         vm_info!("rerun: clearing IC caches");
         self.clear_execution_state();
         self.active_reg_limit = self.root_reg_limit;
@@ -698,7 +699,9 @@ impl Vm {
     ///
     /// # 副作用
     /// - 任务体对 `self` 的全部改写（寄存器 / 帧栈 / 对象表 / 异常侧通道）原样保留。
-    pub fn execute_task(&mut self, task: impl FnOnce(&mut Self) -> Result<JsValue, String>) -> Result<JsValue, String> {
+    pub fn execute_task(
+        &mut self, task: impl FnOnce(&mut Self) -> Result<JsValue, VmError>,
+    ) -> Result<JsValue, VmError> {
         task(self)
     }
 
@@ -708,7 +711,7 @@ impl Vm {
     /// Arc::clone，顶层字节码按引用计数条件复制（共享时装载期显式深拷贝，
     /// 独占时零拷贝）。内部初始化寄存器/bytecode/immutables 与
     /// builtin 寄存器预绑定，然后进入 dispatch 主循环；执行完成或异常展开后返回。
-    pub fn run(&mut self, module: &Arc<CompiledModule>) -> Result<JsValue, String> {
+    pub fn run(&mut self, module: &Arc<CompiledModule>) -> Result<JsValue, VmError> {
         vm_debug!("run: starting bytecode execution, {} instructions", module.bytecode.len());
         self.clear_execution_state();
         // 模板对象缓存按 run 清空：缓存只留本次 run 的条目，规模有界（键含代际
@@ -809,7 +812,7 @@ impl Vm {
     /// # 副作用
     /// - 模块 body 执行到完成或静止；capability promise 结算（fulfilled/rejected）
     ///   或保持 pending（宏任务挂起）。
-    pub fn run_tla(&mut self, module: &Arc<CompiledModule>) -> Result<JsValue, String> {
+    pub fn run_tla(&mut self, module: &Arc<CompiledModule>) -> Result<JsValue, VmError> {
         vm_debug!("run_tla: starting async module evaluation, {} instructions", module.bytecode.len());
         self.clear_execution_state();
         // 模板对象缓存与保存栈按 run 清空（与 run 入口同语义）。
@@ -872,7 +875,7 @@ impl Vm {
         let obj = unsafe { &*promise.as_js_object_ptr() };
         match oxide_types::promise::promise_settled_value(obj) {
             Some((true, value)) => Ok(value),
-            Some((false, reason)) => Err(self.error_text(reason)),
+            Some((false, reason)) => Err(self.error_text(reason).into()),
             None => Ok(promise),
         }
     }
@@ -969,7 +972,7 @@ impl Vm {
     /// - 弹出 `try_stack`/`frames`/`cell_stack`，改写 pc 与寄存器窗口；未捕获时把逃逸
     ///   异常值存入 `last_uncaught_value`（for-of 的 next() 抛出经此重抛原值而非展平
     ///   字符串），并消费 `pending_error_kind`。
-    pub fn unwind(&mut self) -> Result<(), String> {
+    pub fn unwind(&mut self) -> Result<(), VmError> {
         vm_debug!("unwind: {} try handlers on stack", self.try_stack.len());
         while let Some(mut handler) = self.try_stack.pop() {
             if handler.frame_depth > self.frames.len() {
@@ -1037,13 +1040,13 @@ impl Vm {
         self.last_uncaught_value = Some(exc);
         let kind_str = self.pending_error_kind.take().unwrap_or("Error");
         let exc_text = self.error_text(exc);
-        let msg = if exc_text.starts_with(kind_str) {
-            format!("uncaught {exc_text}")
-        } else {
-            format!("uncaught {kind_str}: {exc_text}")
-        };
         vm_warn!("unwind: uncaught {}: {}", kind_str, exc_text);
-        Err(msg)
+        let detail = if exc_text.starts_with(kind_str) {
+            exc_text
+        } else {
+            format!("{kind_str}: {exc_text}")
+        };
+        Err(VmError::Uncaught(detail))
     }
 }
 
@@ -1498,7 +1501,7 @@ mod tests {
         let result = vm.run_tla(&module);
         assert!(result.is_err(), "拒绝的 TLA 模块须以 Err 上交");
         let msg = result.unwrap_err();
-        assert!(msg.contains("boom"), "拒绝原因应含错误消息: {msg}");
+        assert!(msg.to_string().contains("boom"), "拒绝原因应含错误消息: {msg}");
     }
 
     #[test]

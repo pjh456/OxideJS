@@ -101,7 +101,10 @@ fn import_meta_is_explicit_error() {
         Ok(_) => panic!("import.meta must not compile"),
         Err(e) => e,
     };
-    assert!(err.contains("import.meta not yet supported"), "unexpected compile error: {err}");
+    assert!(
+        err.to_string().contains("import.meta not yet supported"),
+        "unexpected compile error: {err}"
+    );
 }
 
 #[test]

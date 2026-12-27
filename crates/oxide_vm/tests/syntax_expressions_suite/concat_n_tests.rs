@@ -60,7 +60,7 @@ fn concat_n_bigint_mix_semantics() {
     // 混合链首操作数用变量避免常量折叠，保证走 CONCAT_N 运行期语义。
     assert_eq!(eval_str("1n + 2n + 3n"), "6");
     let err = eval(&mut Vm::new(), "var a = 1; a + 2n + \"a\"").unwrap_err();
-    assert!(err.contains("TypeError"), "expected TypeError, got {err}");
+    assert!(err.to_string().contains("TypeError"), "expected TypeError, got {err}");
     assert_eq!(eval_str("var b = 1n; b + \"a\" + 2"), "1a2");
 }
 

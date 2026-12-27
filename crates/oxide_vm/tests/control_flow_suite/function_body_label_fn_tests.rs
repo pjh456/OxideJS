@@ -20,7 +20,7 @@ fn eval(source: &str) -> Result<JsValue, String> {
     let program = oxide_parser::parse(&allocator, source).map_err(|e| format!("Parse: {:?}", e))?;
     let module = Compiler::new().compile(&program).map_err(|e| format!("Compile: {}", e))?;
     let mut vm = support::new_vm_with_default_service();
-    vm.run(&Arc::new(module))
+    vm.run(&Arc::new(module)).map_err(|e| e.to_string())
 }
 
 fn eval_str(source: &str) -> Result<String, String> {
@@ -161,12 +161,12 @@ fn labeled_fn_in_block_leaks_outer_guard() {
 fn labeled_fn_duplicate_label_is_early_error() {
     // 重复标签是早期错误：函数面提升不放过非法标签形。
     let err = eval("(function(){ a: a: function g(){} })").unwrap_err();
-    assert!(err.contains("already been declared"), "got: {err}");
+    assert!(err.to_string().contains("already been declared"), "got: {err}");
 }
 
 #[test]
 fn labeled_fn_strict_is_early_error() {
     // strict 代码中标签函数声明是早期错误。
     let err = eval("(function(){ 'use strict'; l: function g(){} })").unwrap_err();
-    assert!(err.contains("Invalid function declaration"), "got: {err}");
+    assert!(err.to_string().contains("Invalid function declaration"), "got: {err}");
 }

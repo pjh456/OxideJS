@@ -11,7 +11,7 @@ fn eval(source: &str) -> Result<(Vm, JsValue), String> {
     let program = oxide_parser::parse(&allocator, source).map_err(|e| format!("Parse error: {:?}", e))?;
     let module = Compiler::new().compile(&program).map_err(|e| format!("Compile error: {}", e))?;
     let mut vm = support::new_vm_with_default_service();
-    let result = vm.run(&Arc::new(module))?;
+    let result = vm.run(&Arc::new(module)).map_err(|e| e.to_string())?;
     Ok((vm, result))
 }
 
@@ -48,8 +48,8 @@ fn missing_object_member_call_is_not_call_native_target_error() {
         Ok(_) => panic!("missing member call should fail"),
         Err(err) => err,
     };
-    assert!(err.contains("CALL target is not callable"), "unexpected error: {err}");
-    assert!(!err.contains("CALL_NATIVE target"), "unexpected CALL_NATIVE path: {err}");
+    assert!(err.to_string().contains("CALL target is not callable"), "unexpected error: {err}");
+    assert!(!err.to_string().contains("CALL_NATIVE target"), "unexpected CALL_NATIVE path: {err}");
 }
 
 #[test]
@@ -124,7 +124,7 @@ fn object_define_property_rejects_mixed_descriptor() {
         Ok(_) => panic!("expected mixed descriptor to fail"),
         Err(err) => err,
     };
-    assert!(err.contains("TypeError"));
+    assert!(err.to_string().contains("TypeError"));
 }
 
 #[test]
@@ -133,7 +133,7 @@ fn object_define_property_non_writable_assignment_throws_in_strict() {
         Ok(_) => panic!("expected assignment to fail"),
         Err(err) => err,
     };
-    assert!(err.contains("TypeError"));
+    assert!(err.to_string().contains("TypeError"));
 }
 
 #[test]
@@ -313,7 +313,7 @@ fn assign_to_frozen_target_throws() {
         Ok(_) => panic!("assign to frozen target should fail"),
         Err(err) => err,
     };
-    assert!(err.contains("extensible"), "unexpected error: {err}");
+    assert!(err.to_string().contains("extensible"), "unexpected error: {err}");
 }
 
 // -- Symbol 键错位回归（shape 槽位计数含 symbol 键） --
@@ -329,7 +329,7 @@ fn object_set_prototype_of_sets_prototype_and_validates() {
         Ok(_) => panic!("non-object prototype should fail"),
         Err(err) => err,
     };
-    assert!(err.contains("TypeError"), "unexpected error: {err}");
+    assert!(err.to_string().contains("TypeError"), "unexpected error: {err}");
 }
 
 // Object.setPrototypeOf 负向分路：不可扩展目标、原型环、原始值目标。
@@ -340,7 +340,7 @@ fn object_set_prototype_of_negative_paths() {
         Ok(_) => panic!("non-extensible target with a different prototype should fail"),
         Err(err) => err,
     };
-    assert!(err.contains("TypeError"), "unexpected error: {err}");
+    assert!(err.to_string().contains("TypeError"), "unexpected error: {err}");
 
     // 不可扩展但新旧原型相同仍成功，符合规范「SameValue 先于可扩展判定」。
     let (_vm, result) = eval(
@@ -358,7 +358,7 @@ fn object_set_prototype_of_negative_paths() {
         Ok(_) => panic!("cyclic prototype should fail"),
         Err(err) => err,
     };
-    assert!(err.contains("TypeError"), "unexpected error: {err}");
+    assert!(err.to_string().contains("TypeError"), "unexpected error: {err}");
 
     // 原始值目标原样返回，不抛错。
     let (_vm, result) = eval("Object.setPrototypeOf(1, null)").unwrap();
@@ -435,7 +435,7 @@ fn object_get_own_property_descriptors_null_receiver_throws() {
         Ok(_) => panic!("null receiver should throw TypeError"),
         Err(err) => err,
     };
-    assert!(err.contains("TypeError"), "unexpected error: {err}");
+    assert!(err.to_string().contains("TypeError"), "unexpected error: {err}");
 }
 
 // -- defineProperties / create properties 实参语义 --
@@ -487,12 +487,12 @@ fn object_define_properties_null_props_throws() {
         Ok(_) => panic!("null properties should throw TypeError"),
         Err(err) => err,
     };
-    assert!(err.contains("TypeError"), "unexpected error: {err}");
+    assert!(err.to_string().contains("TypeError"), "unexpected error: {err}");
     let err = match eval("Object.create(null, null)") {
         Ok(_) => panic!("null properties should throw TypeError"),
         Err(err) => err,
     };
-    assert!(err.contains("TypeError"), "unexpected error: {err}");
+    assert!(err.to_string().contains("TypeError"), "unexpected error: {err}");
 }
 
 #[test]
@@ -507,7 +507,7 @@ fn object_define_property_primitive_target_throws() {
             Ok(_) => panic!("{src} should throw TypeError"),
             Err(err) => err,
         };
-        assert!(err.contains("TypeError"), "unexpected error: {err}");
+        assert!(err.to_string().contains("TypeError"), "unexpected error: {err}");
     }
 }
 
@@ -523,7 +523,7 @@ fn object_define_properties_primitive_target_throws() {
             Ok(_) => panic!("{src} should throw TypeError"),
             Err(err) => err,
         };
-        assert!(err.contains("TypeError"), "unexpected error: {err}");
+        assert!(err.to_string().contains("TypeError"), "unexpected error: {err}");
     }
 }
 
@@ -534,7 +534,7 @@ fn object_create_getter_range_error_propagates() {
         Ok(_) => panic!("getter RangeError should propagate"),
         Err(err) => err,
     };
-    assert!(err.contains("RangeError"), "unexpected error: {err}");
+    assert!(err.to_string().contains("RangeError"), "unexpected error: {err}");
 }
 
 #[test]

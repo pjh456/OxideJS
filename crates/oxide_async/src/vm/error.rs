@@ -3,6 +3,7 @@
 
 use crate::PropOps;
 use oxide_runtime_api as coercion;
+use oxide_types::error::VmError;
 
 use oxide_types::error::JsError;
 use oxide_types::object::JsObject;
@@ -38,7 +39,7 @@ impl Vm {
     ///   由其调用边界恢复（见 `conversion_error`）。
     pub fn coerce_primitive_bounded(
         &mut self, value: JsValue, hint: coercion::ToPrimitiveHint,
-    ) -> Result<JsValue, String> {
+    ) -> Result<JsValue, VmError> {
         if !value.is_object() {
             return Ok(value);
         }
@@ -120,11 +121,11 @@ impl Vm {
     /// 格式化 Err，由原生调用边界（call_function_sync → dispatch_native_call）恢复为
     /// 原始异常对象。
     #[inline(always)]
-    fn conversion_error(&mut self, msg: &str) -> Result<(), String> {
+    fn conversion_error(&mut self, msg: &str) -> Result<(), VmError> {
         if self.native_call_depth == 0 {
             self.raise_error_kind("TypeError", msg)
         } else {
-            Err(self.error_message_text("TypeError", msg))
+            Err(self.error_message_text("TypeError", msg).into())
         }
     }
 
@@ -137,25 +138,27 @@ impl Vm {
     /// 内部（depth > 0）传播错误，由其调用边界（dispatch_native_call）转换；异常值
     /// 同步物化入异常通道（不取 uncaught 侧通道，builtin 边界 `from_engine_error`
     /// 仍须从侧通道还原原值），供内联字节码体在状态还原前由体内 try 处理器捕获。
-    pub fn raise_call_error(&mut self, err: &str) -> Result<JsValue, String> {
+    pub fn raise_call_error(&mut self, err: &VmError) -> Result<JsValue, VmError> {
         if self.native_call_depth == 0 {
+            let text = err.to_string();
             let exc = self
                 .last_uncaught_value
                 .take()
-                .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, err));
+                .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &text));
             let kind = self.thrown_error_kind(exc);
             self.exception_value = Some(exc);
             self.pending_error_kind = Some(kind);
             self.unwind()?;
             return Ok(JsValue::undefined());
         }
+        let text = err.to_string();
         let exc = self
             .last_uncaught_value
-            .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, err));
+            .unwrap_or_else(|| oxide_runtime_api::error::create_from_text(self, &text));
         let kind = self.thrown_error_kind(exc);
         self.exception_value = Some(exc);
         self.pending_error_kind = Some(kind);
-        Err(err.to_string())
+        Err(err.clone())
     }
 
     /// 恢复已捕获的原始异常值（强转失败载荷）并走异常展开，保原值 kind：
@@ -172,14 +175,14 @@ impl Vm {
     ///
     /// # 副作用
     /// - 写 `exception_value`/`pending_error_kind`；深度 0 时 pc 经展开改写。
-    pub fn raise_captured(&mut self, exc: JsValue) -> Result<(), String> {
+    pub fn raise_captured(&mut self, exc: JsValue) -> Result<(), VmError> {
         let kind = self.thrown_error_kind(exc);
         self.exception_value = Some(exc);
         self.pending_error_kind = Some(kind);
         if self.native_call_depth == 0 {
             return self.unwind();
         }
-        Err(oxide_builtins_typed_arrays::typed_array::element_error_text(self, exc))
+        Err(oxide_builtins_typed_arrays::typed_array::element_error_text(self, exc).into())
     }
 
     /// ToNumber 有界版：先按 number hint 做 ToPrimitive，再转 `f64`。
@@ -189,7 +192,7 @@ impl Vm {
     /// [`coercion::to_number`] 的宽松快路径（后者对 Symbol 返回 `NaN`、
     /// 对 BigInt 做 lossy 转换）。BigInt 入口语义：显式 lossy 站点
     /// （`Number` 构造器）先解盒自行转换，不经本入口。
-    pub fn coerce_number_bounded(&mut self, value: JsValue) -> Result<f64, String> {
+    pub fn coerce_number_bounded(&mut self, value: JsValue) -> Result<f64, VmError> {
         let primitive = self.coerce_primitive_bounded(value, coercion::ToPrimitiveHint::Number)?;
         if primitive.is_symbol() {
             self.conversion_error("Cannot convert a Symbol value to a number")?;
@@ -203,7 +206,7 @@ impl Vm {
     }
 
     /// ToInt32 有界版：整数直通；其余先 ToNumber，再取模 2^32 后按符号回卷。
-    pub fn coerce_int32_bounded(&mut self, value: JsValue) -> Result<i32, String> {
+    pub fn coerce_int32_bounded(&mut self, value: JsValue) -> Result<i32, VmError> {
         if value.is_int() {
             return Ok(value.as_int());
         }
@@ -220,7 +223,7 @@ impl Vm {
     }
 
     /// ToUint32 有界版：整数直通；其余先 ToNumber，再取模 2^32。
-    pub fn coerce_uint32_bounded(&mut self, value: JsValue) -> Result<u32, String> {
+    pub fn coerce_uint32_bounded(&mut self, value: JsValue) -> Result<u32, VmError> {
         if value.is_int() {
             return Ok(value.as_int() as u32);
         }
@@ -238,7 +241,7 @@ impl Vm {
     ///   `TypeError`（消息由调用方给出）并返回 `Ok(None)`，调用方据此短路
     ///   （错误已进异常通道，后续由 dispatch 继续展开）。
     /// - 本函数不做语义检查（可调用/可构造等能力由调用方判定）。
-    pub fn checked_object_ptr(&mut self, val: JsValue, error_msg: &str) -> Result<Option<*mut JsObject>, String> {
+    pub fn checked_object_ptr(&mut self, val: JsValue, error_msg: &str) -> Result<Option<*mut JsObject>, VmError> {
         if !val.is_object() {
             self.raise_type_error(error_msg)?;
             return Ok(None);
@@ -253,7 +256,7 @@ impl Vm {
     }
 
     /// 按 kind 名构造 `JsError` 并转 `raise_js_error` 抛出。
-    pub fn raise_error_kind(&mut self, kind: &'static str, msg: &str) -> Result<(), String> {
+    pub fn raise_error_kind(&mut self, kind: &'static str, msg: &str) -> Result<(), VmError> {
         self.raise_js_error(JsError::new(js_error_kind(kind), msg))
     }
 
@@ -263,7 +266,7 @@ impl Vm {
     ///   try/catch 与错误通道查询。
     /// - 展开失败（无 handler）时 `unwind` 返回 `Err`，异常逃出 run 边界经
     ///   `last_uncaught_value` 上交调用方。
-    pub fn raise_js_error(&mut self, err: JsError) -> Result<(), String> {
+    pub fn raise_js_error(&mut self, err: JsError) -> Result<(), VmError> {
         let kind = js_error_kind_name(err.kind);
         vm_debug!("raise_js_error: {} \"{}\"", kind, err.message);
         let error = oxide_runtime_api::error::create_kind_error(self, kind, &err.message);
@@ -274,13 +277,13 @@ impl Vm {
 
     /// 抛 `TypeError` 的便捷入口，等价于以 kind 名 `"TypeError"` 调
     /// `raise_error_kind`。
-    pub fn raise_type_error(&mut self, msg: &str) -> Result<(), String> {
+    pub fn raise_type_error(&mut self, msg: &str) -> Result<(), VmError> {
         self.raise_error_kind("TypeError", msg)
     }
 
     /// 抛 `RangeError` 的便捷入口，等价于以 kind 名 `"RangeError"` 调
     /// `raise_error_kind`。
-    pub fn raise_range_error(&mut self, msg: &str) -> Result<(), String> {
+    pub fn raise_range_error(&mut self, msg: &str) -> Result<(), VmError> {
         self.raise_error_kind("RangeError", msg)
     }
 

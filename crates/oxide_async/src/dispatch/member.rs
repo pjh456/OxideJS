@@ -1,12 +1,13 @@
 use crate::PropOps;
 use oxide_bytecode::opcode::OpCode;
+use oxide_types::error::VmError;
 use oxide_types::object::JsObject;
 use oxide_types::value::JsValue;
 
 use crate::vm::Vm;
 
 impl Vm {
-    pub fn dispatch_member_op(&mut self, op: OpCode, rd: usize, a: usize, b: usize) -> Result<(), String> {
+    pub fn dispatch_member_op(&mut self, op: OpCode, rd: usize, a: usize, b: usize) -> Result<(), VmError> {
         vm_trace!("MEMBER_OP {:?} rd={} a={} b={}", op, rd, a, b);
         // 代理接收者统一走全路径：ordinary_get/ordinary_set 已带代理守卫，
         // 命中路径直读代理自身属性槽会绕过 get trap（member 读侧无入口守卫）。
@@ -26,10 +27,10 @@ impl Vm {
         }
     }
 
-    fn member_target(&mut self, rd: usize, b: usize, error_msg: &str) -> Result<(*mut JsObject, u32), String> {
+    fn member_target(&mut self, rd: usize, b: usize, error_msg: &str) -> Result<(*mut JsObject, u32), VmError> {
         vm_trace!("MEMBER_TARGET rd={} b={}", rd, b);
         let Some(obj_ptr) = self.checked_object_ptr(self.regs[rd], error_msg)? else {
-            return Err(String::new());
+            return Err(String::new().into());
         };
         let prop_name_si = self.property_key_si(self.regs[b])?;
         Ok((obj_ptr, prop_name_si))
@@ -37,7 +38,7 @@ impl Vm {
 
     /// 代理接收者全路径读改写：ordinary_get/ordinary_set 已带代理守卫，
     /// 经 get/set trap 路由，不接触 IC 命中路径。
-    fn dispatch_member_op_full(&mut self, op: OpCode, rd: usize, a: usize, b: usize) -> Result<(), String> {
+    fn dispatch_member_op_full(&mut self, op: OpCode, rd: usize, a: usize, b: usize) -> Result<(), VmError> {
         vm_trace!("MEMBER_OP_FULL {:?} rd={} a={} b={}", op, rd, a, b);
         let Some(obj_ptr) = self.checked_object_ptr(self.regs[rd], "MEMBER_OP on non-object")? else {
             return Ok(());
@@ -63,7 +64,7 @@ impl Vm {
     }
 
     /// 代理接收者全路径的新值计算：自增与自减按 ToNumber 口径取旧值。
-    fn member_op_new_value(&mut self, op: OpCode, prop_val: JsValue) -> Result<JsValue, String> {
+    fn member_op_new_value(&mut self, op: OpCode, prop_val: JsValue) -> Result<JsValue, VmError> {
         match op {
             OpCode::MEMBER_INC | OpCode::DYN_MEMBER_INC => {
                 let n = self.coerce_number_bounded(prop_val)?;
@@ -77,7 +78,7 @@ impl Vm {
         }
     }
 
-    fn dispatch_member_inc(&mut self, rd: usize, a: usize, b: usize) -> Result<(), String> {
+    fn dispatch_member_inc(&mut self, rd: usize, a: usize, b: usize) -> Result<(), VmError> {
         vm_trace!("MEMBER_INC rd={} a={} b={}", rd, a, b);
         let Ok((obj_ptr, prop_name_si)) = self.member_target(rd, b, "MEMBER_INC on non-object") else {
             return Ok(());
@@ -92,7 +93,7 @@ impl Vm {
         Ok(())
     }
 
-    fn dispatch_member_dec(&mut self, rd: usize, a: usize, b: usize) -> Result<(), String> {
+    fn dispatch_member_dec(&mut self, rd: usize, a: usize, b: usize) -> Result<(), VmError> {
         vm_trace!("MEMBER_DEC rd={} a={} b={}", rd, a, b);
         let Ok((obj_ptr, prop_name_si)) = self.member_target(rd, b, "MEMBER_DEC on non-object") else {
             return Ok(());
@@ -107,7 +108,7 @@ impl Vm {
         Ok(())
     }
 
-    fn dispatch_dyn_member_inc(&mut self, rd: usize, a: usize, b: usize) -> Result<(), String> {
+    fn dispatch_dyn_member_inc(&mut self, rd: usize, a: usize, b: usize) -> Result<(), VmError> {
         vm_trace!("DYN_MEMBER_INC rd={} a={} b={}", rd, a, b);
         let Some(obj_ptr) = self.checked_object_ptr(self.regs[rd], "DYN_MEMBER_INC on non-object")? else {
             return Ok(());
@@ -123,7 +124,7 @@ impl Vm {
         Ok(())
     }
 
-    fn dispatch_dyn_member_dec(&mut self, rd: usize, a: usize, b: usize) -> Result<(), String> {
+    fn dispatch_dyn_member_dec(&mut self, rd: usize, a: usize, b: usize) -> Result<(), VmError> {
         vm_trace!("DYN_MEMBER_DEC rd={} a={} b={}", rd, a, b);
         let Some(obj_ptr) = self.checked_object_ptr(self.regs[rd], "DYN_MEMBER_DEC on non-object")? else {
             return Ok(());

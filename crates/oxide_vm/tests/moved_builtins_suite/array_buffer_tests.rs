@@ -72,7 +72,7 @@ fn eval_ab(vm: &mut Vm, source: &str) -> Result<JsValue, String> {
     let module = oxide_compiler::compiler::Compiler::new()
         .compile(&program)
         .map_err(|e| format!("compile: {e}"))?;
-    vm.run(&std::sync::Arc::new(module))
+    vm.run(&std::sync::Arc::new(module)).map_err(|e| e.to_string())
 }
 
 /// markImmutable 标志面钉：置位返回 O、二调幂等、resizable/detached 两
