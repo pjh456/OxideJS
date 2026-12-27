@@ -1,6 +1,6 @@
 # Architecture Documentation
 
-OxideJS is a Rust workspace of 36 crates that implements a JavaScript engine: an oxc-based parser, an AST-to-IR compiler with analysis and optimization passes, a shared bytecode protocol, a register-based virtual machine, a cross-VM runtime kernel, native ECMAScript built-ins, a CLI with a persistent server, and a test262 runner. This directory documents the architecture as one system: how the crates fit together, which contracts cross crate boundaries, and where each piece lives.
+OxideJS is a Rust workspace of 46 crates that implements a JavaScript engine: an oxc-based parser, an AST-to-IR compiler with analysis and optimization passes, a shared bytecode protocol, a register-based virtual machine, a cross-VM runtime kernel, native ECMAScript built-ins, a CLI with a persistent server, and a test262 runner. This directory documents the architecture as one system: how the crates fit together, which contracts cross crate boundaries, and where each piece lives.
 
 ## How to read this
 
@@ -30,6 +30,8 @@ The layer column follows the longest-path layer calculation in [generated/deps.m
 | `oxide_bytecode` | 0 | [oxide_bytecode.md](./oxide_bytecode.md) | Shared instruction encoding, opcode table, and `CompiledModule` ABI used by compiler and VM. |
 | `oxide_types` | 1 | [oxide_types.md](./oxide_types.md) | Core value and object model: `JsValue`, `JsObject`, shapes, errors, persistent pointers, and epoch arena. |
 | `oxide_code_cache` | 1 | [oxide_code_cache.md](./oxide_code_cache.md) | `CodeForge`, the LRU cache of compiled modules keyed by a caller-supplied module hash. |
+| `oxide_diag` | 0 | [oxide_diag.md](./oxide_diag.md) | Typed compile-time error enum (`CompileError`) shared by emit, compiler, and runtime API boundaries. |
+| `oxide_concurrency` | 0 | [oxide_concurrency.md](./oxide_concurrency.md) | Cross-thread message queues and shared byte buffers for `SharedArrayBuffer` storage. |
 
 ### Frontend and compilation pipeline
 
@@ -44,6 +46,8 @@ The layer column follows the longest-path layer calculation in [generated/deps.m
 | `oxide_dce` | 4 | [oxide_dce.md](./oxide_dce.md) | Conservative dead-code elimination and liveness-driven precise DCE. |
 | `oxide_regalloc` | 4 | [oxide_regalloc.md](./oxide_regalloc.md) | Interference-graph register allocation, spill rewriting, and call-window encoding. |
 | `oxide_compiler` | 5 | [oxide_compiler.md](./oxide_compiler.md) | `Compiler` pipeline orchestration, structural hashes, submodule flattening, and the default compilation service. |
+| `oxide_compiler_api` | 2 | [oxide_compiler_api.md](./oxide_compiler_api.md) | Object-safe `CompilerService` and `ModuleSourceLoader` traits used by the VM without depending on the compiler crate. |
+| `oxide_ecma_ops` | 2 | [oxide_ecma_ops.md](./oxide_ecma_ops.md) | Pure ECMA-262 coercion, equality, comparison, number formatting, and BigInt helpers over `oxide_types`. |
 
 ### Runtime, kernel, and built-ins
 
@@ -57,6 +61,10 @@ The layer column follows the longest-path layer calculation in [generated/deps.m
 | `oxide_vm` | 11 | [oxide_vm.md](./oxide_vm.md) | Public-path shell for the VM: re-exports `oxide_props`, which re-exports `oxide_async`. |
 | `oxide_host` | 12 | [oxide_host.md](./oxide_host.md) | Worker-thread runtime: worker event loop, message delivery, and Worker global bindings, injected by `oxide_engine` through the `host` feature. |
 | `oxide_engine` | 13 | [oxide_engine.md](./oxide_engine.md) | `Engine`, the convenience layer that binds a shared `KernelCore`, a `VmPool`, compilation, and evaluation. |
+| `oxide_heap` | 11 | [oxide_heap.md](./oxide_heap.md) | Session heap interface, GC state, mark-sweep collector, execution-state boxes, and native-box dispatch. |
+| `oxide_test_harness` | 15 | [oxide_test_harness.md](./oxide_test_harness.md) | Shared test runner infrastructure: judgment, reporting, heartbeats, shard protocols, supervision, and `$262` host bindings. |
+| `oxide_server` | 17 | [oxide_server.md](./oxide_server.md) | Persistent server subsystem: NDJSON control plane, sidecar identity, eval path, worker pool, and watchdog. |
+| `oxide_bench` | 17 | [oxide_bench.md](./oxide_bench.md) | Benchmark subsystem: JS stress tests, Rust benchmark delegation, leak detection, and baseline regression reporting. |
 
 ### Entry points
 
