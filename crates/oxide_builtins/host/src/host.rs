@@ -43,13 +43,14 @@ pub enum WorkerMail {
     /// 关停信号：worker 退出事件循环。
     Terminate,
     /// 唤醒面：主线程 `Atomics.notify` 唤醒 worker realm 的 waitAsync waiter。
-    /// 键 = (共享缓冲地址, 元素字节偏移)，worker 按本 realm 结算全局表条目。
+    /// 键 = (共享缓冲地址, 元素字节偏移)，worker 只结算本 realm 已标记条目。
     Wake {
         /// 共享缓冲地址（`Arc<SharedBuffer>` 指针值，跨 realm 恒同）。
         buffer: usize,
         /// 元素字节偏移。
         offset: usize,
-        /// 唤醒数（`<= 0` 不唤醒、正无穷全唤醒）。
+        /// 唤醒数（`<= 0` 不唤醒、正无穷全唤醒；worker 按本 realm 已标记条目
+        /// 结算，至多该数）。
         count: f64,
     },
 }

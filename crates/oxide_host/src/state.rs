@@ -87,12 +87,22 @@ fn mark_callbacks(vm: &Vm, f: &mut dyn FnMut(JsValue)) {
 pub struct HostWaiterHost {
     /// 等待者存储实例。
     pub waiters: HostWaiterStore,
+    /// 登记 realm 编号（宿主侧无 Vm，构造时给定；缺省 0 即主 realm）。
+    pub realm: u32,
 }
 
 impl HostWaiterHost {
-    /// 建空包装。
+    /// 建空包装（登记 realm 0）。
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// 建空包装并指定登记 realm 编号。
+    pub fn with_realm(realm: u32) -> Self {
+        Self {
+            waiters: HostWaiterStore,
+            realm,
+        }
     }
 }
 
@@ -103,11 +113,11 @@ impl HostAtomics for HostWaiterHost {
         JsValue::undefined()
     }
     fn atomics_register_waiter(&mut self, buffer: &Arc<SharedBuffer>, offset: usize, promise: JsValue) {
-        self.waiters.register(buffer, offset, promise, 0);
+        self.waiters.register(buffer, offset, promise, self.realm);
     }
     fn atomics_wake_waiters(&mut self, buffer: &Arc<SharedBuffer>, offset: usize, count: f64) -> usize {
         // 存储层无 Vm：只出队计数不结算；真实唤醒经 Vm 槽路径结算 "ok"。
-        oxide_async::atomics::host_waiters_drain_realm0(Arc::as_ptr(buffer) as usize, offset, count)
+        oxide_async::atomics::host_waiters_drain_realm(Arc::as_ptr(buffer) as usize, offset, count, self.realm)
     }
     fn agent_can_block(&self) -> bool {
         // 存储层无 realm 旗标：恒可挂起（CanBlockIsFalse 经 Vm 字段生效）。

@@ -6,8 +6,8 @@
 //! `HostAtomicsSlot` 注入实现读写与清表；未注入槽时本模块直读直写存储，语义相同。
 //!
 //! 键 = 登记时刻共享缓冲的 `Arc<SharedBuffer>` 地址：跨 realm 恒同值（SAB 经
-//! `MessageValue` Arc 共享）；条目持 `Weak<SharedBuffer>`，缓冲死亡后条目经
-//! 存活过滤丢弃，防地址复用误醒。
+//! `MessageValue` Arc 共享）；条目持 `Arc<SharedBuffer>` 强引用（条目在表期间
+//! 缓冲不释放，地址不被复用），并以 `woken` 标记区分已计数的远端条目。
 
 use std::sync::Arc;
 
@@ -41,9 +41,9 @@ impl Vm {
     }
 
     /// 唤醒 (共享缓冲, 偏移) 处登记的前 `count` 个 waiter（`<= 0` 不唤醒、`+Inf`
-    /// 全唤醒）：本 realm 条目逐个直调 `fulfill_promise` 结算 "ok"（反应入队随
-    /// run 收尾 drain 执行），远端 realm 条目留在表中计数并向全部 worker 发
-    /// `WorkerMail::Wake`（worker 事件循环按本 realm 结算）。
+    /// 全唤醒）：只计未标记条目；本 realm 条目逐个直调 `fulfill_promise` 结算
+    /// "ok"（反应入队随 run 收尾 drain 执行），远端条目标记留表并向全部 worker
+    /// 发 `WorkerMail::Wake`（worker 只结算本 realm 已标记条目）。
     ///
     /// # 返回
     /// 实际唤醒数（本 realm 结算数 + 远端计数；队列不存在或不足时为 0 / 队列长）。
@@ -58,7 +58,7 @@ impl Vm {
     }
 
     /// worker 收到 `WorkerMail::Wake`：结算全局表中本 realm 在 (共享缓冲地址,
-    /// 偏移) 处登记的 waiter（至多 `count` 个，逐个 "ok"），并 drain 微任务
+    /// 偏移) 处已标记的前 `count` 个 waiter（逐个 "ok"），并 drain 微任务
     /// 跑结算反应。
     pub fn atomics_wake_realm_waiters(&mut self, buffer_addr: usize, offset: usize, count: f64) {
         // 存储借用与结算用的 Vm 借用是不相干字段，经裸指针拆开双借。
@@ -69,20 +69,29 @@ impl Vm {
     }
 }
 
-/// 宿主侧包装入口（无 Vm）：出队并计数键下 realm 0 登记的前 `count` 个条目，
+/// 宿主侧包装入口（无 Vm）：出队并计数键下 `realm` 登记的前 `count` 个条目，
 /// 不结算（真实结算经 Vm 槽路径）。
-pub fn host_waiters_drain_realm0(buffer_addr: usize, offset: usize, count: f64) -> usize {
+pub fn host_waiters_drain_realm(buffer_addr: usize, offset: usize, count: f64, realm: u32) -> usize {
     use crate::vm::host::GLOBAL_WAITERS;
     let key = (buffer_addr, offset);
     let mut table = GLOBAL_WAITERS.lock();
     let Some(entries) = table.get_mut(&key) else { return 0 };
-    entries.retain(|e| e.buffer.strong_count() > 0);
+    let pool: Vec<usize> = entries
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| e.realm == realm && !e.woken)
+        .map(|(i, _)| i)
+        .collect();
     let n = if count <= 0.0 {
         0
     } else if count.is_infinite() {
-        entries.len()
+        pool.len()
     } else {
-        (count as usize).min(entries.len())
+        (count as usize).min(pool.len())
     };
-    entries.drain(..n).count()
+    // 逆序出队前 n 个（保前序条目下标稳定）。
+    pool.iter().take(n).rev().for_each(|&i| {
+        entries.remove(i);
+    });
+    n
 }

@@ -96,7 +96,8 @@ fn worker_event_loop(
                 vm.last_uncaught_value = Some(vm.new_string(&err));
             }
             Ok(WorkerMail::Wake { buffer, offset, count }) => {
-                // 主线程 notify 唤醒本 realm waitAsync：结算全局表条目并 drain 反应。
+                // 主线程 notify 唤醒本 realm waitAsync：结算全局表本 realm
+                // 已标记条目并 drain 反应。
                 vm.atomics_wake_realm_waiters(buffer, offset, count);
             }
             Ok(WorkerMail::Terminate) => break,
@@ -1250,6 +1251,64 @@ mod tests {
         assert_eq!(
             vm.lookup_str(global_value_opt(&vm, "settled").expect("settled 应被设置"))
                 .expect("settled 应可读"),
+            "ok"
+        );
+
+        vm.shutdown_workers();
+        let _ = std::fs::remove_file(&worker_path);
+    }
+
+    /// 端到端：worker 内 Atomics.wait 真阻塞（condvar），主线程 Atomics.notify
+    /// 经共享缓冲等待表唤醒它；worker 醒后回传 "ok"。与 waitAsync 邮件路径
+    /// 分开覆盖：本测试走 buf.notify 的 condvar 臂。
+    #[test]
+    fn worker_e2e_atomics_wait_woken_by_main_notify() {
+        let mut vm = vm_with_compiler();
+        let worker_path = write_worker_script(
+            "self.addEventListener('message', function(e) { var ta = new Int32Array(e.data); self.postMessage(Atomics.wait(ta, 0, 0, 5000)); });",
+        );
+        let main_script = format!(
+            "var w = new Worker('{}'); globalThis.sab = new SharedArrayBuffer(4); globalThis.ta = new Int32Array(globalThis.sab); w.addEventListener('message', function(e) {{ globalThis.waitResult = e.data; }}); w.postMessage(globalThis.sab);",
+            worker_path.display()
+        );
+        vm.run(&Arc::new(compile_script(&main_script))).expect("主脚本应运行");
+
+        // 轮询至 worker 进入阻塞等待：notify 反复重发直至唤醒 1 个阻塞槽
+        // （worker 未登记前 buf.notify 返 0，重发无害）。
+        let ta = global_value_opt(&vm, "ta").expect("ta 应被设置");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            vm.set_reg(1, ta);
+            vm.set_reg(2, JsValue::int(0));
+            vm.set_reg(3, JsValue::int(1));
+            match oxide_builtins_typed_arrays::atomics::atomics_notify(&mut vm, &[0, 1, 2, 3]) {
+                NativeResult::Ok(v) if v.is_int() && v.as_int() == 1 => break,
+                NativeResult::Ok(_) => {}
+                NativeResult::Err(_) => panic!("notify 不应抛错"),
+                NativeResult::TailCall { .. } => panic!("notify 不应产生尾调用"),
+            }
+            if Instant::now() >= deadline {
+                panic!("10 秒内 notify 未唤醒 worker 的阻塞 wait");
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+
+        // 轮询至 worker 醒后回传结算值。
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            vm.deliver_worker_messages();
+            vm.cleanup_disconnected_workers();
+            if global_value_opt(&vm, "waitResult").is_some() {
+                break;
+            }
+            if Instant::now() >= deadline {
+                panic!("10 秒内 worker 未回传结算值");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(
+            vm.lookup_str(global_value_opt(&vm, "waitResult").expect("waitResult 应被设置"))
+                .expect("waitResult 应可读"),
             "ok"
         );
 

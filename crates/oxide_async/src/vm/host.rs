@@ -62,11 +62,14 @@ pub struct HostWorkerSlot {
 }
 
 /// waitAsync 表条目：promise（属单 realm 线程）+ 登记 realm 编号 + 共享缓冲
-/// 弱引用（地址复用防误醒）。
+/// 强引用 + 已唤醒标记。强引用持住缓冲（条目在表期间地址不被复用，防误醒）；
+/// 标记区分本表内已被 notify 计数、待 worker 结算的远端条目（连续 notify
+/// 只计未标记者）。
 pub(crate) struct WaiterEntry {
     pub(crate) promise: SendPromise,
     pub(crate) realm: u32,
-    pub(crate) buffer: std::sync::Weak<SharedBuffer>,
+    pub(crate) buffer: Arc<SharedBuffer>,
+    pub(crate) woken: bool,
 }
 
 /// 跨线程包装：promise 是 session 堆指针，只属登记它的那一个 realm 线程；
@@ -87,7 +90,7 @@ pub(crate) static GLOBAL_WAITERS: std::sync::LazyLock<parking_lot::Mutex<WaiterT
 pub struct HostWaiterStore;
 
 impl HostWaiterStore {
-    /// 登记 waitAsync waiter：同键 FIFO 追加，条目带 realm 编号与缓冲弱引用。
+    /// 登记 waitAsync waiter：同键 FIFO 追加，条目带 realm 编号与缓冲强引用。
     pub fn register(&self, buffer: &Arc<SharedBuffer>, offset: usize, promise: JsValue, realm: u32) {
         let mut table = GLOBAL_WAITERS.lock();
         table
@@ -96,39 +99,45 @@ impl HostWaiterStore {
             .push(WaiterEntry {
                 promise: SendPromise(promise),
                 realm,
-                buffer: Arc::downgrade(buffer),
+                buffer: Arc::clone(buffer),
+                woken: false,
             });
     }
 
-    /// 唤醒 (共享缓冲, 偏移) 处登记的前 `count` 个 waiter：本 realm 条目出队后
-    /// 逐个以 "ok" 结算（反应入队随 run 收尾 drain）；远端 realm 条目留在表中
-    /// 计数，并向全部活跃 worker 发 `WorkerMail::Wake`。返回本 realm 结算数 +
-    /// 远端计数。`count <= 0` 不唤醒、`+Inf` 全唤醒。
+    /// 唤醒 (共享缓冲, 偏移) 处登记的前 `count` 个 waiter：只计未标记条目
+    /// （已标记者是先前 notify 计过数、待 worker 结算的远端条目）。本 realm
+    /// 条目出队后逐个以 "ok" 结算（反应入队随 run 收尾 drain）；远端条目标记
+    /// 后留表，并向全部活跃 worker 发 `WorkerMail::Wake`（worker 只结算本
+    /// realm 已标记条目）。返回本 realm 结算数 + 远端计数。`count <= 0` 不
+    /// 唤醒、`+Inf` 全唤醒。
     pub fn wake(&self, vm: &mut Vm, buffer: &Arc<SharedBuffer>, offset: usize, count: f64) -> usize {
         let key = (Arc::as_ptr(buffer) as usize, offset);
         let realm = vm.realm_id();
         let ok = vm.new_string("ok");
         let mut table = GLOBAL_WAITERS.lock();
         let Some(entries) = table.get_mut(&key) else { return 0 };
-        // 缓冲已死的条目先丢弃（地址复用防误醒），再算唤醒数。
-        entries.retain(|e| e.buffer.strong_count() > 0);
+        // 同键条目同缓冲（键即登记时 Arc 地址）；强引用持住缓冲防地址复用。
+        debug_assert!(entries.iter().all(|e| Arc::as_ptr(&e.buffer) as usize == key.0));
+        // 未标记条目下标（登记序）：连续 notify 不重复计已标记的远端条目。
+        let pool: Vec<usize> = entries.iter().enumerate().filter(|(_, e)| !e.woken).map(|(i, _)| i).collect();
         let n = {
             if count <= 0.0 {
                 0
             } else if count.is_infinite() {
-                entries.len()
+                pool.len()
             } else {
-                (count as usize).min(entries.len())
+                (count as usize).min(pool.len())
             }
         };
         if n == 0 {
             return 0;
         }
-        // 前 n 个活条目按登记序分流：本 realm 结算，远端计数留表待 Wake。
+        // 前 n 个未标记条目按登记序分流：本 realm 结算，远端标记留表待 Wake。
         let mut local: Vec<usize> = Vec::new();
         let mut remote = 0usize;
-        for (i, entry) in entries.iter().take(n).enumerate() {
-            if entry.realm == realm {
+        for &i in pool.iter().take(n) {
+            entries[i].woken = true;
+            if entries[i].realm == realm {
                 local.push(i);
             } else {
                 remote += 1;
@@ -146,7 +155,7 @@ impl HostWaiterStore {
         for promise in woken {
             let _ = vm.fulfill_promise(promise, ok);
         }
-        // 远端计数：Wake 邮件发全部活跃 worker，worker 按本 realm 结算。
+        // 远端计数：Wake 邮件发全部活跃 worker，worker 按本 realm 结算已标记条目。
         if remote > 0 {
             for worker in vm.worker_registry.values() {
                 let _ = worker.tx.send(oxide_builtins_host::host::WorkerMail::Wake {
@@ -159,27 +168,28 @@ impl HostWaiterStore {
         local.len() + remote
     }
 
-    /// worker Wake 邮件到达：结算本 realm 在 (缓冲地址, 偏移) 处至多 `count`
-    /// 个 waiter（逐个 "ok"），返回结算数。
+    /// worker Wake 邮件到达：结算本 realm 在 (缓冲地址, 偏移) 处已标记的前
+    /// `count` 个 waiter（逐个 "ok"），返回结算数。
     pub fn wake_realm(&self, buffer_addr: usize, offset: usize, count: f64, vm: &mut Vm) {
         let key = (buffer_addr, offset);
         let realm = vm.realm_id();
         let ok = vm.new_string("ok");
         let mut table = GLOBAL_WAITERS.lock();
         let Some(entries) = table.get_mut(&key) else { return };
-        entries.retain(|e| e.buffer.strong_count() > 0);
+        // 本 realm 已标记条目数：连续 notify 留表的标记条目各算一个。
+        let marked = entries.iter().filter(|e| e.realm == realm && e.woken).count();
         let n = if count <= 0.0 {
             0
         } else if count.is_infinite() {
-            entries.len()
+            marked
         } else {
-            (count as usize).min(entries.len())
+            (count as usize).min(marked)
         };
         let woken: Vec<JsValue> = {
             let mut out = Vec::new();
             let mut i = 0;
             while out.len() < n && i < entries.len() {
-                if entries[i].realm == realm {
+                if entries[i].realm == realm && entries[i].woken {
                     out.push(entries.remove(i).promise.0);
                 } else {
                     i += 1;
