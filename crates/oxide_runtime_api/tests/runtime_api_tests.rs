@@ -167,15 +167,16 @@ fn dtf_calendar_uli() {
     assert_eq!(ok("iso8601"), "iso8601");
 }
 
-/// Intl timeZone 折规范名：链接名（Canberra/Truk/UCT/GMT0）折到规范目标。
+/// Intl timeZone 折规范名：链接名（Bratislava/Canberra/Truk/UCT/GMT0）折到规范
+/// 目标，规范名原样保留。
 #[test]
-fn dtf_time_zone_preserves_link_names() {
+fn dtf_time_zone_folds_link_names() {
     let tz = |z: &str| {
         eval_js(&format!(
             "new Intl.DateTimeFormat(\"en\", {{timeZone:\"{z}\"}}).resolvedOptions().timeZone"
         ))
     };
-    assert_eq!(tz("Europe/Bratislava"), "Europe/Bratislava");
+    assert_eq!(tz("Europe/Bratislava"), "Europe/Prague");
     assert_eq!(tz("Europe/Prague"), "Europe/Prague");
     assert_eq!(tz("Australia/Canberra"), "Australia/Sydney");
     assert_eq!(tz("Pacific/Truk"), "Pacific/Chuuk");

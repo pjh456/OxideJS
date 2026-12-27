@@ -54,9 +54,9 @@ fn wall_iso_date_time(wall_ns: i128) -> IsoDateTime {
     }
 }
 
-/// jiff-tzdb 快照缺名但全量 tzdata 存在的旧链接，按旧表兜底（Etc/Ignored 在全量
-/// tzdata 是指向 Etc/UTC 的链接，快照未收录）。
-const SNAPSHOT_MISSING_LINKS: &[(&str, &str)] = &[("Etc/Ignored", "Etc/UTC")];
+/// 快照缺名或未折的链接，兜底到全量 tzdata 的规范名。Etc/Ignored 快照未收录；
+/// Europe/Bratislava 快照保留原名，Intl 与全量 tzdata 折 Prague。
+const SNAPSHOT_MISSING_LINKS: &[(&str, &str)] = &[("Etc/Ignored", "Etc/UTC"), ("Europe/Bratislava", "Europe/Prague")];
 
 /// 快照缺失链接的兜底规范名（ASCII 大小写不敏感）。
 fn fallback_canonical(name: &str) -> Option<&'static str> {
@@ -69,10 +69,14 @@ fn fallback_canonical(name: &str) -> Option<&'static str> {
 /// 按 IANA 区名（含链接，ASCII 大小写不敏感）查规范区名。
 ///
 /// # 步骤
-/// 1. CompiledNormalizer 大小写不敏感索引取 normalized id。
-/// 2. 链接表折规范名（只折一层）。
-/// 3. 取规范名（&'static str，来自内嵌只读表）；快照缺名走兜底表。
+/// 1. 兜底表优先（快照缺名或未折的链接）。
+/// 2. CompiledNormalizer 大小写不敏感索引取 normalized id。
+/// 3. 链接表折规范名（只折一层）。
+/// 4. 取规范名（&'static str，来自内嵌只读表）。
 pub(crate) fn tz_canonical_name(name: &str) -> Option<&'static str> {
+    if let Some(canonical) = fallback_canonical(name) {
+        return Some(canonical);
+    }
     if let Ok(id) = CompiledNormalizer.normalized(name.as_bytes()) {
         if let Ok(canonical) = CompiledNormalizer.canonicalized(id) {
             if let Ok(ident) = CompiledNormalizer.identifier(canonical) {
@@ -80,7 +84,7 @@ pub(crate) fn tz_canonical_name(name: &str) -> Option<&'static str> {
             }
         }
     }
-    fallback_canonical(name)
+    None
 }
 
 /// ASCII 大小写不敏感的规范区名（Intl timeZone 选项的接受面）：与 tz_canonical_name
@@ -236,13 +240,16 @@ mod tests {
 
     #[test]
     fn legacy_alias_hits() {
-        // 链接名命中 normalizer 链接表，偏移与规范名目标一致。
+        // 链接名命中 normalizer 链接表或兜底表，偏移与规范名目标一致。
         assert_eq!(tz_offset_seconds("Asia/Calcutta", 0), tz_offset_seconds("Asia/Kolkata", 0));
         assert_eq!(tz_offset_seconds("Asia/Katmandu", 0), tz_offset_seconds("Asia/Kathmandu", 0));
         assert_eq!(tz_offset_seconds("Etc/Ignored", 0), tz_offset_seconds("Etc/UTC", 0));
+        assert_eq!(tz_offset_seconds("Europe/Bratislava", 0), tz_offset_seconds("Europe/Prague", 0));
         assert_eq!(tz_canonical_name("Asia/Calcutta"), Some("Asia/Kolkata"));
+        assert_eq!(tz_canonical_name("Europe/Bratislava"), Some("Europe/Prague"));
         assert!(tz_is_iana_zone("Asia/Calcutta"));
         assert!(tz_is_iana_zone("Etc/Ignored"));
+        assert!(tz_is_iana_zone("Europe/Bratislava"));
     }
 
     #[test]
