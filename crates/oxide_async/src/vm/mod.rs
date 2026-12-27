@@ -465,6 +465,9 @@ pub struct Vm {
     /// 下一个 worker 编号（单调递增，首个为 0）。
     #[cfg(feature = "host")]
     pub worker_next_id: u64,
+    /// `AgentCanSuspend`：`CanBlockIsFalse` 测试旗标下 runner 置 false
+    /// （主 realm `Atomics.wait` 抛 TypeError），缺省 true。
+    pub can_block: bool,
     /// Worker 对象注册表：键 = worker 编号，值 = Worker 对象（主 realm session
     /// 对象）。主线程事件循环据编号反查 Worker 对象读 `onmessage`。Worker 对象
     /// 是 GC 根（`for_each_value` 遍历），注册表保活至 `worker_terminate` /

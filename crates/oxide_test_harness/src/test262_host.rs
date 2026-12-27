@@ -5,6 +5,12 @@
 //! `$262.*` 的测试真实执行而非一律抛 `ReferenceError` 被 runner 吞为 skip；
 //! 未实现的方法抛 `not supported` 错误，runner 按能力缺失归类。
 
+use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
+use std::time::{Duration, Instant};
+
+use oxide_builtins_host::host::{WorkerMail, WorkerOutMail};
+use oxide_builtins_host::message_value::detach_message;
 use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
 use oxide_runtime_api::{to_units_full, NativeResult};
 use oxide_types::object::{JsObject, NativeFnPtr, PropAttributes};
@@ -84,9 +90,221 @@ pub fn gc(vm: &mut Vm, _args: &[u8]) -> NativeResult {
     NativeResult::Ok(JsValue::undefined())
 }
 
-/// `$262.agent`：agent 线程接口依赖 SharedArrayBuffer 族，未支持，抛能力缺失错误。
-pub fn agent(vm: &mut Vm, _args: &[u8]) -> NativeResult {
-    not_supported(vm, "agent")
+// ============================== $262.agent ==============================
+
+// agent 线程角色旗标：`__boot` 在 agent worker 线程置位，主线程恒未置位。
+// 八方法按本旗标分主线程与 agent 两面（start/broadcast/getReport 主线程，
+// receiveBroadcast/report/leaving 等 agent 线程，sleep/monotonicNow 两面通用）。
+thread_local! {
+    static AGENT_ROLE: Cell<bool> = const { Cell::new(false) };
+    /// agent 侧广播回调（receiveBroadcast 登记）；未登记时广播先入积压队列。
+    static AGENT_CB: RefCell<Option<JsValue>> = const { RefCell::new(None) };
+    /// agent 侧广播积压队列（无回调期间收到的 SAB）。
+    static AGENT_QUEUE: RefCell<Vec<JsValue>> = const { RefCell::new(Vec::new()) };
+}
+
+/// monotonicNow 的进程级单调起点。
+static MONO_EPOCH: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+
+/// 查本线程 agent 角色旗标。
+fn agent_role() -> bool {
+    AGENT_ROLE.with(|role| role.get())
+}
+
+/// agent worker 引导脚本（先于测试代码运行）：置 agent 角色旗标，
+/// 装广播监听（收到广播邮件即转 `$262.agent.__broadcast`）。
+const AGENT_BOOT: &str = r#"
+$262.agent.__boot();
+self.onmessage = function(ev) { $262.agent.__broadcast(ev.data); };
+"#;
+
+/// `$262.agent.__boot()`（agent 侧内部）：置本线程 agent 角色旗标。
+fn agent_boot(_vm: &mut Vm, _args: &[u8]) -> NativeResult {
+    AGENT_ROLE.with(|role| role.set(true));
+    NativeResult::Ok(JsValue::undefined())
+}
+
+/// `$262.agent.__broadcast(sab)`（agent 侧内部）：广播邮件入站。
+///
+/// # 步骤
+/// 1. 先回一条 `Ack`（主线程 broadcast 逐 agent 等确认）。
+/// 2. 已登记回调即调用（SAB 为实参）；未登记入积压队列等 receiveBroadcast 排空。
+fn agent_broadcast_recv(vm: &mut Vm, args: &[u8]) -> NativeResult {
+    let sab = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
+    oxide_host::bindings::worker_out_send(WorkerOutMail::Ack);
+    let cb = AGENT_CB.with(|slot| *slot.borrow());
+    match cb {
+        Some(cb) => {
+            let _ = vm.call_function_sync(cb, JsValue::undefined(), &[sab]);
+        }
+        None => AGENT_QUEUE.with(|q| q.borrow_mut().push(sab)),
+    }
+    NativeResult::Ok(JsValue::undefined())
+}
+
+/// `$262.agent.start(code)`（主线程）：派生 agent 线程运行 code。
+///
+/// # 步骤
+/// 1. 实参 ToString 取测试代码。
+/// 2. 引导脚本前置（装角色旗标与广播监听），经 `spawn_worker` 派生线程。
+fn agent_start(vm: &mut Vm, args: &[u8]) -> NativeResult {
+    if agent_role() {
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "start is only for the main agent"));
+    }
+    let code_val = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
+    let code = match oxide_runtime_api::to_string_full(code_val, vm) {
+        Ok(code) => code,
+        Err(e) => return NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e.to_string())),
+    };
+    let script = format!("{AGENT_BOOT}\n{code}");
+    match oxide_host::worker::spawn_worker(vm, &script, "", "") {
+        Ok(_) => NativeResult::Ok(JsValue::undefined()),
+        Err(e) => NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e.to_string())),
+    }
+}
+
+/// `$262.agent.broadcast(sab)`（主线程）：向全部 agent 广播 SharedArrayBuffer。
+///
+/// # 步骤
+/// 1. SAB 经 `detach_message` 转 `MessageValue`（共享 `Arc<SharedBuffer>`）。
+/// 2. 逐 agent 投一条 `WorkerMail::Message`。
+/// 3. 逐 agent 等一条 `Ack`（确认 SAB 已入站）；等待窗口截获的报告入等待队列。
+fn agent_broadcast(vm: &mut Vm, args: &[u8]) -> NativeResult {
+    if agent_role() {
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "broadcast is only for the main agent",
+        ));
+    }
+    let sab = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
+    let mv = match detach_message(vm, sab, &HashSet::new()) {
+        Ok(mv) => mv,
+        Err(e) => return NativeResult::Err(e),
+    };
+    let mut ids: Vec<u64> = vm.worker_registry.keys().copied().collect();
+    ids.sort_unstable();
+    for id in &ids {
+        if let Some(worker) = vm.worker_registry.get_mut(id) {
+            let _ = worker.tx.send(WorkerMail::Message(mv.clone()));
+        }
+    }
+    for id in &ids {
+        let Some(worker) = vm.worker_registry.get_mut(id) else {
+            continue;
+        };
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            match worker.rx_out.recv_timeout(Duration::from_millis(20)) {
+                Ok(WorkerOutMail::Ack) => break,
+                Ok(WorkerOutMail::Report(report)) => oxide_host::worker::push_agent_pending(*id, report),
+                Ok(_) => {}
+                Err(oxide_kernel::message_queue::Timeout) => {
+                    if worker.rx_out.is_disconnected() || std::time::Instant::now() > deadline {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    NativeResult::Ok(JsValue::undefined())
+}
+
+/// `$262.agent.receiveBroadcast(callback)`（agent 侧）：登记广播回调并排空积压。
+fn agent_receive_broadcast(vm: &mut Vm, args: &[u8]) -> NativeResult {
+    if !agent_role() {
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "receiveBroadcast is only for an agent",
+        ));
+    }
+    let cb = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
+    AGENT_CB.with(|slot| *slot.borrow_mut() = Some(cb));
+    let queued = AGENT_QUEUE.with(|q| std::mem::take(&mut *q.borrow_mut()));
+    for sab in queued {
+        let _ = vm.call_function_sync(cb, JsValue::undefined(), &[sab]);
+    }
+    NativeResult::Ok(JsValue::undefined())
+}
+
+/// `$262.agent.getReport()`（主线程）：非阻塞取下一条 agent 报告。
+///
+/// 先排空全部 agent 出站通道的报告面入等待队列；队列空返回 null
+/// （harness 包装层据此轮询 sleep(1) 直至有报告）。
+fn agent_get_report(vm: &mut Vm, _args: &[u8]) -> NativeResult {
+    if agent_role() {
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "getReport is only for the main agent",
+        ));
+    }
+    oxide_host::worker::poll_agent_reports(vm);
+    match oxide_host::worker::agent_report_take() {
+        Some(report) => NativeResult::Ok(vm.new_string(&report)),
+        None => NativeResult::Ok(JsValue::null()),
+    }
+}
+
+/// `$262.agent.report(data)`（agent 侧）：实参 ToString 后经出站通道报告主线程。
+fn agent_report(vm: &mut Vm, args: &[u8]) -> NativeResult {
+    if !agent_role() {
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "report is only for an agent"));
+    }
+    let val = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
+    let report = oxide_runtime_api::to_string_full(val, vm).unwrap_or_default();
+    oxide_host::bindings::worker_out_send(WorkerOutMail::Report(report));
+    NativeResult::Ok(JsValue::undefined())
+}
+
+/// `$262.agent.leaving()`（agent 侧）：置位自关停请求，事件循环下一轮退出。
+fn agent_leaving(vm: &mut Vm, _args: &[u8]) -> NativeResult {
+    if !agent_role() {
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "leaving is only for an agent"));
+    }
+    oxide_host::bindings::request_worker_close();
+    NativeResult::Ok(JsValue::undefined())
+}
+
+/// `$262.agent.sleep(ms)`（两面通用）：本线程睡眠毫秒数（负数按 0）。
+fn agent_sleep(vm: &mut Vm, args: &[u8]) -> NativeResult {
+    let ms = if args.len() > 1 {
+        oxide_ecma_ops::coercion::to_number(vm.reg(args[1]))
+    } else {
+        0.0
+    };
+    let millis = if ms.is_finite() && ms > 0.0 { ms as u64 } else { 0 };
+    std::thread::sleep(Duration::from_millis(millis));
+    NativeResult::Ok(JsValue::undefined())
+}
+
+/// `$262.agent.monotonicNow()`（两面通用）：进程级单调时钟毫秒数。
+fn agent_monotonic_now(_vm: &mut Vm, _args: &[u8]) -> NativeResult {
+    let epoch = MONO_EPOCH.get_or_init(Instant::now);
+    NativeResult::Ok(JsValue::int(epoch.elapsed().as_millis() as i32))
+}
+
+/// 构造 `$262.agent` 对象：八方法 + 两个 agent 侧内部方法（`__boot` / `__broadcast`）。
+fn build_agent_object(env: BindEnv<'_>) -> *mut JsObject {
+    let object_proto = env.world().object_proto.as_ptr() as *mut JsObject;
+    let mut agent = JsObject::new_empty(EMPTY_SHAPE_ID, JsValue::from_js_object(object_proto));
+    apply_binding_table(
+        env,
+        &mut agent,
+        &[
+            ("start", agent_start as *const (), 1),
+            ("broadcast", agent_broadcast as *const (), 1),
+            ("receiveBroadcast", agent_receive_broadcast as *const (), 1),
+            ("getReport", agent_get_report as *const (), 0),
+            ("report", agent_report as *const (), 1),
+            ("leaving", agent_leaving as *const (), 0),
+            ("sleep", agent_sleep as *const (), 1),
+            ("monotonicNow", agent_monotonic_now as *const (), 0),
+            ("__boot", agent_boot as *const (), 0),
+            ("__broadcast", agent_broadcast_recv as *const (), 1),
+        ],
+    );
+    let ptr = Box::into_raw(Box::new(agent));
+    env.world().track_leaked_object(ptr);
+    ptr
 }
 
 /// `$262.IsHTMLDDA(...)`：B.3.4 宿主对象本体，被调用时返回 null。
@@ -179,10 +397,11 @@ fn build_abstract_module_source_ctor(env: BindEnv<'_>) -> *mut JsObject {
 ///
 /// # 步骤
 /// 1. 建 `$262` 普通对象（Object.prototype）。
-/// 2. 绑定 evalScript/detachArrayBuffer/createRealm/gc/agent 方法。
-/// 3. `global` 数据属性指向当前 session global；`$262` 本体挂到 global。
-/// 4. `IsHTMLDDA` 宿主对象挂到 `$262`（可调用，被调用时返回 null）。
-/// 5. `AbstractModuleSource` 内建挂到 `$262`（source-phase 导入的 ModuleSource 实例族）。
+/// 2. 绑定 evalScript/detachArrayBuffer/createRealm/gc 方法。
+/// 3. `agent` 数据属性指向 agent 对象（八方法 + 内部两面入口）。
+/// 4. `global` 数据属性指向当前 session global；`$262` 本体挂到 global。
+/// 5. `IsHTMLDDA` 宿主对象挂到 `$262`（可调用，被调用时返回 null）。
+/// 6. `AbstractModuleSource` 内建挂到 `$262`（source-phase 导入的 ModuleSource 实例族）。
 ///
 /// # 注意事项
 /// - 宿主对象登记进 world 释放表，session 收尾时统一释放（与 Reflect/Iterator
@@ -199,9 +418,11 @@ pub fn bind_test262_host(env: BindEnv<'_>, global: &mut JsObject) {
             ("detachArrayBuffer", detach_array_buffer as *const (), 1),
             ("createRealm", create_realm as *const (), 0),
             ("gc", gc as *const (), 0),
-            ("agent", agent as *const (), 0),
         ],
     );
+    // $262.agent：agent 线程接口对象（主线程与 agent 线程两面按角色旗标分派）。
+    let agent_ptr = build_agent_object(env);
+    bind_global_value(env.core, &mut host, "agent", JsValue::from_js_object(agent_ptr));
     let global_this = JsValue::from_js_object(global as *mut JsObject);
     bind_global_value(env.core, &mut host, "global", global_this);
     // %AbstractModuleSource% 内建：source-phase 导入的 ModuleSource 实例族

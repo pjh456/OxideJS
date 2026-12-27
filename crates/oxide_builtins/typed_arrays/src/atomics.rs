@@ -433,6 +433,13 @@ pub fn atomics_wait<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     } else {
         timeout
     };
+    // AgentCanSuspend：主 realm 不可挂起（CanBlockIsFalse）时抛 TypeError。
+    if !vm.agent_can_block() {
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "Atomics.wait cannot suspend the agent",
+        ));
+    }
     let old = atomic_read(vm, &store, view.kind, offset).unwrap_or(JsValue::undefined());
     if !wait_value_equal(vm, view.kind, old, value) {
         return NativeResult::Ok(vm.new_string("not-equal"));

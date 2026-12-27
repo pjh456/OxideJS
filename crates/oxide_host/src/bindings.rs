@@ -59,6 +59,20 @@ pub fn set_worker_out_tx(tx: Sender<WorkerOutMail>) {
     WORKER_OUT_TX.with(|slot| *slot.borrow_mut() = Some(tx));
 }
 
+/// 经本线程 worker 出站通道发一封邮件（agent 报告 / 广播确认面）。
+///
+/// # 返回值
+/// 发送成功 `true`；主线程或无出站通道（主 realm）时 `false`。
+pub fn worker_out_send(mail: WorkerOutMail) -> bool {
+    let mut sent = false;
+    WORKER_OUT_TX.with(|slot| {
+        if let Some(tx) = slot.borrow().as_ref() {
+            sent = tx.send(mail).is_ok();
+        }
+    });
+    sent
+}
+
 /// 置位 worker 自关停请求（`self.close()` 调用）。
 ///
 /// # 副作用

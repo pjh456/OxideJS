@@ -226,6 +226,8 @@ fn run_and_judge(
 ) -> TestResult {
     let mut guard = engine.spawn();
     let vm = guard.vm_mut();
+    // CanBlockIsFalse 旗标：主 realm AgentCanSuspend 置 false（wait 抛 TypeError）。
+    vm.can_block = !meta.flags.iter().any(|f| f == "CanBlockIsFalse");
     // 监督者注入现场文件路径时开启 VM 的 last-pc 定频写（未注入时零开销）。
     // pc_watch 不被 full_reset 清理，池内 Vm 跨测试继承；借出后按本进程取值必设，
     // 未注入时显式清 None，避免继承上一个借出者的 watch。

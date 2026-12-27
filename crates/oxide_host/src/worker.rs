@@ -7,7 +7,7 @@
 //! - 跨线程消息经 `MessageValue`（Send 中间表示，detach/rehydrate），`JsValue` 不
 //!   跨线程（session 堆指针是 realm 局部地址，跨线程无效）。
 //! - 主线程 → worker 通道载 `WorkerMail`（数据 / 错误 / 关停 / 唤醒四面）；worker → 主线程
-//!   通道载 `WorkerOutMail`（数据 / 错误两面），主线程轮询时 rehydrate 进主 realm。
+//!   通道载 `WorkerOutMail`（数据 / 错误 / 报告 / 确认四面），主线程轮询时 rehydrate 进主 realm。
 //! - worker 脚本编译或执行失败不 panic：经 worker → 主线程通道错误面上报错误串
 //!   （主线程交付 onerror），worker 继续事件循环（可被干净终止）。
 //! - 本模块入口经 `HostWorkerSlot` 注入 `oxide_vm` 的 Vm（见 `crate::host_worker_slot`）。
@@ -56,7 +56,7 @@ fn worker_event_loop(
 ) {
     // 注入 worker 名称与位置（建 Vm 前：bind_worker 据本线程 thread-local 区分
     // worker realm 与主 realm；self.name / self.location 经 thread-local 读取）。
-    crate::bindings::set_worker_identity(name, location);
+    crate::bindings::set_worker_identity(name.clone(), location);
     let mut vm = Vm::with_kernel_core(core);
     vm.set_compiler_service(Arc::clone(&compiler));
     // 注入 worker → 主线程输出通道（self.postMessage 经 thread-local 发回主线程）。
@@ -248,9 +248,56 @@ pub fn poll_worker_messages(vm: &mut Vm, id: u64) -> WorkerPoll {
             WorkerOutMail::Error(err) => {
                 poll.errors.push(err.clone());
             }
+            WorkerOutMail::Report(report) => {
+                // agent 报告面：入进程级等待队列（getReport 取首条）。
+                push_agent_pending(id, report.clone());
+            }
+            WorkerOutMail::Ack => {
+                // 广播确认面：主线程 broadcast 已自行等待消费，此处丢弃。
+            }
         }
     }
     poll
+}
+
+// ============================== agent 报告面 ==============================
+
+// agent 报告等待队列（thread-local）：worker 出站 `Report` 邮件入队尾（带来源
+// worker 编号），主线程 `$262.agent.getReport()` 出队首（空队列返回 null）。
+// runner 并行多线程各持独立 Vm 与测试，队列按主线程隔离；编号键 + 取前剪枝：
+// 上一测试遗留的报告（来源 worker 已不在注册表）在排空时剪除。
+thread_local! {
+    static AGENT_PENDING: std::cell::RefCell<std::collections::VecDeque<(u64, String)>> =
+        const { std::cell::RefCell::new(std::collections::VecDeque::new()) };
+}
+
+/// 入队一条 agent 报告（来源 worker 编号 `id`，本主线程队列）。
+pub fn push_agent_pending(id: u64, report: String) {
+    AGENT_PENDING.with(|q| q.borrow_mut().push_back((id, report)));
+}
+
+/// 出队首条 agent 报告（队列空返回 `None`；死编号报告由 poll 剪枝不在此列）。
+pub fn agent_report_take() -> Option<String> {
+    AGENT_PENDING.with(|q| q.borrow_mut().pop_front().map(|(_, s)| s))
+}
+
+/// 排空全部 agent 出站通道的报告面：`Report` 按来源编号入等待队列，其余邮件
+/// 丢弃（agent 无 Worker 对象，数据 / 错误 / 确认面不进 onmessage / onerror
+/// 交付）；本线程队列中来源编号已不在注册表的死报告一并剪除。
+pub fn poll_agent_reports(vm: &mut Vm) {
+    let live: std::collections::HashSet<u64> = vm.worker_registry.keys().copied().collect();
+    AGENT_PENDING.with(|q| q.borrow_mut().retain(|(id, _)| live.contains(id)));
+    let ids: Vec<u64> = vm.worker_registry.keys().copied().collect();
+    for id in ids {
+        let Some(worker) = vm.worker_registry.get_mut(&id) else {
+            continue;
+        };
+        while let Ok(mail) = worker.rx_out.try_recv() {
+            if let WorkerOutMail::Report(report) = mail {
+                push_agent_pending(id, report);
+            }
+        }
+    }
 }
 
 /// 列出活跃 worker 编号（升序）。

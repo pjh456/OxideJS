@@ -17,4 +17,7 @@ pub trait HostAtomics {
     /// 全唤醒）：本 realm 逐个以 "ok" 结算（反应入队随 run 收尾 drain），远端
     /// realm 计数并发 Wake 邮件；返回唤醒数。
     fn atomics_wake_waiters(&mut self, buffer: &Arc<SharedBuffer>, offset: usize, count: f64) -> usize;
+    /// 本 realm 的 `AgentCanSuspend`：`CanBlockIsFalse` 测试旗标下主 realm 为
+    /// false（`Atomics.wait` 抛 TypeError），缺省 true。
+    fn agent_can_block(&self) -> bool;
 }

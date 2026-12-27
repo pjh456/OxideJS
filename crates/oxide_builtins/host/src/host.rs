@@ -54,7 +54,7 @@ pub enum WorkerMail {
     },
 }
 
-/// worker 出站邮件（worker 线程 → 主线程）：数据面与错误面分离。
+/// worker 出站邮件（worker 线程 → 主线程）：数据面、错误面、agent 报告面与广播确认面分离。
 ///
 /// `Send`（`MessageValue` 与 `String` 均 Send），可经 `Sender<WorkerOutMail>` 跨线程投递。
 pub enum WorkerOutMail {
@@ -62,6 +62,12 @@ pub enum WorkerOutMail {
     Message(MessageValue),
     /// 错误面：worker 脚本编译或执行失败错误串，主线程交付 onerror。
     Error(String),
+    /// agent 报告面：agent 线程 `$262.agent.report(data)` 的字符串形态，
+    /// 主线程 `$262.agent.getReport()` 经进程级等待队列取首条。
+    Report(String),
+    /// 广播确认面：agent 线程收到一次广播（SAB 已入站）即回一条，
+    /// 主线程 `$262.agent.broadcast()` 逐 agent 等一条确认。
+    Ack,
 }
 
 /// 轮询结果：数据面（rehydrate 后的消息值）、错误面（错误串）与消息交付失败面分离。

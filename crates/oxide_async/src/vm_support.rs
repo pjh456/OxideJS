@@ -271,6 +271,7 @@ impl Vm {
             worker_registry: std::collections::HashMap::new(),
             #[cfg(feature = "host")]
             worker_next_id: 0,
+            can_block: true,
             #[cfg(feature = "host")]
             worker_objects: std::collections::HashMap::new(),
             shadow_realm_objects: std::collections::HashMap::new(),
@@ -460,6 +461,7 @@ impl Vm {
             worker_registry: std::collections::HashMap::new(),
             #[cfg(feature = "host")]
             worker_next_id: 0,
+            can_block: true,
             #[cfg(feature = "host")]
             worker_objects: std::collections::HashMap::new(),
             shadow_realm_objects: std::collections::HashMap::new(),
@@ -509,6 +511,8 @@ impl Vm {
         // 池回收路径：若有活跃 worker，先终止并 join 全部（防线程泄漏与注册表
         // 残留：worker 线程各持自有 Vm，不 join 则线程孤儿、registry 条目残留）。
         self.shutdown_workers();
+        // CanBlockIsFalse 旗标随测试走：池回收复用前复位为可挂起。
+        self.can_block = true;
         // 防御兜底：属性值写原语已推进 generation，常规覆盖写由快照对比发现；
         // 若未来出现绕过属性写原语的裸属性区改写，session 对象会被 session GC 回收，
         // 保留 global 将持悬垂指针，故带 session 对象时强制 bump 保证 global 重建。

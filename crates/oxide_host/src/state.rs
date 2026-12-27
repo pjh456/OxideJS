@@ -109,6 +109,10 @@ impl HostAtomics for HostWaiterHost {
         // 存储层无 Vm：只出队计数不结算；真实唤醒经 Vm 槽路径结算 "ok"。
         oxide_async::atomics::host_waiters_drain_realm0(Arc::as_ptr(buffer) as usize, offset, count)
     }
+    fn agent_can_block(&self) -> bool {
+        // 存储层无 realm 旗标：恒可挂起（CanBlockIsFalse 经 Vm 字段生效）。
+        true
+    }
 }
 
 /// EventTarget 监听器存储的宿主侧包装：在自有存储实例上实现 `HostEventTarget`。

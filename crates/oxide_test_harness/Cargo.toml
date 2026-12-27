@@ -12,7 +12,10 @@ oxide_vm = { path = "../oxide_vm" }
 oxide_types = { path = "../oxide_types" }
 oxide_runtime_api = { path = "../oxide_runtime_api" }
 oxide_builtins_module = { path = "../oxide_builtins/module" }
+oxide_builtins_host = { path = "../oxide_builtins/host" }
 oxide_builtins_typed_arrays = { path = "../oxide_builtins/typed_arrays" }
+oxide_ecma_ops = { path = "../oxide_ecma_ops" }
+oxide_host = { path = "../oxide_host" }
 oxide_net = { path = "../oxide_net" }
 serde = { version = "1", features = ["derive"] }
 serde_json.workspace = true

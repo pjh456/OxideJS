@@ -2302,8 +2302,11 @@ dependencies = [
 name = "oxide_test_harness"
 version = "0.21.86"
 dependencies = [
+ "oxide_builtins_host",
  "oxide_builtins_module",
  "oxide_builtins_typed_arrays",
+ "oxide_ecma_ops",
+ "oxide_host",
  "oxide_kernel",
  "oxide_net",
  "oxide_runtime_api",

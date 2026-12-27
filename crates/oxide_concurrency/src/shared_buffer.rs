@@ -65,7 +65,9 @@ impl Default for SharedBufferLedger {
 #[derive(Debug)]
 struct WaitSlot {
     seq: u64,
-    condvar: Condvar,
+    /// 堆上 Condvar：槽在列表里搬移（唤醒/注销重排）时堆地址不变，
+    /// 并发 waiter 持有的裸指针与 notify 的 notify_one 恒指同一对象。
+    condvar: Box<Condvar>,
     notified: bool,
 }
 
@@ -292,7 +294,7 @@ impl SharedBuffer {
         let seq = list.next_seq;
         list.slots.push(WaitSlot {
             seq,
-            condvar: Condvar::new(),
+            condvar: Box::new(Condvar::new()),
             notified: false,
         });
         seq
@@ -303,7 +305,7 @@ impl SharedBuffer {
         let mut waits = self.waits.lock();
         let Some(list) = waits.get_mut(&offset) else { return };
         if let Some(pos) = list.slots.iter().position(|s| s.seq == seq) {
-            list.slots.swap_remove(pos);
+            list.slots.remove(pos);
         }
         if list.slots.is_empty() {
             waits.remove(&offset);
@@ -320,13 +322,14 @@ impl SharedBuffer {
                 return true;
             };
             if list.slots[pos].notified {
-                list.slots.swap_remove(pos);
+                list.slots.remove(pos);
                 if list.slots.is_empty() {
                     waits.remove(&offset);
                 }
                 return true;
             }
-            // condvar 在槽内：锁守卫移交 wait 期间表不经本锁变更，槽指针恒有效。
+            // condvar 堆上分配：槽搬移时堆地址不变，waiter 裸指针与 notify
+            // 的 notify_one 恒指同一对象（锁守卫移交 wait 期间表不经本锁变更）。
             let condvar: &Condvar = &list.slots[pos].condvar;
             let condvar_ptr: *const Condvar = condvar;
             match deadline {

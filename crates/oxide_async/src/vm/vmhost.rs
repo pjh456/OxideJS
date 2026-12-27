@@ -703,6 +703,9 @@ impl oxide_runtime_api::HostAtomics for Vm {
     fn atomics_wake_waiters(&mut self, buffer: &Arc<SharedBuffer>, offset: usize, count: f64) -> usize {
         self.atomics_wake_waiters(buffer, offset, count)
     }
+    fn agent_can_block(&self) -> bool {
+        self.can_block
+    }
 }
 
 /// 关闭 `host` 特性时无等待者存储：登记丢弃、唤醒恒 0，promise 工厂照常。
@@ -715,6 +718,9 @@ impl oxide_runtime_api::HostAtomics for Vm {
     fn atomics_register_waiter(&mut self, _buffer: &Arc<SharedBuffer>, _offset: usize, _promise: JsValue) {}
     fn atomics_wake_waiters(&mut self, _buffer: &Arc<SharedBuffer>, _offset: usize, _count: f64) -> usize {
         0
+    }
+    fn agent_can_block(&self) -> bool {
+        self.can_block
     }
 }
 
