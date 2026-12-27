@@ -1177,6 +1177,47 @@ fn string_replace_object_searchvalue_delegation() {
 }
 
 #[test]
+fn regexp_replace_results_per_result_capture_count_and_order() {
+    // 全局替换的捕获数按结果自身 length 逐条判定（length 减一）：覆写 exec
+    // 依次给长度 2 与 3 的结果，回调读 arguments.length 得 "4,5"，统一上界
+    // 判定会给 "5,5"。回调参数逐条拼接，证明各结果捕获宽度独立生效，
+    // 短结果不补 undefined 捕获。
+    let mut vm = support::new_vm();
+    let result = eval(
+        &mut vm,
+        r##"(() => { var n = 0; var re = { [Symbol.match]: true, [Symbol.replace]: RegExp.prototype[Symbol.replace], global: true, exec: function () { n += 1; if (n === 1) return { 0: 'a', 1: 'A', index: 0, length: 2 }; if (n === 2) return { 0: 'b', 1: 'B', 2: 'C', index: 1, length: 3 }; return null; } }; var p = []; 'abc'.replace(re, function () { p.push(Array.prototype.join.call(arguments, '|')); return ''; }); return p.join(';'); })()"##,
+    )
+    .unwrap();
+    assert_eq!(to_str(&vm, result), "a|A|0|abc;b|B|C|1|abc");
+    let result = eval(
+        &mut vm,
+        r##"(() => { var n = 0; var re = { [Symbol.match]: true, [Symbol.replace]: RegExp.prototype[Symbol.replace], global: true, exec: function () { n += 1; if (n === 1) return { 0: 'a', 1: 'A', index: 0, length: 2 }; if (n === 2) return { 0: 'b', 1: 'B', 2: 'C', index: 1, length: 3 }; return null; } }; var p = []; 'abc'.replace(re, function () { p.push(arguments.length); return ''; }); return p.join(','); })()"##,
+    )
+    .unwrap();
+    assert_eq!(to_str(&vm, result), "4,5");
+}
+
+#[test]
+fn regexp_replace_native_fast_path_capture_args() {
+    // 原生 exec 快路从第二条匹配起直接进匹配核心，参数布局与对象路径一致：
+    // 三组正则带命名组时回调 7 参（含末参 groups），两组正则无命名组时 5 参。
+    // 命名组值逐匹配读取，每次命中都得到本条匹配的分组。
+    let mut vm = support::new_vm();
+    let result = eval(
+        &mut vm,
+        r#"(() => { var p = []; 'a1Bc2D'.replace(/(?<g1>\w)(\w)(?<g2>\w)/g, function () { p.push([arguments.length, arguments[0], arguments[1], arguments[2], arguments[3], arguments[4], arguments[6].g1, arguments[6].g2].join('|')); return ''; }); return p.join(';'); })()"#,
+    )
+    .unwrap();
+    assert_eq!(to_str(&vm, result), "7|a1B|a|1|B|0|a|B;7|c2D|c|2|D|3|c|D");
+    let result = eval(
+        &mut vm,
+        r#"(() => { var p = []; 'xyzw'.replace(/(\w)(\w)/g, function () { p.push([arguments.length, arguments[0], arguments[1], arguments[2], arguments[4]].join('|')); return ''; }); return p.join(';'); })()"#,
+    )
+    .unwrap();
+    assert_eq!(to_str(&vm, result), "5|xy|x|y|xyzw;5|zw|z|w|xyzw");
+}
+
+#[test]
 fn regexp_replace_results_groups_to_object_and_receiver() {
     // 替换收尾 groups 面：ToObject 装箱（对象直通）、null 抛 TypeError、
     // 原型链数据属性可读、accessor 抛错恢复原异常值。
