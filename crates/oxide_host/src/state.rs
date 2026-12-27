@@ -86,6 +86,11 @@ fn mark_callbacks(vm: &Vm, f: &mut dyn FnMut(JsValue)) {
 
 /// Atomics 等待者存储的宿主侧包装：在自有存储实例上实现 `HostAtomics`
 /// （孤儿规则要求 impl 目标为本地类型）。
+///
+/// 无 Vm 宿主路径契约：`atomics_new_waiter_promise` 返回 undefined 占位，
+/// 登记门丢弃非 Promise 值，用占位登记为静默 no-op，唤醒计数为 0。需要
+/// 可登记的 waiter 时传入 Vm 产出的真实原生 Promise，或走 waitAsync 的
+/// Vm 路径。
 #[derive(Default)]
 pub struct HostWaiterHost {
     /// 等待者存储实例。
@@ -115,7 +120,8 @@ impl HostWaiterHost {
 impl HostAtomics for HostWaiterHost {
     fn atomics_new_waiter_promise(&mut self) -> JsValue {
         // 存储层无 Vm：promise 工厂在 Vm 侧（waitAsync 登记路径）；本方法只
-        // 服务宿主侧不经 Vm 的登记路径，返回 undefined 占位。
+        // 服务宿主侧不经 Vm 的登记路径，返回 undefined 占位。占位被登记门
+        // 丢弃：用它的登记为静默 no-op，唤醒计数为 0。
         JsValue::undefined()
     }
     fn atomics_register_waiter(
@@ -163,5 +169,24 @@ impl HostEventTarget for HostListenerHost {
     }
     fn et_lookup(&self, target: *mut JsObject) -> Vec<ListenerEntry> {
         self.targets.lookup(target)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 无 Vm 宿主路径的 undefined 占位不可登记：登记门丢弃，wake 计数为 0，
+    /// 不 panic。
+    #[test]
+    fn placeholder_undefined_dropped_wake_zero() {
+        let mut host = HostWaiterHost::with_realm(7, 3);
+        let placeholder = host.atomics_new_waiter_promise();
+        assert!(placeholder.is_undefined(), "无 Vm 路径占位应为 undefined");
+        let buf = Arc::new(SharedBuffer::new(Arc::new(oxide_kernel::SharedBufferLedger::new()), vec![0u8; 64]));
+        let off = 40;
+        host.atomics_register_waiter(&buf, off, placeholder, 0.0);
+        let n = host.atomics_wake_waiters(&buf, off, 1.0);
+        assert_eq!(n, 0, "undefined 占位被登记门丢弃，wake 应返 0");
     }
 }

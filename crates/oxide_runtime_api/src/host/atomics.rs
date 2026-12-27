@@ -9,6 +9,10 @@ use oxide_types::value::JsValue;
 pub trait HostAtomics {
     /// 新建 pending Promise，供 `Atomics.waitAsync` 异步臂的 value 槽；结算不
     /// 经能力闭包，由 notify 唤醒直调引擎结算核。
+    ///
+    /// 无 Vm 的实现返回非 Promise 占位（如 undefined）：登记门丢弃非 Promise
+    /// 值，用占位登记为静默 no-op，唤醒计数为 0。需要可登记的 waiter 时传入
+    /// 真实原生 Promise。
     fn atomics_new_waiter_promise(&mut self) -> JsValue;
     /// 登记 waitAsync waiter：键 = (共享缓冲地址, 元素字节偏移)，同键 FIFO 追加，
     /// 条目带登记 realm。

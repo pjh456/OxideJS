@@ -1437,6 +1437,42 @@ mod tests {
         vm.host_waiters.clear(core, realm);
     }
 
+    /// Vm trait 路径的 promise 工厂返回可登记原生 Promise：经 `HostAtomics`
+    /// trait 登记后 wake 以 "ok" 结算（生产 waitAsync 路径不变）。
+    #[test]
+    fn vm_trait_promise_factory_registrable() {
+        let mut vm = vm_with_compiler();
+        vm.run(&Arc::new(compile_script(
+            "globalThis.attach = function(p, cb) { p.then(cb); }; globalThis.cb = function(v) { globalThis.settled = v; };",
+        )))
+        .expect("主脚本应运行");
+        let buf = Arc::new(oxide_kernel::SharedBuffer::new(
+            Arc::new(oxide_kernel::SharedBufferLedger::new()),
+            vec![0u8; 64],
+        ));
+        let off = 48;
+        let core = Arc::as_ptr(&vm.kernel_core) as usize;
+        let realm = vm.realm_id();
+        let p = oxide_runtime_api::HostAtomics::atomics_new_waiter_promise(&mut vm);
+        assert!(!p.is_undefined(), "Vm trait 路径应返回真实 promise");
+        // 给工厂 promise 挂 then 反应：结算后 "ok" 入全局。
+        let attach_fn = global_value_opt(&vm, "attach").expect("attach 应存在");
+        let cb = global_value_opt(&vm, "cb").expect("cb 应存在");
+        vm.call_function_sync(attach_fn, JsValue::undefined(), &[p, cb])
+            .expect("attach 调用应成功");
+        vm.host_waiters.register(&buf, off, p, core, realm, 0.0);
+        let this: *mut Vm = &mut vm;
+        let n = unsafe { (*this).host_waiters.wake(&mut *this, &buf, off, 1.0) };
+        assert_eq!(n, 1, "Vm trait 路径 promise 应可登记可唤醒");
+        vm.drain_microtasks();
+        assert_eq!(
+            vm.lookup_str(global_value_opt(&vm, "settled").expect("settled 应被结算"))
+                .expect("settled 应可读"),
+            "ok"
+        );
+        vm.host_waiters.clear(core, realm);
+    }
+
     /// 多 agent 的 Wake 按 realm 分流：主线程 notify 结算本 realm 并标记远端，
     /// agent 只结算本 realm 已标记条目，未标记条目留表不计。
     #[test]
