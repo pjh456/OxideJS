@@ -23,7 +23,7 @@ Active development, pre-1.0. The Rust workspace provides the parser, compiler pi
 
 ## Features
 
-- **Rust workspace**: 21 crates covering parsing, compilation, runtime execution, built-ins, command-line tooling, and conformance testing.
+- **Rust workspace**: 46 crates covering parsing, compilation, runtime execution, built-ins, command-line tooling, and conformance testing.
 - **Custom engine**: bytecode built in-house, a 256-slot register VM, NaN-boxed 64-bit `JsValue`, shape-based hidden classes, and inline caches for property access.
 - **Multi-pass compiler**: an `oxc`-based parser, AST-to-IR emission, constant folding, CFG construction, liveness analysis, dead-code elimination, register allocation, call-window encoding, and module flattening.
 - **Shared kernel, isolated sessions**: a process-wide `KernelCore` shares interned keys, shapes, compiled modules, and property templates. Each VM owns a `KernelSession` with its built-in world and global state, plus a non-moving mark-sweep session GC, so warmed VMs can be reused safely.

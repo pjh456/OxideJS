@@ -2,11 +2,11 @@
 
 ## Scope and boundaries
 
-- OxideJS is a Rust workspace of 21 crates implementing a JavaScript engine.
+- OxideJS is a Rust workspace of 46 crates implementing a JavaScript engine.
 - It has an oxc parser, an AST-to-IR compiler with optional passes, a shared
 - bytecode protocol, a register VM, a cross-VM runtime kernel, native built-ins,
 - a CLI with a persistent server, and a test262 runner.
-- Root `Cargo.toml` sets edition 2021, resolver 2, and 21 members under `crates/`.
+- Root `Cargo.toml` sets edition 2021, resolver 2, and 46 members under `crates/`.
 - Execution is interpreted from bytecode on a fixed register file; no JIT tier
 - or native-code cache exists in the workspace.
 - The host surface is `oxide_engine::Engine`, the `oxide` CLI, the server.
@@ -77,11 +77,15 @@ Entry points:
 ## Workspace layers and dependency direction
 
 - [deps.md](./generated/deps.md) is the authoritative dependency reference: all
-- 21 crates, normal/reverse deps, dev-deps, and the 0-based longest-path layer.
-- Layers: 0 `oxide_bytecode`/`oxide_log`/`oxide_net`/`oxide_parser`; 1
-- `oxide_ir`/`oxide_code_cache`/`oxide_types`; 2 `oxide_cfg`/`oxide_kernel`; 3
-- `oxide_liveness`/`oxide_runtime_api`; 4 optimization/built-ins; 5
-- `oxide_compiler`/`oxide_vm`; 6 `oxide_engine`; 7 `oxide_cli`/`oxide_test262`.
+- 46 crates, normal/reverse deps, dev-deps, and the 0-based longest-path layer.
+- Layers 0-18 from deps.json: 0 concurrency/diag/log/net;
+- 1 bytecode/parser/types; 2 code_cache/compiler_api/ecma_ops/ir;
+- 3 cfg/emit/fold/forge; 4 builtin_world/liveness; 5 dce/kernel/regalloc;
+- 6 compiler/runtime_api; 7 builtins core/iterators/temporal;
+- 8 builtins array/collections/intl/json/module/string; 9 typed_arrays;
+- 10 host; 11 builtins_primitives/heap; 12 async/builtins; 13 props;
+- 14 vm; 15 oxide_host; 16 engine/test_harness;
+- 17 bench/server/test262; 18 cli.
 - `oxide_builtins` has no normal dep on `oxide_vm` (seam is `oxide_runtime_api`).
 - `oxide_cfg`/`oxide_liveness`/`oxide_dce`/`oxide_regalloc` have no normal dep on
 - `oxide_vm`; they act on `oxide_ir` and are test-reusable as dev-deps.
@@ -233,11 +237,16 @@ The three compilation paths differ in orchestration and caching:
 
 ```text
 OxideJS/
-├── Cargo.toml / Cargo.lock      # workspace manifest, 21 members, profiles, lints
-├── crates/                      # 21 crates: parser, compiler, emit, ir, fold, cfg,
-│                                # liveness, dce, regalloc, bytecode, types, code_cache,
-│                                # kernel, runtime_api, builtins, vm, engine, log, net,
-│                                # cli (oxide binary + server), test262 (runner)
+├── Cargo.toml / Cargo.lock      # workspace manifest, 46 members, profiles, lints
+├── crates/                      # 46 crates: concurrency, diag, log, net, bytecode,
+│                                # parser, types, code_cache, compiler_api, ecma_ops,
+│                                # ir, cfg, emit, fold, dce, liveness, regalloc,
+│                                # compiler, runtime_api, builtins (12 nested: array,
+│                                # collections, core, host, intl, iterators, json,
+│                                # module, primitives, string, temporal, typed_arrays),
+│                                # heap, async, props, vm, host, kernel (forge,
+│                                # builtin_world), engine, server, bench, cli,
+│                                # test_harness, test262 (runner)
 ├── docs/                        # GLOSSARY, architecture/, spec/, adr/, generated/
 ├── tests/                       # stress/ workloads, test262/ corpus + harness
 ├── benchmark/                   # benchmark tooling and scripts
