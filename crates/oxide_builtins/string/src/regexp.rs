@@ -222,6 +222,13 @@ pub(crate) fn regexp_exec_call<H: VmHost>(
     vm: &mut H, rx: *mut JsObject, rx_val: JsValue, s_val: JsValue,
 ) -> Result<JsValue, JsValue> {
     let exec_val = rx_get_prop(vm, rx, "exec", rx_val)?;
+    regexp_exec_call_with(vm, exec_val, rx_val, s_val)
+}
+
+/// 用已解析的 exec 函数执行共享搜索，避免调用方重复读取 exec 属性。
+pub(crate) fn regexp_exec_call_with<H: VmHost>(
+    vm: &mut H, exec_val: JsValue, rx_val: JsValue, s_val: JsValue,
+) -> Result<JsValue, JsValue> {
     if !oxide_runtime_api::is_callable(exec_val) {
         return Err(oxide_runtime_api::error::create_type_error(vm, "RegExp exec is not callable"));
     }
@@ -707,17 +714,49 @@ pub(crate) fn rx_search<H: VmHost>(
     Ok(Some(m))
 }
 
+struct NativeExecMatch {
+    m: regress::Match,
+    matched_value: JsValue,
+}
+
+fn regexp_exec_native_match<H: VmHost>(
+    vm: &mut H, re_ptr: *mut JsObject, this_val: JsValue, haystack: &OwnedText, input_val: JsValue,
+) -> Result<Option<NativeExecMatch>, JsValue> {
+    // 编译正则槽：非 RegExp 对象无可匹配模式。
+    let fn_ptr = {
+        let re = unsafe { &*re_ptr };
+        match re.native_fn() {
+            None => return Err(oxide_runtime_api::error::create_type_error(vm, "invalid RegExp")),
+            Some(p) => p,
+        }
+    };
+
+    // SAFETY: fn_ptr 持有 regexp_constructor 存放的 `Box<regress::Regex>` 指针。
+    let regex = unsafe { &*(fn_ptr.as_ptr() as *const regress::Regex) };
+    let text = haystack.as_match_text();
+    let (is_global, is_sticky, _has_indices) = {
+        let re = unsafe { &*re_ptr };
+        (regexp_has_flag(vm, re, 'g'), regexp_has_flag(vm, re, 'y'), regexp_has_flag(vm, re, 'd'))
+    };
+    let tracks_last_index = is_global || is_sticky;
+    let Some(m) = rx_search(vm, re_ptr, this_val, regex, &text, tracks_last_index, is_sticky)? else {
+        return Ok(None);
+    };
+
+    let range = m.range();
+    let matched_value = vm.new_string_units_owned(text.slice(range.start, range.end).into_owned());
+    update_legacy_slots(vm, &m, &text, input_val, matched_value);
+    Ok(Some(NativeExecMatch { m, matched_value }))
+}
+
 /// `RegExp.prototype.exec(string)`：执行匹配并返回数组（含捕获组、index、input）；
 /// 无匹配返回 null。
 ///
 /// # 步骤
 /// 1. this 仅需对象（IsObject 门禁）；编译正则槽必须存在，非 RegExp 对象无
 ///    可匹配模式，同抛 TypeError。
-/// 2. S = ToString(string)；flags 串判 global/sticky（g/y 字面量互斥，至多
-///    其一，共用 tracks 分支）。
-/// 3. 共享搜索核（与 test 同一实现）：lastIndex 读（Get + ToLength）、越界
-///    短路（先 Set 0）、sticky 后置锚定过滤、lastIndex Set 写回。
-/// 4. 无匹配回 null；命中构建结果数组（捕获组、index、input、groups）。
+/// 2. S = ToString(string)；共享搜索核读 lastIndex、执行匹配并更新遗留静态槽。
+/// 3. 命中时构建结果数组，无命中返回 null。
 ///
 /// # 边界与前提
 /// - lastIndex 负值/NaN/非数字经 ToLength 收敛为 0；值以码元口径计。
@@ -725,63 +764,33 @@ pub(crate) fn rx_search<H: VmHost>(
 ///
 /// # 副作用
 /// - global/sticky 时按匹配结果 Set this.lastIndex（失败置 0、成功置末尾）。
-/// - 命中时分配结果数组。
+/// - 命中时分配结果数组并更新 15 个遗留静态槽。
 pub fn regexp_exec<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let re_ptr = match get_this_obj(vm, args) {
         Ok(ptr) => ptr,
         Err(err) => return NativeResult::Err(err),
     };
     let this_val = vm.reg(args[0]);
-
-    // 编译正则槽：非 RegExp 对象无可匹配模式。
-    let fn_ptr = {
-        let re = unsafe { &*re_ptr };
-        match re.native_fn() {
-            None => {
-                return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "invalid RegExp"));
-            }
-            Some(p) => p,
-        }
-    };
-
-    // SAFETY: fn_ptr 持有 regexp_constructor 存放的 `Box<regress::Regex>` 指针。
-    let regex = unsafe { &*(fn_ptr.as_ptr() as *const regress::Regex) };
     let haystack = match regexp_text_arg(vm, args) {
         Ok(s) => s,
         Err(err) => return NativeResult::Err(err),
     };
-    let text = haystack.as_match_text();
-
-    // 标志决定搜索起点、lastIndex 写回条件与 indices 产出（d 标志）。
-    let (is_global, is_sticky, has_indices) = {
-        let re = unsafe { &*re_ptr };
-        (regexp_has_flag(vm, re, 'g'), regexp_has_flag(vm, re, 'y'), regexp_has_flag(vm, re, 'd'))
-    };
-    let tracks_last_index = is_global || is_sticky;
-
-    // 共享搜索核：lastIndex 读、越界短路、sticky 锚定过滤、lastIndex 写回。
-    let match_result = match rx_search(vm, re_ptr, this_val, regex, &text, tracks_last_index, is_sticky) {
-        Ok(r) => r,
+    let input_val = haystack.to_value(vm);
+    let exec = match regexp_exec_native_match(vm, re_ptr, this_val, &haystack, input_val) {
+        Ok(Some(exec)) => exec,
+        Ok(None) => return NativeResult::Ok(JsValue::null()),
         Err(err) => return NativeResult::Err(err),
     };
 
-    let Some(m) = match_result else {
-        return NativeResult::Ok(JsValue::null());
-    };
-
-    // 命中后更新 15 个遗留静态槽（input / lastMatch / lastParen / leftContext /
-    // rightContext / index / $1-$9）：值以非枚举可配置数据属性落 %RegExp% 构造器
-    // （字符串 / 整数，非对象边）。仅 exec 接线——test 不建结果数组，语料不测
-    // test 后的槽值，取舍在此。
-    update_legacy_slots(vm, &m, &text, &haystack);
-
+    let m = &exec.m;
     let range = m.range();
     let group_count = m.captures.len();
     let n = 1 + group_count;
     let proto = vm.builtin_proto(ProtoKind::ArrayProto);
     let arr = vm.alloc_object(JsObject::new_array(EMPTY_SHAPE_ID, JsValue::from_js_object(proto), n));
+    let text = haystack.as_match_text();
     unsafe {
-        (*arr).set_prop_at(0, vm.new_string_units_owned(text.slice(range.start, range.end).into_owned()));
+        (*arr).set_prop_at(0, exec.matched_value);
         // 捕获组：未参与匹配的组为 undefined。
         for i in 1..=group_count {
             match m.group(i) {
@@ -794,16 +803,16 @@ pub fn regexp_exec<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 
     let index_si = vm.perm_intern("index");
     vm.set_or_create_prop_value(unsafe { &mut *arr }, index_si, JsValue::int(text.unit_pos(range.start) as i32));
-    let input_val = haystack.to_value(vm);
     let input_si = vm.perm_intern("input");
     vm.set_or_create_prop_value(unsafe { &mut *arr }, input_si, input_val);
-    let groups_val = build_groups_object(vm, &m, &text);
+    let groups_val = build_groups_object(vm, m, &text);
     let groups_si = vm.perm_intern("groups");
     vm.set_or_create_prop_value(unsafe { &mut *arr }, groups_si, groups_val);
 
     // d 标志：挂 indices 属性（逐组 [start, end] 码元对 + indices.groups 同构对象）。
+    let has_indices = unsafe { regexp_has_flag(vm, &*re_ptr, 'd') };
     if has_indices {
-        let indices_val = build_indices_array(vm, &m, &text);
+        let indices_val = build_indices_array(vm, m, &text);
         let indices_si = vm.perm_intern("indices");
         vm.set_or_create_prop_value(unsafe { &mut *arr }, indices_si, indices_val);
     }
@@ -1070,14 +1079,14 @@ fn legacy_set<H: VmHost>(vm: &mut H, args: &[u8], slot: &str) -> NativeResult {
 /// lastMatch = 完整匹配串、lastParen = 末捕获组（无捕获组时 undefined）、
 /// leftContext = 匹配前文本、rightContext = 匹配后文本、index = 匹配起点
 /// （码元口径整数）、$1-$9 = 捕获组 1-9（未参与为 undefined）。
-fn update_legacy_slots<H: VmHost>(vm: &mut H, m: &regress::Match, text: &MatchText, haystack: &OwnedText) {
+fn update_legacy_slots<H: VmHost>(
+    vm: &mut H, m: &regress::Match, text: &MatchText, input_val: JsValue, matched_val: JsValue,
+) {
     let range = m.range();
     let group_count = m.captures.len();
     // 各槽值先落入局部再写入（legacy_slot_write 与值分配均可变借 vm，不可同式）。
-    let input_val = haystack.to_value(vm);
     legacy_slot_write(vm, "input", input_val);
-    let last_match_val = vm.new_string_units_owned(text.slice(range.start, range.end).into_owned());
-    legacy_slot_write(vm, "lastMatch", last_match_val);
+    legacy_slot_write(vm, "lastMatch", matched_val);
     let last_paren = if group_count > 0 {
         match m.group(group_count) {
             Some(g) => vm.new_string_units_owned(text.slice(g.start, g.end).into_owned()),
@@ -1092,16 +1101,17 @@ fn update_legacy_slots<H: VmHost>(vm: &mut H, m: &regress::Match, text: &MatchTe
     let right_val = vm.new_string_units_owned(text.slice(range.end, text.len_units()).into_owned());
     legacy_slot_write(vm, "rightContext", right_val);
     legacy_slot_write(vm, "index", JsValue::int(text.unit_pos(range.start) as i32));
-    for i in 1..=9 {
-        let cap = if i <= group_count {
-            match m.group(i) {
+    for (i, name) in ["$1", "$2", "$3", "$4", "$5", "$6", "$7", "$8", "$9"].into_iter().enumerate() {
+        let group_number = i + 1;
+        let cap = if group_number <= group_count {
+            match m.group(group_number) {
                 Some(g) => vm.new_string_units_owned(text.slice(g.start, g.end).into_owned()),
                 None => JsValue::undefined(),
             }
         } else {
             JsValue::undefined()
         };
-        legacy_slot_write(vm, &format!("${i}"), cap);
+        legacy_slot_write(vm, name, cap);
     }
 }
 
@@ -1452,18 +1462,20 @@ fn escape_regexp_pattern(pattern: &str, flags: &str) -> Vec<u16> {
 /// 取匹配文本参数，按 ToString 语义完整转换（对象经 toString/valueOf）；
 /// 结果按载荷形态 owned：良形文本走 Str 臂，含孤立 surrogate 等走 Units 臂。
 /// 对象 ToString 抛出的原生异常原样传播。
+fn owned_text_from_string_value(v: JsValue) -> OwnedText {
+    // SAFETY: 调用方保证 v 为字符串值，借用即时消费。
+    let sp = unsafe { &*v.as_string_ptr() };
+    if sp.is_flat() {
+        OwnedText::Str(sp.as_str().to_string())
+    } else {
+        OwnedText::Units(sp.units().into_owned())
+    }
+}
+
 fn regexp_text_arg<H: VmHost>(vm: &mut H, args: &[u8]) -> Result<OwnedText, JsValue> {
     let val = vm.reg(if args.len() > 1 { args[1] } else { args[0] });
     match oxide_runtime_api::to_string_value_full(val, vm) {
-        Ok(v) => {
-            // SAFETY: v 为字符串值，借用即时消费。
-            let sp = unsafe { &*v.as_string_ptr() };
-            if sp.is_flat() {
-                Ok(OwnedText::Str(sp.as_str().to_string()))
-            } else {
-                Ok(OwnedText::Units(sp.units().into_owned()))
-            }
-        }
+        Ok(v) => Ok(owned_text_from_string_value(v)),
         Err(_) => {
             // ToString 触发对象 toString/valueOf 抛出的原生异常须原样传播。
             if let Some(exc) = vm.take_uncaught_value() {
@@ -1691,31 +1703,56 @@ pub(crate) struct ReplacementCtx<'a> {
     pub(crate) units: Option<&'a [u16]>,
 }
 
-/// @@replace 共享臂的替换体：exec 循环（global 收集到 null 为止，非 global 至多
-/// 一条；零宽命中按 fullUnicode 口径推进 lastIndex）+ 逐结果 SubstitutionRecord
-/// 装配 + 逐条 make_replacement；返回装配后的单元序列。
+/// @@replace 共享臂的替换体：exec 循环收集替换记录，再逐条 make_replacement。
+/// exec 连续解析为同一原生函数时直接进入匹配核，跳过结果数组和属性回读。
 pub(crate) fn regexp_replace_results<H: VmHost>(
     vm: &mut H, re_ptr: *mut JsObject, this_val: JsValue, s_val: JsValue, units: &[u16], ctx: &ReplacementCtx<'_>,
     is_global: bool,
 ) -> Result<Vec<u16>, JsValue> {
     let length_s = units.len();
-    // fullUnicode = u 或 v 标志任一为真（规范 "If flags contains 'u' or flags
-    // contains 'v'"），两属性 live 读取后或。
     let full_unicode =
         rx_get_bool_prop(vm, re_ptr, "unicode", this_val)? || rx_get_bool_prop(vm, re_ptr, "unicodeSets", this_val)?;
+    let haystack = owned_text_from_string_value(s_val);
+    let text = haystack.as_match_text();
+    let mut records: Vec<SubstitutionRecord> = Vec::new();
+    let mut native_exec_fn = None;
 
-    // exec 循环：global 收集到 null 为止，非 global 至多一条。
-    let mut results: Vec<JsValue> = Vec::new();
     loop {
-        let result = regexp_exec_call(vm, re_ptr, this_val, s_val)?;
+        let exec_val = rx_get_prop(vm, re_ptr, "exec", this_val)?;
+        let current_exec_fn = exec_val
+            .is_object()
+            .then(|| unsafe { &*exec_val.as_js_object_ptr() }.native_fn())
+            .flatten();
+        if current_exec_fn.is_some() && current_exec_fn == native_exec_fn {
+            let Some(exec) = regexp_exec_native_match(vm, re_ptr, this_val, &haystack, s_val)? else {
+                break;
+            };
+            let resolved = build_native_substitution_record(vm, &exec.m, &text, length_s);
+            records.push(SubstitutionRecord::Native {
+                n_captures: exec.m.captures.len(),
+                resolved,
+            });
+            if !is_global {
+                break;
+            }
+            if vm.string_units(exec.matched_value).is_empty() {
+                let li_val = rx_get_prop(vm, re_ptr, "lastIndex", this_val)?;
+                let this_index = to_length_value(vm, li_val)?;
+                let next_index = advance_string_index(units, this_index, full_unicode);
+                rx_set_prop(vm, re_ptr, "lastIndex", JsValue::float(next_index as f64), this_val)?;
+            }
+            continue;
+        }
+
+        native_exec_fn = current_exec_fn;
+        let result = regexp_exec_call_with(vm, exec_val, this_val, s_val)?;
         if result.is_null() {
             break;
         }
-        results.push(result);
+        records.push(SubstitutionRecord::Object(result));
         if !is_global {
             break;
         }
-        // 零宽命中：按 fullUnicode 口径推进 lastIndex。
         let result_ptr = result.as_js_object_ptr();
         let matched_val = rx_get_index(vm, result_ptr, 0, result)?;
         let matched = oxide_runtime_api::to_string_value_full(matched_val, vm)
@@ -1724,52 +1761,48 @@ pub(crate) fn regexp_replace_results<H: VmHost>(
             let li_val = rx_get_prop(vm, re_ptr, "lastIndex", this_val)?;
             let this_index = to_length_value(vm, li_val)?;
             let next_index = advance_string_index(units, this_index, full_unicode);
-            // 越出 i32 的大值（2^53 口径）以浮点形态写入。
             rx_set_prop(vm, re_ptr, "lastIndex", JsValue::float(next_index as f64), this_val)?;
         }
     }
 
-    // 单匹配（非 global）：无命中回原串 S。
-    if !is_global {
-        if results.is_empty() {
-            return Ok(units.to_vec());
-        }
-        let result = results[0];
-        let result_ptr = result.as_js_object_ptr();
-        let n_captures = result_capture_count(vm, result_ptr, result)?;
-        let rec = build_substitution_record(vm, result_ptr, result, length_s, n_captures)?;
-        let replacement = make_replacement(vm, ctx.functional, ctx.replacer_val, ctx.units, &rec, units, s_val)?;
-        let mut out: Vec<u16> = Vec::with_capacity(length_s + replacement.len());
-        out.extend_from_slice(&units[..rec.position]);
-        out.extend_from_slice(&replacement);
-        // 尾段自命中末尾（position + matchLength）起，被替换串本身不入结果。
-        let tail_start = (rec.position + rec.matched.len()).min(length_s);
-        out.extend_from_slice(&units[tail_start..]);
-        return Ok(out);
+    if records.is_empty() {
+        return Ok(units.to_vec());
     }
 
-    // global：先定统一捕获宽（各结果 length 的 ToLength 上界减一），
-    // 再逐条展开替换。
-    let mut n_captures = 0usize;
-    for result in &results {
-        let result_ptr = result.as_js_object_ptr();
-        let n = result_capture_count(vm, result_ptr, *result)?;
-        n_captures = n_captures.max(n);
+    let mut captures_by_record = Vec::with_capacity(records.len());
+    if is_global {
+        for record in &records {
+            captures_by_record.push(match record {
+                SubstitutionRecord::Native { n_captures, .. } => *n_captures,
+                SubstitutionRecord::Object(result) => result_capture_count(vm, result.as_js_object_ptr(), *result)?,
+            });
+        }
     }
+
     let mut out: Vec<u16> = Vec::with_capacity(length_s);
     let mut next_source_position = 0usize;
-    for result in &results {
-        let result = *result;
-        let result_ptr = result.as_js_object_ptr();
-        let rec = build_substitution_record(vm, result_ptr, result, length_s, n_captures)?;
-        // position 回退（乱序结果）的替换被忽略。
-        if rec.position < next_source_position {
+    let mut cb_args: Vec<JsValue> = Vec::new();
+    for (index, record) in records.into_iter().enumerate() {
+        let resolved = match record {
+            SubstitutionRecord::Native { resolved, .. } => resolved,
+            SubstitutionRecord::Object(result) => {
+                let result_ptr = result.as_js_object_ptr();
+                let n_captures = if is_global {
+                    captures_by_record[index]
+                } else {
+                    result_capture_count(vm, result_ptr, result)?
+                };
+                build_substitution_record(vm, result_ptr, result, length_s, n_captures)?
+            }
+        };
+        if resolved.position < next_source_position {
             continue;
         }
-        let replacement = make_replacement(vm, ctx.functional, ctx.replacer_val, ctx.units, &rec, units, s_val)?;
-        out.extend_from_slice(&units[next_source_position..rec.position]);
+        let replacement =
+            make_replacement(vm, ctx.functional, ctx.replacer_val, ctx.units, &resolved, units, s_val, &mut cb_args)?;
+        out.extend_from_slice(&units[next_source_position..resolved.position]);
         out.extend_from_slice(&replacement);
-        next_source_position = rec.position + rec.matched.len();
+        next_source_position = resolved.position + resolved.matched.len();
     }
     if next_source_position < length_s {
         out.extend_from_slice(&units[next_source_position..]);
@@ -1777,13 +1810,36 @@ pub(crate) fn regexp_replace_results<H: VmHost>(
     Ok(out)
 }
 
-/// 替换记录：matched（ToString 后单元）、position（ToInteger 后钳 [0, 串长]）、
-/// captures（undefined 捕获为 None，其余为 ToString 单元）。
-struct SubstitutionRecord {
+/// 替换记录：原生匹配直接保存 regress 结果，通用 exec 结果暂存对象，展开时
+/// 再读取 matched、index、captures 与 groups。
+enum SubstitutionRecord {
+    Native { n_captures: usize, resolved: ResolvedSubstitution },
+    Object(JsValue),
+}
+
+struct ResolvedSubstitution {
     matched: Vec<u16>,
     position: usize,
     captures: Vec<Option<Vec<u16>>>,
     groups: JsValue,
+}
+
+fn build_native_substitution_record<H: VmHost>(
+    vm: &mut H, m: &regress::Match, text: &MatchText, length_s: usize,
+) -> ResolvedSubstitution {
+    let range = m.range();
+    let group_count = m.captures.len();
+    let position = text.unit_pos(range.start).min(length_s);
+    let mut captures = Vec::with_capacity(group_count);
+    for i in 1..=group_count {
+        captures.push(m.group(i).map(|g| text.slice(g.start, g.end).into_owned()));
+    }
+    ResolvedSubstitution {
+        matched: text.slice(range.start, range.end).into_owned(),
+        position,
+        captures,
+        groups: build_groups_object(vm, m, text),
+    }
 }
 
 /// 结果属性 ToString 收尾：完整强转（对象经 ToPrimitive，Symbol 抛
@@ -1807,7 +1863,7 @@ fn result_capture_count<H: VmHost>(vm: &mut H, result_ptr: *mut JsObject, result
 /// （global 统一取各结果上界，非 global 取本结果自身）。
 fn build_substitution_record<H: VmHost>(
     vm: &mut H, result_ptr: *mut JsObject, result: JsValue, length_s: usize, n_captures: usize,
-) -> Result<SubstitutionRecord, JsValue> {
+) -> Result<ResolvedSubstitution, JsValue> {
     let matched_val = rx_get_index(vm, result_ptr, 0, result)?;
     let matched = to_string_units(vm, matched_val)?;
 
@@ -1830,7 +1886,7 @@ fn build_substitution_record<H: VmHost>(
         }
     }
     let groups = rx_get_prop(vm, result_ptr, "groups", result)?;
-    Ok(SubstitutionRecord {
+    Ok(ResolvedSubstitution {
         matched,
         position,
         captures,
@@ -1841,12 +1897,14 @@ fn build_substitution_record<H: VmHost>(
 /// 生成单条替换文本：函数分支 Call(replacer, undefined, «matched, ...captures,
 /// position, S, groups?»）后 ToString（groups 为 undefined 时不追加末参）；
 /// 非函数分支 GetSubstitution 展开。
+#[allow(clippy::too_many_arguments)]
 fn make_replacement<H: VmHost>(
-    vm: &mut H, functional: bool, replacer_val: JsValue, replacement_units: Option<&[u16]>, rec: &SubstitutionRecord,
-    s_units: &[u16], s_val: JsValue,
+    vm: &mut H, functional: bool, replacer_val: JsValue, replacement_units: Option<&[u16]>, rec: &ResolvedSubstitution,
+    s_units: &[u16], s_val: JsValue, cb_args: &mut Vec<JsValue>,
 ) -> Result<Vec<u16>, JsValue> {
     if functional {
-        let mut cb_args: Vec<JsValue> = Vec::with_capacity(rec.captures.len() + 5);
+        cb_args.clear();
+        cb_args.reserve(rec.captures.len() + 5);
         cb_args.push(vm.new_string_units(&rec.matched));
         for cap in &rec.captures {
             match cap {
@@ -1859,7 +1917,7 @@ fn make_replacement<H: VmHost>(
         if !rec.groups.is_undefined() {
             cb_args.push(rec.groups);
         }
-        let repl_value = match vm.call_function_sync(replacer_val, JsValue::undefined(), &cb_args) {
+        let repl_value = match vm.call_function_sync(replacer_val, JsValue::undefined(), cb_args) {
             Ok(v) => v,
             Err(_) => return Err(oxide_runtime_api::engine_error(vm, "replacer call failed")),
         };
