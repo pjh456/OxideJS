@@ -673,6 +673,9 @@ impl Emitter {
                 // 阻塞则读写对象，否则回退外层。
                 if !ctx.control_flow.with_stack.is_empty() && !ctx.is_with_internal_binding(name) {
                     let (key_reg, has_reg, obj_reg) = self.emit_with_has(name, ctx);
+                    // 三条分支（属性在位、复查为假 sloppy 物化、回退外层）共用
+                    // 一个结果寄存器，表达式消费方读到的才是本分支写入的值。
+                    let result_reg = ctx.alloc_reg();
                     let fallback_label = ctx.next_label_id();
                     let end_label = ctx.next_label_id();
                     ctx.inst(Inst::jmp_if_false(has_reg, fallback_label));
@@ -714,7 +717,6 @@ impl Emitter {
                         Operand::Reg(key_reg),
                         Operand::Reg(new_reg),
                     ));
-                    let result_reg = ctx.alloc_reg();
                     ctx.inst(Inst::new(
                         OpCode::LOAD_VAR,
                         Operand::Reg(result_reg),
@@ -725,7 +727,6 @@ impl Emitter {
 
                     // getter 删了属性：strict 抛 ReferenceError；sloppy 物化写回。
                     ctx.labels.set_label_pos(recheck_false_label, ctx.insts.len());
-                    let result_reg = ctx.alloc_reg();
                     if ctx.is_strict {
                         let _ = self.emit_tdz_throw(&format!("{name} is not defined"), ctx)?;
                     } else {
