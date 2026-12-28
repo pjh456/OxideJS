@@ -967,3 +967,38 @@ fn arrow_param_eval_injected_param_base_covers_first_param() {
     assert!(!probe.upvalue_captures.is_empty());
     assert_emission_stable(src, false);
 }
+
+/// B1 成员解构目标：静态键发 IC_SET_PROP，计算键发 SET_PROP_DYNAMIC，
+/// 解构赋值目标兜底错误清零。
+#[test]
+fn destructure_static_and_computed_member_targets() {
+    let src = "var o = {}; var k = 'x'; ({a: o.b} = {a: 1}); ([o[k]] = [7]);";
+    let ir = emit_ir(src);
+    assert!(tree_count(&ir, OpCode::IC_SET_PROP) >= 1, "静态成员解构目标应发 IC_SET_PROP");
+    assert!(tree_count(&ir, OpCode::SET_PROP_DYNAMIC) >= 1, "计算成员解构目标应发 SET_PROP_DYNAMIC");
+    assert_emission_stable(src, false);
+}
+
+/// B1 私有成员解构目标：SET_PRIVATE 提交，brand 编码随 dispatch。
+#[test]
+fn destructure_private_member_target() {
+    let src = "class C { #p = 1; m() { ({x: this.#p} = {x: 2}); } }";
+    let ir = emit_ir(src);
+    assert!(tree_count(&ir, OpCode::SET_PRIVATE) >= 1, "私有成员解构目标应发 SET_PRIVATE");
+    assert_emission_stable(src, false);
+}
+
+/// B1 super 成员解构目标：this 先装载（LOAD_VAR This），提交发 SUPER_PUT_PROP。
+#[test]
+fn destructure_super_member_target() {
+    let src = "class B {} class D extends B { n() { ([super.a] = [3]); } }";
+    let ir = emit_ir(src);
+    let n = ir
+        .nested
+        .iter()
+        .find(|f| f.function_name.as_deref() == Some("n"))
+        .expect("方法 n 应存在");
+    assert!(count_op(&n.insts, OpCode::SUPER_PUT_PROP) >= 1, "super 成员解构目标应发 SUPER_PUT_PROP");
+    assert!(count_op(&n.insts, OpCode::LOAD_VAR) >= 1, "super 目标应先装载 this");
+    assert_emission_stable(src, false);
+}

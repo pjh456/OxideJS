@@ -198,95 +198,14 @@ impl Emitter {
         &self, target: &AssignmentTarget, src_reg: u32, ctx: &mut CompileCtx,
     ) -> Result<(), CompileError> {
         match target {
-            AssignmentTarget::AssignmentTargetIdentifier(id) => {
-                let name = id.name.as_str();
-                // 解构赋值目标：TDZ 写抛 ReferenceError，const 写抛 TypeError（编译期拦截）。
-                self.emit_identifier_tdz_guard(name, ctx)?;
-                self.emit_const_write_guard(name, ctx)?;
-                // 目标若是 upvalue 引用，走 STORE_UPVALUE（与表达式赋值写点同臂序）。
-                if let Some(uv_idx) = ctx.current_upvalue_captures.iter().position(|u| u.name == name) {
-                    ctx.inst(Inst::new(
-                        OpCode::STORE_UPVALUE,
-                        Operand::Imm(0),
-                        Operand::Reg(src_reg),
-                        Operand::Imm(uv_idx as u16),
-                    ));
-                    self.emit_global_lex_mirror_write(name, src_reg, ctx);
-                    self.emit_module_write_through(name, src_reg, ctx)?;
-                    return Ok(());
-                }
-                // 目标若是被捕获 cell，走 CELL_SET；仅当名字当前可解析为真实词法绑定时才写
-                // cell，否则落下方全局解析（未声明名不建隐式全局登记）。索引按绑定实例
-                // 取（`visible_cell` 已含可见性判定），同名多绑定各写各的 cell。
-                if let Some((cell_idx, _)) = ctx.visible_cell(name) {
-                    ctx.inst(Inst::new(
-                        OpCode::CELL_SET,
-                        Operand::None,
-                        Operand::Reg(src_reg),
-                        Operand::Imm(cell_idx as u16),
-                    ));
-                    // 带环境 sloppy eval 的 varEnv 驻留名 cell 写同步写回调用方环境
-                    // 对象与 overlay，与裸赋值写点同形；eval 自身词法绑定不写回。
-                    if ctx.is_eval_env_resident_name(name) {
-                        self.emit_eval_env_decl_write(name, src_reg, ctx);
-                    }
-                    self.emit_global_lex_mirror_write(name, src_reg, ctx);
-                    self.emit_module_write_through(name, src_reg, ctx)?;
-                    return Ok(());
-                }
-                let var_reg = ctx.lookup_or_global(name);
-                // 严格 eval 自身声明名（eval_local_var_names）是本地绑定：撞只读内置
-                // 名不抛（写落本地槽），下方可写内置全局写同步跳过。
-                if ctx.targets_readonly_builtin(name, var_reg) && !ctx.is_eval_local_binding(name) {
-                    // 全局不可写内置：sloppy 静默跳过写（槽保留入口预载原值）；
-                    // strict 抛 TypeError（put 失败）。
-                    if ctx.is_strict {
-                        self.emit_throw_error("TypeError", "cannot assign to read-only property", ctx)?;
-                    }
-                    return Ok(());
-                }
-                let is_tier = self.is_global_tier_name(ctx, name);
-                let is_implicit = ctx.is_implicit_global_reg(var_reg);
-                if is_tier {
-                    // 顶层已声明 var 解构赋值目标：值写入全局对象属性——顶层 var 值的唯一存储是全局对象属性，引擎侧不另存副本。
-                    self.emit_tier_global_write(name, src_reg, ctx);
-                    return Ok(());
-                }
-                ctx.inst(Inst::new(
-                    OpCode::STORE_VAR,
-                    Operand::Reg(var_reg),
-                    Operand::Reg(src_reg),
-                    Operand::Imm(if ctx.lookup_const_flag(name) { 1 } else { 0 }),
-                ));
-                if is_implicit {
-                    if ctx.is_strict {
-                        // 严格未声明写：运行期回退查全局对象自有属性，缺失抛
-                        // ReferenceError。
-                        self.emit_strict_undeclared_write(name, var_reg, ctx)?;
-                    } else {
-                        self.emit_implicit_global_write(name, var_reg, ctx);
-                    }
-                } else if ctx.targets_writable_builtin(name, var_reg) && !ctx.is_eval_local_binding(name) {
-                    // 可写内置名：值同步落全局对象属性。严格 eval 自身声明名跳过：
-                    // 赋值只落 eval 本地槽，globalThis 保持原生值。
-                    self.emit_global_put_write(name, var_reg, ctx);
-                }
-                // 带环境 sloppy eval 的 varEnv 驻留名写回调用方变量环境，与裸赋值
-                // 写点同形；eval 自身词法绑定与隐式全局不写回。
-                if ctx.is_eval_env_resident_name(name) && !is_implicit {
-                    self.emit_eval_env_decl_write(name, src_reg, ctx);
-                }
-                // 顶层词法双写镜像：值同步写镜像，使跨脚本（间接 eval）读经镜像见当前值。
-                self.emit_global_lex_mirror_write(name, src_reg, ctx);
-                // live 模块顶层解构赋值目标同样写穿命名空间条目。
-                self.emit_module_write_through(name, src_reg, ctx)?;
-                Ok(())
-            }
             AssignmentTarget::ArrayAssignmentTarget(ap) => self.emit_array_assignment(ap, src_reg, ctx),
             AssignmentTarget::ObjectAssignmentTarget(op) => self.emit_object_assignment(op, src_reg, ctx),
-            _ => Err(CompileError::Unsupported {
-                detail: "assignment target not supported".into(),
-            }),
+            // 标识符与成员目标（静态、计算、私有、super）统一走 TargetSpec：
+            // 成员目标求值对象与键缓存后一次提交，rest 目标同形。
+            _ => {
+                let spec = self.build_target_spec(target, ctx)?;
+                self.emit_store(spec, src_reg, ctx)
+            }
         }
     }
 
@@ -448,92 +367,16 @@ impl Emitter {
             AssignmentTargetMaybeDefault::ArrayAssignmentTarget(ap) => self.emit_array_assignment(ap, src_reg, ctx),
             AssignmentTargetMaybeDefault::ObjectAssignmentTarget(op) => self.emit_object_assignment(op, src_reg, ctx),
             AssignmentTargetMaybeDefault::AssignmentTargetIdentifier(id) => {
-                let name = id.name.as_str();
-                // 解构赋值目标：TDZ 写抛 ReferenceError，const 写抛 TypeError（编译期拦截）。
-                self.emit_identifier_tdz_guard(name, ctx)?;
-                self.emit_const_write_guard(name, ctx)?;
-                // 目标若是 upvalue 引用，走 STORE_UPVALUE（与表达式赋值写点同臂序）。
-                if let Some(uv_idx) = ctx.current_upvalue_captures.iter().position(|u| u.name == name) {
-                    ctx.inst(Inst::new(
-                        OpCode::STORE_UPVALUE,
-                        Operand::Imm(0),
-                        Operand::Reg(src_reg),
-                        Operand::Imm(uv_idx as u16),
-                    ));
-                    self.emit_global_lex_mirror_write(name, src_reg, ctx);
-                    self.emit_module_write_through(name, src_reg, ctx)?;
-                    return Ok(());
-                }
-                // 目标若是被捕获 cell，走 CELL_SET；仅当名字当前可解析为真实词法绑定时才写
-                // cell，否则落下方全局解析（未声明名不建隐式全局登记）。索引按绑定实例
-                // 取（`visible_cell` 已含可见性判定），同名多绑定各写各的 cell。
-                if let Some((cell_idx, _)) = ctx.visible_cell(name) {
-                    ctx.inst(Inst::new(
-                        OpCode::CELL_SET,
-                        Operand::None,
-                        Operand::Reg(src_reg),
-                        Operand::Imm(cell_idx as u16),
-                    ));
-                    // 带环境 sloppy eval 的 varEnv 驻留名 cell 写同步写回调用方环境
-                    // 对象与 overlay，与裸赋值写点同形；eval 自身词法绑定不写回。
-                    if ctx.is_eval_env_resident_name(name) {
-                        self.emit_eval_env_decl_write(name, src_reg, ctx);
-                    }
-                    self.emit_global_lex_mirror_write(name, src_reg, ctx);
-                    self.emit_module_write_through(name, src_reg, ctx)?;
-                    return Ok(());
-                }
-                let var_reg = ctx.lookup_or_global(name);
-                // 严格 eval 自身声明名（eval_local_var_names）是本地绑定：撞只读内置
-                // 名不抛（写落本地槽），下方可写内置全局写同步跳过。
-                if ctx.targets_readonly_builtin(name, var_reg) && !ctx.is_eval_local_binding(name) {
-                    // 全局不可写内置：sloppy 静默跳过写（槽保留入口预载原值）；
-                    // strict 抛 TypeError（put 失败）。
-                    if ctx.is_strict {
-                        self.emit_throw_error("TypeError", "cannot assign to read-only property", ctx)?;
-                    }
-                    return Ok(());
-                }
-                let is_tier = self.is_global_tier_name(ctx, name);
-                let is_implicit = ctx.is_implicit_global_reg(var_reg);
-                if is_tier {
-                    // 顶层已声明 var 解构赋值目标：值写入全局对象属性——顶层 var 值的唯一存储是全局对象属性，引擎侧不另存副本。
-                    self.emit_tier_global_write(name, src_reg, ctx);
-                    return Ok(());
-                }
-                ctx.inst(Inst::new(
-                    OpCode::STORE_VAR,
-                    Operand::Reg(var_reg),
-                    Operand::Reg(src_reg),
-                    Operand::Imm(if ctx.lookup_const_flag(name) { 1 } else { 0 }),
-                ));
-                if is_implicit {
-                    if ctx.is_strict {
-                        // 严格未声明写：运行期回退查全局对象自有属性，缺失抛
-                        // ReferenceError。
-                        self.emit_strict_undeclared_write(name, var_reg, ctx)?;
-                    } else {
-                        self.emit_implicit_global_write(name, var_reg, ctx);
-                    }
-                } else if ctx.targets_writable_builtin(name, var_reg) && !ctx.is_eval_local_binding(name) {
-                    // 可写内置名：值同步落全局对象属性。严格 eval 自身声明名跳过：
-                    // 赋值只落 eval 本地槽，globalThis 保持原生值。
-                    self.emit_global_put_write(name, var_reg, ctx);
-                }
-                // 带环境 sloppy eval 的 varEnv 驻留名写回调用方变量环境，与裸赋值
-                // 写点同形；eval 自身词法绑定与隐式全局不写回。
-                if ctx.is_eval_env_resident_name(name) && !is_implicit {
-                    self.emit_eval_env_decl_write(name, src_reg, ctx);
-                }
-                // 顶层词法双写镜像：值同步写镜像，使跨脚本（间接 eval）读经镜像见当前值。
-                self.emit_global_lex_mirror_write(name, src_reg, ctx);
-                // live 模块顶层解构赋值目标同样写穿命名空间条目。
-                self.emit_module_write_through(name, src_reg, ctx)?;
-                Ok(())
+                self.emit_target_identifier_store(id.name.as_str(), src_reg, ctx)
             }
-            _ => Err(CompileError::Unsupported {
-                detail: "assignment target not supported".into(),
-            }),
+            // 成员目标（静态、计算、私有、super）与其余形态统一走 TargetSpec。
+            other => {
+                let t = other.as_assignment_target().ok_or_else(|| CompileError::Unsupported {
+                    detail: "assignment target not supported".into(),
+                })?;
+                let spec = self.build_target_spec(t, ctx)?;
+                self.emit_store(spec, src_reg, ctx)
+            }
         }
     }
 
@@ -588,85 +431,7 @@ impl Emitter {
                         prop_reg = self.emit_default_if_undefined(prop_reg, default_expr, Some(name), ctx)?;
                     }
                     let name = id.binding.name.as_str();
-                    // 解构赋值目标：TDZ 写抛 ReferenceError，const 写抛 TypeError（编译期拦截）。
-                    self.emit_identifier_tdz_guard(name, ctx)?;
-                    self.emit_const_write_guard(name, ctx)?;
-                    // 目标若是 upvalue 引用，走 STORE_UPVALUE（与表达式赋值写点同臂序）。
-                    if let Some(uv_idx) = ctx.current_upvalue_captures.iter().position(|u| u.name == name) {
-                        ctx.inst(Inst::new(
-                            OpCode::STORE_UPVALUE,
-                            Operand::Imm(0),
-                            Operand::Reg(prop_reg),
-                            Operand::Imm(uv_idx as u16),
-                        ));
-                        self.emit_global_lex_mirror_write(name, prop_reg, ctx);
-                        self.emit_module_write_through(name, prop_reg, ctx)?;
-                        continue;
-                    }
-                    // 目标若是被捕获 cell，走 CELL_SET；仅当名字当前可解析为真实词法绑定时才写
-                    // cell，否则落下方全局解析（未声明名不建隐式全局登记）。索引按绑定实例
-                    // 取（`visible_cell` 已含可见性判定），同名多绑定各写各的 cell。
-                    if let Some((cell_idx, _)) = ctx.visible_cell(name) {
-                        ctx.inst(Inst::new(
-                            OpCode::CELL_SET,
-                            Operand::None,
-                            Operand::Reg(prop_reg),
-                            Operand::Imm(cell_idx as u16),
-                        ));
-                        // 带环境 sloppy eval 的 varEnv 驻留名 cell 写同步写回调用方环境
-                        // 对象与 overlay，与裸赋值写点同形；eval 自身词法绑定不写回。
-                        if ctx.is_eval_env_resident_name(name) {
-                            self.emit_eval_env_decl_write(name, prop_reg, ctx);
-                        }
-                        self.emit_global_lex_mirror_write(name, prop_reg, ctx);
-                        self.emit_module_write_through(name, prop_reg, ctx)?;
-                        continue;
-                    }
-                    let var_reg = ctx.lookup_or_global(name);
-                    // 严格 eval 自身声明名是本地绑定：撞只读内置名不抛（写落本地槽）。
-                    if ctx.targets_readonly_builtin(name, var_reg) && !ctx.is_eval_local_binding(name) {
-                        // 全局不可写内置：sloppy 静默跳过该属性写（其余属性继续赋值）；
-                        // strict 抛 TypeError（put 失败）。
-                        if ctx.is_strict {
-                            self.emit_throw_error("TypeError", "cannot assign to read-only property", ctx)?;
-                        }
-                        continue;
-                    }
-                    let is_tier = self.is_global_tier_name(ctx, name);
-                    let is_implicit = ctx.is_implicit_global_reg(var_reg);
-                    if is_tier {
-                        // 顶层已声明 var 解构赋值目标：值写入全局对象属性——顶层 var 值的唯一存储是全局对象属性，引擎侧不另存副本。
-                        self.emit_tier_global_write(name, prop_reg, ctx);
-                        continue;
-                    }
-                    ctx.inst(Inst::new(
-                        OpCode::STORE_VAR,
-                        Operand::Reg(var_reg),
-                        Operand::Reg(prop_reg),
-                        Operand::Imm(if ctx.lookup_const_flag(name) { 1 } else { 0 }),
-                    ));
-                    if is_implicit {
-                        if ctx.is_strict {
-                            // 严格未声明写：运行期回退查全局对象自有属性，缺失抛
-                            // ReferenceError。
-                            self.emit_strict_undeclared_write(name, var_reg, ctx)?;
-                        } else {
-                            self.emit_implicit_global_write(name, var_reg, ctx);
-                        }
-                    } else if ctx.targets_writable_builtin(name, var_reg) && !ctx.is_eval_local_binding(name) {
-                        // 可写内置名：值同步落全局对象属性（其余属性继续赋值）。
-                        // 严格 eval 自身声明名跳过：赋值只落 eval 本地槽。
-                        self.emit_global_put_write(name, var_reg, ctx);
-                    }
-                    // 带环境 sloppy eval 的 varEnv 驻留名写回调用方变量环境，与裸赋值
-                    // 写点同形；eval 自身词法绑定与隐式全局不写回。
-                    if ctx.is_eval_env_resident_name(name) && !is_implicit {
-                        self.emit_eval_env_decl_write(name, prop_reg, ctx);
-                    }
-                    // 顶层词法双写镜像：值同步写镜像，使跨脚本（间接 eval）读经镜像见当前值。
-                    self.emit_global_lex_mirror_write(name, prop_reg, ctx);
-                    // live 模块顶层解构赋值目标同样写穿命名空间条目。
-                    self.emit_module_write_through(name, prop_reg, ctx)?;
+                    self.emit_target_identifier_store(name, prop_reg, ctx)?;
                 }
                 AssignmentTargetProperty::AssignmentTargetPropertyProperty(prop) => {
                     let (prop_reg, static_key, key_reg) =

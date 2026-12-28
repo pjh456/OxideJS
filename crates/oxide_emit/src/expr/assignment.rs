@@ -1,6 +1,7 @@
 //! 赋值表达式 emit：简单 `=`、复合赋值与解构赋值（数组/对象 pattern）。
 //! 函数：`emit_assignment_expression`。
 
+use crate::shared::target::TargetSpec;
 use crate::{CompileCtx, Emitter};
 use oxide_bytecode::module::Constant;
 use oxide_bytecode::opcode::OpCode;
@@ -326,8 +327,14 @@ impl Emitter {
                 ctx.inst(Inst::ic_set(Operand::Reg(obj_reg), Operand::Reg(val_reg), Operand::Reg(key_reg)));
                 Ok(val_reg)
             } else {
+                // 普通赋值复用 TargetSpec 提交：静态键 IC_SET_PROP。
+                let spec = TargetSpec::StaticMember {
+                    object_reg: obj_reg,
+                    key_reg,
+                    super_this: None,
+                };
                 let val_reg = self.emit_expression(&assign.right, ctx)?;
-                ctx.inst(Inst::ic_set(Operand::Reg(obj_reg), Operand::Reg(val_reg), Operand::Reg(key_reg)));
+                self.emit_store(spec, val_reg, ctx)?;
                 Ok(val_reg)
             }
         } else if let oxide_parser::AssignmentTarget::ComputedMemberExpression(member) = &assign.left {
@@ -416,8 +423,14 @@ impl Emitter {
                     ctx.inst(Inst::ic_set(Operand::Reg(obj_reg), Operand::Reg(val_reg), Operand::Reg(key_reg)));
                     Ok(val_reg)
                 } else {
+                    // 普通赋值复用 TargetSpec 提交：常量折叠键同静态 IC 路径。
+                    let spec = TargetSpec::StaticMember {
+                        object_reg: obj_reg,
+                        key_reg,
+                        super_this: None,
+                    };
                     let val_reg = self.emit_expression(&assign.right, ctx)?;
-                    ctx.inst(Inst::ic_set(Operand::Reg(obj_reg), Operand::Reg(val_reg), Operand::Reg(key_reg)));
+                    self.emit_store(spec, val_reg, ctx)?;
                     Ok(val_reg)
                 }
             } else {
@@ -492,14 +505,15 @@ impl Emitter {
                 ));
                 Ok(val_reg)
             } else {
-                let val_reg = self.emit_expression(&assign.right, ctx)?;
-                ctx.inst(Inst::set_private(
-                    Operand::Reg(obj_reg),
-                    Operand::Reg(val_reg),
-                    Operand::Reg(key_reg),
+                // 普通赋值复用 TargetSpec 提交：SET_PRIVATE（brand 检查在 dispatch 先于写）。
+                let spec = TargetSpec::PrivateMember {
+                    object_reg: obj_reg,
+                    key_reg,
                     brand_reg,
                     brand_id,
-                ));
+                };
+                let val_reg = self.emit_expression(&assign.right, ctx)?;
+                self.emit_store(spec, val_reg, ctx)?;
                 Ok(val_reg)
             }
         } else if let oxide_parser::AssignmentTarget::AssignmentTargetIdentifier(id_ref) = &assign.left {
@@ -930,12 +944,13 @@ impl Emitter {
             return Ok(val_reg);
         }
         let val_reg = self.emit_expression(&assign.right, ctx)?;
-        ctx.inst(Inst::new(
-            OpCode::SET_PROP_DYNAMIC,
-            Operand::Reg(obj_reg),
-            Operand::Reg(key_reg),
-            Operand::Reg(val_reg),
-        ));
+        // 普通赋值复用 TargetSpec 提交：计算键 SET_PROP_DYNAMIC。
+        let spec = TargetSpec::ComputedMember {
+            object_reg: obj_reg,
+            key_reg,
+            super_this: None,
+        };
+        self.emit_store(spec, val_reg, ctx)?;
         Ok(val_reg)
     }
 

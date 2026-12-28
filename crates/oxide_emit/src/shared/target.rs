@@ -1,0 +1,233 @@
+//! 赋值目标统一表示：标识符与静态、计算、私有、super 成员目标。
+//! 成员目标在 `build_target_spec` 时求值对象与键并缓存到寄存器（super 先装
+//! this，计算键先求对象再求键，副作用各一次），`emit_store` 一次提交，复用
+//! 现有指令（IC_SET_PROP / SET_PROP_DYNAMIC / SET_PRIVATE / SUPER_PUT_PROP）。
+
+use crate::{CompileCtx, Emitter};
+use oxide_bytecode::module::Constant;
+use oxide_bytecode::opcode::OpCode;
+use oxide_diag::CompileError;
+use oxide_ir::inst::Inst;
+use oxide_ir::operand::Operand;
+use oxide_parser::{AssignmentTarget, Expression};
+
+/// 赋值目标统一表示。成员目标的 `object_reg`/`key_reg` 是已求值缓存槽；
+/// super 目标以 `super_this` 承载 this 寄存器（`object_reg` 为 0 占位，
+/// 不发射对象求值）；私有目标带 `brand_reg`/`brand_id` brand 编码。
+pub(crate) enum TargetSpec {
+    Identifier {
+        name: String,
+    },
+    StaticMember {
+        object_reg: u32,
+        key_reg: u32,
+        super_this: Option<u32>,
+    },
+    ComputedMember {
+        object_reg: u32,
+        key_reg: u32,
+        super_this: Option<u32>,
+    },
+    PrivateMember {
+        object_reg: u32,
+        key_reg: u32,
+        brand_reg: u32,
+        brand_id: u32,
+    },
+}
+
+impl Emitter {
+    /// 从赋值目标构造 `TargetSpec` 并登记求值顺序：super 先装 this
+    /// （GetThisBinding），计算键先求对象再求键表达式，私有做 brand 编码。
+    pub(crate) fn build_target_spec(
+        &self, target: &AssignmentTarget, ctx: &mut CompileCtx,
+    ) -> Result<TargetSpec, CompileError> {
+        match target {
+            AssignmentTarget::AssignmentTargetIdentifier(id) => Ok(TargetSpec::Identifier {
+                name: id.name.as_str().to_string(),
+            }),
+            AssignmentTarget::StaticMemberExpression(member) => {
+                let super_this = self.super_target_this(&member.object, ctx)?;
+                let object_reg = self.member_object_reg(&member.object, super_this.is_some(), ctx)?;
+                let key_name = member.property.name.as_str().to_string();
+                let idx = ctx.add_constant(Constant::String(key_name));
+                let key_reg = ctx.alloc_reg();
+                ctx.inst(Inst::load_const(Operand::Reg(key_reg), idx));
+                Ok(TargetSpec::StaticMember {
+                    object_reg,
+                    key_reg,
+                    super_this,
+                })
+            }
+            AssignmentTarget::ComputedMemberExpression(member) => {
+                let super_this = self.super_target_this(&member.object, ctx)?;
+                let object_reg = self.member_object_reg(&member.object, super_this.is_some(), ctx)?;
+                let key_reg = self.emit_expression(&member.expression, ctx)?;
+                Ok(TargetSpec::ComputedMember {
+                    object_reg,
+                    key_reg,
+                    super_this,
+                })
+            }
+            AssignmentTarget::PrivateFieldExpression(member) => {
+                let name = member.field.name.as_str().to_string();
+                let object_reg = self.emit_expression(&member.object, ctx)?;
+                // brand 检查编码在写指令 dispatch 执行，先于写发生。
+                let (brand_reg, brand_id) = self.private_access_brand(object_reg, &name, ctx)?;
+                let key_reg = self.emit_private_id_reg(&name, ctx)?;
+                Ok(TargetSpec::PrivateMember {
+                    object_reg,
+                    key_reg,
+                    brand_reg,
+                    brand_id,
+                })
+            }
+            _ => Err(CompileError::Unsupported {
+                detail: "assignment target not supported".into(),
+            }),
+        }
+    }
+
+    /// 提交目标写：标识符走 TDZ/const 守卫与共享写链；静态成员发 IC_SET_PROP；
+    /// 计算成员发 SET_PROP_DYNAMIC；私有发 SET_PRIVATE（brand 检查先于写）；
+    /// super 发 SUPER_PUT_PROP。
+    pub(crate) fn emit_store(&self, spec: TargetSpec, val_reg: u32, ctx: &mut CompileCtx) -> Result<(), CompileError> {
+        match spec {
+            TargetSpec::Identifier { name } => self.emit_target_identifier_store(&name, val_reg, ctx),
+            TargetSpec::StaticMember {
+                object_reg,
+                key_reg,
+                super_this,
+            } => {
+                match super_this {
+                    Some(this_reg) => self.emit_super_put(this_reg, key_reg, val_reg, ctx),
+                    None => {
+                        ctx.inst(Inst::ic_set(Operand::Reg(object_reg), Operand::Reg(val_reg), Operand::Reg(key_reg)))
+                    }
+                }
+                Ok(())
+            }
+            TargetSpec::ComputedMember {
+                object_reg,
+                key_reg,
+                super_this,
+            } => {
+                match super_this {
+                    Some(this_reg) => self.emit_super_put(this_reg, key_reg, val_reg, ctx),
+                    None => ctx.inst(Inst::new(
+                        OpCode::SET_PROP_DYNAMIC,
+                        Operand::Reg(object_reg),
+                        Operand::Reg(key_reg),
+                        Operand::Reg(val_reg),
+                    )),
+                }
+                Ok(())
+            }
+            TargetSpec::PrivateMember {
+                object_reg,
+                key_reg,
+                brand_reg,
+                brand_id,
+            } => {
+                ctx.inst(Inst::set_private(
+                    Operand::Reg(object_reg),
+                    Operand::Reg(val_reg),
+                    Operand::Reg(key_reg),
+                    brand_reg,
+                    brand_id,
+                ));
+                Ok(())
+            }
+        }
+    }
+
+    /// super 目标判定：对象为 `super` 时先装载 this（GetThisBinding）。
+    fn super_target_this(&self, object: &Expression, ctx: &mut CompileCtx) -> Result<Option<u32>, CompileError> {
+        if matches!(object, Expression::Super(_)) {
+            Ok(Some(self.emit_super_this(ctx)?))
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// 成员对象求值：super 目标的对象是 super，不发射，返回 0 占位。
+    fn member_object_reg(
+        &self, object: &Expression, is_super: bool, ctx: &mut CompileCtx,
+    ) -> Result<u32, CompileError> {
+        if is_super {
+            Ok(0)
+        } else {
+            self.emit_expression(object, ctx)
+        }
+    }
+
+    /// 标识符目标写链：TDZ 写抛 ReferenceError，const 写抛 TypeError（编译期
+    /// 拦截）；upvalue 引用走 STORE_UPVALUE；被捕获 cell 走 CELL_SET；其余
+    /// 走全局解析（只读内置、顶层 var tier、隐式全局、可写内置、eval 驻留名、
+    /// 词法镜像与模块命名空间写穿）。
+    pub(crate) fn emit_target_identifier_store(
+        &self, name: &str, src_reg: u32, ctx: &mut CompileCtx,
+    ) -> Result<(), CompileError> {
+        self.emit_identifier_tdz_guard(name, ctx)?;
+        self.emit_const_write_guard(name, ctx)?;
+        if let Some(uv_idx) = ctx.current_upvalue_captures.iter().position(|u| u.name == name) {
+            ctx.inst(Inst::new(
+                OpCode::STORE_UPVALUE,
+                Operand::Imm(0),
+                Operand::Reg(src_reg),
+                Operand::Imm(uv_idx as u16),
+            ));
+            self.emit_global_lex_mirror_write(name, src_reg, ctx);
+            self.emit_module_write_through(name, src_reg, ctx)?;
+            return Ok(());
+        }
+        if let Some((cell_idx, _)) = ctx.visible_cell(name) {
+            ctx.inst(Inst::new(
+                OpCode::CELL_SET,
+                Operand::None,
+                Operand::Reg(src_reg),
+                Operand::Imm(cell_idx as u16),
+            ));
+            if ctx.is_eval_env_resident_name(name) {
+                self.emit_eval_env_decl_write(name, src_reg, ctx);
+            }
+            self.emit_global_lex_mirror_write(name, src_reg, ctx);
+            self.emit_module_write_through(name, src_reg, ctx)?;
+            return Ok(());
+        }
+        let var_reg = ctx.lookup_or_global(name);
+        if ctx.targets_readonly_builtin(name, var_reg) && !ctx.is_eval_local_binding(name) {
+            if ctx.is_strict {
+                self.emit_throw_error("TypeError", "cannot assign to read-only property", ctx)?;
+            }
+            return Ok(());
+        }
+        let is_tier = self.is_global_tier_name(ctx, name);
+        let is_implicit = ctx.is_implicit_global_reg(var_reg);
+        if is_tier {
+            self.emit_tier_global_write(name, src_reg, ctx);
+            return Ok(());
+        }
+        ctx.inst(Inst::new(
+            OpCode::STORE_VAR,
+            Operand::Reg(var_reg),
+            Operand::Reg(src_reg),
+            Operand::Imm(if ctx.lookup_const_flag(name) { 1 } else { 0 }),
+        ));
+        if is_implicit {
+            if ctx.is_strict {
+                self.emit_strict_undeclared_write(name, var_reg, ctx)?;
+            } else {
+                self.emit_implicit_global_write(name, src_reg, ctx);
+            }
+        } else if ctx.targets_writable_builtin(name, var_reg) && !ctx.is_eval_local_binding(name) {
+            self.emit_global_put_write(name, var_reg, ctx);
+        }
+        if ctx.is_eval_env_resident_name(name) && !is_implicit {
+            self.emit_eval_env_decl_write(name, src_reg, ctx);
+        }
+        self.emit_global_lex_mirror_write(name, src_reg, ctx);
+        self.emit_module_write_through(name, src_reg, ctx)?;
+        Ok(())
+    }
+}
