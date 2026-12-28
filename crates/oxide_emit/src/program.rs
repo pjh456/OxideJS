@@ -609,6 +609,20 @@ impl Emitter {
         // 的判定分支相同。
         if ctx.is_eval_script_with_env {
             let env_reg = ctx.eval_env_reg();
+            for name in &scope_names.var_binding_names {
+                let Some(env_reg) = env_reg else { continue };
+                if let Some(slot_reg) = ctx.scopes.symbols.lookup_any(name) {
+                    let key_idx = ctx.add_constant(Constant::String(name.clone()));
+                    let key_reg = ctx.alloc_reg();
+                    ctx.inst(Inst::load_const(Operand::Reg(key_reg), key_idx));
+                    ctx.inst(Inst::new(
+                        OpCode::GET_PROP_DYNAMIC,
+                        Operand::Reg(env_reg),
+                        Operand::Reg(key_reg),
+                        Operand::Reg(slot_reg),
+                    ));
+                }
+            }
             for name in &block_fn_names {
                 if ctx.decl.block_fn_suppressed.contains(name) || CompileCtx::is_non_writable_global_builtin(name) {
                     continue;

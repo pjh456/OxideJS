@@ -71,24 +71,17 @@ pub(crate) fn eval_family_excluded(path: &str) -> Option<&'static str> {
         return Some("eval 子族未实现");
     }
     if is_direct {
-        // 直接 eval：调用者作用域交互族（函数上下文 var/let + super 方法上下文）
-        if ["var-env-", "lex-env-", "super-prop", "super-call-arrow", "super-call-method"]
+        if path.contains("var-env-lower-lex-catch") {
+            return Some("直接 eval catch 参数重声明未实现");
+        }
+        if ["super-prop", "super-call-arrow", "super-call-method"]
             .iter()
             .any(|s| path.contains(s))
         {
-            return Some("直接 eval 作用域族未实现");
+            return Some("直接 eval super 族未实现");
         }
-    } else if [
-        "super-",
-        "var-env-func-strict",
-        "var-env-var-strict",
-        "var-env-global-lex",
-        "var-env-lower-lex",
-    ]
-    .iter()
-    .any(|s| path.contains(s))
-    {
-        return Some("间接 eval 严格/词法冲突族未实现");
+    } else if path.contains("super-") {
+        return Some("间接 eval super 族未实现");
     }
     None
 }

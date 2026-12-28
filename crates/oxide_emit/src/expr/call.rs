@@ -1,7 +1,6 @@
 //! 调用表达式 emit：普通/原生/`new`/`super` 调用与调用域分发。
 //! 函数：`emit_call_expression`、`emit_call_domain`。
 
-use crate::capture::CaptureEnv;
 use crate::compile_ctx::WithSrc;
 use crate::shared::env_record::{BindingDecl, EnvRecordId};
 use crate::{CompileCtx, Emitter};
@@ -13,11 +12,10 @@ use oxide_ir::operand::Operand;
 use oxide_parser::{ChainElement, ChainExpression, Expression};
 
 /// 直接 eval 写回名单条目：（键常量下标，绑定寄存器，cell 索引，属性所在对象寄存器，
-/// upvalue 下标）。cell 索引为 Some 的条目读回进 cell；upvalue 下标为 Some 的条目
-/// （继承绑定经 upvalue 持有真源）读回经 STORE_UPVALUE 写回共享 cell。属性所在对象
-/// 寄存器：帧级条目为环境对象本身，块级拆分条目为块对象（链内形态下两类条目分居
-/// 两个对象）。
-type EvalWritebackEntry = (u16, u32, Option<u8>, u32, Option<u16>);
+/// upvalue 下标，全局对象来源）。cell 索引为 Some 的条目读回进 cell；upvalue 下标为
+/// Some 的条目读回经 STORE_UPVALUE 写回共享 cell。全局对象来源为真的条目从全局对象
+/// 读回，用于继承的宿主顶层 var：eval 写全局对象，环境对象不承载该名字。
+type EvalWritebackEntry = (u16, u32, Option<u8>, u32, Option<u16>, bool);
 
 /// eval 环境物化条目（带环境记录 ID）：（名，寄存器，占位，继承，cell 索引，已初始化，
 /// const，环境记录）。环境记录用于链内形态的帧级/块级拆分，物化前剥离。
@@ -264,16 +262,25 @@ impl Emitter {
             // cell 现值（TDZ 落哨兵），eval 裸写更值后读回 cell 使调用方可见；
             // eval 未写该名时读回值与 cell 现值相同，写回无副作用。
             if let Some((_env_reg, writeback, overlay, push_overlay)) = eval_env {
-                for (key_idx, reg, cell_idx, obj_reg, uv_pos) in writeback {
+                for (key_idx, reg, cell_idx, obj_reg, uv_pos, from_global) in writeback {
                     let key_reg = ctx.alloc_reg();
                     ctx.inst(Inst::load_const(Operand::Reg(key_reg), key_idx));
                     let val_reg = ctx.alloc_reg();
-                    ctx.inst(Inst::new(
-                        OpCode::GET_PROP,
-                        Operand::Reg(obj_reg),
-                        Operand::Reg(val_reg),
-                        Operand::Reg(key_reg),
-                    ));
+                    if from_global {
+                        ctx.inst(Inst::new(
+                            OpCode::LOAD_GLOBAL,
+                            Operand::Reg(val_reg),
+                            Operand::Const(key_idx),
+                            Operand::None,
+                        ));
+                    } else {
+                        ctx.inst(Inst::new(
+                            OpCode::GET_PROP,
+                            Operand::Reg(obj_reg),
+                            Operand::Reg(val_reg),
+                            Operand::Reg(key_reg),
+                        ));
+                    }
                     if let Some(uv) = uv_pos {
                         // TDZ 哨兵守卫：cell 在调用点处于 TDZ 时环境对象持哨兵串，
                         // 直接写回会把 cell 初始化成哨兵串（后续读到串而非抛）。
@@ -499,9 +506,14 @@ impl Emitter {
         }
         // 收集可见绑定并携带环境记录，按名字排序得到稳定键序（映射遍历序不稳定）。
         let bindings = ctx.scopes.symbols.collect_visible_bindings_with_env();
-        let capture_env = CaptureEnv::from_ctx(ctx, ctx.env_kind(ctx.frame_env()));
-        let mut outer_envs: std::collections::HashSet<EnvRecordId> = capture_env.parents.into_iter().collect();
-        outer_envs.retain(|env| !ctx.is_frame_env(*env));
+        // 撞词法检查的环境集合：当前作用域链上的全部环境记录（最内层块环境、帧环境
+        // 与外层父链）。块级 let/const 登记在块环境，父链承载外层帧与 with 链。
+        let capture_env = crate::capture::CaptureEnv::from_ctx(ctx, ctx.env_kind(ctx.frame_env()));
+        let innermost = ctx.scopes.symbols.scopes.len().saturating_sub(1);
+        let mut chain_envs: std::collections::HashSet<EnvRecordId> = capture_env.parents.into_iter().collect();
+        if let Some(env) = ctx.env_of_scope(innermost) {
+            chain_envs.insert(env);
+        }
         // @@eval_lexical 名集：调用方帧的词法绑定（函数自顶层与块级 let/const/class），
         // 供带环境的直接 eval 做 HasLexicalDeclaration 检查。排除：合成形参名、隐式
         // 全局槽与继承拷贝（全局词法环境的真源是镜像，顶层直接 eval 由
@@ -515,7 +527,7 @@ impl Emitter {
                 (!ctx.is_frame_env(*env) || ctx.is_eval_script || !ctx.is_global_scope)
                     && binding.lexical
                     && !binding.inherited
-                    && !outer_envs.contains(env)
+                    && chain_envs.contains(env)
                     && !ctx.is_implicit_global_reg(binding.reg)
                     && Some(name.as_str()) != ctx.eval_env_param.as_deref()
             })
@@ -523,6 +535,17 @@ impl Emitter {
             .collect();
         lexical_names.sort();
         lexical_names.dedup();
+        let global_writeback_bindings: Vec<(String, u32)> = bindings
+            .iter()
+            .filter(|(name, binding, _, _)| {
+                ctx.decl.global_tier_names.contains(name.as_str())
+                    && binding.decl == BindingDecl::Var
+                    && binding.inherited
+                    && !ctx.is_implicit_global_reg(binding.reg)
+                    && Some(name.as_str()) != ctx.eval_env_param.as_deref()
+            })
+            .map(|(name, binding, _, _)| (name.clone(), binding.reg))
+            .collect();
         let mut entries: Vec<EvalEnvEntry> = bindings
             .into_iter()
             .filter(|(name, _, _, _)| Some(name.as_str()) != ctx.eval_env_param.as_deref())
@@ -674,6 +697,12 @@ impl Emitter {
             writeback.extend(self.materialize_eval_entries(strip_scope(block_entries), r, ctx));
             Some(r)
         };
+        // 继承的宿主顶层 var 不进环境对象，eval 写回落全局对象；调用返回后从全局
+        // 对象读回调用方继承绑定，避免调用方顶层镜像停留在旧值。
+        for (name, reg) in global_writeback_bindings {
+            let key_idx = ctx.add_constant(Constant::String(name));
+            writeback.push((key_idx, reg, None, dst_reg, None, true));
+        }
         // 词法名集数组进 lex 合成形参寄存器：撞词法检查与快照成员探测的扫描素材。
         self.emit_eval_name_array(lex_reg, &lexical_names, ctx);
         // nodel/const 寄存器承载环境对象物化挂出的同对象（帧级数组/映射），嵌套
@@ -862,7 +891,7 @@ impl Emitter {
             // 通道，写回经 STORE_UPVALUE 落共享 cell，与绑定寄存器号无关。非继承
             // 条目沿用寄存器与初始化判据。
             if inherited || (reg >= ctx.reserved_reg_start && initialized) {
-                writeback.push((key_idxs[i] as u16, reg, cell_idx, dst_reg, uv_pos.map(|p| p as u16)));
+                writeback.push((key_idxs[i] as u16, reg, cell_idx, dst_reg, uv_pos.map(|p| p as u16), false));
             }
         }
         // nodel 保护名集挂命中对象普通属性：eval 帧内 delete 命中名集时空操作返回
@@ -1156,7 +1185,7 @@ impl Emitter {
             // 进 cell（TDZ 哨兵守卫），内层 eval 对 E1 属性的写入由此回流外层 eval 帧
             // 的捕获绑定（块级 let 被 eval 代码内闭包捕获的形态）。
             if reg >= ctx.reserved_reg_start && initialized {
-                writeback.push((key_idx, reg, cell_idx, e1_reg, None));
+                writeback.push((key_idx, reg, cell_idx, e1_reg, None, false));
             }
         }
         // 合成形参寄存器并集刷新：lex/nodel 名集数组从逻辑长度起就地追加本帧名，

@@ -1103,9 +1103,19 @@ impl CompileCtx {
     pub(crate) fn push_with(&mut self, obj_reg: u32, cell_idx: u8, depth: usize) {
         let env_id = self.next_with_env_id;
         self.next_with_env_id = self.next_with_env_id.saturating_add(1);
+        self.push_with_object_env();
         self.control_flow
             .with_stack
             .push((env_id, WithSrc::Frame { reg: obj_reg }, cell_idx, depth));
+    }
+
+    /// 为 with 对象环境分配环境记录，并把当前作用域的父链切到该对象环境。
+    fn push_with_object_env(&mut self) {
+        let parent = self.scopes.symbols.current_env();
+        let env = self.env_records.alloc(EnvKind::Object, Some(parent));
+        if let Some(scope) = self.scopes.symbols.scopes.last_mut() {
+            scope.env = env;
+        }
     }
 
     /// 以最外层（下标 0）压入 with 层：eval 声明 overlay 专用。overlay 建模调用方
@@ -1115,14 +1125,24 @@ impl CompileCtx {
     pub(crate) fn push_with_bottom(&mut self, obj_reg: u32, cell_idx: u8, depth: usize) {
         let env_id = self.next_with_env_id;
         self.next_with_env_id = self.next_with_env_id.saturating_add(1);
+        self.push_with_object_env();
         self.control_flow
             .with_stack
             .insert(0, (env_id, WithSrc::Frame { reg: obj_reg }, cell_idx, depth));
     }
 
-    /// 离开 with 语句体。
+    /// 离开 with 语句体：弹出对象环境记录，并把当前作用域父链还原到对象环境之外。
     pub(crate) fn pop_with(&mut self) {
         self.control_flow.with_stack.pop();
+        let parent = self
+            .env_records
+            .get(self.scopes.symbols.current_env())
+            .and_then(|record| record.parent)
+            .unwrap_or(EnvRecordId::ROOT);
+        if let Some(scope) = self.scopes.symbols.scopes.last_mut() {
+            scope.env = parent;
+        }
+        self.env_records.pop();
     }
 
     /// 指定名字是否在 with 语句体**内**（with 打开之后的块作用域）声明。

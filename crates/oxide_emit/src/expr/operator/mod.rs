@@ -379,6 +379,7 @@ impl Emitter {
             && matches!(&binding_hit, Some((b, scope_idx)) if *scope_idx == 0 && !b.lexical && !ctx.is_implicit_global_reg(b.reg));
         // 拷出待清寄存器号，避免符号表借用与后续 ctx 可变借用冲突。
         let eval_own_reg: Option<u32> = eval_own_top.then(|| binding_hit.map(|(b, _)| b.reg)).flatten();
+        let eval_own_cell: Option<u8> = if eval_own_top { binding_hit.and_then(|(b, _)| b.cell_idx) } else { None };
         let local = !eval_own_top
             && (ctx.bindings.captured_bindings.contains_key(name)
                 || ctx.current_upvalue_captures.iter().any(|u| u.name == name));
@@ -420,7 +421,7 @@ impl Emitter {
             // 的唯一存储，引擎侧不保留镜像副本）：缺失属性读抛 ReferenceError，
             // delete 的真删效应在读侧可见。
             if let Some((binding, _)) = ctx.scopes.symbols.lookup_any_binding(name) {
-                if ctx.is_implicit_global_reg(binding.reg) {
+                if ctx.is_implicit_global_reg(binding.reg) || eval_own_reg == Some(binding.reg) {
                     ctx.bindings.implicit_global_reads.insert(binding.reg);
                 }
             }
@@ -432,6 +433,47 @@ impl Emitter {
                 let undef_reg = ctx.alloc_reg();
                 ctx.inst(Inst::load_const(Operand::Reg(undef_reg), undef_idx));
                 ctx.inst(Inst::inst_mov(Operand::Reg(clear_reg), Operand::Reg(undef_reg)));
+                if let Some(cell_idx) = eval_own_cell {
+                    let sentinel_idx =
+                        ctx.add_constant(Constant::String(oxide_bytecode::opcode::EVAL_TDZ_SENTINEL.to_string()));
+                    let sentinel_reg = ctx.alloc_reg();
+                    ctx.inst(Inst::load_const(Operand::Reg(sentinel_reg), sentinel_idx));
+                    ctx.inst(Inst::new(
+                        OpCode::CELL_SET,
+                        Operand::None,
+                        Operand::Reg(sentinel_reg),
+                        Operand::Imm(cell_idx as u16),
+                    ));
+                }
+                // 声明 overlay 是调用方变量环境的本次 eval 追加层；删除 var 名时
+                // 同步移除条目，调用返回后的自由读取不再看见已删除绑定。
+                if let Some(overlay_reg) = ctx.eval_overlay_reg() {
+                    let key_reg = ctx.alloc_reg();
+                    ctx.inst(Inst::load_const(Operand::Reg(key_reg), key_idx));
+                    let overlay_tmp = ctx.alloc_reg();
+                    ctx.inst(Inst::inst_mov(Operand::Reg(overlay_tmp), Operand::Reg(overlay_reg)));
+                    ctx.inst(Inst::new(
+                        OpCode::DELETE_PROP_DYNAMIC,
+                        Operand::Reg(overlay_tmp),
+                        Operand::Reg(overlay_tmp),
+                        Operand::Reg(key_reg),
+                    ));
+                }
+                // 带环境 eval 帧的读路径经 with 链探环境对象属性（声明点已写入），
+                // 删除 var 名同步移除环境对象属性，删后 WITH_HAS 落空回退全局缺失，
+                // 自由读取见 undefined。
+                if let Some(env_reg) = ctx.eval_env_reg() {
+                    let key_reg = ctx.alloc_reg();
+                    ctx.inst(Inst::load_const(Operand::Reg(key_reg), key_idx));
+                    let env_tmp = ctx.alloc_reg();
+                    ctx.inst(Inst::inst_mov(Operand::Reg(env_tmp), Operand::Reg(env_reg)));
+                    ctx.inst(Inst::new(
+                        OpCode::DELETE_PROP_DYNAMIC,
+                        Operand::Reg(env_tmp),
+                        Operand::Reg(env_tmp),
+                        Operand::Reg(key_reg),
+                    ));
+                }
             }
             return Ok(reg);
         }

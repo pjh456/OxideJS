@@ -26,8 +26,7 @@ pub(crate) enum EnvKind {
     Global,
     Function,
     Block,
-    /// 对象环境（with 环境对象、eval 对象环境），预留未接入。
-    #[allow(dead_code)]
+    /// 对象环境（with 环境对象、eval 对象环境）。
     Object,
     /// 模块环境，预留未接入。
     #[allow(dead_code)]
