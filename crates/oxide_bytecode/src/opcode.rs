@@ -913,6 +913,13 @@ define_opcodes! {
         pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
 }
 
+/// 直接 eval 调用契约的协议版本。生产编译缓存键（oxide_compiler 的
+/// `compiled_module_cache_key`）先哈希本版本再哈希源文本，bump 后旧版本键一律
+/// 失效，旧契约编译的产物不再跨版本复用。以下任一变化须 bump：三隐藏实参
+/// （环境、链、meta）的顺序、eval 帧寄存器数量、meta 数组布局、meta 解包进
+/// 辅助寄存器（lex/nodel/const/overlay）的契约。
+pub const EVAL_DIRECT_PROTO_VERSION: u32 = 3;
+
 /// 直接 eval 环境对象的词法名集隐藏属性键（[`OpCode::CHECK_VAR_LEX_COLLISION_ENV`]
 /// 的运行期消费键）。发射侧（环境物化与嵌套刷新）与 VM 分发臂共用；用户标识符
 /// 不含 @@ 字符，自由标识符解析不会命中此名。

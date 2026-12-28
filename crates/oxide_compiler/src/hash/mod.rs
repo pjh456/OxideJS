@@ -1,9 +1,10 @@
 //! AST 结构哈希与编译缓存键。
 //!
-//! 生产编译缓存键（code cache）由 `compiled_module_cache_key` 计算：对源文本取
-//! 64 位摘要。源文本唯一确定编译产物（解析与编译均为确定性函数），故「同键必
-//! 同模块」由构造保证；仅空白或注释不同的源文本会判为不同键（缓存未命中，
-//! 重编译一次），不产生错模块复用。
+//! 生产编译缓存键（code cache）由 `compiled_module_cache_key` 计算：先哈希 eval
+//! 协议版本（`EVAL_DIRECT_PROTO_VERSION`），再对源文本取 64 位摘要，版本 bump
+//! 使旧版本键一律失效。源文本唯一确定编译产物（解析与编译均为确定性函数），
+//! 故「同键必同模块」由构造保证；仅空白或注释不同的源文本会判为不同键（缓存
+//! 未命中，重编译一次），不产生错模块复用。
 //!
 //! `structural_hash` 与 `compiled_module_hash` 是 AST 结构哈希，供结构相等判断
 //! 与测试使用，不作生产缓存键。`structural_hash` 为粗粒度，忽略变量声明名、
@@ -67,12 +68,17 @@ pub fn compiled_module_hash(program: &oxide_parser::Program) -> u64 {
     hash_program(program, true)
 }
 
-/// 生产编译缓存键：对源文本取 64 位摘要，作 CodeForge 的键。
+/// 生产编译缓存键：先哈希 eval 协议版本，再对源文本取 64 位摘要，作 CodeForge 的键。
 ///
 /// # 为什么源文本作键
 /// 源文本唯一确定编译产物：解析与编译均为确定性函数，同一源文本在固定编译器
 /// 配置下必得同一模块。故「同键必同模块」由构造保证；不同源文本几乎必得不同键
 /// （64 位摘要碰撞概率约 1e-10，debug 断言兜底检测）。
+///
+/// # 为什么混入协议版本
+/// eval 隐藏实参、帧寄存器数量、meta 布局或解包契约变化时，旧编译产物的帧布局
+/// 与新运行期不匹配。版本进键使协议 bump 后旧版本键一律失效，旧产物不再跨版本
+/// 复用，避免撞词法检查静默失效。
 ///
 /// # 边界与取舍
 /// 仅空白或注释不同的源文本会判为不同键，代价是一次缓存未命中与重编译，
@@ -83,6 +89,7 @@ pub fn compiled_module_hash(program: &oxide_parser::Program) -> u64 {
 pub fn compiled_module_cache_key(source: &str) -> u64 {
     use std::hash::Hasher;
     let mut h = rustc_hash::FxHasher::default();
+    oxide_bytecode::opcode::EVAL_DIRECT_PROTO_VERSION.hash(&mut h);
     source.hash(&mut h);
     h.finish()
 }
@@ -175,6 +182,7 @@ fn hash_function_body(
 #[cfg(test)]
 mod tests {
     use super::compiled_module_cache_key;
+    use std::hash::{Hash, Hasher};
 
     /// 生产缓存键回归：for 语句空槽位置碰撞。
     ///
@@ -199,6 +207,21 @@ mod tests {
     fn cache_key_stable_for_identical_source() {
         let src = "for(false\n;false\n;\n) {\n  break;\n}\n";
         assert_eq!(compiled_module_cache_key(src), compiled_module_cache_key(src));
+    }
+
+    /// 跨 eval 协议版本同源须异键：版本进键后旧键一律失效，旧契约产物不在新版本
+    /// 下复用。手工以另一版本常量重算键，与当前版本键比对。
+    #[test]
+    fn cache_key_differs_across_eval_proto_versions() {
+        let src = "var nodel = 7; eval('nodel');";
+        let current = compiled_module_cache_key(src);
+
+        // 以另一版本常量手工重算：键函数先哈希版本再哈希源文本，键必不同。
+        let other_version = oxide_bytecode::opcode::EVAL_DIRECT_PROTO_VERSION + 1;
+        let mut h = rustc_hash::FxHasher::default();
+        other_version.hash(&mut h);
+        src.hash(&mut h);
+        assert_ne!(current, h.finish(), "不同 eval 协议版本下同源须异键");
     }
 
     /// 仅空白不同的源文本判为不同键：代价是一次缓存未命中与重编译，不产生错命中。
