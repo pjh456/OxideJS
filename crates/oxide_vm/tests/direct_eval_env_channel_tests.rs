@@ -1543,6 +1543,39 @@ fn eval_const_collision_read_form_sees_caller_const() {
     assert_str(&run_str(source), "read:1", source);
 }
 
+// ── with 对象遮蔽调用方 const：eval 裸写落 with 对象属性，调用方 const 不变 ──
+#[test]
+fn direct_eval_with_object_shadows_caller_const() {
+    // with 域对象 c 属性遮蔽调用方 const c：写命中 with 对象，调用方 const 保持 1，
+    // with 对象 c 变 9（node 的 with 遮蔽 const 口径，const 写门只查 E1）。
+    let source = "(function(){ const c=1; const w={c:2}; with(w){ eval('c = 9'); } return c+','+w.c; })()";
+    assert_str(&run_str(source), "1,9", source);
+}
+
+// ── 调用方 const 裸写（无 with）：eval 写命中调用方 const，运行期抛 TypeError ──
+#[test]
+fn direct_eval_caller_const_bare_write_throws() {
+    let source =
+        "(function(){ const c=1; try { eval('c = 9'); return 'no-throw'; } catch(e){ return e.constructor.name; } })()";
+    assert_str(&run_str(source), "TypeError", source);
+}
+
+// ── with 链在但无同名属性：写落调用方环境层 E1，const 抛 TypeError ──
+#[test]
+fn direct_eval_const_e1_hit_throws() {
+    // with 对象无 c，写穿到 E1（调用方环境层），c 是 const → TypeError（E1 命中锁门）。
+    let source = "(function(){ const c=1; with({other:1}){ try { eval('c = 9'); return 'no-throw'; } catch(e){ return e.constructor.name; } } })()";
+    assert_str(&run_str(source), "TypeError", source);
+}
+
+// ── 同名 let 遮蔽调用方 let：eval 裸写落 with 对象属性，调用方 let 不变 ──
+#[test]
+fn direct_eval_with_object_shadows_caller_let() {
+    // let 不入 const 集，写命中 with 对象，调用方 let 保持 1，with 对象 c 变 9。
+    let source = "(function(){ let c=1; const w={c:2}; with(w){ eval('c = 9'); } return c+','+w.c; })()";
+    assert_str(&run_str(source), "1,9", source);
+}
+
 // ── 直接 eval 调用方词法共享：泄漏块函数名实例化后读取命中调用方词法值 ──
 // D1-D4 四形态（node v20.19.2 对照）：调用方带同名词法绑定时，eval 内裸支臂/
 // switch/块级泄漏块函数声明实例化，泄漏名与调用方词法绑定共享，读取见调用方值，

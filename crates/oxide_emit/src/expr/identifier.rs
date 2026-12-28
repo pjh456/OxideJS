@@ -582,11 +582,23 @@ impl Emitter {
         let recheck_false_label = ctx.next_label_id();
         ctx.inst(Inst::jmp_if_false(recheck_reg, recheck_false_label));
 
-        // eval 环境层 const 写门：const 合成形参寄存器携本帧 const 名映射（名 →
-        // true，调用方 const 与帧自身 const 的并集，嵌套帧经 upvalue 继承）。名在
-        // 集内 → 写抛 TypeError（node 的 Assignment to constant variable）；映射缺
-        // 失（无环境帧）或名不在集内查得 undefined，跳过。
-        if let Some(cmap_reg) = ctx.eval_const_reg() {
+        // eval 环境层 const 写门：仅命中落在调用方环境层 E1 才查。命中对象 obj_reg
+        // 与合成形参环境寄存器 env_reg 做 STRICT_EQ 同一性，相等即命中 E1；命中内层
+        // with 对象时调用方同名 const 已被遮蔽，跳门直接写该对象属性。const 合成形参
+        // 寄存器携本帧 const 名映射（名 → true，调用方 const 与帧自身 const 的并集，
+        // 嵌套帧经 upvalue 继承）：名在集内写抛 TypeError（node 的 Assignment to
+        // constant variable），映射缺失或名不在集内查得 undefined 跳过。
+        if let (Some(cmap_reg), Some(env_reg)) = (ctx.eval_const_reg(), ctx.eval_env_reg()) {
+            let e1_eq_reg = ctx.alloc_reg();
+            ctx.inst(Inst::new(
+                OpCode::STRICT_EQ,
+                Operand::Reg(e1_eq_reg),
+                Operand::Reg(obj_reg),
+                Operand::Reg(env_reg),
+            ));
+            let not_e1_label = ctx.next_label_id();
+            ctx.inst(Inst::jmp_if_false(e1_eq_reg, not_e1_label));
+
             let const_skip_label = ctx.next_label_id();
             ctx.inst(Inst::jmp_if_nullish(cmap_reg, const_skip_label));
             let const_hit_reg = ctx.alloc_reg();
@@ -599,6 +611,7 @@ impl Emitter {
             ctx.inst(Inst::jmp_if_false(const_hit_reg, const_skip_label));
             let _ = self.emit_throw_error("TypeError", "Assignment to constant variable.", ctx)?;
             ctx.labels.set_label_pos(const_skip_label, ctx.insts.len());
+            ctx.labels.set_label_pos(not_e1_label, ctx.insts.len());
         }
 
         // 写时点 HasProperty 检查（strict 缺失抛 ReferenceError，读侧 getter
