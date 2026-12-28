@@ -1628,3 +1628,50 @@ fn direct_eval_leaked_block_fn_shared_value_reaches_nested_closure() {
         "(function(){ let f=\"caller\"; return eval(\"if(true) function f(){} (function(){ return f; })()\"); })()";
     assert_str(&run_str(source), "caller", source);
 }
+
+// ── 可选链上的直接 eval：链形态与裸调同走三隐藏寄存器协议 ──
+// 覆盖：链上属性读、括号 callee、结果方法调用、嵌套链、函数内 var 声明、
+// 可选调用 eval?.() 间接求值。node v20 对照逐项一致。
+#[test]
+fn chain_direct_eval_property_read() {
+    // eval 结果对象在链上做可选属性读：实参字符串不被隐藏寄存器吞掉。
+    let source = "eval(\"({v:42})\")?.v";
+    assert_str(&run_str(source), "42", source);
+}
+
+#[test]
+fn chain_direct_eval_parenthesized_callee() {
+    // 括号壳 callee (eval)(...)：剥壳后同判直接调用，链上属性读命中。
+    let source = "(eval)(\"({v:42})\")?.v";
+    assert_str(&run_str(source), "42", source);
+}
+
+#[test]
+fn chain_direct_eval_method_call_on_result() {
+    // eval 结果对象上的可选方法调用：this 随 receiver，方法体读自身字段。
+    let source = "eval(\"({f(){return 7}})\")?.f()";
+    assert_str(&run_str(source), "7", source);
+}
+
+#[test]
+fn chain_direct_eval_nested_chain() {
+    // 嵌套可选链：eval 结果对象的二级属性经两段链读命中。
+    let source = "eval(\"({v:{w:42}})\")?.v?.w";
+    assert_str(&run_str(source), "42", source);
+}
+
+#[test]
+fn chain_direct_eval_function_var_decl() {
+    // 函数内链上直接 eval var 声明：表达式完成值 undefined，声明落调用方变量环境。
+    let source = "(function(){ eval(\"var qq=7\")?.y; return qq; })()";
+    assert_str(&run_str(source), "7", source);
+    let source_val = "(function(){ return String(eval(\"var qq=7\")?.y); })()";
+    assert_str(&run_str(source_val), "undefined", source_val);
+}
+
+#[test]
+fn chain_optional_eval_call_is_indirect() {
+    // eval?.() 可选调用是间接求值：调用方词法不可见，实参正常送达。
+    let source = "(function(){ var v='str1'; return eval?.('1+2') + '|' + eval?.('typeof v'); })()";
+    assert_str(&run_str(source), "3|undefined", source);
+}

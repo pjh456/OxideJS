@@ -1,7 +1,7 @@
 //! 可选链（`?.`）emit：短路守卫、链式成员访问/调用与逻辑赋值短路测试。
 //! 函数：`emit_chainable_expression`、`emit_optional_guard`、`emit_chain_call` 等。
 
-use crate::expr::call::{pack_arg_regs, strip_parentheses};
+use crate::expr::call::{pack_arg_regs, strip_parentheses, EvalWritebackEntry};
 use crate::expr::member::is_array_index_str;
 use crate::{CompileCtx, Emitter};
 use oxide_bytecode::module::Constant;
@@ -138,7 +138,8 @@ impl Emitter {
             ctx.inst(Inst::call_spread(Operand::Reg(callee_reg), Operand::Reg(this_reg), &words));
         } else {
             let mut static_regs = words;
-            let op = match &call.callee {
+            let op = match callee_stripped {
+                // 仅未遮蔽的内置名才用 CALL_NATIVE；局部声明覆盖后走通用 CALL。
                 // 可选链调用（eval?.）是间接求值：走通用 CALL 而非 CALL_NATIVE，
                 // 不追加直接求值标记（规范 ChainEvaluation 的 eval 特判）。
                 Expression::Identifier(ident)
@@ -150,13 +151,54 @@ impl Emitter {
                 }
                 _ => OpCode::CALL,
             };
-            // 直接 eval 调用在实参末尾追加标记寄存器：运行期据实参数量大于声明
-            // 参数数量判定直接调用形态，从实参域末尾剥环境、链、meta 三个隐藏
-            // 寄存器后按调用方严格性路由。可选链调用是间接求值，不追加标记。
+            // 直接 eval 调用在实参末尾追加环境寄存器、with 链寄存器与 meta 数组寄存器：
+            // 环境寄存器承载调用点物化的调用方词法环境对象（仅调用方帧存在时物化，
+            // 否则 undefined），with 链寄存器承载调用点 with 栈各层域对象打包的数组
+            // （栈空时为 undefined），meta 承载 marker/lex/nodel/const/overlay，运行期
+            // 据此判定直接调用形态并剥除三个寄存器后按调用方严格性路由。判定与内置名
+            // 检查同源：裸 eval 标识符（剥括号壳后）且未遮蔽内置名即直接调用。
             let is_direct_eval = op == OpCode::CALL_NATIVE
-                && matches!(&call.callee, Expression::Identifier(ident) if ident.name.as_str() == "eval");
+                && matches!(callee_stripped, Expression::Identifier(ident) if ident.name.as_str() == "eval");
+            // 直接 eval 的环境寄存器、写回名单与声明 overlay：写回名单在调用指令之后
+            // 发射读回；overlay 在写回后压入调用方 with 栈。
+            let mut eval_env: Option<(u32, Vec<EvalWritebackEntry>, u32, bool)> = None;
             if is_direct_eval {
-                static_regs.push(ctx.alloc_reg());
+                // 直接 eval 帧 this = 调用方帧 this 槽（规范 EvalCallBody 以调用方 this
+                // 作新执行上下文 this：严格裸调 undefined、方法调用随 receiver、模块顶层
+                // undefined）。裸调 arm 的 this 操作数是 undefined 常量，不携带调用方
+                // this，此处重载本帧 this 槽；运行期 dispatch 经该寄存器取调用方 this。
+                ctx.inst(Inst::new(OpCode::LOAD_VAR, Operand::Reg(this_reg), Operand::This, Operand::None));
+                // 三个隐藏寄存器（环境、with 链、meta）在实参块之后、物化临时寄存器
+                // 之前连续预分配：static_regs 保持连续，pack_arg_regs 走零拷贝路径，
+                // 环境对象直接落环境寄存器。marker、lex、nodel、const、overlay 打包进
+                // meta 数组寄存器（meta[0] 是 marker 占位），调用点只传三个隐藏实参。
+                // 物化临时寄存器与 meta 打包临时寄存器都排在 meta_reg 之后，不让
+                // static_regs 非连续。
+                let env_reg = ctx.alloc_reg();
+                let with_chain_reg = ctx.alloc_reg();
+                let meta_reg = ctx.alloc_reg();
+                let lex_reg = ctx.alloc_reg();
+                let nodel_reg = ctx.alloc_reg();
+                let const_reg = ctx.alloc_reg();
+                let overlay_reg = ctx.alloc_reg();
+                let mat = self.emit_direct_eval_env(env_reg, lex_reg, nodel_reg, const_reg, overlay_reg, ctx)?;
+                self.emit_eval_with_chain(ctx, mat.chain_wrap, with_chain_reg);
+                // meta 数组打包：[marker 占位, lex, nodel, const, overlay]。marker 取
+                // 第 0 位（undefined 占位，运行期检测与嵌套对照用），四个辅助容器
+                // 取第 1-4 位，eval 帧头按位解包进辅助寄存器。
+                ctx.inst(Inst::new(OpCode::NEW_ARRAY, Operand::Reg(meta_reg), Operand::Imm(5), Operand::None));
+                let marker_idx = ctx.add_constant(Constant::Undefined);
+                let marker_tmp = ctx.alloc_reg();
+                ctx.inst(Inst::load_const(Operand::Reg(marker_tmp), marker_idx));
+                self.emit_chain_slot(meta_reg, 0, marker_tmp, ctx);
+                self.emit_chain_slot(meta_reg, 1, mat.lex, ctx);
+                self.emit_chain_slot(meta_reg, 2, mat.nodel, ctx);
+                self.emit_chain_slot(meta_reg, 3, mat.const_map, ctx);
+                self.emit_chain_slot(meta_reg, 4, mat.overlay, ctx);
+                static_regs.push(env_reg);
+                static_regs.push(with_chain_reg);
+                static_regs.push(meta_reg);
+                eval_env = Some((env_reg, mat.writeback, mat.overlay, mat.push_overlay));
             }
             let first_arg_reg = if static_regs.is_empty() { 0u32 } else { pack_arg_regs(&mut static_regs, ctx) };
             match op {
@@ -177,6 +219,10 @@ impl Emitter {
                     ));
                 }
                 _ => unreachable!(),
+            }
+            // 直接 eval 写回：与裸调路径共用写回名单发射与 overlay 压栈。
+            if let Some((_env_reg, writeback, overlay, push_overlay)) = eval_env {
+                self.emit_direct_eval_writeback(writeback, overlay, push_overlay, ctx);
             }
         }
         let result_reg = ctx.alloc_reg();

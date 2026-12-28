@@ -15,7 +15,7 @@ use oxide_parser::{ChainElement, ChainExpression, Expression};
 /// upvalue 下标，全局对象来源）。cell 索引为 Some 的条目读回进 cell；upvalue 下标为
 /// Some 的条目读回经 STORE_UPVALUE 写回共享 cell。全局对象来源为真的条目从全局对象
 /// 读回，用于继承的宿主顶层 var：eval 写全局对象，环境对象不承载该名字。
-type EvalWritebackEntry = (u16, u32, Option<u8>, u32, Option<u16>, bool);
+pub(crate) type EvalWritebackEntry = (u16, u32, Option<u8>, u32, Option<u16>, bool);
 
 /// eval 环境物化条目（带环境记录 ID）：（名，寄存器，占位，继承，cell 索引，已初始化，
 /// const，环境记录）。环境记录用于链内形态的帧级/块级拆分，物化前剥离。
@@ -30,23 +30,23 @@ type EvalMaterializeEntry = (String, u32, bool, bool, Option<u8>, bool, bool);
 /// with 语句）——链数组按 [环境对象, with 链层, 块对象] 排布：环境对象最外、块对象
 /// 最内，块级词法绑定先于 with 对象命中，与 node 的块环境在 with 对象之内一致。
 /// `None` 表示环境对象独立物化（链内标记为假：环境层最内，继承形态）。
-struct EvalEnvMaterialized {
-    writeback: Vec<EvalWritebackEntry>,
-    chain_wrap: Option<(u32, Option<u32>)>,
+pub(crate) struct EvalEnvMaterialized {
+    pub(crate) writeback: Vec<EvalWritebackEntry>,
+    pub(crate) chain_wrap: Option<(u32, Option<u32>)>,
     /// 声明 overlay 寄存器：本次 eval 的 var/函数声明追加落点（eval 帧经合成形参
     /// 接收，声明同步写经它落；调用方在调用返回后把它压入 with 栈，后续自由读取
     /// 经它见声明值，sloppy 语义声明落调用方变量环境）。顶层脚本域（无帧）路径
     /// 恒 undefined。
-    overlay: u32,
+    pub(crate) overlay: u32,
     /// 词法名集数组寄存器（eval 帧撞词法检查与快照成员探测的扫描素材）。
-    lex: u32,
+    pub(crate) lex: u32,
     /// 删除保护名集数组寄存器（delete 探针的扫描素材）。
-    nodel: u32,
+    pub(crate) nodel: u32,
     /// const 名映射寄存器（名 → true，const 写门的命中素材）。
-    const_map: u32,
+    pub(crate) const_map: u32,
     /// 调用返回后是否把 overlay 压入调用方 with 栈最外：帧存在路径为真，
     /// 顶层脚本域（环境 undefined）为假。
-    push_overlay: bool,
+    pub(crate) push_overlay: bool,
 }
 
 impl Emitter {
@@ -272,115 +272,7 @@ impl Emitter {
             // cell 现值（TDZ 落哨兵），eval 裸写更值后读回 cell 使调用方可见；
             // eval 未写该名时读回值与 cell 现值相同，写回无副作用。
             if let Some((_env_reg, writeback, overlay, push_overlay)) = eval_env {
-                for (key_idx, reg, cell_idx, obj_reg, uv_pos, from_global) in writeback {
-                    let key_reg = ctx.alloc_reg();
-                    ctx.inst(Inst::load_const(Operand::Reg(key_reg), key_idx));
-                    let val_reg = ctx.alloc_reg();
-                    if from_global {
-                        ctx.inst(Inst::new(
-                            OpCode::LOAD_GLOBAL,
-                            Operand::Reg(val_reg),
-                            Operand::Const(key_idx),
-                            Operand::None,
-                        ));
-                    } else {
-                        ctx.inst(Inst::new(
-                            OpCode::GET_PROP,
-                            Operand::Reg(obj_reg),
-                            Operand::Reg(val_reg),
-                            Operand::Reg(key_reg),
-                        ));
-                    }
-                    if let Some(uv) = uv_pos {
-                        // TDZ 哨兵守卫：cell 在调用点处于 TDZ 时环境对象持哨兵串，
-                        // 直接写回会把 cell 初始化成哨兵串（后续读到串而非抛）。
-                        // 非哨兵才写回共享 cell。
-                        let sentinel_reg = ctx.alloc_reg();
-                        let sentinel_idx =
-                            ctx.add_constant(Constant::String(oxide_bytecode::opcode::EVAL_TDZ_SENTINEL.to_string()));
-                        ctx.inst(Inst::load_const(Operand::Reg(sentinel_reg), sentinel_idx));
-                        let eq_reg = ctx.alloc_reg();
-                        ctx.inst(Inst::new(
-                            OpCode::STRICT_EQ,
-                            Operand::Reg(eq_reg),
-                            Operand::Reg(val_reg),
-                            Operand::Reg(sentinel_reg),
-                        ));
-                        let store_label = ctx.next_label_id();
-                        ctx.inst(Inst::jmp_if_false(eq_reg, store_label));
-                        let end_label = ctx.next_label_id();
-                        ctx.inst(Inst::jmp(end_label));
-                        ctx.labels.set_label_pos(store_label, ctx.insts.len());
-                        ctx.inst(Inst::new(
-                            OpCode::STORE_UPVALUE,
-                            Operand::Imm(0),
-                            Operand::Reg(val_reg),
-                            Operand::Imm(uv),
-                        ));
-                        ctx.labels.set_label_pos(end_label, ctx.insts.len());
-                    } else if let Some(ci) = cell_idx {
-                        // 同哨兵守卫：TDZ 期物化的哨兵不写回 cell。
-                        let sentinel_reg = ctx.alloc_reg();
-                        let sentinel_idx =
-                            ctx.add_constant(Constant::String(oxide_bytecode::opcode::EVAL_TDZ_SENTINEL.to_string()));
-                        ctx.inst(Inst::load_const(Operand::Reg(sentinel_reg), sentinel_idx));
-                        let eq_reg = ctx.alloc_reg();
-                        ctx.inst(Inst::new(
-                            OpCode::STRICT_EQ,
-                            Operand::Reg(eq_reg),
-                            Operand::Reg(val_reg),
-                            Operand::Reg(sentinel_reg),
-                        ));
-                        let store_label = ctx.next_label_id();
-                        ctx.inst(Inst::jmp_if_false(eq_reg, store_label));
-                        let end_label = ctx.next_label_id();
-                        ctx.inst(Inst::jmp(end_label));
-                        ctx.labels.set_label_pos(store_label, ctx.insts.len());
-                        ctx.inst(Inst::new(
-                            OpCode::CELL_SET,
-                            Operand::None,
-                            Operand::Reg(val_reg),
-                            Operand::Imm(ci as u16),
-                        ));
-                        ctx.labels.set_label_pos(end_label, ctx.insts.len());
-                    } else {
-                        ctx.inst(Inst::inst_mov(Operand::Reg(reg), Operand::Reg(val_reg)));
-                    }
-                }
-                // 声明 overlay：overlay 以调用方变量环境身份压入 with 栈最外层
-                // （bottom 插入）：位于调用方全部 with 层之外（node 口径 with 对象
-                // 遮蔽变量环境名），with 语句体的 pop_with 仍弹自身层，overlay 随帧
-                // 持久。调用返回后的自由读写经它动态命中（sloppy 语义声明落调用方
-                // 变量环境）。深度取本帧自有作用域下界：自有绑定（下标 >=
-                // own_scope_floor）判内部走静态解析，不被 overlay 与更外 with 链
-                // 遮蔽；eval 声明的名（符号表无绑定）判外部走动态命中。
-                // cell 用帧入口预置槽（dominate 全帧，分支跳转跳过调用点时消费端
-                // 仍读到空对象）；CELL_SET 把真实 overlay 对象原位覆写进 cell，cell
-                // 身份不变。无预置槽的帧（eval 脚本帧等）回退调用点新建。
-                if push_overlay {
-                    let cell_idx = match ctx.eval_overlay_cell {
-                        Some(c) => {
-                            ctx.inst(Inst::new(
-                                OpCode::CELL_SET,
-                                Operand::None,
-                                Operand::Reg(overlay),
-                                Operand::Imm(c as u16),
-                            ));
-                            c
-                        }
-                        None => {
-                            let c = ctx.alloc_cell_idx();
-                            ctx.inst(Inst::new(
-                                OpCode::MAKE_CELL_FRESH,
-                                Operand::Reg(overlay),
-                                Operand::Imm(c as u16),
-                                Operand::None,
-                            ));
-                            c
-                        }
-                    };
-                    ctx.push_with_bottom(overlay, cell_idx, ctx.bindings.own_scope_floor);
-                }
+                self.emit_direct_eval_writeback(writeback, overlay, push_overlay, ctx);
             }
         }
         let result_reg = ctx.alloc_reg();
@@ -468,6 +360,110 @@ pub(crate) fn strip_parentheses<'a, 'b>(expr: &'b Expression<'a>) -> &'b Express
 }
 
 impl Emitter {
+    /// 直接 eval 写回发射：调用返回后把环境对象属性读回本帧绑定，eval 内对调用方
+    /// 绑定的裸写由此对调用方帧可见。写回发射在调用指令之后，靠运行时顺序在窗口
+    /// 恢复之后执行。cell 条目读回进 cell：物化侧对已捕获绑定写 cell 现值（TDZ 落
+    /// 哨兵），eval 裸写更值后读回 cell 使调用方可见；eval 未写该名时读回值与 cell
+    /// 现值相同，写回无副作用。裸调路径与可选链路径共用本方法，指令逐项一致。
+    pub(crate) fn emit_direct_eval_writeback(
+        &self, writeback: Vec<EvalWritebackEntry>, overlay: u32, push_overlay: bool, ctx: &mut CompileCtx,
+    ) {
+        for (key_idx, reg, cell_idx, obj_reg, uv_pos, from_global) in writeback {
+            let key_reg = ctx.alloc_reg();
+            ctx.inst(Inst::load_const(Operand::Reg(key_reg), key_idx));
+            let val_reg = ctx.alloc_reg();
+            if from_global {
+                ctx.inst(Inst::new(
+                    OpCode::LOAD_GLOBAL,
+                    Operand::Reg(val_reg),
+                    Operand::Const(key_idx),
+                    Operand::None,
+                ));
+            } else {
+                ctx.inst(Inst::new(
+                    OpCode::GET_PROP,
+                    Operand::Reg(obj_reg),
+                    Operand::Reg(val_reg),
+                    Operand::Reg(key_reg),
+                ));
+            }
+            if let Some(uv) = uv_pos {
+                // TDZ 哨兵守卫：cell 在调用点处于 TDZ 时环境对象持哨兵串，
+                // 直接写回会把 cell 初始化成哨兵串（后续读到串而非抛）。
+                // 非哨兵才写回共享 cell。
+                let sentinel_reg = ctx.alloc_reg();
+                let sentinel_idx =
+                    ctx.add_constant(Constant::String(oxide_bytecode::opcode::EVAL_TDZ_SENTINEL.to_string()));
+                ctx.inst(Inst::load_const(Operand::Reg(sentinel_reg), sentinel_idx));
+                let eq_reg = ctx.alloc_reg();
+                ctx.inst(Inst::new(
+                    OpCode::STRICT_EQ,
+                    Operand::Reg(eq_reg),
+                    Operand::Reg(val_reg),
+                    Operand::Reg(sentinel_reg),
+                ));
+                let store_label = ctx.next_label_id();
+                ctx.inst(Inst::jmp_if_false(eq_reg, store_label));
+                let end_label = ctx.next_label_id();
+                ctx.inst(Inst::jmp(end_label));
+                ctx.labels.set_label_pos(store_label, ctx.insts.len());
+                ctx.inst(Inst::new(OpCode::STORE_UPVALUE, Operand::Imm(0), Operand::Reg(val_reg), Operand::Imm(uv)));
+                ctx.labels.set_label_pos(end_label, ctx.insts.len());
+            } else if let Some(ci) = cell_idx {
+                // 同哨兵守卫：TDZ 期物化的哨兵不写回 cell。
+                let sentinel_reg = ctx.alloc_reg();
+                let sentinel_idx =
+                    ctx.add_constant(Constant::String(oxide_bytecode::opcode::EVAL_TDZ_SENTINEL.to_string()));
+                ctx.inst(Inst::load_const(Operand::Reg(sentinel_reg), sentinel_idx));
+                let eq_reg = ctx.alloc_reg();
+                ctx.inst(Inst::new(
+                    OpCode::STRICT_EQ,
+                    Operand::Reg(eq_reg),
+                    Operand::Reg(val_reg),
+                    Operand::Reg(sentinel_reg),
+                ));
+                let store_label = ctx.next_label_id();
+                ctx.inst(Inst::jmp_if_false(eq_reg, store_label));
+                let end_label = ctx.next_label_id();
+                ctx.inst(Inst::jmp(end_label));
+                ctx.labels.set_label_pos(store_label, ctx.insts.len());
+                ctx.inst(Inst::new(OpCode::CELL_SET, Operand::None, Operand::Reg(val_reg), Operand::Imm(ci as u16)));
+                ctx.labels.set_label_pos(end_label, ctx.insts.len());
+            } else {
+                ctx.inst(Inst::inst_mov(Operand::Reg(reg), Operand::Reg(val_reg)));
+            }
+        }
+        // 声明 overlay：overlay 以调用方变量环境身份压入 with 栈最外层
+        // （bottom 插入）：位于调用方全部 with 层之外（node 口径 with 对象
+        // 遮蔽变量环境名），with 语句体的 pop_with 仍弹自身层，overlay 随帧
+        // 持久。调用返回后的自由读写经它动态命中（sloppy 语义声明落调用方
+        // 变量环境）。深度取本帧自有作用域下界：自有绑定（下标 >=
+        // own_scope_floor）判内部走静态解析，不被 overlay 与更外 with 链
+        // 遮蔽；eval 声明的名（符号表无绑定）判外部走动态命中。
+        // cell 用帧入口预置槽（dominate 全帧，分支跳转跳过调用点时消费端
+        // 仍读到空对象）；CELL_SET 把真实 overlay 对象原位覆写进 cell，cell
+        // 身份不变。无预置槽的帧（eval 脚本帧等）回退调用点新建。
+        if push_overlay {
+            let cell_idx = match ctx.eval_overlay_cell {
+                Some(c) => {
+                    ctx.inst(Inst::new(OpCode::CELL_SET, Operand::None, Operand::Reg(overlay), Operand::Imm(c as u16)));
+                    c
+                }
+                None => {
+                    let c = ctx.alloc_cell_idx();
+                    ctx.inst(Inst::new(
+                        OpCode::MAKE_CELL_FRESH,
+                        Operand::Reg(overlay),
+                        Operand::Imm(c as u16),
+                        Operand::None,
+                    ));
+                    c
+                }
+            };
+            ctx.push_with_bottom(overlay, cell_idx, ctx.bindings.own_scope_floor);
+        }
+    }
+
     /// 直接 eval 调用的调用方词法环境物化：把调用方帧的可见绑定物化为环境对象
     /// 写入 `dst_reg`，供运行期剥出后经隐藏实参通道传给 eval 内置；同时返回
     /// 写回名单，供调用方在调用指令之后把环境对象属性读回本帧绑定寄存器。
@@ -506,7 +502,7 @@ impl Emitter {
     /// # 副作用
     /// - 消耗 dst_reg 与若干临时寄存器、常量槽；指令流追加物化序列；
     ///   写回名单返回调用方发射，本函数不发读回指令。
-    fn emit_direct_eval_env(
+    pub(crate) fn emit_direct_eval_env(
         &self, dst_reg: u32, lex_reg: u32, nodel_reg: u32, const_reg: u32, overlay_reg: u32, ctx: &mut CompileCtx,
     ) -> Result<EvalEnvMaterialized, CompileError> {
         // 嵌套分支：调用点处于带环境的 eval 帧内时，内层 eval 的调用方环境就是
@@ -974,7 +970,9 @@ impl Emitter {
     ///
     /// # 副作用
     /// - 指令流追加逐层取值与 NEW_ARRAY/SET_ELEM 打包序列；消耗若干临时寄存器。
-    fn emit_eval_with_chain(&self, ctx: &mut CompileCtx, chain_wrap: Option<(u32, Option<u32>)>, dst: u32) -> u32 {
+    pub(crate) fn emit_eval_with_chain(
+        &self, ctx: &mut CompileCtx, chain_wrap: Option<(u32, Option<u32>)>, dst: u32,
+    ) -> u32 {
         // 环境层位置由链内标记决定（[`CompileCtx::eval_env_outermost`]）：调用方帧
         // 自有 with 语句把链层压在环境层之内时环境层在 0 号（最外），否则恒在最内
         // （最后压入）。链内嵌套打包把环境对象（0 号槽）纳入内层链首，内层 chain
@@ -1019,7 +1017,7 @@ impl Emitter {
     }
 
     /// 链数组单槽写入：槽下标常量 + SET_ELEM。
-    fn emit_chain_slot(&self, dst: u32, slot: usize, val_reg: u32, ctx: &mut CompileCtx) {
+    pub(crate) fn emit_chain_slot(&self, dst: u32, slot: usize, val_reg: u32, ctx: &mut CompileCtx) {
         let idx_const = ctx.add_constant(Constant::Int(slot as i32));
         let idx_reg = ctx.alloc_reg();
         ctx.inst(Inst::load_const(Operand::Reg(idx_reg), idx_const));
