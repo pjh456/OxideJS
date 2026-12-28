@@ -1,5 +1,5 @@
-//! 直接 eval 调用的调用方词法环境物化与传参通道：调用点在实参末尾追加环境
-//! 寄存器与标记寄存器，运行期剥出环境对象后经隐藏实参通道传给 eval 内置，
+//! 直接 eval 调用的调用方词法环境物化与传参通道：调用点在实参末尾追加环境、
+//! 链、meta 三个隐藏寄存器，运行期剥出后经隐藏实参通道传给 eval 内置，
 //! 再转传动态编译入口。本文件钉住通道不破坏既有语义：物化发射在函数帧与
 //! 全局脚本域都正常执行，eval 代码的自由标识符先查环境对象属性（环境对象属性优先通道），
 //! 未命中回退 eval 自身声明与全局。覆盖：函数内 var 绑定的直接 eval、带用户
@@ -22,7 +22,7 @@
 //! 上下文槽等价名）；eval 自有 var/函数 delete 真删（varEnv 移除口径，带环境
 //! 帧清局部寄存器）；eval 自有 let 与块级 let 不可删；嵌套 eval 写回覆盖
 //! cell 条目（eval 帧块级 let 被内层闭包捕获的写回流）。
-//! eval 帧内嵌套闭包写回：环境标志与 @@eval_env 经 upvalue 注入嵌套帧并在
+//! eval 帧内嵌套闭包写回：环境标志与 @@env 经 upvalue 注入嵌套帧并在
 //! 入口物化，嵌套闭包写泄漏 var、泄漏块函数名、自增/复合赋值同步帧内绑定与
 //! 调用方环境，严格嵌套闭包同样写回（node 口径），双层嵌套按捕获位置透传。
 
@@ -117,7 +117,7 @@ fn direct_eval_own_shadowing_wins_over_env() {
     assert_str(&run_str(source), "string:inner", source);
 }
 
-// ── 函数内直接 eval 带用户实参：实参与环境、标记寄存器共存 ──
+// ── 函数内直接 eval 带用户实参：实参与环境、链、meta 寄存器共存 ──
 #[test]
 fn direct_eval_in_function_with_user_args() {
     let source = "(function(a, b){ return eval('1 + 2', a); })(1, 2)";
@@ -1267,7 +1267,7 @@ fn eval_uncaptured_var_destructured_assign_writes_back_caller_env() {
     assert_str(&run_str(source), "3", source);
 }
 
-// ── eval 帧内嵌套闭包写回：环境标志继承激活写回守卫，@@eval_env 经 upvalue
+// ── eval 帧内嵌套闭包写回：环境标志继承激活写回守卫，@@env 经 upvalue
 // 注入嵌套帧（node v20.19.2 对照）。嵌套帧继承名判内部走静态路径：cell 写与
 // 环境对象/overlay 写回同步，eval 帧静态读见新值。 ──
 
@@ -1332,7 +1332,7 @@ fn direct_eval_nested_closure_write_visible_to_caller() {
 
 #[test]
 fn direct_eval_deep_nested_closure_writes_leaked_var() {
-    // 双层嵌套闭包写泄漏 var：@@eval_env 按父帧捕获位置逐层透传，eval 帧内读
+    // 双层嵌套闭包写泄漏 var：@@env 按父帧捕获位置逐层透传，eval 帧内读
     // 见 6（node 对照）。
     let source =
         "(function(){ var out; eval(\"var z=1; (function(){ (function(){ z=6; })(); })(); out=z;\"); return out; })()";
@@ -1472,7 +1472,7 @@ fn direct_eval_head_comment_prefix_preserved() {
 #[test]
 fn eval_const_collision_function_frame_bare_assign_throws() {
     // pF：函数帧 const f，eval 内 switch-case 泄漏块函数 f 后裸赋值 f=123。
-    // 裸写命中调用方 const（@@eval_const 门），赋值点抛 TypeError，调用方 f 保留 1。
+    // 裸写命中调用方 const（@@const 门），赋值点抛 TypeError，调用方 f 保留 1。
     let source = "var result; try { (function(){ const f = 1; eval('switch(2){case 1: function f(){} } f = 123;'); result = 'no-throw:' + f; })(); } catch (e) { result = 'threw:' + e.constructor.name; } result";
     assert_str(&run_str(source), "threw:TypeError", source);
 }
@@ -1497,7 +1497,7 @@ fn eval_const_collision_top_level_assign_throws() {
 
 #[test]
 fn eval_const_collision_let_form_stays_assignable() {
-    // pI：函数帧 let f，eval 内裸赋值 f=123。let 可写（@@eval_const 不含 f），
+    // pI：函数帧 let f，eval 内裸赋值 f=123。let 可写（@@const 不含 f），
     // 门跳过，赋值成功，调用方 f 见 123。
     let source = "var result; try { (function(){ let f = 1; eval('switch(2){case 1: function f(){} } f = 123;'); result = 'no-throw:' + f; })(); } catch (e) { result = 'threw:' + e.constructor.name; } result";
     assert_str(&run_str(source), "no-throw:123", source);
@@ -1505,7 +1505,7 @@ fn eval_const_collision_let_form_stays_assignable() {
 
 #[test]
 fn eval_const_collision_no_binding_form_stays_assignable() {
-    // pN：调用方无 f 绑定，eval 内泄漏块函数 f 后裸赋值 f=123。@@eval_const 空集，
+    // pN：调用方无 f 绑定，eval 内泄漏块函数 f 后裸赋值 f=123。@@const 空集，
     // 门跳过，赋值落泄漏 var，调用返回后读见 123。
     let source = "var after; var result; try { (function(){ eval('switch(2){case 1: function f(){} } f = 123;'); after = f; result = 'no-throw:' + after; })(); } catch (e) { result = 'threw:' + e.constructor.name; } result";
     assert_str(&run_str(source), "no-throw:123", source);
@@ -1513,7 +1513,7 @@ fn eval_const_collision_no_binding_form_stays_assignable() {
 
 #[test]
 fn eval_const_collision_param_form_stays_assignable() {
-    // pP：形参 f='param'，eval 内裸赋值 f=123。形参非词法（@@eval_const 不含），
+    // pP：形参 f='param'，eval 内裸赋值 f=123。形参非词法（@@const 不含），
     // 门跳过，赋值落泄漏 var，调用返回后读见 123。
     let source = "var after; var result; try { (function(f){ eval('switch(2){case 1: function f(){} } f = 123;'); after = f; result = 'no-throw:' + after; })('param'); } catch (e) { result = 'threw:' + e.constructor.name; } result";
     assert_str(&run_str(source), "no-throw:123", source);
@@ -1537,7 +1537,7 @@ fn eval_const_collision_top_level_var_stays_assignable() {
 
 #[test]
 fn eval_const_collision_read_form_sees_caller_const() {
-    // pR：函数帧 const f=1，eval 内读 f。读经环境层 @@eval_lexical 共享命中调用方
+    // pR：函数帧 const f=1，eval 内读 f。读经环境层（E1 物化属性）共享命中调用方
     // const（Annex B.3.3.3 bindingExists），见 1，函数对象不可达。
     let source = "var result; (function(){ const f = 1; eval('switch(2){case 1: function f(){} } result = \"read:\" + f;'); })(); result";
     assert_str(&run_str(source), "read:1", source);

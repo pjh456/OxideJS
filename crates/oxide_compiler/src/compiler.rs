@@ -74,7 +74,7 @@ impl Compiler {
         Self { is_eval_script: enable, ..self }
     }
 
-    /// 标记 eval 脚本携带调用方词法环境对象：声明单个合成形参（`@@eval_env`）
+    /// 标记 eval 脚本携带调用方词法环境对象：声明单个合成形参（`@@env`）
     /// 承接环境对象，并把环境层预置进 with_stack，自由标识符读取经环境对象
     /// 属性优先解析。仅直接调用形态且调用方帧存在时启用。
     pub fn with_eval_env(self, enable: bool) -> Self {
@@ -82,7 +82,7 @@ impl Compiler {
     }
 
     /// 置位 eval 脚本的调用方 with 链长度：大于 0 时声明链合成形参
-    /// （`@@eval_with_chain`），预置时逐元素物化进环境 cell 压成 with 层，
+    /// （`@@with_chain`），预置时逐元素物化进环境 cell 压成 with 层，
     /// 先于环境层与静态回退参与自由名解析。仅直接调用形态启用。
     pub fn with_eval_with_chain(self, len: usize) -> Self {
         Self {

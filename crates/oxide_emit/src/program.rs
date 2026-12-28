@@ -340,11 +340,11 @@ impl Emitter {
     /// 随后由 `oxide_ir::lower::lower` 降为字节码。
     /// `repl_persist` 为 true 时脚本顶层 let/const 也写全局对象（REPL 跨轮次持久）；
     /// `is_eval_script` 为 true 时顶层 var/function 声明落全局属性 configurable:true。
-    /// `has_env` 为 true 且是 eval 脚本时，声明单个合成形参（`@@eval_env`）承接
+    /// `has_env` 为 true 且是 eval 脚本时，声明单个合成形参（`@@env`）承接
     /// 调用方词法环境对象，并把该环境层预置进 with_stack，自由标识符读取经
     /// 环境对象属性优先解析（调用点物化的环境对象经实参传入）。调用方 with 链
     /// 长度（`Emitter::eval_with_chain_len`）大于 0 时另声明链合成形参
-    /// （`@@eval_with_chain`），逐元素物化进环境 cell 预置成 with 层，先于环境层
+    /// （`@@with_chain`），逐元素物化进环境 cell 预置成 with 层，先于环境层
     /// 与静态回退参与自由名解析。
     /// 顶层 var 的全局对象属性在求值开始前统一创建（值 undefined），声明语句
     /// 保持赋值语义——声明语句出现之前的读取（typeof/反射/自引用）即见绑定。
@@ -413,7 +413,7 @@ impl Emitter {
             ctx.is_eval_script_with_env = true;
             ctx.eval_env_param = Some(crate::EVAL_ENV_PARAM_NAME.to_string());
             self.declare_eval_env_param(&mut ctx)?;
-            // 链式帧另分配 @@eval_env 专用环境 cell：环境对象占链数组 0 号槽、
+            // 链式帧另分配 @@env 专用环境 cell：环境对象占链数组 0 号槽、
             // 帧无独立环境层，嵌套帧注入的 upvalue 需要一个帧内 cell 来源。
             // 程序头部把合成形参寄存器的环境对象初始化进该 cell。
             let env_cell = ctx.alloc_cell_idx();
@@ -516,11 +516,12 @@ impl Emitter {
 
         // sloppy eval 声明实例化 HasLexicalDeclaration 检查，按是否带调用方词法环境拆两臂：
         // 不带环境（间接 eval 与顶层直接 eval）查全局词法镜像自有属性（顶层 let/const/
-        // class 真源），每名一条 CHECK_VAR_LEX_COLLISION；带环境（函数帧直接 eval）查环境
-        // 对象 @@eval_lexical 名字集（调用方帧词法绑定的物化快照），每名一条
-        // CHECK_VAR_LEX_COLLISION_ENV。全局词法环境是运行期结构（取决于已执行过哪些脚本），
-        // 检查发为运行期指令。发射点先于 GDI 序言与声明实例化，抛错时任何绑定都不创建。
-        // 严格 eval 无撞词法检查（规范 strict 臂不做 HasLexicalDeclaration），两臂同跳过。
+        // class 真源），每名一条 CHECK_VAR_LEX_COLLISION；带环境（函数帧直接 eval）查
+        // meta[1] 词法名集数组（调用方帧词法绑定的物化快照，eval 帧解包进合成形参槽），
+        // 每名一条 CHECK_VAR_LEX_COLLISION_ENV。全局词法环境是运行期结构（取决于已执行过
+        // 哪些脚本），检查发为运行期指令。发射点先于 GDI 序言与声明实例化，抛错时任何
+        // 绑定都不创建。严格 eval 无撞词法检查（规范 strict 臂不做 HasLexicalDeclaration），
+        // 两臂同跳过。
         if ctx.is_eval_script && !ctx.is_strict {
             let mut collision_names: Vec<String> = scope_names.var_binding_names.iter().cloned().collect();
             collision_names.extend(scope_names.top_level_function_names.iter().cloned());
@@ -932,10 +933,10 @@ impl Emitter {
         Ok(ir)
     }
 
-    /// 直接 eval 脚本的合成形参声明：登记单个绑定 `@@eval_env`，寄存器 0 是
-    /// 形参位（压帧实参拷贝的写入目标），发射一条把 0 号寄存器置 undefined 的
-    /// 指令仅为保持「形参槽先于用户代码初始化」的良定义（间接调用形态不携带
-    /// 环境对象，实参域为空，压帧补 undefined 已覆盖）。
+    /// 直接 eval 脚本的合成形参声明：登记单个绑定 `@@env`，1 号寄存器是环境槽
+    /// （压帧实参拷贝的写入目标）。不发指令：环境对象在压帧时经实参拷贝写入
+    /// 环境槽；间接调用形态不携带环境对象，实参域为空，压帧补 undefined 已覆盖，
+    /// 寄存器恒良定义。
     ///
     /// # 步骤
     /// 1. 符号表作用域 0 登记绑定（已初始化，非词法，不占捕获集）。

@@ -878,20 +878,20 @@ define_opcodes! {
     CHECK_VAR_LEX_COLLISION = 0xF6 => "CHECK_VAR_LEX_COLLISION",
         def = None, uses = [],
         pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
-    // 带调用方词法环境的直接 eval HasLexicalDeclaration 检查：rd = 环境对象寄存器，
-    // imm16 = 键常量池下标。运行期读环境对象隐藏属性 @@eval_lexical 的名字集数组，
-    // 线性扫描键名，命中抛 SyntaxError「Identifier '{name}' has already been declared」
-    // （eval var/函数声明名撞调用方帧词法绑定，与 0xF6 同消息）；未命中放行，
-    // 属性缺失（旧编译产物的环境对象）宽容放行。
+    // 带调用方词法环境的直接 eval HasLexicalDeclaration 检查：rd = lex 名字集数组
+    // 寄存器（meta[1] 词法数组，eval 帧头解包进合成形参槽），imm16 = 键常量池下标。
+    // 运行期读数组线性扫描键名，命中抛 SyntaxError「Identifier '{name}' has already
+    // been declared」（eval var/函数声明名撞调用方帧词法绑定，与 0xF6 同消息）；未命中
+    // 放行，寄存器值非数组（旧编译产物缺位）宽容放行。
     CHECK_VAR_LEX_COLLISION_ENV = 0xF7 => "CHECK_VAR_LEX_COLLISION_ENV",
         def = None, uses = [SlotSpec::Slot(Slot::Rd)],
         pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     // 直接 eval 删除保护检查：rd = 结果寄存器，a = 命中对象寄存器，b = 键寄存器。
     // 运行期读命中对象 @@nodel 协议属性（调用方帧绑定物化挂出的名字集容器），与
-    // eval 帧 nodel 合成形参槽（4 号寄存器）同一对象时线性扫描键名，命中写 true
-    // ——eval 帧内 delete 命中名集时空操作返回 false 且属性保留（node 对调用方帧
-    // 绑定是上下文槽，delete 空操作）；未命中或容器不同一（用户 with 对象与伪造
-    // 数组）写 false。命中对象非对象、属性缺失与非数组值宽容写 false。
+    // eval 帧 nodel 合成形参槽（5 号寄存器，meta[2] 容器）同一对象时线性扫描键名，
+    // 命中写 true——eval 帧内 delete 命中名集时空操作返回 false 且属性保留（node
+    // 对调用方帧绑定是上下文槽，delete 空操作）；未命中或容器不同一（用户 with
+    // 对象与伪造数组）写 false。命中对象非对象、属性缺失与非数组值宽容写 false。
     CHECK_EVAL_NO_DEL = 0xF8 => "CHECK_EVAL_NO_DEL",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
         pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
@@ -903,11 +903,11 @@ define_opcodes! {
     CHECK_VAR_LEX_MIRROR_MEMBER = 0xF9 => "CHECK_VAR_LEX_MIRROR_MEMBER",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [],
         pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
-    // 调用方词法快照成员探测：rd = 结果寄存器（布尔），a = 环境对象寄存器，b = 键寄存器。
-    // 运行期读环境对象 @@eval_lexical 名字集数组（调用方帧词法绑定的物化快照），线性
-    // 扫描键名，命中写 true 未命中写 false。泄漏名撞调用方词法的探测：命中时声明写
-    // 跳过环境同步，函数对象丢弃，调用返回后的写回保留调用方值。环境对象非对象、
-    // 属性缺失（旧编译产物的环境对象）与非数组值宽容写 false（与 0xF7 同宽容）。
+    // 调用方词法快照成员探测：rd = 结果寄存器（布尔），a = lex 名字集数组寄存器
+    // （meta[1] 词法数组，eval 帧头解包进合成形参槽），b = 键寄存器。运行期读数组
+    // 线性扫描键名，命中写 true 未命中写 false。泄漏名撞调用方词法的探测：命中时
+    // 声明写跳过环境同步，函数对象丢弃，调用返回后的写回保留调用方值。数组寄存器
+    // 非对象与非数组（旧编译产物缺位）宽容写 false（与 0xF7 同宽容）。
     CHECK_VAR_LEX_ENV_MEMBER = 0xFA => "CHECK_VAR_LEX_ENV_MEMBER",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
         pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
@@ -920,20 +920,17 @@ define_opcodes! {
 /// 辅助寄存器（lex/nodel/const/overlay）的契约。
 pub const EVAL_DIRECT_PROTO_VERSION: u32 = 3;
 
-/// 直接 eval 环境对象的词法名集隐藏属性键（[`OpCode::CHECK_VAR_LEX_COLLISION_ENV`]
-/// 的运行期消费键）。发射侧（环境物化与嵌套刷新）与 VM 分发臂共用；用户标识符
-/// 不含 @@ 字符，自由标识符解析不会命中此名。
+/// 直接 eval 环境对象词法名集的遗留隐藏属性键（旧协议把名集挂环境对象）。当前
+/// 协议调用方物化词法名集数组打包进 meta[1]，eval 帧解包进 lex 合成形参，
+/// 0xF7/0xFA 直读数组。
 pub const EVAL_LEXICAL_KEY: &str = "@@eval_lexical";
 
-/// 直接 eval 环境对象的链内标记隐藏属性键：调用点 with 栈最内非环境层为帧自有
-/// with 语句时，with 对象在调用方帧环境之内，eval 帧环境层压最外（链层最内）；
-/// 继承层（Upvalue 或物化深度 0）时环境层最内。物化发射侧写，动态编译入口读。
+/// 直接 eval 链内标记的遗留隐藏属性键。当前协议由动态编译入口按指针比较判定：
+/// 链数组 0 号槽即环境对象本身时为链内形态。
 pub const EVAL_CHAIN_INNER_KEY: &str = "@@eval_chain_inner";
 
-/// 直接 eval 环境对象的 const 名集隐藏属性键：名 → true 的映射对象，物化侧随
-/// 环境对象挂出（帧级与块级对象各挂各的）。eval 帧动态写路径命中对象且名在集内
-/// 抛 TypeError（node 的 Assignment to constant variable）；链对象不携该属性，
-/// 写侧检查经 nullish 跳过。
+/// 直接 eval const 名集的遗留隐藏属性键。当前协议 const 名 → true 映射挂环境
+/// 对象 `@@const` 属性，并打包进 meta[3] 供 eval 帧 const 合成形参。
 pub const EVAL_CONST_KEY: &str = "@@eval_const";
 
 /// 全局词法镜像的 const 名集隐藏属性键：名 → true 的映射对象，const/class 顶层
@@ -943,11 +940,8 @@ pub const EVAL_CONST_KEY: &str = "@@eval_const";
 /// 登记）时写侧检查经 nullish 跳过。
 pub const GLOBAL_LEX_CONST_KEY: &str = "@@global_lex_const";
 
-/// 直接 eval 环境对象的删除保护名集隐藏属性键：随环境对象物化侧挂出的名字数组
-/// （帧级与块级对象各挂各的），承载调用方帧绑定。eval 帧内 delete 命中名集时
-/// 空操作返回 false 且属性保留（node 对调用方帧绑定是上下文槽，delete 空操作、
-/// 值保留）；eval 帧自有声明不进调用方物化，不在集内，delete 照常。发射侧
-/// （环境物化）与 VM 分发臂共用；用户标识符不含 @@ 字符。
+/// 直接 eval 删除保护名集的遗留隐藏属性键。当前协议名字数组挂环境对象 `@@nodel`
+/// 属性，并打包进 meta[2] 供 eval 帧 nodel 合成形参。
 pub const EVAL_NO_DEL_KEY: &str = "@@eval_no_del";
 
 /// eval 源直接调用形态的标记标签名：动态编译入口对直接形态把带标签空语句
@@ -956,10 +950,9 @@ pub const EVAL_NO_DEL_KEY: &str = "@@eval_no_del";
 /// 不改变 eval 完成值；置于序言之后保住 oxc 的指令序言（解析期严格检查依赖它）。
 pub const EVAL_DIRECT_MARKER: &str = "oxide_eval_direct";
 
-/// 直接 eval 环境对象的声明 overlay 隐藏属性键：overlay 是本次 eval 的 var/函数
-/// 声明落点对象（sloppy 语义下声明落调用方变量环境，调用返回后的读取见声明值）。
-/// 调用点物化侧取或建并挂环境对象，eval 帧声明写经此键追加落点；嵌套 eval 继承
-/// 外层环境对象复用同一 overlay。用户标识符不含 @@ 字符，自由标识符解析不会命中。
+/// 直接 eval 声明 overlay 的遗留隐藏属性键。当前协议调用方新建 overlay 对象
+/// 打包进 meta[4]，eval 帧解包进 overlay 合成形参（7 号寄存器），声明写与调用后
+/// 自由读经它命中。
 pub const EVAL_OVERLAY_KEY: &str = "@@eval_overlay";
 
 /// 直接 eval 环境物化的 TDZ 哨兵值：调用方词法环境里编译期 TDZ 的继承条目以

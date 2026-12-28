@@ -85,11 +85,11 @@ pub struct CompileCtx {
     /// 承接环境对象，自由标识符读取经环境对象属性优先解析。仅动态编译入口
     /// 设置；调用方帧不存在时环境对象恒 undefined，不接收。
     pub(crate) is_eval_script_with_env: bool,
-    /// 合成形参名（如 `@@eval_env`）：接收环境对象的形参登记名，与符号表
+    /// 合成形参名（如 `@@env`）：接收环境对象的形参登记名，与符号表
     /// 作用域 0 绑定同名。物化发射器按名排除，不进调用方环境对象。
     pub(crate) eval_env_param: Option<String>,
-    /// 接收调用方 with 对象链的合成形参名（如 `@@eval_with_chain`）：链是
-    /// 调用点 with 栈打包的域对象数组（恒 1 号寄存器，压帧实参拷贝写入）。
+    /// 接收调用方 with 对象链的合成形参名（如 `@@with_chain`）：链是
+    /// 调用点 with 栈打包的域对象数组（恒 2 号寄存器，压帧实参拷贝写入）。
     /// 与 `eval_env_param` 独立置位：调用方帧不存在时环境对象为 undefined，
     /// 但 with 链仍可携带。物化发射器按名排除，不进环境对象。
     pub(crate) eval_with_chain_param: Option<String>,
@@ -114,10 +114,10 @@ pub struct CompileCtx {
     pub(crate) eval_overlay_cell: Option<u8>,
     /// 直接 eval 帧环境对象的承载 cell：非链式形态是环境层的背书 cell（push_with
     /// 分配、程序头部 MAKE_CELL_FRESH 初始化）；链式形态环境对象占链数组 0 号槽、
-    /// 帧无独立环境层，另为合成形参分配专用 cell。嵌套帧把它注入为 @@eval_env
+    /// 帧无独立环境层，另为合成形参分配专用 cell。嵌套帧把它注入为 @@env
     /// upvalue 并在帧入口物化环境对象，写回守卫据此访问环境对象。仅 eval 帧置位。
     pub(crate) eval_env_cell: Option<u8>,
-    /// 嵌套帧入口物化的环境对象专用寄存器：@@eval_env upvalue 经 LOAD_UPVALUE
+    /// 嵌套帧入口物化的环境对象专用寄存器：@@env upvalue 经 LOAD_UPVALUE
     /// 落该寄存器，[`CompileCtx::eval_env_reg`] 嵌套帧优先返回它。eval 帧为 None
     /// （环境对象即合成形参寄存器），仅嵌套帧置位。
     pub(crate) eval_env_mat_reg: Option<u32>,
@@ -1195,8 +1195,8 @@ impl CompileCtx {
             .unwrap_or(0)
     }
 
-    /// 直接 eval 脚本的环境对象寄存器：合成形参 `@@eval_env` 的绑定寄存器
-    /// （恒 0 号，压帧实参拷贝写入）。未接收环境（间接调用 / 调用方帧不存在）
+    /// 直接 eval 脚本的环境对象寄存器：合成形参 `@@env` 的绑定寄存器
+    /// （恒 1 号，压帧实参拷贝写入）。未接收环境（间接调用 / 调用方帧不存在）
     /// 时返回 None，自由标识符按原路径解析。嵌套帧优先返回入口物化的专用寄存器
     /// （继承的绑定寄存器在嵌套帧是死寄存器）。
     pub(crate) fn eval_env_reg(&self) -> Option<u32> {
@@ -1210,8 +1210,8 @@ impl CompileCtx {
         self.scopes.symbols.lookup_any(name)
     }
 
-    /// 直接 eval 脚本的 with 链数组寄存器：合成形参 `@@eval_with_chain` 的
-    /// 绑定寄存器（恒 1 号，压帧实参拷贝写入）。未携带链（间接调用 / 调用点
+    /// 直接 eval 脚本的 with 链数组寄存器：合成形参 `@@with_chain` 的
+    /// 绑定寄存器（恒 2 号，压帧实参拷贝写入）。未携带链（间接调用 / 调用点
     /// with 栈为空）时返回 None，预置跳过。
     pub(crate) fn eval_with_chain_reg(&self) -> Option<u32> {
         let name = self.eval_with_chain_param.as_deref()?;
@@ -1219,7 +1219,7 @@ impl CompileCtx {
     }
 
     /// 辅助合成形参寄存器（lex/nodel/const/overlay）统一取值：嵌套帧优先返回
-    /// 入口物化寄存器，eval 帧按合成形参名查符号表（恒 2-5 号）。非带环境的
+    /// 入口物化寄存器，eval 帧按合成形参名查符号表（恒 4-7 号）。非带环境的
     /// eval 帧返回 None。
     fn eval_aux_reg(&self, mat: Option<u32>, name: &str) -> Option<u32> {
         if let Some(reg) = mat {

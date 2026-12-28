@@ -255,10 +255,11 @@ impl Inst {
         Self::new(OpCode::CHECK_VAR_LEX_COLLISION, Operand::None, Operand::Const(key_idx), Operand::None)
     }
 
-    /// 带调用方词法环境的直接 eval 撞词法检查：rd = 环境对象寄存器，imm16 = 键常量池
-    /// 下标。运行期读环境对象 @@eval_lexical 名字集数组线性扫描，命中抛 SyntaxError
-    /// （eval var/函数声明名撞调用方帧词法绑定）。环境对象经 rd 槽携带（0xF7 不写
-    /// 寄存器，rd 槽复用为环境对象源），键走 imm16 拆字（与 0xF6 同形）。
+    /// 带调用方词法环境的直接 eval 撞词法检查：rd = lex 名字集数组寄存器
+    /// （meta[1] 词法数组，eval 帧头解包进合成形参槽），imm16 = 键常量池下标。
+    /// 运行期读数组线性扫描，命中抛 SyntaxError（eval var/函数声明名撞调用方帧
+    /// 词法绑定）。词法名集经 rd 槽携带（0xF7 不写寄存器，rd 槽复用为词法名集
+    /// 源），键走 imm16 拆字（与 0xF6 同形）。
     pub fn check_var_lex_collision_env(env_reg: u32, key_idx: u16) -> Self {
         Self::new(
             OpCode::CHECK_VAR_LEX_COLLISION_ENV,
@@ -280,10 +281,10 @@ impl Inst {
         )
     }
 
-    /// 调用方词法快照成员探测：rd = 结果寄存器（布尔），a = 环境对象寄存器，
-    /// b = 键寄存器。运行期读环境对象 @@eval_lexical 名字集数组线性扫描，命中写
-    /// true 未命中写 false（泄漏名撞调用方词法的探测，命中时声明写跳过环境同步）。
-    /// 操作数布局与 CHECK_EVAL_NO_DEL 同形。
+    /// 调用方词法快照成员探测：rd = 结果寄存器（布尔），a = lex 名字集数组寄存器
+    /// （meta[1] 词法数组，eval 帧头解包进合成形参槽），b = 键寄存器。运行期读数组
+    /// 线性扫描，命中写 true 未命中写 false（泄漏名撞调用方词法的探测，命中时声明写
+    /// 跳过环境同步）。操作数布局与 CHECK_EVAL_NO_DEL 同形。
     pub fn check_var_lex_env_member(rd: u32, env_reg: u32, key_reg: u32) -> Self {
         Self::new(
             OpCode::CHECK_VAR_LEX_ENV_MEMBER,

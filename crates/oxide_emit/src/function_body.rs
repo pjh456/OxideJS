@@ -670,7 +670,7 @@ impl Emitter {
         // c:true 全局属性），delete 分类判定读此标志。
         ctx.is_eval_origin = parent_ctx.is_eval_origin;
         // eval 环境通道随作用域继承：带环境的 eval 帧内嵌套闭包激活写回守卫
-        // （驻留名判定读 is_eval_script_with_env），@@eval_env 经 upvalue 注入
+        // （驻留名判定读 is_eval_script_with_env），@@env 经 upvalue 注入
         // 并在帧入口物化（见下方注入点）。环境通道所属 eval 帧的严格性一并
         // 继承：嵌套帧自身指令的严格性不改变环境通道落点。
         if parent_ctx.is_eval_script_with_env {
@@ -1377,9 +1377,9 @@ impl Emitter {
                     parent_uv_idx,
                 });
             }
-            // @@eval_env 注入：带环境的 eval 帧内嵌套帧经 upvalue 取调用方环境
+            // @@env 注入：带环境的 eval 帧内嵌套帧经 upvalue 取调用方环境
             // 对象，写回守卫经 eval_env_reg 物化访问。父帧是 eval 帧自身：环境
-            // cell 为帧来源；父帧是嵌套闭包（已持 @@eval_env upvalue）：按其捕获
+            // cell 为帧来源；父帧是嵌套闭包（已持 @@env upvalue）：按其捕获
             // 位置透传（孙帧逐层位置拷贝，与 with 层同形）。
             if parent_ctx.is_eval_script_with_env {
                 let env_name = crate::EVAL_ENV_PARAM_NAME;
@@ -1403,7 +1403,7 @@ impl Emitter {
                         .current_upvalue_captures
                         .iter()
                         .position(|u| u.name == env_name)
-                        .expect("上方注入点已追加 @@eval_env 捕获");
+                        .expect("上方注入点已追加 @@env 捕获");
                     let mat_reg = ctx.alloc_reg();
                     ctx.inst(Inst::new(
                         OpCode::LOAD_UPVALUE,

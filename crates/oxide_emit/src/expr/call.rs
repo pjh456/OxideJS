@@ -524,13 +524,13 @@ impl Emitter {
         if let Some(env) = ctx.env_of_scope(innermost) {
             chain_envs.insert(env);
         }
-        // @@eval_lexical 名集：调用方帧的词法绑定（函数自顶层与块级 let/const/class），
-        // 供带环境的直接 eval 做 HasLexicalDeclaration 检查。排除：合成形参名、隐式
-        // 全局槽与继承拷贝（全局词法环境的真源是镜像，顶层直接 eval 由
-        // CHECK_VAR_LEX_COLLISION 的全局镜像检查覆盖）。eval 脚本帧的根环境不排除：
-        // 其顶层词法声明是 eval 帧自有词法环境的绑定，无镜像存储，内层 eval 的撞
-        // 词法检查只能命中这份名集。TDZ 绑定的词法标志在预声明时就位，TDZ 期碰撞
-        // 同样命中。
+        // 词法名集数组（meta[1] 词法数组，eval 帧解包进 lex 合成形参）：调用方帧的
+        // 词法绑定（函数自顶层与块级 let/const/class），供带环境的直接 eval 做
+        // HasLexicalDeclaration 检查。排除：合成形参名、隐式全局槽与继承拷贝（全局
+        // 词法环境的真源是镜像，顶层直接 eval 由 CHECK_VAR_LEX_COLLISION 的全局镜像
+        // 检查覆盖）。eval 脚本帧的根环境不排除：其顶层词法声明是 eval 帧自有词法
+        // 环境的绑定，无镜像存储，内层 eval 的撞词法检查只能命中这份名集。TDZ 绑定的
+        // 词法标志在预声明时就位，TDZ 期碰撞同样命中。
         let mut lexical_names: Vec<String> = bindings
             .iter()
             .filter(|(name, binding, _, env)| {
@@ -1154,7 +1154,8 @@ impl Emitter {
             None => ctx.inst(Inst::new(OpCode::NEW_OBJECT, Operand::Reg(overlay_reg), Operand::None, Operand::None)),
         }
 
-        // E1 的 const 名集（帧级与块级都刷新进 E1）：@@eval_const 合并素材。
+        // E1 的 const 名集（帧级与块级都刷新进 E1）：@@const 映射合并素材，调用点
+        // 打包进 meta[3]。
         let const_names: Vec<String> = entries
             .iter()
             .filter(|(_, _, _, is_const, _, _)| *is_const)

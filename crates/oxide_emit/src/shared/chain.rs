@@ -150,9 +150,9 @@ impl Emitter {
                 }
                 _ => OpCode::CALL,
             };
-            // 直接 eval 调用在实参末尾追加一个标记寄存器：运行期据实参数量比声明
-            // 参数数量多一判定直接调用形态，并剥掉标记后按调用方严格性路由。
-            // 可选链调用是间接求值，不追加标记。
+            // 直接 eval 调用在实参末尾追加标记寄存器：运行期据实参数量大于声明
+            // 参数数量判定直接调用形态，从实参域末尾剥环境、链、meta 三个隐藏
+            // 寄存器后按调用方严格性路由。可选链调用是间接求值，不追加标记。
             let is_direct_eval = op == OpCode::CALL_NATIVE
                 && matches!(&call.callee, Expression::Identifier(ident) if ident.name.as_str() == "eval");
             if is_direct_eval {
