@@ -48,6 +48,10 @@ pub enum TaIndexGate {
 /// `Vm` 实例化下成立）。`register_ta_vtable` 先于任何 VM 构造注入。
 pub struct TaVtable {
     pub view_length: fn(*mut (), &JsObject) -> usize,
+    /// 视图底层缓冲是否可缩放：ArrayBuffer 存储态 `max_byte_length` 非 0
+    /// （0 即定长），SharedArrayBuffer 为 growable。Object.freeze 对可缩放
+    /// 缓冲的 TypedArray 抛 TypeError。
+    pub buffer_is_resizable: fn(*mut (), &JsObject) -> bool,
     pub index_gate: fn(*mut (), &JsObject, u32) -> TaIndexGate,
     pub get_data: fn(*mut (), JsValue) -> Result<TypedArrayData, JsValue>,
     pub live_length: fn(TypedArrayData) -> usize,

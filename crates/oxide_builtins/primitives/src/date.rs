@@ -1,10 +1,28 @@
 use chrono::{DateTime, Datelike, Local, LocalResult, NaiveDate, NaiveDateTime, Timelike, Utc};
 
-use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
+use oxide_kernel::shape_forge::{ShapeForge, EMPTY_SHAPE_ID};
 use oxide_types::object::JsObject;
+use oxide_types::private_key::make_private_name_id;
 use oxide_types::value::JsValue;
 
 use oxide_runtime_api::{recv_reg, NativeResult, ProtoKind, ToPrimitiveHint, VmHost};
+
+/// Date 时间戳的私有名槽键：构造时以私有名 shape 节点占 0 号槽，用户属性
+/// 从 1 号槽起追加，避免与时间戳槽位冲突（实例创建与克隆点共用，见
+/// `instant_to_date` 与 structured_clone 的 Date 克隆）。
+pub const DATE_TS_PRIVATE_KEY: u32 = make_private_name_id(0x1AAA_AAA1);
+
+/// 给 Date 实例挂时间戳私有名 shape 节点（0 号槽）并写入时间戳值。
+///
+/// # 副作用
+/// - 对象 shape 从空 shape 前进到私有名节点，属性表 0 号槽写入时间戳。
+fn init_date_shape<H: VmHost>(vm: &mut H, obj: &mut JsObject, timestamp: f64) {
+    // SAFETY: shape_forge_ptr 为 kernel 永久引用，指针存活。
+    let sh = unsafe { &*(vm.shape_forge_ptr() as *const ShapeForge) };
+    let shape_id = sh.make_shape(EMPTY_SHAPE_ID, DATE_TS_PRIVATE_KEY);
+    obj.set_shape_id(shape_id);
+    obj.set_prop_at(0, JsValue::float(timestamp));
+}
 
 /// 星期名（0 为周日，与 `(days + 4) mod 7` 的取值对齐）。
 const WEEKDAY_NAMES: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -850,7 +868,7 @@ pub fn date_constructor<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 
     let mut obj = JsObject::new_empty(EMPTY_SHAPE_ID, proto);
     obj.type_tag = JsObject::OBJ_TYPE_DATE;
-    obj.set_prop_at(0, JsValue::float(timestamp));
+    init_date_shape(vm, &mut obj, timestamp);
 
     let ptr = vm.alloc_object(obj);
     NativeResult::Ok(JsValue::from_js_object(ptr))

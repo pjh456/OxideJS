@@ -269,6 +269,38 @@ pub fn buffer_store_ptr(obj: &JsObject) -> Option<BufferStore> {
     Some(BufferStore::Sab(unsafe { (*ptr).clone() }))
 }
 
+/// TypedArray 视图底层缓冲是否可缩放（vtable `buffer_is_resizable` 实现）：
+/// ArrayBuffer 存储态 `max_byte_length` 非 0 即可缩放（0 即定长），
+/// SharedArrayBuffer 为 growable；非 TypedArray 或内部状态无效返回 false。
+/// Object.freeze 对可缩放缓冲的 TypedArray 抛 TypeError（判据即此探针）。
+pub fn ta_buffer_is_resizable<H: VmHost>(_vm: &H, obj: &JsObject) -> bool {
+    if !obj.is_typed_array_obj() {
+        return false;
+    }
+    let Some(data_ptr) = obj.native_fn() else {
+        return false;
+    };
+    let data_ptr = data_ptr.as_ptr() as *const oxide_runtime_api::ta_view::TypedArrayData;
+    if data_ptr.is_null() {
+        return false;
+    }
+    // SAFETY: data_ptr 为 TypedArray 对象 native_fn 槽内的 Box，与对象同生命周期，
+    // 此处只读拷贝视图字段。
+    let view = unsafe { *data_ptr };
+    let buffer_ptr = view.buffer.as_js_object_ptr();
+    if buffer_ptr.is_null() {
+        return false;
+    }
+    // SAFETY: buffer 对象与视图同生命周期，此处只读载荷存活位与长度。
+    let Some(store) = buffer_store_ptr(unsafe { &*buffer_ptr }) else {
+        return false;
+    };
+    match store {
+        BufferStore::Ab(payload) => payload.max_byte_length != 0,
+        BufferStore::Sab(payload) => payload.growable,
+    }
+}
+
 /// 缓冲区载荷读入口（两标签双认）：校验 receiver 为 ArrayBuffer 或
 /// SharedArrayBuffer 并取载荷。AB 臂经 `array_buffer_payload_ptr` 与
 /// `array_buffer_payload` 路径同函数同序（逐位同形），SAB 臂经

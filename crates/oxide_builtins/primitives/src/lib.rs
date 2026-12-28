@@ -40,6 +40,11 @@ pub fn ta_vtable<V: VmHost>() -> TaVtable {
             fn(&V, &JsObject) -> usize,
             fn(*mut (), &JsObject) -> usize
         ),
+        buffer_is_resizable: cast!(
+            oxide_builtins_typed_arrays::array_buffer::ta_buffer_is_resizable::<V>,
+            fn(&V, &JsObject) -> bool,
+            fn(*mut (), &JsObject) -> bool
+        ),
         index_gate: cast!(
             oxide_builtins_typed_arrays::typed_array::ta_index_gate::<V>,
             fn(&V, &JsObject, u32) -> TaIndexGate,

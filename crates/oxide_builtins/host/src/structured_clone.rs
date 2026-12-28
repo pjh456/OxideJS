@@ -25,8 +25,9 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
+use oxide_kernel::shape_forge::{ShapeForge, EMPTY_SHAPE_ID};
 use oxide_types::object::{JsObject, NativeFnPtr, PropAttributes};
+use oxide_types::private_key::make_private_name_id;
 use oxide_types::value::JsValue;
 
 use oxide_runtime_api::{to_string_full, NativeResult, ProtoKind, VmHost};
@@ -502,11 +503,18 @@ fn alloc_set_clone<H: VmHost>(vm: &mut H) -> *mut JsObject {
     vm.alloc_object(obj)
 }
 
-/// 分配 Date 克隆（同时间戳，proto = %Date.prototype%）。
+/// Date 时间戳私有名槽键（与 Date 构造器共用常量，见 primitives 的 date 模块）。
+const DATE_TS_PRIVATE_KEY: u32 = make_private_name_id(0x1AAA_AAA1);
+
+/// 分配 Date 克隆（同时间戳，proto = %Date.prototype%）。时间戳私有名 shape
+/// 节点占 0 号槽，与 Date 构造器同形，克隆上的用户属性从 1 号槽起。
 fn alloc_date_clone<H: VmHost>(vm: &mut H, src: &JsObject) -> *mut JsObject {
     let proto = vm.builtin_proto(ProtoKind::DateProto);
     let mut obj = JsObject::new_empty(EMPTY_SHAPE_ID, JsValue::from_js_object(proto));
     obj.type_tag = JsObject::OBJ_TYPE_DATE;
+    // SAFETY: shape_forge_ptr 为 kernel 永久引用，指针存活。
+    let sh = unsafe { &*(vm.shape_forge_ptr() as *const ShapeForge) };
+    obj.set_shape_id(sh.make_shape(EMPTY_SHAPE_ID, DATE_TS_PRIVATE_KEY));
     obj.set_prop_at(0, src.get_prop_at(0));
     vm.alloc_object(obj)
 }

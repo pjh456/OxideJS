@@ -1445,9 +1445,19 @@ pub fn object_define_property<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResul
         ));
     }
     let obj_ptr = obj_val.as_js_object_ptr();
-    // well-known symbol 等特殊键统一走 property_key_si（映射到各自的 Symbol 键），
-    // 保证与计算属性访问、Reflect.defineProperty 等读键路径一致。
-    let si = vm.property_key_si(vm.reg(args[2]));
+    // well-known symbol 等特殊键统一走 to_property_key_si（映射到各自的 Symbol 键），
+    // 保证与计算属性访问、Reflect.defineProperty 等读键路径一致；键对象
+    // ToPrimitive 失败（toString/valueOf 均返非原始值）按规范抛 TypeError。
+    let si = match vm.to_property_key_si(vm.reg(args[2])) {
+        Ok(si) => si,
+        Err(e) => {
+            // 强转期用户代码（valueOf / Symbol.toPrimitive）抛出的异常原值重抛。
+            let exc = vm
+                .take_uncaught_value()
+                .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &e.to_string()));
+            return NativeResult::Err(exc);
+        }
+    };
 
     match define_from_descriptor(vm, obj_ptr, si, vm.reg(args[3])) {
         Ok(()) => {}
@@ -2128,8 +2138,19 @@ pub fn object_freeze<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     }
     {
         let obj = unsafe { &mut *obj_ptr };
-        // 命名属性：walk_own_keys 返回绝对存储索引（数组含元素区偏移）。
-        let keys = walk_own_keys(vm, obj);
+        // 可缩放缓冲的 TypedArray 冻结抛 TypeError（判据：缓冲 max_byte_length）。
+        if obj.is_typed_array_obj()
+            && (oxide_runtime_api::ta_view::ta_vtable().buffer_is_resizable)(vm as *mut H as *mut (), obj)
+        {
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+                vm,
+                "Cannot freeze typed array backed by resizable buffer",
+            ));
+        }
+        // 命名属性：walk_own_keys 返回绝对存储索引（数组含元素区偏移）；Symbol 键
+        // 不在字符串枚举内，须另行补入（规范 [[OwnPropertyKeys]] 含 Symbol 键）。
+        let mut keys = walk_own_keys(vm, obj);
+        keys.extend(walk_own_symbol_keys(vm, obj));
         for (si, pos) in keys {
             // TA 元素键无 meta 槽（元素住 buffer）：完整性处理不触元素，跳键免
             // set_meta_at 越界扩属性表。
@@ -2186,7 +2207,9 @@ pub fn object_seal<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     }
     {
         let obj = unsafe { &mut *obj_ptr };
-        let keys = walk_own_keys(vm, obj);
+        // Symbol 键补入（与 freeze 同口径，规范 [[OwnPropertyKeys]] 含 Symbol 键）。
+        let mut keys = walk_own_keys(vm, obj);
+        keys.extend(walk_own_symbol_keys(vm, obj));
         for (si, pos) in keys {
             // TA 元素键无 meta 槽（元素住 buffer）：完整性处理不触元素，跳键免
             // set_meta_at 越界扩属性表。
@@ -2424,7 +2447,28 @@ pub fn object_define_properties<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeRes
     NativeResult::Ok(target_val)
 }
 
-/// `Object.fromEntries(entries)`：由 `[key, value]` 对数组构建对象。
+/// IteratorClose（fromEntries 专用）：迭代异常退出时调用迭代器的 `return()`
+/// （存在且可调用才调），其自身错误忽略，保留在途异常。
+fn from_entries_close_iterator<H: VmHost>(vm: &mut H, iterator: JsValue) {
+    if !iterator.is_object() {
+        return;
+    }
+    let iter_obj = unsafe { &*iterator.as_js_object_ptr() };
+    let return_si = vm.perm_intern("return");
+    if let Ok(ret) = vm.ordinary_get(iter_obj, return_si, iterator) {
+        if ret.is_object() && unsafe { &*ret.as_js_object_ptr() }.is_function() {
+            // return() 的抛错被忽略，其值不得外泄进槽覆盖在途异常。
+            let saved_uncaught = vm.take_uncaught_value();
+            let _ = vm.call_function_sync(ret, iterator, &[]);
+            vm.restore_uncaught_value(saved_uncaught);
+        }
+    }
+}
+
+/// `Object.fromEntries(entries)`：按迭代器协议（AddEntriesFromIterable）由
+/// `[key, value]` 对构建对象。数组同走迭代器；next 调用与结果校验路径的错误
+/// 直接传播不关迭代器，entry 非对象与取键值/写属性路径的错误先 IteratorClose
+/// 再重抛原值。
 pub fn object_from_entries<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     if args.len() < 2 {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
@@ -2433,41 +2477,142 @@ pub fn object_from_entries<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         ));
     }
     let entries = vm.reg(args[1]);
-    if !entries.is_object() {
+    // RequireObjectCoercible：null/undefined 抛 TypeError。
+    if entries.is_null() || entries.is_undefined() {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
-            "Object.fromEntries: argument must be iterable",
+            "Object.fromEntries requires an object argument",
         ));
     }
-    let entries_ptr = entries.as_js_object_ptr();
+    let entries_obj = match oxide_runtime_api::to_object(entries, vm) {
+        Ok(v) => v,
+        Err(msg) => return NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, &msg.to_string())),
+    };
+    let entries_ptr = entries_obj.as_js_object_ptr();
     if entries_ptr.is_null() {
         return NativeResult::Err(oxide_runtime_api::error::create_type_error(
             vm,
             "Object.fromEntries: argument must be iterable",
         ));
     }
+    // 取 @@iterator 方法（同步）并调用，结果须为对象。
+    let sym_iter_si = encode_symbol_key(vm.realm_id(), 0);
+    let iter_method = match unsafe { vm.ordinary_get(&*entries_ptr, sym_iter_si, entries_obj) } {
+        Ok(m) => m,
+        Err(e) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &e.to_string())),
+    };
+    if !is_callable(iter_method) {
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "Object.fromEntries: argument is not iterable",
+        ));
+    }
+    let iterator = match vm.call_function_sync(iter_method, entries_obj, &[]) {
+        Ok(v) => v,
+        Err(e) => {
+            let exc = vm
+                .take_uncaught_value()
+                .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &e.to_string()));
+            return NativeResult::Err(exc);
+        }
+    };
+    if !iterator.is_object() || iterator.as_js_object_ptr().is_null() {
+        return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+            vm,
+            "Object.fromEntries: iterator is not an object",
+        ));
+    }
     let proto_ptr = vm.builtin_proto(ProtoKind::ObjectProto);
     let obj = vm.alloc_object(JsObject::new_empty(EMPTY_SHAPE_ID, JsValue::from_js_object(proto_ptr)));
     let target_val = JsValue::from_js_object(obj);
-    // entry 数组的元素存元素区（元素区之外才是命名属性区），按元素区长度迭代。
-    let n: usize = unsafe { (*entries_ptr).array_prop_count } as usize;
-    for i in 0..n {
-        let pair_val = unsafe { (*entries_ptr).get_prop_at(i) };
-        if !pair_val.is_object() {
-            continue;
+    let next_si = vm.perm_intern("next");
+    let done_si = vm.perm_intern("done");
+    let value_si = vm.perm_intern("value");
+    // entry 的 "0"/"1" 用整数键读：数组元素区、字符串盒物化字符索引与用户
+    // 数字下标属性统一按整数键定位（字符串 interner 的 "0" 键定位不到）。
+    let zero_si = make_int_key(0);
+    let one_si = make_int_key(1);
+    loop {
+        // IteratorStepValue：读 next、调用、结果对象校验、读 done；这些路径的
+        // 错误直接传播，不关迭代器。
+        let iter_obj = unsafe { &*iterator.as_js_object_ptr() };
+        let next_fn = match vm.ordinary_get(iter_obj, next_si, iterator) {
+            Ok(f) => f,
+            Err(e) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &e.to_string())),
+        };
+        let next_result = match vm.call_function_sync(next_fn, iterator, &[]) {
+            Ok(v) => v,
+            Err(e) => {
+                let exc = vm
+                    .take_uncaught_value()
+                    .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &e.to_string()));
+                return NativeResult::Err(exc);
+            }
+        };
+        if !next_result.is_object() || next_result.as_js_object_ptr().is_null() {
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+                vm,
+                "Object.fromEntries: iterator next() returned non-object",
+            ));
         }
-        let pair_ptr = pair_val.as_js_object_ptr();
-        if pair_ptr.is_null() {
-            continue;
+        let nr = unsafe { &*next_result.as_js_object_ptr() };
+        let done = match vm.ordinary_get(nr, done_si, next_result) {
+            Ok(v) => oxide_runtime_api::to_boolean(v),
+            Err(e) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &e.to_string())),
+        };
+        if done {
+            break;
         }
-        let pair = unsafe { &*pair_ptr };
-        let key_val = pair.get_prop_at(0);
-        let value_val = pair.get_prop_at(1);
+        let entry = match vm.ordinary_get(nr, value_si, next_result) {
+            Ok(v) => v,
+            Err(e) => return NativeResult::Err(oxide_runtime_api::engine_error(vm, &e.to_string())),
+        };
+        // entry 非对象：先关迭代器再抛 TypeError。
+        if !entry.is_object() || entry.as_js_object_ptr().is_null() {
+            from_entries_close_iterator(vm, iterator);
+            return NativeResult::Err(oxide_runtime_api::error::create_type_error(
+                vm,
+                "Object.fromEntries: entry is not an object",
+            ));
+        }
+        let entry_obj = unsafe { &*entry.as_js_object_ptr() };
+        // 取 "0"/"1"、ToPropertyKey、写属性：这些路径的错误先关迭代器再重抛原值。
+        let key_val = match vm.ordinary_get(entry_obj, zero_si, entry) {
+            Ok(v) => v,
+            Err(e) => {
+                let exc = vm
+                    .take_uncaught_value()
+                    .unwrap_or_else(|| oxide_runtime_api::engine_error(vm, &e.to_string()));
+                from_entries_close_iterator(vm, iterator);
+                return NativeResult::Err(exc);
+            }
+        };
+        let value_val = match vm.ordinary_get(entry_obj, one_si, entry) {
+            Ok(v) => v,
+            Err(e) => {
+                let exc = vm
+                    .take_uncaught_value()
+                    .unwrap_or_else(|| oxide_runtime_api::engine_error(vm, &e.to_string()));
+                from_entries_close_iterator(vm, iterator);
+                return NativeResult::Err(exc);
+            }
+        };
         // ToPropertyKey 语义建键：int/规范数字串/symbol 统一映射，避免数字键分裂。
-        let si = vm.property_key_si(key_val);
+        let si = match vm.to_property_key_si(key_val) {
+            Ok(si) => si,
+            Err(e) => {
+                let exc = vm
+                    .take_uncaught_value()
+                    .unwrap_or_else(|| oxide_runtime_api::error::create_type_error(vm, &e.to_string()));
+                from_entries_close_iterator(vm, iterator);
+                return NativeResult::Err(exc);
+            }
+        };
         // 写入失败按 builtin 边界传播（目标为 fresh 对象实际不可达，不得静默吞）。
         if let Err(err) = vm.ordinary_set(unsafe { &mut *obj }, si, value_val, target_val, true) {
-            return NativeResult::Err(oxide_runtime_api::from_engine_error(vm, &err.to_string()));
+            let exc = oxide_runtime_api::from_engine_error(vm, &err.to_string());
+            from_entries_close_iterator(vm, iterator);
+            return NativeResult::Err(exc);
         }
     }
     NativeResult::Ok(target_val)

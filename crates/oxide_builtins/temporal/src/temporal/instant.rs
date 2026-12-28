@@ -2,9 +2,10 @@
 
 use chrono::Utc;
 use num_traits::ToPrimitive;
-use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
+use oxide_kernel::shape_forge::{ShapeForge, EMPTY_SHAPE_ID};
 use oxide_runtime_api::{to_number, to_string, NativeResult, ProtoKind, VmHost};
 use oxide_types::object::JsObject;
+use oxide_types::private_key::make_private_name_id;
 use oxide_types::value::JsValue;
 
 use super::adapter;
@@ -21,6 +22,9 @@ use super::{
 };
 
 const DAY_NS: i128 = 86_400_000_000_000;
+
+/// Date 时间戳私有名槽键（与 Date 构造器共用常量，见 primitives 的 date 模块）。
+const DATE_TS_PRIVATE_KEY: u32 = make_private_name_id(0x1AAA_AAA1);
 
 pub(crate) fn instant_string_without_annotations(input: &str) -> Option<&str> {
     let Some(first_annotation) = input.find('[') else {
@@ -1000,6 +1004,10 @@ pub fn instant_to_date<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let epoch_ms = epoch_ns.div_euclid(1_000_000) as f64;
     let mut date = JsObject::new_empty(EMPTY_SHAPE_ID, JsValue::from_js_object(vm.builtin_proto(ProtoKind::DateProto)));
     date.type_tag = JsObject::OBJ_TYPE_DATE;
+    // 时间戳私有名 shape 节点占 0 号槽（与 Date 构造器同形），用户属性从 1 号槽起。
+    // SAFETY: shape_forge_ptr 为 kernel 永久引用，指针存活。
+    let sh = unsafe { &*(vm.shape_forge_ptr() as *const ShapeForge) };
+    date.set_shape_id(sh.make_shape(EMPTY_SHAPE_ID, DATE_TS_PRIVATE_KEY));
     date.set_prop_at(0, JsValue::float(epoch_ms));
     NativeResult::Ok(JsValue::from_js_object(vm.alloc_object(date)))
 }
