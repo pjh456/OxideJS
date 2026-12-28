@@ -848,6 +848,9 @@ impl Emitter {
             self.emit_eval_overlay_cell_init(ctx);
         }
 
+        // —— 模块规范路径进编译上下文：`import.meta` 发射与嵌套函数继承据此。
+        ctx.module_path = Some(module_path.to_string());
+
         // —— 模块命名空间对象 ——
         let ns_reg = self.emit_module_call(ctx, "__moduleObject", &[])?;
         ctx.module_ns_reg = Some(ns_reg);

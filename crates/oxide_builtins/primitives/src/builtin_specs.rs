@@ -39,6 +39,7 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
         BuiltinSpec::global_function("__moduleSetReexport", 5, oxide_builtins_module::module::module_set_reexport::<V> as *const ());
         BuiltinSpec::global_function("__moduleBegin", 1, oxide_builtins_module::module::module_begin::<V> as *const ());
         BuiltinSpec::global_function("__moduleEnd", 2, oxide_builtins_module::module::module_end::<V> as *const ());
+        BuiltinSpec::global_function("__moduleMeta", 1, oxide_builtins_module::module::module_meta::<V> as *const ());
         BuiltinSpec::global_function("__moduleRegSet", 3, oxide_builtins_module::module::module_reg_set::<V> as *const ());
         BuiltinSpec::global_function("__moduleRegSetCell", 3, oxide_builtins_module::module::module_reg_set_cell::<V> as *const ());
         BuiltinSpec::global_function("__moduleRegSetReexport", 5, oxide_builtins_module::module::module_reg_set_reexport::<V> as *const ());

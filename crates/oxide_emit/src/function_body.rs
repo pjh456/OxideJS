@@ -550,6 +550,8 @@ impl Emitter {
         // 标签模板 site 序号继承：整棵编译树全局唯一（跨嵌套函数递增），
         // 运行时以 (flat_id, site_no) 缓存模板对象，跨函数不冲突。
         ctx.next_template_site = parent_ctx.next_template_site;
+        // 模块规范路径继承：模块内嵌套函数的 `import.meta` 读同一模块元数据。
+        ctx.module_path = parent_ctx.module_path.clone();
         // with 环境标识继承：整棵编译树全局唯一（跨嵌套函数递增），闭包捕获
         // 合成名 `@@with_{env_id}` 与子侧按名回查 with 条目据此不跨层撞名。
         ctx.next_with_env_id = parent_ctx.next_with_env_id;

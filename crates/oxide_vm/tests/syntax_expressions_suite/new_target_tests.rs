@@ -91,18 +91,18 @@ fn arrow_function_inherits_outer_new_target() {
 }
 
 #[test]
-fn import_meta_is_explicit_error() {
-    // `import.meta` 需模块命名空间对象：显式编译报错（含 "not supported" 供
-    // test262 分类 Skip），不留静默错误结果。
+fn import_meta_script_context_syntax_error() {
+    // `import.meta` 需模块规范路径：script 编译路径（module_path 缺省）报 SyntaxError，
+    // 模块编译路径正常物化元数据对象（test262 language/expressions/import.meta 覆盖）。
     let allocator = oxide_parser::Allocator::default();
     let program = oxide_parser::parse_module(&allocator, "import.meta").map_err(|e| format!("Parse error: {:?}", e));
     let program = program.expect("import.meta should parse in module context");
     let err = match Compiler::new().compile(&program) {
-        Ok(_) => panic!("import.meta must not compile"),
+        Ok(_) => panic!("import.meta must not compile in script context"),
         Err(e) => e,
     };
     assert!(
-        err.to_string().contains("import.meta not yet supported"),
+        err.to_string().contains("cannot use import.meta outside a module"),
         "unexpected compile error: {err}"
     );
 }

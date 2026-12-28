@@ -181,6 +181,10 @@ impl Vm {
             if let Some(error) = record.error {
                 f(RootGroup::ModuleEvalStates, error);
             }
+            // import.meta 元数据对象随记录存活：漏根 → sweep 回收后二次读取悬垂。
+            if let Some(meta) = record.import_meta {
+                f(RootGroup::ModuleEvalStates, meta);
+            }
         }
         // WrappedFunction 保活表（影子 realm 侧）：原函数是 GC 根，漏根 →
         // 影子 GC 回收 → WrappedFunction 持悬垂引用。

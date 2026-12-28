@@ -66,6 +66,9 @@ pub struct ModuleRecord {
     pub error: Option<JsValue>,
     pub export_names: Vec<String>,
     pub status: ModuleStatus,
+    /// `import.meta` 元数据对象：`__moduleMeta` 按路径懒建并写回，同模块恒同
+    /// 对象；记录重写时由写入方携带，不随记录替换丢失。
+    pub import_meta: Option<JsValue>,
 }
 
 /// 内建对象种类：session builtin world 中 builtins 读取的原型与构造器槽位。

@@ -182,6 +182,10 @@ pub struct CompileCtx {
     pub(crate) has_simple_params: bool,
     /// 控制流组：完成值帧栈、打开中 try handler 栈、with 作用域栈与子帧继承快照。
     pub(crate) control_flow: ControlFlowCtx,
+    /// 模块编译上下文：当前模块规范路径（字符串形态，工厂入口赋值，嵌套函数
+    /// ctx 继承）。`import.meta` 发射据此物化路径常量调 `__moduleMeta`；非模块
+    /// 上下文为 None（`import.meta` 报 SyntaxError）。
+    pub(crate) module_path: Option<String>,
     /// 模块编译上下文：当前模块命名空间对象寄存器（`__moduleObject` 返回值）。
     pub(crate) module_ns_reg: Option<u32>,
     /// 模块规范路径寄存器（记录协议）：工厂入口物化，`__moduleBegin`/`__moduleEnd`
@@ -326,6 +330,7 @@ impl CompileCtx {
                 with_stack: Vec::new(),
                 with_env_snapshot: Vec::new(),
             },
+            module_path: None,
             module_ns_reg: None,
             module_path_reg: None,
             module_local_export_regs: HashMap::new(),

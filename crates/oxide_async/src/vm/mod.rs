@@ -919,6 +919,7 @@ mod tests {
                 error: Some(error_value),
                 export_names: vec!["x".to_string()],
                 status: ModuleStatus::Error,
+                import_meta: None,
             },
         );
 

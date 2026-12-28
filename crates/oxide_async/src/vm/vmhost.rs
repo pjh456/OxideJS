@@ -503,6 +503,7 @@ impl oxide_runtime_api::HostCalls for Vm {
             error: None,
             export_names: Vec::new(),
             status: ModuleStatus::Linking,
+            import_meta: None,
         });
         record.namespace = namespace;
         record.status = if evaluated { ModuleStatus::Evaluated } else { ModuleStatus::Evaluating };
@@ -524,6 +525,7 @@ impl oxide_runtime_api::HostCalls for Vm {
             error: None,
             export_names: Vec::new(),
             status: ModuleStatus::Linking,
+            import_meta: None,
         });
         record.status = status;
         self.module_registry.insert(path.to_string(), record);
@@ -601,6 +603,7 @@ impl oxide_runtime_api::HostCalls for Vm {
                     // 原拒绝原因转错误对象缓存，经侧通道还原供调用方原值重抛。
                     let error = oxide_runtime_api::error::create_from_text(self, &to_string(reason));
                     self.set_module_eval_state(&path, true, JsValue::undefined());
+                    let carry_meta = self.module_registry.get(&path).and_then(|r| r.import_meta);
                     self.set_module_record(
                         &path,
                         ModuleRecord {
@@ -608,6 +611,7 @@ impl oxide_runtime_api::HostCalls for Vm {
                             error: Some(error),
                             export_names: Vec::new(),
                             status: ModuleStatus::Error,
+                            import_meta: carry_meta,
                         },
                     );
                     state.error = Some(error);
@@ -662,6 +666,7 @@ impl Vm {
             error: None,
             export_names: Vec::new(),
             status: ModuleStatus::Linking,
+            import_meta: None,
         });
         record.error = error;
         record.status = ModuleStatus::Error;

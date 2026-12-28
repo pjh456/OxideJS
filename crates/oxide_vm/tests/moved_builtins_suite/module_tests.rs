@@ -379,6 +379,7 @@ fn module_eval_pending_then_settled_success_clears_stale_error() {
             error: Some(old_err),
             export_names: Vec::new(),
             status: ModuleStatus::Error,
+            import_meta: None,
         },
     );
     let NativeResult::Ok(v) = module_eval(&mut vm, &[0, 1, 2]) else {
@@ -450,6 +451,7 @@ fn module_begin_rewrites_only_unsettled_records() {
             error: Some(old_err),
             export_names: Vec::new(),
             status: ModuleStatus::Error,
+            import_meta: None,
         },
     );
     module_begin(&mut vm, &[0, 1]).unwrap();
@@ -471,6 +473,7 @@ fn deferred_ns_evaluation_uses_cached_state_without_rerun() {
             error: None,
             export_names: Vec::new(),
             status: ModuleStatus::Evaluated,
+            import_meta: None,
         },
     );
     // 模块函数换成必抛错版本：若重跑必失败。

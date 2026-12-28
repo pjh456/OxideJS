@@ -607,6 +607,48 @@ pub fn module_ns_export_snapshot<H: VmHost>(vm: &mut H, namespace: JsValue) -> V
     export_name_snapshot(unsafe { &*table }, |si| vm.perm_lookup(si).map(str::to_string))
 }
 
+/// 记录替换时携带 `import_meta` 字段：`__moduleMeta` 已把元数据对象持久化进既有
+/// 记录，Linking/Evaluated/Error 各臂重写记录不得因替换丢失。
+fn carry_import_meta<H: VmHost>(vm: &H, path: &str) -> Option<JsValue> {
+    vm.get_module_record(path).and_then(|r| r.import_meta)
+}
+
+/// `__moduleMeta(path)`：模块规范路径的 `import.meta` 元数据对象读写。首次调用
+/// 懒建普通可扩展对象（`url` 属性为路径字符串）并写回模块记录持久化，同模块
+/// 后续调用返回同一对象；记录不存在时建 Linking 记录携带元数据。
+///
+/// # 副作用
+/// - 首次调用分配对象、定义 `url` 数据属性并写回模块记录（键 = path）。
+pub fn module_meta<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+    if args.len() < 2 {
+        return type_error(vm, "__moduleMeta: 1 argument required");
+    }
+    let path = to_string(vm.reg(args[1]));
+    let mut record = vm.get_module_record(&path).unwrap_or(ModuleRecord {
+        namespace: JsValue::undefined(),
+        error: None,
+        export_names: Vec::new(),
+        status: ModuleStatus::Linking,
+        import_meta: None,
+    });
+    if let Some(meta) = record.import_meta {
+        return NativeResult::Ok(meta);
+    }
+    // 懒建元数据对象：普通可扩展对象，url = 模块规范路径。
+    let obj = vm.alloc_object(JsObject::new_empty(EMPTY_SHAPE_ID, JsValue::null()));
+    let url_si = vm.perm_intern("url");
+    let url_val = vm.new_string(&path);
+    // SAFETY: obj 为本入口 alloc_object 刚分配的指针，写入期间无重入。
+    let obj_ref = unsafe { &mut *obj };
+    if let Err(e) = vm.define_data_property(obj_ref, url_si, url_val, PropAttributes::new(true, true, true)) {
+        return NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e.to_string()));
+    }
+    let meta = JsValue::from_js_object(obj);
+    record.import_meta = Some(meta);
+    vm.set_module_record(&path, record);
+    NativeResult::Ok(meta)
+}
+
 /// `__moduleEval(fn, path)`：求值依赖模块（fn 为编译期 CREATE_CLOSURE 的函数对象，
 /// path 为模块规范路径），返回其命名空间。有状态：per-module 状态按 path 键防双求值。
 ///
@@ -666,6 +708,7 @@ pub fn module_eval<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
                         error: None,
                         export_names,
                         status: ModuleStatus::Evaluated,
+                        import_meta: carry_import_meta(vm, &path),
                     },
                 );
                 NativeResult::Ok(value)
@@ -683,6 +726,7 @@ pub fn module_eval<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
                         error: Some(error),
                         export_names: Vec::new(),
                         status: ModuleStatus::Error,
+                        import_meta: carry_import_meta(vm, &path),
                     },
                 );
                 NativeResult::Err(error)
@@ -697,6 +741,7 @@ pub fn module_eval<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
             error: None,
             export_names: Vec::new(),
             status: ModuleStatus::Linking,
+            import_meta: carry_import_meta(vm, &path),
         },
     );
     // 置位标记，调用返回后无条件还原（异常展开亦不残留）。
@@ -717,6 +762,7 @@ pub fn module_eval<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
                         error: None,
                         export_names,
                         status: ModuleStatus::Evaluated,
+                        import_meta: carry_import_meta(vm, &path),
                     },
                 );
             }
@@ -734,6 +780,7 @@ pub fn module_eval<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
                     error: Some(error),
                     export_names: Vec::new(),
                     status: ModuleStatus::Error,
+                    import_meta: carry_import_meta(vm, &path),
                 },
             );
             NativeResult::Err(error)
@@ -767,6 +814,7 @@ pub fn module_begin<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
             error: None,
             export_names: Vec::new(),
             status: ModuleStatus::Linking,
+            import_meta: carry_import_meta(vm, &path),
         },
     );
     NativeResult::Ok(JsValue::undefined())
@@ -791,6 +839,7 @@ pub fn module_end<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
             error: None,
             export_names,
             status: ModuleStatus::Evaluated,
+            import_meta: carry_import_meta(vm, &path),
         },
     );
     NativeResult::Ok(ns)
