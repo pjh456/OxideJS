@@ -32,19 +32,19 @@ pub const EVAL_ENV_PARAM_NAME: &str = "@@env";
 pub const EVAL_WITH_CHAIN_PARAM_NAME: &str = "@@with_chain";
 
 /// 直接 eval 脚本接收调用方词法名集的合成形参名：名字数组，撞词法检查与
-/// 快照成员探测的线性扫描素材。恒 2 号寄存器。
+/// 快照成员探测的线性扫描素材。恒 3 号寄存器。
 pub const EVAL_LEX_PARAM_NAME: &str = "@@lex";
 
 /// 直接 eval 脚本接收删除保护名集的合成形参名：名字数组，delete 探针的
-/// 线性扫描素材。恒 3 号寄存器。
+/// 线性扫描素材。恒 4 号寄存器。
 pub const EVAL_NODEL_PARAM_NAME: &str = "@@nodel";
 
 /// 直接 eval 脚本接收 const 名映射的合成形参名：名 → true 映射对象，
-/// const 写门的命中素材。恒 4 号寄存器。
+/// const 写门的命中素材。恒 5 号寄存器。
 pub const EVAL_CONST_PARAM_NAME: &str = "@@const";
 
 /// 直接 eval 脚本接收声明 overlay 的合成形参名：overlay 对象，声明同步写
-/// 与调用后自由读经它命中。恒 5 号寄存器。
+/// 与调用后自由读经它命中。恒 6 号寄存器。
 pub const EVAL_OVERLAY_PARAM_NAME: &str = "@@overlay";
 
 pub use compile_ctx::CompileCtx;

@@ -163,11 +163,12 @@ impl Emitter {
     /// 删除并返回删除结果；非引用操作数返回 true。
     ///
     /// # 步骤
-    /// 1. 标识符：with 体动态解析（命中调用方物化环境的 @@eval_no_del 名集时空操作
-    ///    false、属性保留），可删全局内置镜像槽先行；其余按 DeleteBinding
-    ///    三分类（见标识符臂注释）——局部绑定与脚本自身顶层已声明名发 false
-    ///    常数，未声明名/隐式全局槽/eval 程序自身顶层 var/函数名发全局对象运行期
-    ///    探针。严格模式的 delete 标识符是早期错误，由语义分析阶段拦截，不在此出现。
+    /// 1. 标识符：with 体动态解析（带环境 eval 帧命中调用方物化环境的 @@nodel
+    ///    名集容器时空操作 false、属性保留），可删全局内置镜像槽先行；其余按
+    ///    DeleteBinding 三分类（见标识符臂注释）——局部绑定与脚本自身顶层已声明名发
+    ///    false 常数，未声明名/隐式全局槽/eval 程序自身顶层 var/函数名发全局对象
+    ///    运行期探针。严格模式的 delete 标识符是早期错误，由语义分析阶段拦截，
+    ///    不在此出现。
     /// 2. 静态/计算成员与链式成员：从对象真删属性，结果为删除返回值。
     /// 3. 其余形态（字面量/调用/new/this/一元形/序列/嵌套 delete 等）：先求值
     ///    操作数（副作用与操作数求值期错误不被吞），再发常量 true。
@@ -184,25 +185,28 @@ impl Emitter {
                     let del_label = ctx.next_label_id();
                     let end_label = ctx.next_label_id();
                     ctx.inst(Inst::jmp_if_false(has_reg, fallback_label));
-                    // 调用方物化条目的删除保护：命中对象挂 nodel 名集数组（调用方
-                    // 帧绑定物化挂出，node 对调用方帧绑定是上下文槽，delete 空操作
-                    // 返回 false 且值保留）时属性保留，写回读现值无副作用。用户 with
-                    // 对象不挂该属性，检查宽容未命中，照常真删。
-                    let nd_reg = ctx.alloc_reg();
-                    ctx.inst(Inst::new(
-                        OpCode::CHECK_EVAL_NO_DEL,
-                        Operand::Reg(nd_reg),
-                        Operand::Reg(obj_reg),
-                        Operand::Reg(key_reg),
-                    ));
-                    ctx.inst(Inst::jmp_if_false(nd_reg, del_label));
                     let result_reg = ctx.alloc_reg();
-                    let false_idx = ctx.add_constant(Constant::Boolean(false));
-                    ctx.inst(Inst::load_const(Operand::Reg(result_reg), false_idx));
-                    ctx.inst(Inst::jmp(end_label));
-                    // 名集未命中：真删对象属性。复制 obj 到临时寄存器执行删除：
-                    // DELETE_PROP_DYNAMIC 把结果写回 rd 槽，直接用它会把 with 对象
-                    // 寄存器覆盖为布尔值。
+                    // 调用方物化条目的删除保护：仅带环境的 eval 帧发射探针。命中对象
+                    // @@nodel 与 eval 帧 nodel 容器同一且命中名集时空操作返回 false
+                    // 且属性保留（node 对调用方帧绑定是上下文槽，delete 空操作、值
+                    // 保留）。用户 with 对象不挂该属性，伪造数组与容器不同一，检查
+                    // 宽容未命中，照常真删。无环境帧链层全是用户对象，不发探针。
+                    if ctx.eval_nodel_reg().is_some() {
+                        let nd_reg = ctx.alloc_reg();
+                        ctx.inst(Inst::new(
+                            OpCode::CHECK_EVAL_NO_DEL,
+                            Operand::Reg(nd_reg),
+                            Operand::Reg(obj_reg),
+                            Operand::Reg(key_reg),
+                        ));
+                        ctx.inst(Inst::jmp_if_false(nd_reg, del_label));
+                        let false_idx = ctx.add_constant(Constant::Boolean(false));
+                        ctx.inst(Inst::load_const(Operand::Reg(result_reg), false_idx));
+                        ctx.inst(Inst::jmp(end_label));
+                    }
+                    // 名集未命中（或无探针）：真删对象属性。复制 obj 到临时寄存器执行
+                    // 删除：DELETE_PROP_DYNAMIC 把结果写回 rd 槽，直接用它会把 with
+                    // 对象寄存器覆盖为布尔值。
                     ctx.labels.set_label_pos(del_label, ctx.insts.len());
                     let tmp_reg = ctx.alloc_reg();
                     ctx.inst(Inst::new(OpCode::LOAD_VAR, Operand::Reg(tmp_reg), Operand::Reg(obj_reg), Operand::None));

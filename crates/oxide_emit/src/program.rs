@@ -426,24 +426,24 @@ impl Emitter {
                 Operand::None,
             ));
         }
-        // 辅助合成形参（lex/nodel/const/overlay）恒 2-5 号：带环境的直接 eval
-        // 声明四个绑定与入口 cell（嵌套帧经 upvalue 捕获 cell 来源），预留起点
-        // 抬到 6 并把 next_reg 顶到 6，寄存器分配从 6 号起发放，不与 0-5 号形参
-        // 槽及内置镜像槽相撞。声明先于链预置：预置循环的临时寄存器从 6 号起
-        // 分配。
+        // 辅助合成形参（lex/nodel/const/overlay）恒 3-6 号：带环境的直接 eval
+        // 声明四个绑定与入口 cell（嵌套帧经 upvalue 捕获 cell 来源），0 号是调用
+        // 结果槽、1 号环境、2 号链，预留起点抬到 7 并把 next_reg 顶到 7，寄存器
+        // 分配从 7 号起发放，不与 0-6 号形参槽及内置镜像槽相撞。声明先于链预置：
+        // 预置循环的临时寄存器从 7 号起分配。
         if is_eval_script && has_env {
-            ctx.reserved_reg_start = ctx.reserved_reg_start.max(6);
+            ctx.reserved_reg_start = ctx.reserved_reg_start.max(7);
             self.declare_eval_aux_params(&mut ctx)?;
-            ctx.reserve_reg(5);
+            ctx.reserve_reg(6);
         }
         if is_eval_script && self.eval_with_chain_len > 0 {
             ctx.eval_with_chain_param = Some(crate::EVAL_WITH_CHAIN_PARAM_NAME.to_string());
             self.declare_eval_with_chain_param(&mut ctx)?;
-            // 链合成形参占 1 号寄存器。带环境形态 reserve_reg(5) 已覆盖；仅带链
-            // 无环境（顶层直接 eval）时补预留 1 号，寄存器分配从 2 号起发放，
-            // 链预置的 idx/obj 临时寄存器不与 1 号链形参相撞。
+            // 链合成形参占 2 号寄存器（0 号结果槽、1 号环境槽）。带环境形态
+            // reserve_reg(6) 已覆盖；仅带链无环境（顶层直接 eval）时补预留 0-2 号，
+            // 寄存器分配从 3 号起发放，链预置的 idx/obj 临时寄存器不与链形参相撞。
             if !has_env {
-                ctx.reserve_reg(1);
+                ctx.reserve_reg(2);
             }
             let arr_reg = ctx.eval_with_chain_reg().expect("eval 帧 with 链合成形参寄存器须已声明");
             for i in 0..self.eval_with_chain_len {
@@ -903,15 +903,18 @@ impl Emitter {
 
         let ir = ctx.assemble_ir(
             oxide_ir::ParamLayout {
-                // 顶层模块无父函数：base 恒 0。base 若误含父函数槽偏移，会把模块自身
-                // 低号虚拟寄存器误判为父槽，寄存器分配的恒等约束（identity 约束）
-                // 随之收缩可分配色集并增加 spill。
+                // 带合成形参的 eval 帧：0 号是调用结果槽，形参从 1 号起（param_base=1）。
+                // 顶层模块无父函数时 base 不含父函数槽偏移。
+                base: if ctx.is_eval_script_with_env || ctx.eval_with_chain_param.is_some() {
+                    1
+                } else {
+                    0
+                },
                 // 合成形参使 count 覆盖到最远形参位：带环境的直接 eval 声明六个
                 // 形参（0 环境、1 链、2 lex、3 nodel、4 const、5 overlay），压帧
                 // 实参拷贝按 count 复制实参域写入 0-5 号寄存器。仅带链无环境（顶层
                 // 直接 eval，调用方帧不存在）时链占 1 号、count 2（0 号补 undefined）。
                 // 间接形态无合成形参，count 0。
-                base: 0,
                 count: if ctx.is_eval_script_with_env {
                     6
                 } else if ctx.eval_with_chain_param.is_some() {
@@ -943,13 +946,14 @@ impl Emitter {
     /// - 符号表多一条绑定；不发射指令。
     fn declare_eval_env_param(&self, ctx: &mut CompileCtx) -> Result<(), CompileError> {
         let name = ctx.eval_env_param.as_deref().expect("合成形参名已置位");
-        ctx.scopes.symbols.declare_initialized(name, 0, VariableDeclarationKind::Var)?;
+        ctx.scopes.symbols.declare_initialized(name, 1, VariableDeclarationKind::Var)?;
         Ok(())
     }
 
-    /// 声明四个辅助合成形参（lex 2 号、nodel 3 号、const 4 号、overlay 5 号）
+    /// 声明四个辅助合成形参（lex 3 号、nodel 4 号、const 5 号、overlay 6 号）
     /// 并各分配一个入口 cell：MAKE_CELL_FRESH 把形参寄存器的值放进 cell，
-    /// 嵌套帧经 upvalue 捕获时以 cell 为来源。
+    /// 嵌套帧经 upvalue 捕获时以 cell 为来源。0 号是调用结果槽，1 号环境，
+    /// 2 号链，运行期形参从 1 号起（param_base=1）。
     ///
     /// # 步骤
     /// 1. 符号表作用域 0 依次登记四个绑定（已初始化，非词法）。
@@ -974,18 +978,18 @@ impl Emitter {
                 *$slot = Some(cell_idx);
             }};
         }
-        declare_aux!(crate::EVAL_LEX_PARAM_NAME, 2u32, &mut ctx.eval_lex_cell);
-        declare_aux!(crate::EVAL_NODEL_PARAM_NAME, 3, &mut ctx.eval_nodel_cell);
-        declare_aux!(crate::EVAL_CONST_PARAM_NAME, 4, &mut ctx.eval_const_cell);
-        declare_aux!(crate::EVAL_OVERLAY_PARAM_NAME, 5, &mut ctx.eval_overlay_param_cell);
+        declare_aux!(crate::EVAL_LEX_PARAM_NAME, 3u32, &mut ctx.eval_lex_cell);
+        declare_aux!(crate::EVAL_NODEL_PARAM_NAME, 4, &mut ctx.eval_nodel_cell);
+        declare_aux!(crate::EVAL_CONST_PARAM_NAME, 5, &mut ctx.eval_const_cell);
+        declare_aux!(crate::EVAL_OVERLAY_PARAM_NAME, 6, &mut ctx.eval_overlay_param_cell);
         Ok(())
     }
 
-    /// 声明接收调用方 with 链的合成形参：恒 1 号寄存器（压帧实参拷贝按位置
-    /// 写入，0 号是环境形参槽）。预置循环经 `eval_with_chain_reg` 取回该寄存器。
+    /// 声明接收调用方 with 链的合成形参：恒 2 号寄存器（0 号结果槽、1 号环境槽，
+    /// 压帧实参拷贝按位置写入）。预置循环经 `eval_with_chain_reg` 取回该寄存器。
     fn declare_eval_with_chain_param(&self, ctx: &mut CompileCtx) -> Result<(), CompileError> {
         let name = ctx.eval_with_chain_param.as_deref().expect("合成形参名已置位");
-        ctx.scopes.symbols.declare_initialized(name, 1, VariableDeclarationKind::Var)?;
+        ctx.scopes.symbols.declare_initialized(name, 2, VariableDeclarationKind::Var)?;
         Ok(())
     }
 }

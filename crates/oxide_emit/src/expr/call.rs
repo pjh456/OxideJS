@@ -689,12 +689,15 @@ impl Emitter {
                 })
                 .collect::<Vec<_>>()
         };
-        let mut writeback = self.materialize_eval_entries(strip_scope(frame_entries), dst_reg, ctx);
+        let (mut writeback, e1_container) =
+            self.materialize_eval_entries(strip_scope(frame_entries), dst_reg, None, ctx);
         let block_reg = if block_entries.is_empty() {
             None
         } else {
             let r = ctx.alloc_reg();
-            writeback.extend(self.materialize_eval_entries(strip_scope(block_entries), r, ctx));
+            let (block_writeback, _) =
+                self.materialize_eval_entries(strip_scope(block_entries), r, Some(e1_container), ctx);
+            writeback.extend(block_writeback);
             Some(r)
         };
         // 继承的宿主顶层 var 不进环境对象，eval 写回落全局对象；调用返回后从全局
@@ -705,8 +708,8 @@ impl Emitter {
         }
         // 词法名集数组进 lex 合成形参寄存器：撞词法检查与快照成员探测的扫描素材。
         self.emit_eval_name_array(lex_reg, &lexical_names, ctx);
-        // nodel/const 寄存器承载环境对象物化挂出的同对象（帧级数组/映射），嵌套
-        // eval 经寄存器就地并集刷新对外层可见；E1 未挂（帧级无该类名）时寄存器
+        // nodel/const 寄存器承载环境对象物化挂出的同对象（@@nodel 容器/@@const 映射），
+        // 嵌套 eval 经寄存器就地并集刷新对外层可见；E1 未挂（帧级无该类名）时寄存器
         // 为 undefined，内层探测与写门宽容。
         let fetch_obj_prop = |obj: u32, key: &str, dst: u32, ctx: &mut CompileCtx| {
             let key_reg = ctx.alloc_reg();
@@ -714,8 +717,8 @@ impl Emitter {
             ctx.inst(Inst::load_const(Operand::Reg(key_reg), key_idx));
             ctx.inst(Inst::new(OpCode::GET_PROP, Operand::Reg(obj), Operand::Reg(dst), Operand::Reg(key_reg)));
         };
-        fetch_obj_prop(dst_reg, "nodel", nodel_reg, ctx);
-        fetch_obj_prop(dst_reg, "const", const_reg, ctx);
+        fetch_obj_prop(dst_reg, "@@nodel", nodel_reg, ctx);
+        fetch_obj_prop(dst_reg, "@@const", const_reg, ctx);
         // 声明 overlay：本次 eval 的 var/函数声明追加落点，NEW_OBJECT 新建。
         ctx.inst(Inst::new(OpCode::NEW_OBJECT, Operand::Reg(overlay_reg), Operand::None, Operand::None));
         Ok(EvalEnvMaterialized {
@@ -798,7 +801,7 @@ impl Emitter {
     }
 
     /// 把一组 eval 环境条目物化成对象：NEW_OBJECT 键常量表一次预建 shape，逐条目
-    /// SET_PROP_BATCH 写值，构建写回名单并挂 @@eval_const 隐藏属性。
+    /// SET_PROP_BATCH 写值，构建写回名单并挂 @@const 与 @@nodel 协议属性。
     ///
     /// # 步骤
     /// 1. 值来源按绑定类别分流：继承条目优先读 upvalue cell 现值（TDZ 交给 cell
@@ -809,20 +812,21 @@ impl Emitter {
     ///    不低于 reserved_reg_start 且已初始化者入列；cell 条目由调用点读回进
     ///    cell（TDZ 哨兵守卫），物化侧对已初始化 cell 条目读 cell 现值，读回写
     ///    cell 无副作用。
-    /// 3. const 名集非空时建 @@eval_const 对象（名 → true）挂目标对象隐藏属性：
-    ///    eval 帧动态写路径命中对象且名在集内抛 TypeError（node 的
-    ///    Assignment to constant variable）。链对象不携该属性，写侧检查经 nullish
-    ///    跳过。
-    /// 4. 名集非空时建 @@eval_no_del 名字集数组挂目标对象隐藏属性：eval 帧内
-    ///    delete 命中名集空操作返回 false 且属性保留（node 对调用方帧绑定是上下文
-    ///    槽，delete 空操作、值保留）。帧级与块级对象各挂各的。
+    /// 3. const 名映射建 @@const 对象（名 → true）挂目标对象协议属性：eval 帧
+    ///    动态写路径命中对象且名在集内抛 TypeError（node 的 Assignment to constant
+    ///    variable）。
+    /// 4. 删除保护名集容器：shared_nodel 给定时本对象条目名并入该容器，容器挂
+    ///    对象 @@nodel 属性（块对象与 E1 共用同一容器，delete 探针的容器同一性
+    ///    检查命中）；缺省时新建数组挂 @@nodel。eval 帧内 delete 命中容器名集空
+    ///    操作返回 false 且属性保留（node 对调用方帧绑定是上下文槽，delete 空
+    ///    操作、值保留）。返回（写回名单，容器寄存器）。
     ///
     /// # 副作用
-    /// 指令流追加 NEW_OBJECT + 逐条目 SET_PROP_BATCH（+ @@eval_const 与
-    /// @@eval_no_del 序列）；目标寄存器由调用方给定。
+    /// 指令流追加 NEW_OBJECT + 逐条目 SET_PROP_BATCH（+ @@const 与 @@nodel 序列）；
+    /// 目标寄存器由调用方给定。
     fn materialize_eval_entries(
-        &self, entries: Vec<EvalMaterializeEntry>, dst_reg: u32, ctx: &mut CompileCtx,
-    ) -> Vec<EvalWritebackEntry> {
+        &self, entries: Vec<EvalMaterializeEntry>, dst_reg: u32, shared_nodel: Option<u32>, ctx: &mut CompileCtx,
+    ) -> (Vec<EvalWritebackEntry>, u32) {
         let const_names: Vec<String> = entries
             .iter()
             .filter(|(_, _, _, _, _, _, is_const)| *is_const)
@@ -894,42 +898,33 @@ impl Emitter {
                 writeback.push((key_idxs[i] as u16, reg, cell_idx, dst_reg, uv_pos.map(|p| p as u16), false));
             }
         }
-        // nodel 保护名集挂命中对象普通属性：eval 帧内 delete 命中名集时空操作返回
-        // false 且属性保留（node 对调用方帧绑定是上下文槽，delete 空操作、值保留），
-        // 写回读现值无副作用。eval 帧自有声明不进调用方物化，不在集内，delete 照常。
-        if !no_del_names.is_empty() {
-            let arr_reg = ctx.alloc_reg();
-            ctx.inst(Inst::new(
-                OpCode::NEW_ARRAY,
-                Operand::Reg(arr_reg),
-                Operand::Imm(no_del_names.len() as u16),
-                Operand::None,
-            ));
-            for (i, name) in no_del_names.iter().enumerate() {
-                let val_reg = ctx.alloc_reg();
-                let name_idx = ctx.add_constant(Constant::String(name.clone()));
-                ctx.inst(Inst::load_const(Operand::Reg(val_reg), name_idx));
-                let idx_reg = ctx.alloc_reg();
-                let idx_const = ctx.add_constant(Constant::Int(i as i32));
-                ctx.inst(Inst::load_const(Operand::Reg(idx_reg), idx_const));
-                ctx.inst(Inst::new(
-                    OpCode::SET_ELEM,
-                    Operand::Reg(arr_reg),
-                    Operand::Reg(idx_reg),
-                    Operand::Reg(val_reg),
-                ));
+        // 删除保护名集容器：共享容器给定时并入本对象条目名（块对象与 E1 共用），
+        // 缺省新建数组。eval 帧内 delete 命中容器名集时空操作返回 false 且属性
+        // 保留（node 对调用方帧绑定是上下文槽，delete 空操作、值保留），写回读
+        // 现值无副作用。eval 帧自有声明不进调用方物化，不在集内，delete 照常。
+        let container_reg = match shared_nodel {
+            Some(shared) => {
+                if !no_del_names.is_empty() {
+                    self.emit_eval_union_array(shared, &no_del_names, ctx);
+                }
+                shared
             }
-            let key_reg = ctx.alloc_reg();
-            let no_del_key_idx = ctx.add_constant(Constant::String("nodel".to_string()));
-            ctx.inst(Inst::load_const(Operand::Reg(key_reg), no_del_key_idx));
-            ctx.inst(Inst::new(
-                OpCode::SET_PROP_DYNAMIC,
-                Operand::Reg(dst_reg),
-                Operand::Reg(key_reg),
-                Operand::Reg(arr_reg),
-            ));
-        }
-        // const 名映射挂命中对象普通属性 const：const 名 → true 的映射对象。
+            None => {
+                let arr = ctx.alloc_reg();
+                self.emit_eval_name_array(arr, &no_del_names, ctx);
+                arr
+            }
+        };
+        let key_reg = ctx.alloc_reg();
+        let no_del_key_idx = ctx.add_constant(Constant::String("@@nodel".to_string()));
+        ctx.inst(Inst::load_const(Operand::Reg(key_reg), no_del_key_idx));
+        ctx.inst(Inst::new(
+            OpCode::SET_PROP_DYNAMIC,
+            Operand::Reg(dst_reg),
+            Operand::Reg(key_reg),
+            Operand::Reg(container_reg),
+        ));
+        // const 名映射挂命中对象协议属性 @@const：const 名 → true 的映射对象。
         if !const_names.is_empty() {
             let map_key_idxs: Vec<u32> = const_names
                 .iter()
@@ -944,7 +939,7 @@ impl Emitter {
                 ctx.inst(Inst::set_prop_batch(Operand::Reg(map_reg), Operand::Reg(true_reg), i as u16));
             }
             let key_reg = ctx.alloc_reg();
-            let const_key_idx = ctx.add_constant(Constant::String("const".to_string()));
+            let const_key_idx = ctx.add_constant(Constant::String("@@const".to_string()));
             ctx.inst(Inst::load_const(Operand::Reg(key_reg), const_key_idx));
             ctx.inst(Inst::new(
                 OpCode::SET_PROP_DYNAMIC,
@@ -953,7 +948,7 @@ impl Emitter {
                 Operand::Reg(map_reg),
             ));
         }
-        writeback
+        (writeback, container_reg)
     }
 
     /// 直接 eval 调用点的调用方 with 链打包：把调用点 with 栈各层域对象按栈序
@@ -1205,7 +1200,8 @@ impl Emitter {
                 })
                 .collect();
             block_entries.sort_by(|a, b| a.0.cmp(&b.0));
-            writeback.extend(self.materialize_eval_entries(block_entries, r, ctx));
+            let (block_writeback, _) = self.materialize_eval_entries(block_entries, r, Some(nodel_reg), ctx);
+            writeback.extend(block_writeback);
             block_reg = Some(r);
         }
         Ok(EvalEnvMaterialized {

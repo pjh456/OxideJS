@@ -87,9 +87,9 @@ pub fn eval_with_form<H: VmHost>(
                 _ => global,
             };
             // 六个隐藏值经实参域按位置传入：动态脚本的 n_args=6，压帧实参拷贝把
-            // 环境对象写入 0 号合成形参、链数组 1 号、lex 2 号、nodel 3 号、
-            // const 4 号、overlay 5 号。间接调用形态六者恒 undefined，实参域传
-            // undefined 与既有形参补位语义一致。
+            // 环境对象写入 1 号合成形参、链数组 2 号、lex 3 号、nodel 4 号、
+            // const 5 号、overlay 6 号（0 号是调用结果槽）。间接调用形态六者恒
+            // undefined，实参域传 undefined 与既有形参补位语义一致。
             let call_args: [JsValue; 6] = [caller_env, with_chain, lex_names, nodel_names, const_map, overlay];
             match vm.call_function_sync(func, this_val, &call_args) {
                 Ok(val) => NativeResult::Ok(val),

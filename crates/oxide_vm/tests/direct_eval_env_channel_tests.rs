@@ -18,7 +18,7 @@
 //! 串物化，内层读取按 TDZ 语义抛 ReferenceError；var 名仍经 tier 名集排除
 //! 回退全局解析；with 交叉形态同判。
 //! delete 与写回：调用方物化条目（var/let/TDZ/块级/继承）的 delete
-//! 是空操作（false）且值保留（@@eval_no_del 保护名集，嵌套路径并入 eval 帧
+//! 是空操作（false）且值保留（@@nodel 保护名集容器，嵌套路径并入 eval 帧
 //! 上下文槽等价名）；eval 自有 var/函数 delete 真删（varEnv 移除口径，带环境
 //! 帧清局部寄存器）；eval 自有 let 与块级 let 不可删；嵌套 eval 写回覆盖
 //! cell 条目（eval 帧块级 let 被内层闭包捕获的写回流）。
@@ -1073,6 +1073,39 @@ fn delete_with_property_still_true() {
     // node：with 对象属性可配置，delete 真删返回 true；调用方同名 var 不受影响。
     let source = "(function(){ var x = 1; with ({x: 5}) { return eval('delete x') + '/' + x; } })()";
     assert_str(&run_str(source), "true/1", source);
+}
+
+// ── 协议属性 @@ 前缀改名回归：裸名绑定不再被协议属性遮蔽 ──
+
+#[test]
+fn eval_reads_caller_nodel_binding_returns_value() {
+    // node：调用方 var nodel 是普通绑定，eval 读取返回原值，不再是删除保护名集
+    // 数组（协议属性改 @@nodel 后裸名 nodel 不再被物化覆写）。
+    let source = "(function(){ var nodel = 7; return eval('nodel'); })()";
+    assert_str(&run_str(source), "7", source);
+}
+
+#[test]
+fn eval_reads_caller_nodel_binding_after_with() {
+    // with 链形态同判：调用方 var nodel 读取返回原值。
+    let source = "(function(){ var nodel = 7; with ({k: 1}) { return eval('nodel'); } })()";
+    assert_str(&run_str(source), "7", source);
+}
+
+#[test]
+fn with_forged_nodel_array_cannot_block_delete() {
+    // node：用户 with 对象伪造 @@nodel 数组与 eval 帧 nodel 容器不同一，探针不
+    // 扫描，delete 真删对象属性返回 true。
+    let source = "(function(){ var pad = 1; with ({'@@nodel': ['x'], x: 5}) { return eval('delete x'); } })()";
+    assert_str(&run_str(source), "true", source);
+}
+
+#[test]
+fn chain_block_let_shares_e1_nodel_container() {
+    // node：链内形态块级 let 并入 E1 名称集合容器（共用 @@nodel），delete 空操作
+    // false 且值保留；块对象与 E1 容器同一性成立。
+    let source = "(function(){ var pad = 1; with ({k: 1}) { let B = 2; return eval('delete B') + '/' + B; } })()";
+    assert_str(&run_str(source), "false/2", source);
 }
 
 // ── delete 与 eval 自有声明：var/函数可删（varEnv 移除），let 不可删 ──

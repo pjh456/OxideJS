@@ -886,11 +886,12 @@ define_opcodes! {
     CHECK_VAR_LEX_COLLISION_ENV = 0xF7 => "CHECK_VAR_LEX_COLLISION_ENV",
         def = None, uses = [SlotSpec::Slot(Slot::Rd)],
         pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
-    // 直接 eval 删除保护检查：rd = 结果寄存器，a = 环境对象寄存器，b = 键寄存器。
-    // 运行期读环境对象隐藏属性 @@eval_no_del 的名字集数组（调用方帧绑定的物化快照），
-    // 线性扫描键名，命中写 true——eval 帧内 delete 命中名集时空操作返回 false 且属性
-    // 保留（node 对调用方帧绑定是上下文槽，delete 空操作）；未命中写 false。环境对象
-    // 非对象、属性缺失（用户 with 对象或旧编译产物）与非数组值宽容写 false。
+    // 直接 eval 删除保护检查：rd = 结果寄存器，a = 命中对象寄存器，b = 键寄存器。
+    // 运行期读命中对象 @@nodel 协议属性（调用方帧绑定物化挂出的名字集容器），与
+    // eval 帧 nodel 合成形参槽（4 号寄存器）同一对象时线性扫描键名，命中写 true
+    // ——eval 帧内 delete 命中名集时空操作返回 false 且属性保留（node 对调用方帧
+    // 绑定是上下文槽，delete 空操作）；未命中或容器不同一（用户 with 对象与伪造
+    // 数组）写 false。命中对象非对象、属性缺失与非数组值宽容写 false。
     CHECK_EVAL_NO_DEL = 0xF8 => "CHECK_EVAL_NO_DEL",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
         pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
