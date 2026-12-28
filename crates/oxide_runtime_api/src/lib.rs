@@ -75,7 +75,8 @@ pub use coercion::{
 };
 pub use host::{
     EvalCallForm, HostAtomics, HostBroadcast, HostCalls, HostCoercion, HostDynamicCompile, HostErrors, HostKernel,
-    HostProperties, HostRegisters, HostSymbols, HostValues, ModuleEvalState, ProtoKind, ShapeNode, VmHost,
+    HostProperties, HostRegisters, HostSymbols, HostValues, ModuleEvalState, ModuleRecord, ModuleStatus, ProtoKind,
+    ShapeNode, VmHost,
 };
 pub use native_result::{
     arraylike_get, create_new_array, engine_error, from_engine_error, is_callable, is_constructor_value, recv_reg,

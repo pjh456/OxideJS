@@ -10,9 +10,9 @@ use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
 use oxide_runtime_api::error::BuiltinError;
 use oxide_runtime_api::module_ns::{
     entry_index, install_ns_table, ns_attrs, ns_table_ptr, push_entry, push_uninitialized_entry,
-    push_var_initialized_entry, DeferredNsState, ModuleNsOrigin, ModuleNsState, TO_STRING_TAG_SYMBOL_ID,
+    push_var_initialized_entry, DeferredNsState, ModuleNsOrigin, ModuleNsState, ModuleNsTable, TO_STRING_TAG_SYMBOL_ID,
 };
-use oxide_runtime_api::{recv_reg, to_string, NativeResult, VmHost};
+use oxide_runtime_api::{recv_reg, to_string, ModuleRecord, ModuleStatus, NativeResult, VmHost};
 use oxide_types::object::{JsObject, PropAttributes, PropMetaEntry};
 use oxide_types::private_key::encode_symbol_key;
 use oxide_types::value::JsValue;
@@ -553,6 +553,31 @@ pub fn module_seal<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     NativeResult::Ok(ns_val)
 }
 
+/// 从模块命名空间条目表读取字符串导出名快照，歧义条目不计入。
+fn export_name_snapshot(table: &ModuleNsTable, lookup: impl Fn(u32) -> Option<String>) -> Vec<String> {
+    table
+        .entries
+        .iter()
+        .filter(|entry| !matches!(entry.origin, ModuleNsOrigin::Ambiguous))
+        .filter_map(|entry| lookup(entry.name_si))
+        .collect()
+}
+
+/// 读取模块命名空间的字符串导出名快照。
+pub fn module_ns_export_snapshot<H: VmHost>(vm: &mut H, namespace: JsValue) -> Vec<String> {
+    if !namespace.is_object() {
+        return Vec::new();
+    }
+    // SAFETY: 调用方传入命名空间对象，条目表归该对象的 native_data 持有。
+    let obj = unsafe { &*namespace.as_js_object_ptr() };
+    let table = ns_table_ptr(obj);
+    if table.is_null() {
+        return Vec::new();
+    }
+    // SAFETY: table 指向该命名空间对象的条目表，读取期间不搬移。
+    export_name_snapshot(unsafe { &*table }, |si| vm.perm_lookup(si).map(str::to_string))
+}
+
 /// `__moduleEval(fn, path)`：求值依赖模块（fn 为编译期 CREATE_CLOSURE 的函数对象，
 /// path 为模块规范路径），返回其命名空间。有状态：per-module 状态按 path 键防双求值。
 ///
@@ -594,15 +619,44 @@ pub fn module_eval<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         return match vm.promise_settled_value(promise) {
             Some((true, value)) => {
                 vm.set_module_eval_state(&path, true, value);
+                let export_names = module_ns_export_snapshot(vm, value);
+                vm.set_module_record(
+                    &path,
+                    ModuleRecord {
+                        namespace: value,
+                        error: None,
+                        export_names,
+                        status: ModuleStatus::Evaluated,
+                    },
+                );
                 NativeResult::Ok(value)
             }
             Some((false, reason)) => {
                 let text = to_string(reason);
-                NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &text.to_string()))
+                let error = oxide_runtime_api::error::create_from_text(vm, &text.to_string());
+                vm.set_module_record(
+                    &path,
+                    ModuleRecord {
+                        namespace: promise,
+                        error: Some(error),
+                        export_names: Vec::new(),
+                        status: ModuleStatus::Error,
+                    },
+                );
+                NativeResult::Err(error)
             }
             None => NativeResult::Ok(promise),
         };
     }
+    vm.set_module_record(
+        &path,
+        ModuleRecord {
+            namespace: JsValue::undefined(),
+            error: None,
+            export_names: Vec::new(),
+            status: ModuleStatus::Linking,
+        },
+    );
     // 置位标记，调用返回后无条件还原（异常展开亦不残留）。
     let saved = vm.evaluating_module();
     vm.set_evaluating_module(Some(fn_val));
@@ -613,10 +667,32 @@ pub fn module_eval<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
                 vm.set_module_eval_state(&path, false, v);
             } else {
                 vm.set_module_eval_state(&path, true, v);
+                let export_names = module_ns_export_snapshot(vm, v);
+                vm.set_module_record(
+                    &path,
+                    ModuleRecord {
+                        namespace: v,
+                        error: None,
+                        export_names,
+                        status: ModuleStatus::Evaluated,
+                    },
+                );
             }
             NativeResult::Ok(v)
         }
-        Err(e) => NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e.to_string())),
+        Err(e) => {
+            let error = oxide_runtime_api::error::create_from_text(vm, &e.to_string());
+            vm.set_module_record(
+                &path,
+                ModuleRecord {
+                    namespace: JsValue::undefined(),
+                    error: Some(error),
+                    export_names: Vec::new(),
+                    status: ModuleStatus::Error,
+                },
+            );
+            NativeResult::Err(error)
+        }
     };
     vm.set_evaluating_module(saved);
     result
@@ -787,4 +863,38 @@ pub fn module_source_object<H: VmHost>(vm: &mut H, _args: &[u8]) -> NativeResult
         return NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e.to_string()));
     }
     NativeResult::Ok(JsValue::from_js_object(obj))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{export_name_snapshot, ModuleNsOrigin, ModuleNsState, ModuleNsTable};
+    use oxide_runtime_api::module_ns::ModuleNsEntry;
+    use oxide_types::value::JsValue;
+
+    #[test]
+    fn export_name_snapshot_skips_ambiguous_entries() {
+        let table = ModuleNsTable {
+            entries: vec![
+                ModuleNsEntry {
+                    name_si: 7,
+                    origin: ModuleNsOrigin::Local,
+                    state: ModuleNsState::Value {
+                        value: JsValue::undefined(),
+                        initialized: true,
+                    },
+                },
+                ModuleNsEntry {
+                    name_si: 8,
+                    origin: ModuleNsOrigin::Ambiguous,
+                    state: ModuleNsState::Cell(std::ptr::null_mut()),
+                },
+            ],
+            deferred: None,
+        };
+
+        assert_eq!(
+            export_name_snapshot(&table, |si| (si == 7).then(|| si.to_string())),
+            vec!["7".to_string()]
+        );
+    }
 }

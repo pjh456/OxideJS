@@ -176,6 +176,12 @@ impl Vm {
         for state in self.module_eval_states.values() {
             f(RootGroup::ModuleEvalStates, state.namespace);
         }
+        for record in self.module_registry.values() {
+            f(RootGroup::ModuleEvalStates, record.namespace);
+            if let Some(error) = record.error {
+                f(RootGroup::ModuleEvalStates, error);
+            }
+        }
         // WrappedFunction 保活表（影子 realm 侧）：原函数是 GC 根，漏根 →
         // 影子 GC 回收 → WrappedFunction 持悬垂引用。
         for &value in &self.shadow_keepalive {

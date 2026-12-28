@@ -8,13 +8,14 @@ use oxide_builtins_host::host::HostError;
 use oxide_builtins_host::message_value::MessageValue;
 use oxide_kernel::KernelCore;
 use oxide_kernel::SharedBuffer;
+use oxide_runtime_api::module_ns::{ns_table_ptr, ModuleNsOrigin};
 use oxide_runtime_api::{EvalCallForm, HostKernel, HostProperties, ModuleEvalState, ProtoKind, ShapeNode};
 use oxide_types::error::VmError;
 use oxide_types::mem::P;
 use oxide_types::object::{Cell, JsObject, PropAttributes};
 use oxide_types::value::JsValue;
 
-use super::Vm;
+use super::{ModuleRecord, ModuleStatus, Vm};
 use crate::PropOps;
 
 impl oxide_runtime_api::HostRegisters for Vm {
@@ -497,6 +498,31 @@ impl oxide_runtime_api::HostCalls for Vm {
     fn set_module_eval_state(&mut self, path: &str, evaluated: bool, namespace: JsValue) {
         self.module_eval_states
             .insert(path.to_string(), ModuleEvalState { evaluated, namespace });
+        let mut record = self.module_registry.remove(path).unwrap_or(ModuleRecord {
+            namespace: JsValue::undefined(),
+            error: None,
+            export_names: Vec::new(),
+            status: ModuleStatus::Linking,
+        });
+        record.namespace = namespace;
+        record.status = if evaluated { ModuleStatus::Evaluated } else { ModuleStatus::Evaluating };
+        self.module_registry.insert(path.to_string(), record);
+    }
+    fn get_module_record(&self, path: &str) -> Option<ModuleRecord> {
+        self.module_registry.get(path).cloned()
+    }
+    fn set_module_record(&mut self, path: &str, record: ModuleRecord) {
+        self.module_registry.insert(path.to_string(), record);
+    }
+    fn set_module_record_status(&mut self, path: &str, status: ModuleStatus) {
+        let mut record = self.module_registry.remove(path).unwrap_or(ModuleRecord {
+            namespace: JsValue::undefined(),
+            error: None,
+            export_names: Vec::new(),
+            status: ModuleStatus::Linking,
+        });
+        record.status = status;
+        self.module_registry.insert(path.to_string(), record);
     }
     fn ensure_deferred_ns_evaluation(&mut self, obj: &JsObject, key_si: Option<u32>) -> Result<(), VmError> {
         // 非 deferred module namespace 直接 no-op（热路径零成本）。
@@ -541,25 +567,31 @@ impl oxide_runtime_api::HostCalls for Vm {
         }
         // 提升求值过的 TLA 模块：per-module 状态已结算（或结算中），直接取缓存
         // 命名空间，防 `evaluate_module_async` 重跑模块函数（双求值）。
-        if let Some(ms) = self.get_module_eval_state(&state.path) {
+        let path = state.path.clone();
+        if let Some(ms) = self.get_module_eval_state(&path) {
             if ms.evaluated {
                 state.namespace = ms.namespace;
                 state.evaluated = true;
+                self.sync_module_record_exports(&path, ms.namespace);
                 return Ok(());
             }
             if let Some((true, value)) = self.promise_settled_value(ms.namespace) {
-                self.set_module_eval_state(&state.path, true, value);
+                self.set_module_eval_state(&path, true, value);
                 state.namespace = value;
                 state.evaluated = true;
+                self.sync_module_record_exports(&path, value);
                 return Ok(());
             }
             // pending 且未结算：落入下方正常求值（聚合 gate 后不应发生，兜底）。
         }
+        self.set_module_record_status(&path, ModuleStatus::Evaluating);
         // EvaluateSync：调依赖模块函数（异步驱动到静止），缓存结果命名空间或失败错误。
         match self.evaluate_module_async(state.module) {
             Ok(ns) => {
                 state.namespace = ns;
                 state.evaluated = true;
+                self.set_module_eval_state(&path, true, ns);
+                self.sync_module_record_exports(&path, ns);
             }
             Err(text) => {
                 // 原错误值经 uncaught 侧通道取走存入状态盒，并还原侧通道供
@@ -568,6 +600,7 @@ impl oxide_runtime_api::HostCalls for Vm {
                 state.error = exc;
                 state.evaluated = true;
                 self.last_uncaught_value = exc;
+                self.set_module_record_error(&path, exc);
                 return Err(text);
             }
         }
@@ -584,6 +617,44 @@ impl oxide_runtime_api::HostCalls for Vm {
     }
     fn construct_ctor_nt(&mut self, ctor: JsValue, new_target: JsValue, args: &[JsValue]) -> Result<JsValue, JsValue> {
         Vm::construct_with(self, ctor, new_target, args)
+    }
+}
+
+impl Vm {
+    fn set_module_record_error(&mut self, path: &str, error: Option<JsValue>) {
+        let mut record = self.module_registry.remove(path).unwrap_or(ModuleRecord {
+            namespace: JsValue::undefined(),
+            error: None,
+            export_names: Vec::new(),
+            status: ModuleStatus::Linking,
+        });
+        record.error = error;
+        record.status = ModuleStatus::Error;
+        self.module_registry.insert(path.to_string(), record);
+    }
+
+    fn sync_module_record_exports(&mut self, path: &str, namespace: JsValue) {
+        if !namespace.is_object() {
+            return;
+        }
+        let obj = unsafe { &*namespace.as_js_object_ptr() };
+        if !obj.is_module_namespace() {
+            return;
+        }
+        let table = ns_table_ptr(obj);
+        if table.is_null() {
+            return;
+        }
+        // SAFETY: 条目表归命名空间对象的 native_data 持有，求值期间不搬移。
+        let entries = unsafe { &(*table).entries };
+        let export_names: Vec<String> = entries
+            .iter()
+            .filter(|entry| !matches!(entry.origin, ModuleNsOrigin::Ambiguous))
+            .filter_map(|entry| self.perm_lookup(entry.name_si).map(str::to_string))
+            .collect();
+        if let Some(record) = self.module_registry.get_mut(path) {
+            record.export_names = export_names;
+        }
     }
 }
 

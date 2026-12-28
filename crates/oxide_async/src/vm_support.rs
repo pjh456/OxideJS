@@ -209,6 +209,7 @@ impl Vm {
             last_uncaught_value: None,
             evaluating_module: None,
             module_eval_states: std::collections::HashMap::new(),
+            module_registry: std::collections::HashMap::new(),
             pending_length_exception: None,
             pending_exception: None,
             pending_error_kind: None,
@@ -400,6 +401,7 @@ impl Vm {
             last_uncaught_value: None,
             evaluating_module: None,
             module_eval_states: std::collections::HashMap::new(),
+            module_registry: std::collections::HashMap::new(),
             pending_length_exception: None,
             pending_exception: None,
             pending_error_kind: None,
@@ -675,9 +677,10 @@ impl Vm {
         // 池回收后残留将悬垂。
         self.last_uncaught_value = None;
         self.pending_length_exception = None;
-        // per-module 求值状态持 session 对象指针（命名空间/promise）：执行期状态，
+        // 模块状态与记录持 session 对象指针（命名空间/promise/错误值）：执行期状态，
         // 跨 run/reset 不保留，残留将悬垂。
         self.module_eval_states.clear();
+        self.module_registry.clear();
         self.pending_exception = None;
         self.pending_error_kind = None;
         self.pending_completion = None;

@@ -50,6 +50,24 @@ pub struct ModuleEvalState {
     pub namespace: JsValue,
 }
 
+/// 模块记录求值状态。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModuleStatus {
+    Linking,
+    Evaluating,
+    Evaluated,
+    Error,
+}
+
+/// 模块记录：按规范路径保存求值结果，供后续导入直接读取。
+#[derive(Clone, Debug)]
+pub struct ModuleRecord {
+    pub namespace: JsValue,
+    pub error: Option<JsValue>,
+    pub export_names: Vec<String>,
+    pub status: ModuleStatus,
+}
+
 /// 内建对象种类：session builtin world 中 builtins 读取的原型与构造器槽位。
 ///
 /// 变体与 builtin world 字段一一对应，仅覆盖 builtins 实际读取的槽位；

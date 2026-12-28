@@ -20,7 +20,7 @@ use crate::native::NativeFn;
 use crate::realm::Realm;
 use crate::vm_state::{IterState, ProfilingState, SampleState};
 use oxide_kernel::kernel::{KernelCore, KernelSession};
-use oxide_runtime_api::ModuleEvalState;
+pub use oxide_runtime_api::{ModuleEvalState, ModuleRecord, ModuleStatus};
 use oxide_types::error::JsErrorKind;
 use oxide_types::object::{Cell, JsObject, JsString, NativeFnPtr};
 use oxide_types::private_key::INT_KEY_COUNT;
@@ -46,6 +46,8 @@ pub use frames::{CallFrame, Completion, ForInIter, FrameContinuation, TryHandler
 pub use inline::InlineSyncState;
 pub use oxide_heap::session_gc::RootGroup;
 pub use tables::TableGen;
+
+pub type ModuleRegistry = HashMap<String, ModuleRecord>;
 
 /// 原型链解析深度上限：防超长或成环的原型链把属性查找拖入无界循环。
 pub const MAX_PROTO_CHAIN_DEPTH: usize = 1024;
@@ -311,6 +313,9 @@ pub struct Vm {
     /// 已求值命名空间，为假时 `namespace` 承载启动中的 capability promise。
     /// 生命周期与 Vm 同消亡：`full_reset` 清空。
     pub module_eval_states: std::collections::HashMap<String, ModuleEvalState>,
+    /// 模块记录注册表（键 = 模块规范路径）：保存命名空间、错误值、导出名快照与求值
+    /// 状态。记录内的 JsValue 由 `ModuleEvalStates` 根组登记，`full_reset` 清表。
+    pub module_registry: ModuleRegistry,
     /// 数组 length define 强转期用户代码抛出的原始异常：与 `last_uncaught_value`
     /// 分离，避免入口误取其它操作忽略调用残留的值。仅 `define_array_length` 写入，
     /// 由 Object/Reflect define 入口消费。
@@ -829,8 +834,12 @@ impl Vm {
 
 #[cfg(test)]
 mod tests {
-    use super::{canonical_index_of, canonical_index_units};
+    use super::{canonical_index_of, canonical_index_units, ModuleRecord, ModuleStatus, Vm};
+    use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
+    use oxide_runtime_api::HostCalls;
+    use oxide_types::object::JsObject;
     use oxide_types::private_key::INT_KEY_COUNT;
+    use oxide_types::value::JsValue;
 
     fn units_of(s: &str) -> Vec<u16> {
         s.chars().map(|c| c as u16).collect()
@@ -866,5 +875,51 @@ mod tests {
         assert_eq!(canonical_index_units(&units_of("-1")), None);
         assert_eq!(canonical_index_units(&units_of("1.5")), None);
         assert_eq!(canonical_index_units(&[]), None);
+    }
+
+    #[test]
+    fn module_record_covers_linking_evaluating_evaluated_and_error() {
+        let mut vm = Vm::new();
+        vm.set_module_record_status("p", ModuleStatus::Linking);
+        assert_eq!(vm.get_module_record("p").unwrap().status, ModuleStatus::Linking);
+
+        vm.set_module_eval_state("p", false, JsValue::undefined());
+        assert_eq!(vm.get_module_record("p").unwrap().status, ModuleStatus::Evaluating);
+
+        vm.set_module_eval_state("p", true, JsValue::undefined());
+        assert_eq!(vm.get_module_record("p").unwrap().status, ModuleStatus::Evaluated);
+
+        vm.set_module_record_status("p", ModuleStatus::Error);
+        assert_eq!(vm.get_module_record("p").unwrap().status, ModuleStatus::Error);
+    }
+
+    #[test]
+    fn module_registry_values_are_roots_and_full_reset_clears_them() {
+        let mut vm = Vm::new();
+        vm.collect_session_gc();
+        let baseline = vm.session_object_count();
+        let namespace = vm.alloc_object(JsObject::new_empty(EMPTY_SHAPE_ID, JsValue::null()));
+        let error = vm.alloc_object(JsObject::new_empty(EMPTY_SHAPE_ID, JsValue::null()));
+        let namespace_value = JsValue::from_js_object(namespace);
+        let error_value = JsValue::from_js_object(error);
+        vm.set_module_record(
+            "p",
+            ModuleRecord {
+                namespace: namespace_value,
+                error: Some(error_value),
+                export_names: vec!["x".to_string()],
+                status: ModuleStatus::Error,
+            },
+        );
+
+        vm.collect_session_gc();
+        assert_eq!(vm.session_object_count(), baseline + 2);
+        let record = vm.get_module_record("p").unwrap();
+        assert_eq!(record.namespace.as_js_object_ptr(), namespace);
+        assert_eq!(record.error.unwrap().as_js_object_ptr(), error);
+
+        vm.full_reset();
+        assert!(vm.get_module_record("p").is_none());
+        assert!(vm.get_module_eval_state("p").is_none());
     }
 }

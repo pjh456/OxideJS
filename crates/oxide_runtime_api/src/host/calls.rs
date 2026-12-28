@@ -4,7 +4,7 @@ use oxide_types::error::VmError;
 use oxide_types::object::JsObject;
 use oxide_types::value::JsValue;
 
-use super::ModuleEvalState;
+use super::{ModuleEvalState, ModuleRecord, ModuleStatus};
 
 /// 调用基础设施：调用、构造、模块求值、异常槽。
 pub trait HostCalls {
@@ -33,6 +33,12 @@ pub trait HostCalls {
     /// 置 per-module 求值状态（键 = 模块规范路径）：`evaluated` 为真时
     /// `namespace` 为命名空间，为假时 `namespace` 承载 capability promise。
     fn set_module_eval_state(&mut self, path: &str, evaluated: bool, namespace: JsValue);
+    /// 读模块记录（键 = 模块规范路径）：`None` 表示本 VM 尚未登记该模块。
+    fn get_module_record(&self, path: &str) -> Option<ModuleRecord>;
+    /// 写模块记录（键 = 模块规范路径），整体替换命名空间、错误值、导出名快照与状态。
+    fn set_module_record(&mut self, path: &str, record: ModuleRecord);
+    /// 只改模块记录状态；记录不存在时以空命名空间与空导出名创建。
+    fn set_module_record_status(&mut self, path: &str, status: ModuleStatus);
     /// deferred namespace 求值触发（`EnsureDeferredNamespaceEvaluation`）：
     /// 对 deferred 且未求值的 module namespace 同步执行依赖模块函数，缓存结果
     /// 命名空间或失败错误对象。
