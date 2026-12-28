@@ -1207,10 +1207,14 @@ impl Vm {
             vm_trace!("RETURN frame: continuation={:?}, derived={}", continuation, is_derived_constructor);
             self.restore_frame(frame);
             if let (Some(target_reg), Some(constructed_this)) = (construct_result_reg, constructed_this) {
-                // 规范 §9.2.2.2：derived 构造器返回非对象值（含 undefined/null/原始值）
-                // 且未调用 super() 时抛 ReferenceError；调过 super() 则回退当前 this
-                // （super 已将其换为父构造器实例，构造 this 仅作非对象兜底）。
-                if is_derived_constructor && !result.is_object() && !super_called {
+                // 规范 §9.2.2.2：derived 构造器返回对象时直接用该对象；返回
+                // 其它原始值时抛 TypeError；返回 undefined 时回退当前 this，
+                // 未调用 super() 则该回退按未初始化 this 抛 ReferenceError。
+                if is_derived_constructor && !result.is_object() && !result.is_undefined() {
+                    self.raise_error_kind("TypeError", "derived constructor return must be object or undefined")?;
+                    return Ok(None);
+                }
+                if is_derived_constructor && result.is_undefined() && !super_called {
                     self.raise_error_kind("ReferenceError", "derived constructor must call super()")?;
                     return Ok(None);
                 }

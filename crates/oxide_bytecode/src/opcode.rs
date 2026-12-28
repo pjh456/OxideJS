@@ -566,6 +566,12 @@ define_opcodes! {
     TO_PROP_KEY = 0x5F => "TO_PROP_KEY",
         def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::A)],
         pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
+    // 类定义期 heritage 连接：rd=类构造器，a=Class.prototype，b=superclass。
+    // null superclass 把构造器连到 Function.prototype、prototype 连到 null；
+    // 非 null 先做 IsConstructor，再读一次 prototype 并连接两侧。
+    INIT_CLASS_HERITAGE = 0x60 => "INIT_CLASS_HERITAGE",
+        def = None, uses = [SlotSpec::Slot(Slot::Rd), SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     // 对象字面量批量构造的纯槽写：rd=对象，a=值，b=Imm(slot)。键序预建的 shape 槽，
     // 不做任何键解析/形状变更，仅写数据槽。
     SET_PROP_BATCH = 0x92 => "SET_PROP_BATCH",

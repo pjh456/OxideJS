@@ -361,6 +361,13 @@ impl Inst {
         Self::new(OpCode::TO_PROP_KEY, key, key, Operand::None)
     }
 
+    /// 类定义期 heritage 连接：`ctor` 与 `proto` 分别连接父构造器和父原型。
+    /// `heritage` 为 null 时构造器连 Function.prototype、原型连 null；非 null
+    /// 先做 IsConstructor，再读一次 prototype。
+    pub fn init_class_heritage(ctor: Operand, proto: Operand, heritage: Operand) -> Self {
+        Self::new(OpCode::INIT_CLASS_HERITAGE, ctor, proto, heritage)
+    }
+
     /// 多操作数拼接（连续 `+` 表达式摊平）：rd=结果，首操作数放 a 槽，
     /// ext=[n, op2..opn]（n=操作数总数，ext 字数 = 1+(n-1) = n）。
     /// 操作数按源码求值序排列，emit 层保证 ≥3 个（<3 退化 ADD）；op 字无高位标记。

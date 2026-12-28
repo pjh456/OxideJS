@@ -461,6 +461,8 @@ impl Vm {
 
                 OpCode::SET_HOME_OBJECT => fwd_bool!(self.dispatch_set_home_object(rd, a)),
 
+                OpCode::INIT_CLASS_HERITAGE => fwd!(self.dispatch_init_class_heritage(rd, a, b)),
+
                 OpCode::DEFINE_ACCESSOR => fwd!(self.dispatch_define_accessor(rd, a, b)),
 
                 OpCode::DEFINE_ACCESSOR_DYNAMIC => fwd!(self.dispatch_define_accessor_dynamic(rd, a, b)),

@@ -33,30 +33,10 @@ impl Emitter {
             Operand::None,
         ));
         if let Some(super_reg) = super_reg {
-            let proto_key_idx = ctx.add_constant(Constant::String("prototype".to_string()));
-            let parent_proto_key_reg = ctx.alloc_reg();
-            ctx.inst(Inst::load_const(Operand::Reg(parent_proto_key_reg), proto_key_idx));
-            let parent_proto_reg = ctx.alloc_reg();
-            ctx.inst(Inst::new(
-                OpCode::GET_PROP,
-                Operand::Reg(super_reg),
-                Operand::Reg(parent_proto_reg),
-                Operand::Reg(parent_proto_key_reg),
-            ));
-            let proto_link_idx = ctx.add_constant(Constant::String("__proto__".to_string()));
-            let proto_link_key_reg = ctx.alloc_reg();
-            ctx.inst(Inst::load_const(Operand::Reg(proto_link_key_reg), proto_link_idx));
-            ctx.inst(Inst::new(
-                OpCode::SET_PROP,
-                Operand::Reg(proto_reg),
-                Operand::Reg(parent_proto_reg),
-                Operand::Reg(proto_link_key_reg),
-            ));
-            ctx.inst(Inst::new(
-                OpCode::SET_PROP,
+            ctx.inst(Inst::init_class_heritage(
                 Operand::Reg(ctor_reg),
+                Operand::Reg(proto_reg),
                 Operand::Reg(super_reg),
-                Operand::Reg(proto_link_key_reg),
             ));
         }
         let ctor_key_idx = ctx.add_constant(Constant::String("constructor".to_string()));

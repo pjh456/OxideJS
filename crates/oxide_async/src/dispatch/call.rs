@@ -916,18 +916,21 @@ impl Vm {
                 self.raise_error_kind("TypeError", "super constructor is not a function")?;
                 return Ok(true);
             }
-            // native 函数仅带构造器类型标时可构造（与 NEW 路径同口径）：
-            // 非构造器 proto 的 super 调用在实参求值后抛 TypeError。
-            if super_obj.type_tag != JsObject::OBJ_TYPE_CONSTRUCTOR {
+            // native 函数仅带构造器类型标时可构造；bound 包装经 bind_dispatcher
+            // 尾调用最内层 target，new.target 由本帧 reg255 显式传入。
+            if super_obj.type_tag != JsObject::OBJ_TYPE_CONSTRUCTOR && super_obj.type_tag != JsObject::OBJ_TYPE_BOUND {
                 self.raise_error_kind("TypeError", "super constructor is not a constructor")?;
                 return Ok(true);
             }
-            // 构造形态标记夹持（SUPER native 臂不写 reg255，new.target 继承
-            // 外层类构造器帧，形态判定只能靠本标记）。
+            // native 构造器经 reg255 读 new.target；调用窗口不含 255，显式置入
+            // 并在返回后还原，防止实文物化或嵌套调用改写后语义漂移。
+            let saved_new_target = self.regs[255];
             let saved_constructing = self.constructing_native;
+            self.regs[255] = new_target;
             self.constructing_native = true;
             let result = self.call_function_sync(super_ctor, derived_this, &args);
             self.constructing_native = saved_constructing;
+            self.regs[255] = saved_new_target;
             match result {
                 Ok(val) => {
                     // super() 返回实例的 [[Prototype]] 须设为 new.target.prototype
@@ -1430,18 +1433,21 @@ impl Vm {
         }
 
         if super_obj.native_fn().is_some() {
-            // native 函数仅带构造器类型标时可构造（与 NEW 路径同口径）：
-            // 非构造器 proto 的 super 调用在实参求值后抛 TypeError。
-            if super_obj.type_tag != JsObject::OBJ_TYPE_CONSTRUCTOR {
+            // native 函数仅带构造器类型标时可构造；bound 包装经 bind_dispatcher
+            // 尾调用最内层 target，new.target 由本帧 reg255 显式传入。
+            if super_obj.type_tag != JsObject::OBJ_TYPE_CONSTRUCTOR && super_obj.type_tag != JsObject::OBJ_TYPE_BOUND {
                 self.raise_error_kind("TypeError", "super constructor is not a constructor")?;
                 return Ok(true);
             }
-            // 构造形态标记夹持（SUPER native 臂不写 reg255，new.target 继承
-            // 外层类构造器帧，形态判定只能靠本标记）。
+            // native 构造器经 reg255 读 new.target；调用窗口不含 255，显式置入
+            // 并在返回后还原，防止实文物化或嵌套调用改写后语义漂移。
+            let saved_new_target = self.regs[255];
             let saved_constructing = self.constructing_native;
+            self.regs[255] = new_target;
             self.constructing_native = true;
             let result = self.call_function_sync(super_ctor, derived_this, &args);
             self.constructing_native = saved_constructing;
+            self.regs[255] = saved_new_target;
             match result {
                 Ok(val) => {
                     // super() 返回实例的 [[Prototype]] 须设为 new.target.prototype

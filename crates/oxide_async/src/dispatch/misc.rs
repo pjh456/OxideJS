@@ -1,5 +1,6 @@
 use crate::vm::Vm;
 use crate::PropOps;
+use oxide_builtins_core::{function::bound_state_values, proxy::proxy_state_ref};
 use oxide_bytecode::opcode;
 use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
 use oxide_runtime_api as coercion;
@@ -9,6 +10,45 @@ use oxide_types::mem::P;
 use oxide_types::object::{JsObject, PropAttributes};
 use oxide_types::private_key::{encode_symbol_key, make_int_key, WELL_KNOWN_SYMBOL_UNSCOPABLES};
 use oxide_types::value::{JsType, JsValue};
+
+/// class heritage 的 IsConstructor：bound/proxy 逐层解包到最内层 target；
+/// 普通函数看 function 位，native 须带构造器 tag，字节码函数拒 generator/async。
+fn is_class_heritage_constructor(vm: &Vm, obj: &JsObject) -> bool {
+    let mut current_obj = obj;
+    loop {
+        if current_obj.type_tag == JsObject::OBJ_TYPE_PROXY {
+            let target = proxy_state_ref(current_obj).map(|s| s.target).unwrap_or(JsValue::undefined());
+            if !target.is_object() {
+                return false;
+            }
+            current_obj = unsafe { &*target.as_js_object_ptr() };
+            continue;
+        }
+        if current_obj.type_tag == JsObject::OBJ_TYPE_BOUND {
+            let target = bound_state_values(current_obj).first().copied().unwrap_or(JsValue::undefined());
+            if !target.is_object() {
+                return false;
+            }
+            current_obj = unsafe { &*target.as_js_object_ptr() };
+            continue;
+        }
+        break;
+    }
+    if !current_obj.is_function() || current_obj.is_arrow() {
+        return false;
+    }
+    if current_obj.native_fn().is_some() && current_obj.type_tag != JsObject::OBJ_TYPE_CONSTRUCTOR {
+        return false;
+    }
+    if current_obj.sub_module_index() > 0 {
+        if let Some(sub) = vm.callee_module(current_obj) {
+            if sub.is_generator || sub.is_async {
+                return false;
+            }
+        }
+    }
+    true
+}
 
 impl Vm {
     #[inline(always)]
@@ -404,19 +444,33 @@ impl Vm {
 
     pub fn dispatch_load_var(&mut self, rd: usize, a: usize) -> Result<bool, VmError> {
         vm_trace!("LOAD_VAR rd={} r{}={:?}", rd, a, self.regs[a]);
-        // a==254 即读 this：derived 构造帧在 super() 成功前读 this 抛 ReferenceError。
-        if a == 254
-            && self
-                .frames
-                .last()
-                .map(|frame| frame.is_derived_constructor && !frame.super_called)
-                .unwrap_or(false)
-        {
+        // a==254 即读 this：this 归属帧为 derived 构造器且 super() 未成功时抛
+        // ReferenceError。箭头帧借用外层 this，向外层走到最近的归属帧为止。
+        if a == 254 && self.this_binding_uninitialized() {
             self.raise_error_kind("ReferenceError", "must call super constructor before using 'this'")?;
             return Ok(true);
         }
         self.regs[rd] = self.regs[a];
         Ok(false)
+    }
+
+    /// 顶帧起向外找 this 归属帧：derived 构造器帧按 super_called 判定未初始化；
+    /// 箭头帧借用外层 this，继续外推；其余帧（普通函数、构造器）自有 this，终止。
+    fn this_binding_uninitialized(&self) -> bool {
+        for frame in self.frames.iter().rev() {
+            if frame.is_derived_constructor {
+                return !frame.super_called;
+            }
+            let borrowed = if frame.callee.is_object() {
+                unsafe { (*frame.callee.as_js_object_ptr()).is_arrow() }
+            } else {
+                false
+            };
+            if !borrowed {
+                return false;
+            }
+        }
+        false
     }
 
     pub fn dispatch_store_var(&mut self, rd: usize, a: usize, b: usize) -> Result<bool, VmError> {
@@ -596,6 +650,76 @@ impl Vm {
         let obj = JsObject::new_empty(EMPTY_SHAPE_ID, JsValue::from_js_object(proto_ptr));
         let obj_ptr = self.alloc_session_object(obj);
         self.regs[rd] = JsValue::object(obj_ptr as *mut u8);
+        Ok(())
+    }
+
+    /// 类定义期 heritage 判定与连接：rd=类构造器，a=Class.prototype，b=superclass。
+    ///
+    /// # 步骤
+    /// 1. superclass 为 null：构造器连 Function.prototype，Class.prototype 连 null。
+    /// 2. 非 null：先做 IsConstructor（bound/proxy 递归到最内层 target），再读一次
+    ///    prototype；bound 包装先查自身属性，未命中时转读最内层 target。
+    /// 3. prototype 非 Object/Null 抛 TypeError；Class.prototype 连 prototype，
+    ///    构造器连 superclass。
+    ///
+    /// # 边界与前提
+    /// - IsHTMLDDA 无 function 位，在 IsConstructor 处拒绝，prototype 零读。
+    /// - prototype getter 在途抛错经 pc 改写展开，连接不得继续。
+    pub fn dispatch_init_class_heritage(
+        &mut self, ctor_reg: usize, proto_reg: usize, heritage_reg: usize,
+    ) -> Result<(), VmError> {
+        let ctor_val = self.regs[ctor_reg];
+        let proto_val = self.regs[proto_reg];
+        let heritage = self.regs[heritage_reg];
+        vm_trace!("INIT_CLASS_HERITAGE ctor={} proto={} heritage={:?}", ctor_reg, proto_reg, heritage);
+
+        if heritage.is_null() {
+            let function_proto = JsValue::from_js_object(
+                self.realm.session.borrow().builtin_world().function_proto.as_ptr() as *mut JsObject,
+            );
+            let Some(ctor_ptr) = self.checked_object_ptr(ctor_val, "class constructor is not an object")? else {
+                return Ok(());
+            };
+            let Some(proto_ptr) = self.checked_object_ptr(proto_val, "class prototype is not an object")? else {
+                return Ok(());
+            };
+            // 先取 heritage 的 Function.prototype，再可变借用两侧对象。
+            let ctor = unsafe { &mut *ctor_ptr };
+            let proto = unsafe { &mut *proto_ptr };
+            oxide_runtime_api::HostProperties::set_prototype_of(self, ctor, function_proto)?;
+            oxide_runtime_api::HostProperties::set_prototype_of(self, proto, JsValue::null())?;
+            return Ok(());
+        }
+
+        let Some(heritage_ptr) = self.checked_object_ptr(heritage, "Class extends value is not an object")? else {
+            return Ok(());
+        };
+        if !is_class_heritage_constructor(self, unsafe { &*heritage_ptr }) {
+            self.raise_error_kind("TypeError", "Class extends value is not a constructor or null")?;
+            return Ok(());
+        }
+        let heritage_obj = unsafe { &*heritage_ptr };
+        let proto_si = oxide_runtime_api::HostKernel::perm_intern(self, "prototype");
+        let pc_before = self.pc;
+        let parent_proto = PropOps::ordinary_get(self, heritage_obj, proto_si, heritage)?;
+        if self.pc != pc_before {
+            return Ok(());
+        }
+        if !parent_proto.is_object() && !parent_proto.is_null() {
+            self.raise_error_kind("TypeError", "Class extends value does not have valid prototype property")?;
+            return Ok(());
+        }
+
+        let Some(ctor_ptr) = self.checked_object_ptr(ctor_val, "class constructor is not an object")? else {
+            return Ok(());
+        };
+        let Some(proto_ptr) = self.checked_object_ptr(proto_val, "class prototype is not an object")? else {
+            return Ok(());
+        };
+        let ctor = unsafe { &mut *ctor_ptr };
+        let proto = unsafe { &mut *proto_ptr };
+        oxide_runtime_api::HostProperties::set_prototype_of(self, proto, parent_proto)?;
+        oxide_runtime_api::HostProperties::set_prototype_of(self, ctor, heritage)?;
         Ok(())
     }
 
@@ -794,5 +918,79 @@ impl Vm {
     pub fn dispatch_void(&mut self, rd: usize) {
         vm_trace!("VOID rd={}", rd);
         self.regs[rd] = JsValue::undefined();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use std::sync::Arc;
+
+    use oxide_bytecode::module::CompiledModule;
+
+    use crate::vm_support::FunctionFlags;
+
+    fn vm_with_module(module: CompiledModule) -> Vm {
+        let mut vm = Vm::new();
+        vm.install_module_table_for_test(Arc::new(vec![Arc::new(module)]));
+        vm
+    }
+
+    #[test]
+    fn init_class_heritage_null_links_function_prototypes() {
+        let mut vm = vm_with_module(CompiledModule::new());
+        let gen = vm.current_gen;
+        let ctor = vm.create_function_object(0, gen, FunctionFlags::none());
+        let obj_proto = vm.realm.session.borrow().builtin_world().object_proto.as_ptr() as *mut JsObject;
+        let proto_ptr = vm.alloc_object(JsObject::new_empty(EMPTY_SHAPE_ID, JsValue::from_js_object(obj_proto)));
+        let proto = JsValue::from_js_object(proto_ptr);
+        vm.regs[1] = ctor;
+        vm.regs[2] = proto;
+        vm.regs[3] = JsValue::null();
+
+        vm.dispatch_init_class_heritage(1, 2, 3).expect("null heritage 应连接成功");
+
+        let function_proto = vm.realm.session.borrow().builtin_world().function_proto.as_ptr();
+        let ctor_proto = unsafe { &*ctor.as_js_object_ptr() }.proto().as_js_object_ptr() as *const JsObject;
+        assert_eq!(ctor_proto, function_proto);
+        assert_eq!(unsafe { &*proto.as_js_object_ptr() }.proto(), JsValue::null());
+    }
+
+    #[test]
+    fn init_class_heritage_arrow_rejects_before_prototype_read() {
+        let mut module = CompiledModule::new();
+        module.is_arrow = true;
+        let mut vm = vm_with_module(module);
+        let gen = vm.current_gen;
+        let arrow = vm.create_function_object(0, gen, FunctionFlags::new(true, false, false));
+        let obj_proto = vm.realm.session.borrow().builtin_world().object_proto.as_ptr() as *mut JsObject;
+        let sentinel_ptr = vm.alloc_object(JsObject::new_empty(EMPTY_SHAPE_ID, JsValue::from_js_object(obj_proto)));
+        let sentinel = JsValue::from_js_object(sentinel_ptr);
+        let proto_si = oxide_runtime_api::HostKernel::perm_intern(&vm, "prototype");
+        PropOps::define_data_property(
+            &mut vm,
+            unsafe { &mut *arrow.as_js_object_ptr() },
+            proto_si,
+            sentinel,
+            PropAttributes::new(true, true, true),
+        )
+        .expect("arrow prototype 应可定义");
+        let ctor = vm.create_function_object(0, gen, FunctionFlags::none());
+        let obj_proto2 = vm.realm.session.borrow().builtin_world().object_proto.as_ptr() as *mut JsObject;
+        let proto_ptr = vm.alloc_object(JsObject::new_empty(EMPTY_SHAPE_ID, JsValue::from_js_object(obj_proto2)));
+        let proto = JsValue::from_js_object(proto_ptr);
+        vm.regs[1] = ctor;
+        vm.regs[2] = proto;
+        vm.regs[3] = arrow;
+
+        assert!(vm.dispatch_init_class_heritage(1, 2, 3).is_err());
+        // 拒绝后两侧都不连接：proto 仍指向原 Object.prototype，ctor 未连 arrow.prototype。
+        assert_eq!(
+            unsafe { &*proto.as_js_object_ptr() }.proto().as_js_object_ptr() as *const JsObject,
+            obj_proto2 as *const JsObject,
+        );
+        let ctor_proto2 = unsafe { &*ctor.as_js_object_ptr() }.proto().as_js_object_ptr() as *const JsObject;
+        assert_ne!(ctor_proto2, sentinel_ptr as *const JsObject);
     }
 }

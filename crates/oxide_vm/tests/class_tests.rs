@@ -193,18 +193,18 @@ fn intermediate_derived_double_super_throws() {
 
 #[test]
 fn derived_constructor_returning_primitive_without_super_throws() {
-    // 规范 §9.2.2.2：derived 返回非对象值（42/null）且未调 super → ReferenceError，
-    // 而非静默回退构造 this。
+    // 规范 §9.2.2.2 步骤 13：derived 返回非对象原始值（42）抛 TypeError，
+    // 与是否调用 super 无关。
     let mut vm = support::new_vm();
     let err = eval(&mut vm, "class A{} class B extends A{ constructor(){ return 42; } } new B()").unwrap_err();
-    assert!(err.to_string().contains("ReferenceError"), "expected ReferenceError, got: {err}");
+    assert!(err.to_string().contains("TypeError"), "expected TypeError, got: {err}");
 }
 
 #[test]
 fn derived_constructor_returning_null_without_super_throws() {
     let mut vm = support::new_vm();
     let err = eval(&mut vm, "class A{} class B extends A{ constructor(){ return null; } } new B()").unwrap_err();
-    assert!(err.to_string().contains("ReferenceError"), "expected ReferenceError, got: {err}");
+    assert!(err.to_string().contains("TypeError"), "expected TypeError, got: {err}");
 }
 
 #[test]
@@ -216,15 +216,16 @@ fn derived_constructor_returning_object_overrides_instance() {
 }
 
 #[test]
-fn derived_constructor_primitive_return_after_super_preserves_this() {
-    // derived 调过 super 后返回原始值：回退构造 this，实例字段保留。
+fn derived_constructor_primitive_return_after_super_throws() {
+    // derived 调过 super 后返回原始值：规范 §9.2.2.2 步骤 13 抛 TypeError，
+    // 不回退构造 this。
     let mut vm = support::new_vm();
-    let result = eval(
+    let err = eval(
         &mut vm,
-        "class A{ constructor(){ this.v = 5; } } class B extends A{ constructor(){ super(); return 42; } } new B().v",
+        "class A{ constructor(){ this.v = 5; } } class B extends A{ constructor(){ super(); return 42; } } new B()",
     )
-    .unwrap();
-    assert_num(result, 5.0);
+    .unwrap_err();
+    assert!(err.to_string().contains("TypeError"), "expected TypeError, got: {err}");
 }
 
 #[test]
