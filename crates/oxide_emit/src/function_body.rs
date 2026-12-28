@@ -37,7 +37,8 @@ pub enum FunctionBodyContext {
 }
 
 /// 参数规格：普通形参为标识符（可带默认值 initializer），解构形参用合成名 + 原始 pattern，
-/// rest 形参为数组（无默认值，只能是最末形参）。
+/// rest 形参为数组（无默认值，只能是最末形参）。rest 标识符形态 pattern 为 None（直接绑定
+/// rest 数组），解构形态携带 pattern（create_rest_array 后再解构）。
 pub enum ParamSpec<'a> {
     Identifier {
         name: String,
@@ -50,6 +51,7 @@ pub enum ParamSpec<'a> {
     },
     Rest {
         name: String,
+        pattern: Option<&'a oxide_parser::BindingPattern<'a>>,
     },
 }
 
@@ -58,7 +60,7 @@ impl ParamSpec<'_> {
         match self {
             Self::Identifier { name, .. } => name,
             Self::Pattern { synthetic_name, .. } => synthetic_name,
-            Self::Rest { name } => name,
+            Self::Rest { name, .. } => name,
         }
     }
 }
@@ -295,7 +297,11 @@ fn collect_param_eval_injected_names(param_specs: &[ParamSpec]) -> HashSet<Strin
                 }
                 collect_pattern_eval_decl_names(pattern, &mut out);
             }
-            ParamSpec::Rest { .. } => {}
+            ParamSpec::Rest { pattern, .. } => {
+                if let Some(pattern) = pattern {
+                    collect_pattern_eval_decl_names(pattern, &mut out);
+                }
+            }
         }
     }
     out
@@ -422,18 +428,25 @@ impl Emitter {
         }
     }
 
-    /// 把 rest 形参的绑定模式追加为 `ParamSpec::Rest`：仅支持标识符形态（解构 rest 未支持）。
+    /// 把 rest 形参的绑定模式追加为 `ParamSpec::Rest`：标识符形态不带 pattern（走原
+    /// create_rest_array 直接绑定），解构形态生成合成名并携带 pattern（create_rest_array
+    /// 后接 emit_binding_pattern 解构）。
     pub(crate) fn push_rest_param<'a>(
         &self, argument: &'a oxide_parser::BindingPattern<'a>, out: &mut Vec<ParamSpec<'a>>,
     ) -> Result<(), CompileError> {
         match argument {
             oxide_parser::BindingPattern::BindingIdentifier(bi) => {
-                out.push(ParamSpec::Rest { name: bi.name.to_string() });
+                out.push(ParamSpec::Rest {
+                    name: bi.name.to_string(),
+                    pattern: None,
+                });
             }
             _ => {
-                return Err(CompileError::Unsupported {
-                    detail: "rest parameters with destructuring patterns not yet supported".into(),
-                })
+                let idx = out.len();
+                out.push(ParamSpec::Rest {
+                    name: format!("@@param_{idx}"),
+                    pattern: Some(argument),
+                });
             }
         }
         Ok(())
@@ -500,6 +513,9 @@ impl Emitter {
         for spec in param_specs {
             param_names.insert(spec.register_name().to_string());
             if let ParamSpec::Pattern { pattern, .. } = spec {
+                collect_binding_pattern_names(pattern, &mut param_names);
+            }
+            if let ParamSpec::Rest { pattern: Some(pattern), .. } = spec {
                 collect_binding_pattern_names(pattern, &mut param_names);
             }
         }
@@ -1023,7 +1039,10 @@ impl Emitter {
                     // 内部闭包引用，需纳入捕获分析。
                     self.collect_pattern_default_exprs(pattern, &mut param_defaults);
                 }
-                ParamSpec::Rest { .. } => {}
+                ParamSpec::Rest { pattern: Some(pattern), .. } => {
+                    self.collect_pattern_default_exprs(pattern, &mut param_defaults);
+                }
+                ParamSpec::Rest { pattern: None, .. } => {}
             }
         }
         let mut capture_exprs: Vec<&oxide_parser::Expression> = param_defaults.clone();
@@ -1031,6 +1050,9 @@ impl Emitter {
         ctx.bindings.own_bindings = scope_names.own_binding_names.clone();
         for spec in param_specs {
             if let ParamSpec::Pattern { pattern, .. } = spec {
+                collect_binding_pattern_names(pattern, &mut ctx.bindings.own_bindings);
+            }
+            if let ParamSpec::Rest { pattern: Some(pattern), .. } = spec {
                 collect_binding_pattern_names(pattern, &mut ctx.bindings.own_bindings);
             }
         }
@@ -1465,8 +1487,8 @@ impl Emitter {
         let param_bound_names: Vec<Vec<String>> = param_specs
             .iter()
             .map(|spec| match spec {
-                ParamSpec::Identifier { name, .. } | ParamSpec::Rest { name } => vec![name.clone()],
-                ParamSpec::Pattern { pattern, .. } => {
+                ParamSpec::Identifier { name, .. } | ParamSpec::Rest { pattern: None, name } => vec![name.clone()],
+                ParamSpec::Pattern { pattern, .. } | ParamSpec::Rest { pattern: Some(pattern), .. } => {
                     let mut names = HashSet::new();
                     collect_binding_pattern_names(pattern, &mut names);
                     names.into_iter().collect()
@@ -1539,12 +1561,18 @@ impl Emitter {
                         self.emit_default_if_undefined(reg, init, Some(name), ctx)?;
                     }
                 }
-                ParamSpec::Rest { name } => {
+                ParamSpec::Rest { name, pattern } => {
                     // rest 数组：从实参区收集固定形参之后的实参，绑定为普通变量。
                     let reg = ctx.lookup(name)?;
                     let fixed_count =
                         param_specs.iter().filter(|s| !matches!(s, ParamSpec::Rest { .. })).count() as u32;
                     ctx.inst(Inst::create_rest_array(Operand::Reg(reg), fixed_count));
+                    // 解构 rest：把 rest 数组解构成叶绑定（与 Pattern 分支同形，叶名捕获
+                    // 经 emit_bind_target 的 MAKE_CELL 路径）。空 rest 与内嵌默认值组合保持
+                    // create_rest_array 先于解构的顺序。
+                    if let Some(pattern) = pattern {
+                        self.emit_binding_pattern(pattern, reg, VariableDeclarationKind::Var, false, ctx)?;
+                    }
                 }
             }
 

@@ -264,6 +264,77 @@ fn destructured_rest_and_holes() {
     assert!(ir.constants.iter().any(|c| matches!(c, Constant::Undefined)), "常量池应含 Undefined");
 }
 
+/// B3：数组 rest 参数解构。`...[a, b]` 经 CREATE_REST_ARRAY 收集实参后用 for-of
+/// 迭代面解构成叶绑定；rest 不计入固定形参（param_layout.count 为 0）。
+#[test]
+fn rest_param_array_destructuring() {
+    let f = &emit_ir("function f(...[a, b]) { return a + b; }").nested[0];
+    assert_eq!(count_op(&f.insts, OpCode::CREATE_REST_ARRAY), 1, "rest 参数应发一条 CREATE_REST_ARRAY");
+    assert!(count_op(&f.insts, OpCode::FOR_OF_INIT) >= 1, "数组解构应走 for-of 迭代面");
+    assert_eq!(count_op(&f.insts, OpCode::TO_OBJECT), 0, "数组解构不走 ToObject");
+    assert_eq!(f.param_layout.count, 0, "rest 不计入固定形参");
+}
+
+/// B3：对象 rest 参数解构。`...{x, y}` 经 CREATE_REST_ARRAY 后 ToObject 读属性，
+/// 不走 for-of 迭代面。
+#[test]
+fn rest_param_object_destructuring() {
+    let f = &emit_ir("function f(...{x, y}) { return x + y; }").nested[0];
+    assert_eq!(count_op(&f.insts, OpCode::CREATE_REST_ARRAY), 1, "rest 参数应发一条 CREATE_REST_ARRAY");
+    assert!(count_op(&f.insts, OpCode::TO_OBJECT) >= 1, "对象解构应先 ToObject");
+    assert_eq!(count_op(&f.insts, OpCode::FOR_OF_INIT), 0, "对象解构不走 for-of 迭代面");
+}
+
+/// B3：箭头函数与函数表达式的解构 rest 同形（入口统一走 push_rest_param）。
+#[test]
+fn rest_param_arrow_and_expression_destructuring() {
+    let arrow = &emit_ir("((...[a, b]) => a + b)(1, 2, 3);").nested[0];
+    assert!(arrow.is_arrow, "首层嵌套应为箭头函数");
+    assert_eq!(count_op(&arrow.insts, OpCode::CREATE_REST_ARRAY), 1);
+    assert!(count_op(&arrow.insts, OpCode::FOR_OF_INIT) >= 1);
+
+    let fe = &emit_ir("var f = function(...{x}) { return x; };").nested[0];
+    assert_eq!(count_op(&fe.insts, OpCode::CREATE_REST_ARRAY), 1);
+    assert!(count_op(&fe.insts, OpCode::TO_OBJECT) >= 1);
+}
+
+/// B3：rest 叶名捕获扫描。解构 rest 的叶绑定进 own_bindings，嵌套闭包经 upvalue
+/// 捕获，叶名在函数入口经 emit_bind_target 的 MAKE_CELL 路径建 cell。
+#[test]
+fn rest_param_leaf_captured_by_nested_closure() {
+    let f = &emit_ir("function f(...[a]) { return function() { return a; }; }").nested[0];
+    let g = &f.nested[0];
+    assert!(g.upvalue_captures.iter().any(|c| c.name == "a"), "嵌套闭包应捕获数组 rest 叶名 a");
+    assert!(count_op(&f.insts, OpCode::MAKE_CELL) >= 1, "被捕获的 rest 叶名应建 cell");
+
+    let f2 = &emit_ir("function f(...{x}) { return function() { return x; }; }").nested[0];
+    let g2 = &f2.nested[0];
+    assert!(g2.upvalue_captures.iter().any(|c| c.name == "x"), "嵌套闭包应捕获对象 rest 叶名 x");
+    assert!(count_op(&f2.insts, OpCode::MAKE_CELL) >= 1);
+}
+
+/// B3：rest 内嵌默认值与空 rest。`...[a = 5]` 的默认值右侧纳入捕获分析；`...[]`
+/// 空模式编译成功，仅发 CREATE_REST_ARRAY 无叶绑定。
+#[test]
+fn rest_param_embedded_default_and_empty() {
+    let f = &emit_ir("function f(...[a = 5]) { return a; }").nested[0];
+    assert_eq!(count_op(&f.insts, OpCode::CREATE_REST_ARRAY), 1);
+    assert!(count_op(&f.insts, OpCode::FOR_OF_INIT) >= 1);
+
+    let e = &emit_ir("function f(...[]) { return 1; }").nested[0];
+    assert_eq!(count_op(&e.insts, OpCode::CREATE_REST_ARRAY), 1, "空 rest 仍收集实参数组");
+    assert_eq!(count_op(&e.insts, OpCode::FOR_OF_NEXT), 0, "空模式无元素可迭代");
+}
+
+/// B3：标识符 rest 保持原路径，零解构指令（无 for-of、无 ToObject）。
+#[test]
+fn rest_param_identifier_unchanged() {
+    let f = &emit_ir("function f(...r) { return r; }").nested[0];
+    assert_eq!(count_op(&f.insts, OpCode::CREATE_REST_ARRAY), 1);
+    assert_eq!(count_op(&f.insts, OpCode::FOR_OF_INIT), 0, "标识符 rest 不解构");
+    assert_eq!(count_op(&f.insts, OpCode::TO_OBJECT), 0, "标识符 rest 不 ToObject");
+}
+
 /// 面 6：模板字面量的 TEMPLATE_STR 面与 quasis 池键（键经 string_forge 编码，
 /// 纯 ASCII 键按值还原即原形态）。全字面量模板已折单常量（见字符串域折叠
 /// 测试），此处用非字面量内插表达式保持 TEMPLATE_STR 路径。
