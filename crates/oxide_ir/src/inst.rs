@@ -355,6 +355,12 @@ impl Inst {
         Self::new(OpCode::SET_PROP_BATCH, target, value, Operand::Imm(slot))
     }
 
+    /// 计算键 ToPropertyKey 推导：rd=key、a=key 原地推导。类定义期键数组循环用，
+    /// 把原始计算键一次推导成字符串/Symbol；对象键无可用转换方法抛 TypeError。
+    pub fn to_prop_key(key: Operand) -> Self {
+        Self::new(OpCode::TO_PROP_KEY, key, key, Operand::None)
+    }
+
     /// 多操作数拼接（连续 `+` 表达式摊平）：rd=结果，首操作数放 a 槽，
     /// ext=[n, op2..opn]（n=操作数总数，ext 字数 = 1+(n-1) = n）。
     /// 操作数按源码求值序排列，emit 层保证 ≥3 个（<3 退化 ADD）；op 字无高位标记。

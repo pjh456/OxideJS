@@ -561,6 +561,11 @@ define_opcodes! {
     SET_ELEM = 0x58 => "SET_ELEM",
         def = None, uses = [SlotSpec::Slot(Slot::Rd), SlotSpec::Slot(Slot::A), SlotSpec::Slot(Slot::B)],
         pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
+    // 计算键的 ToPropertyKey 推导：rd=key，a=key 原地推导。类定义期键数组循环把
+    // 原始计算键一次推导成字符串/Symbol，对象键无可用转换方法即抛 TypeError。
+    TO_PROP_KEY = 0x5F => "TO_PROP_KEY",
+        def = Some(SlotSpec::Slot(Slot::Rd)), uses = [SlotSpec::Slot(Slot::A)],
+        pure = false, flow = FlowKind::Straight, ext = ExtSpec::None, fold = FoldKind::None, callwin = CallWindow::None,
     // 对象字面量批量构造的纯槽写：rd=对象，a=值，b=Imm(slot)。键序预建的 shape 槽，
     // 不做任何键解析/形状变更，仅写数据槽。
     SET_PROP_BATCH = 0x92 => "SET_PROP_BATCH",

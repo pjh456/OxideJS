@@ -604,6 +604,8 @@ fn opcode_semantics_golden_table() {
     // Object Property：GET_PROP 写 a 槽、DYNAMIC 写 b 槽
     assert_contract(OpCode::GET_PROP, Some(2), &[1, 3], false);
     assert_contract(OpCode::GET_PROP_DYNAMIC, Some(3), &[1, 2], false);
+    // TO_PROP_KEY：rd=key、a=key 原地推导，def=rd，uses=[a]
+    assert_contract(OpCode::TO_PROP_KEY, Some(1), &[2], false);
     assert_contract(OpCode::IC_GET_PROP, Some(1), &[1, 2], false);
     assert_contract(OpCode::SET_PROP, None, &[1, 2, 3], false);
     assert_contract(OpCode::SET_PROP_DYNAMIC, None, &[1, 2, 3], false);
@@ -774,6 +776,7 @@ fn golden_covers_all_opcodes() {
         OpCode::IC_SET_PROP,
         OpCode::GET_PROP,
         OpCode::GET_PROP_DYNAMIC,
+        OpCode::TO_PROP_KEY,
         OpCode::SET_PROP,
         OpCode::SET_PROP_DYNAMIC,
         OpCode::NEW_OBJECT,

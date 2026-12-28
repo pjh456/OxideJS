@@ -1030,6 +1030,7 @@ impl PropOps for Vm {
             OpCode::GET_PROP_DYNAMIC => self.dispatch_get_prop_dynamic(rd, a, b),
             OpCode::SET_PROP_DYNAMIC => self.dispatch_set_prop_dynamic(rd, a, b),
             OpCode::SET_PROP_DYNAMIC_STRICT => self.dispatch_set_prop_dynamic_strict(rd, a, b),
+            OpCode::TO_PROP_KEY => self.dispatch_to_prop_key(rd, a),
             OpCode::SET_ELEM => self.dispatch_set_elem(rd, a, b),
             OpCode::GET_PRIVATE => self.dispatch_get_private(rd, a, b),
             OpCode::SET_PRIVATE => self.dispatch_set_private(rd, a, b),

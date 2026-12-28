@@ -610,6 +610,18 @@ impl Vm {
         obj.set_prop_storage(b, value);
         Ok(())
     }
+    /// 计算键 ToPropertyKey 原地推导：rd=key、a=key。类定义期键数组循环调用，
+    /// 对象键无可用转换方法即抛 TypeError；推导在途抛错经 pc 改写展开，结果寄存器不写。
+    pub fn dispatch_to_prop_key(&mut self, rd: usize, a: usize) -> Result<(), VmError> {
+        vm_trace!("TO_PROP_KEY rd={} a={}", rd, a);
+        let pc_before = self.pc;
+        let key_val = self.derive_property_key_value(self.regs[a])?;
+        if self.pc != pc_before {
+            return Ok(());
+        }
+        self.regs[rd] = key_val;
+        Ok(())
+    }
     pub fn dispatch_get_prop_dynamic(&mut self, rd: usize, a: usize, b: usize) -> Result<(), VmError> {
         vm_trace!("GET_PROP_DYNAMIC rd={} a={} b={}", rd, a, b);
         let receiver = self.regs[rd];

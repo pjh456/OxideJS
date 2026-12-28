@@ -561,6 +561,7 @@ impl Vm {
                 | OpCode::GET_PROP_DYNAMIC
                 | OpCode::SET_PROP_DYNAMIC
                 | OpCode::SET_PROP_DYNAMIC_STRICT
+                | OpCode::TO_PROP_KEY
                 | OpCode::SET_ELEM
                 | OpCode::GET_PRIVATE
                 | OpCode::SET_PRIVATE

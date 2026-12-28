@@ -530,6 +530,27 @@ fn computed_keys_evaluate_in_source_order_across_static_and_instance() {
     assert_num(result, 6453.0);
 }
 
+// 实例字段计算键定义期推导：无转换方法的对象键在类定义期即抛 TypeError，
+// 不等实例化。
+#[test]
+fn computed_instance_field_key_throws_at_definition_without_instantiation() {
+    let mut vm = support::new_vm();
+    let err = eval(&mut vm, "class C { [Object.create(null)] = 1; }").unwrap_err();
+    assert!(err.contains("TypeError"), "expected TypeError, got: {err}");
+}
+
+// 实例字段计算键定义期推导一次：对象键 toString 恰执行一次，派生键直通实例化读取。
+#[test]
+fn computed_instance_field_key_derived_once_at_definition() {
+    let mut vm = support::new_vm();
+    let result = eval(
+        &mut vm,
+        "var n=0; var k={toString(){n++; return 'x'}}; class C { [k] = 1; } var c = new C(); n*10 + c.x",
+    )
+    .unwrap();
+    assert_num(result, 11.0);
+}
+
 #[test]
 fn field_definition_does_not_trigger_inherited_setter() {
     let mut vm = support::new_vm();

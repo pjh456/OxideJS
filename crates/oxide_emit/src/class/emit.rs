@@ -440,6 +440,9 @@ impl Emitter {
                 };
                 let Some(expr) = key_expr else { continue };
                 let key_reg = self.emit_expression(expr, ctx)?;
+                // 定义期推导一次：原始计算键经 ToPropertyKey 落字符串/Symbol 再入组，
+                // 无可用转换方法的对象键在类定义期即抛，不等实例化。
+                ctx.inst(Inst::to_prop_key(Operand::Reg(key_reg)));
                 let idx_reg = ctx.alloc_reg();
                 let idx_const = ctx.add_constant(Constant::Int(slot as i32));
                 ctx.inst(Inst::load_const(Operand::Reg(idx_reg), idx_const));
