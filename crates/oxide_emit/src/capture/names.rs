@@ -6,6 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::shared::env_record::{BindingDecl, EnvKind};
 use oxide_parser::{Statement, VariableDeclarationKind};
 
 use super::{
@@ -47,21 +48,26 @@ pub(crate) struct FnScopeNames {
     /// 块级函数名的外层 var 绑定抑制集（形参名 ∪ 树内词法声明名，绑定标识符 catch
     /// 参数除外；命中抑制的名字不建外层 var 绑定、不求值写回）。
     pub(crate) block_fn_suppressed: HashSet<String>,
+    /// 帧环境种类：入口所属帧环境的种类，顶层绑定的环境归属按它判定。
+    pub(crate) frame: EnvKind,
+    /// own 绑定的环境归属：名 →（绑定所在环境种类，声明族）。var 族与函数声明归
+    /// 帧环境，顶层词法归帧环境，块内词法与 catch 参数归块环境，import 归模块环境。
+    pub(crate) binding_envs: HashMap<String, (EnvKind, BindingDecl)>,
 }
 
-/// 单趟收集函数作用域八个名字输出。
+/// 单趟收集函数作用域八个名字输出与环境归属。`frame` 为入口帧环境种类。
 ///
 /// 步骤：
 /// 1. 形参名注入 `own_binding_names` 与 `block_fn_suppressed`（须在遍历前，
-///    own 面是遮蔽集、抑制集以形参名为基底，形参须先入）。
+///    own 面是遮蔽集、抑制集以形参名为基底，形参须先入），并记帧环境归属。
 /// 2. 以 `top=true` 递归遍历顶层语句列表，直接子级填直接子词法/顶层函数名/
-///    块函数名输出，各递归层填 var/own/块级/抑制输出。
+///    块函数名输出，各递归层填 var/own/块级/抑制输出，own 面同步记环境归属。
 ///
 /// 边界：`param_names` 含解构叶名与 rest 名（规范 `paramNames` 口径）；顶层语句列表
 /// 不递归进嵌套函数体（嵌套函数是独立编译单元）。
 /// 副作用：无（纯收集）。
 /// 注意事项：八个字段与旧八收集函数逐位一致，调用点切换后发射产物不变。
-pub(crate) fn collect_fn_scope_names(param_names: &[&str], stmts: &[Statement]) -> FnScopeNames {
+pub(crate) fn collect_fn_scope_names(param_names: &[&str], stmts: &[Statement], frame: EnvKind) -> FnScopeNames {
     let mut out = FnScopeNames {
         var_binding_names: HashSet::new(),
         own_binding_names: HashSet::new(),
@@ -71,14 +77,70 @@ pub(crate) fn collect_fn_scope_names(param_names: &[&str], stmts: &[Statement]) 
         top_level_function_names_ordered: Vec::new(),
         block_function_names: Vec::new(),
         block_fn_suppressed: HashSet::new(),
+        frame,
+        binding_envs: HashMap::new(),
     };
     for p in param_names {
         let name = p.to_string();
-        out.own_binding_names.insert(name.clone());
+        mark_own(&mut out, name.clone(), frame, BindingDecl::Var);
         out.block_fn_suppressed.insert(name);
     }
     collect_fn_scope_names_impl(stmts, &mut out, true);
     out
+}
+
+/// 记录 own 绑定与其环境归属：own 集与归属表同步登记，归属表后写不覆盖。
+fn mark_own(out: &mut FnScopeNames, name: String, env: EnvKind, decl: BindingDecl) {
+    out.own_binding_names.insert(name.clone());
+    out.binding_envs.entry(name).or_insert((env, decl));
+}
+
+/// 按声明种类取环境归属：var 族归帧环境，词法族顶层归帧环境、块内归块环境。
+fn decl_env(out: &FnScopeNames, is_var: bool, top: bool) -> EnvKind {
+    if is_var || top {
+        out.frame
+    } else {
+        EnvKind::Block
+    }
+}
+
+/// 递归收集 binding pattern 叶名为 own 绑定并记环境归属。
+fn mark_binding_pattern(
+    pattern: &oxide_parser::BindingPattern, out: &mut FnScopeNames, env: EnvKind, decl: BindingDecl,
+) {
+    match pattern {
+        oxide_parser::BindingPattern::BindingIdentifier(bi) => {
+            mark_own(out, bi.name.to_string(), env, decl);
+        }
+        oxide_parser::BindingPattern::ArrayPattern(ap) => {
+            for p in ap.elements.iter().flatten() {
+                mark_binding_pattern(p, out, env, decl);
+            }
+            if let Some(rest) = &ap.rest {
+                mark_binding_pattern(&rest.argument, out, env, decl);
+            }
+        }
+        oxide_parser::BindingPattern::ObjectPattern(op) => {
+            for prop in &op.properties {
+                mark_binding_pattern(&prop.value, out, env, decl);
+            }
+            if let Some(rest) = &op.rest {
+                mark_binding_pattern(&rest.argument, out, env, decl);
+            }
+        }
+        oxide_parser::BindingPattern::AssignmentPattern(ap) => {
+            mark_binding_pattern(&ap.left, out, env, decl);
+        }
+    }
+}
+
+/// 收集 for-in/for-of 头部声明叶名为 own 绑定并记环境归属。
+fn mark_for_left(left: &oxide_parser::ForStatementLeft, out: &mut FnScopeNames, env: EnvKind, decl: BindingDecl) {
+    if let oxide_parser::ForStatementLeft::VariableDeclaration(vd) = left {
+        for d in &vd.declarations {
+            mark_binding_pattern(&d.id, out, env, decl);
+        }
+    }
 }
 
 /// 递归遍历语句树单趟填八个输出。`top` 标记当前层是否为顶层（直接子级）：顶层填
@@ -95,9 +157,12 @@ fn collect_fn_scope_names_impl(stmts: &[Statement], out: &mut FnScopeNames, top:
                         collect_binding_pattern_names(&d.id, &mut out.var_binding_names);
                     }
                 }
-                // own 面：全部声明种类计入当前作用域绑定。
+                // own 面：全部声明种类计入当前作用域绑定，var 族归帧环境、
+                // 词法族顶层归帧环境、块内归块环境。
+                let decl = if is_var { BindingDecl::Var } else { BindingDecl::Lexical };
+                let env = decl_env(out, is_var, top);
                 for d in &vd.declarations {
-                    collect_binding_pattern_names(&d.id, &mut out.own_binding_names);
+                    mark_binding_pattern(&d.id, out, env, decl);
                 }
                 // 块级面：非顶层的非 var（顶层词法是顶层绑定，非块级）。
                 if !is_var && !top {
@@ -122,12 +187,14 @@ fn collect_fn_scope_names_impl(stmts: &[Statement], out: &mut FnScopeNames, top:
             }
             Statement::FunctionDeclaration(fd) => {
                 if let Some(id) = &fd.id {
-                    // own 面：函数声明是当前作用域绑定。
-                    out.own_binding_names.insert(id.name.to_string());
+                    // own 面：函数声明是当前作用域绑定，var 族归帧环境。
+                    let frame = out.frame;
+                    let name = id.name.to_string();
+                    mark_own(out, name.clone(), frame, BindingDecl::Var);
                     if top {
                         // 顶层函数名集与声明序列表（顶层函数声明是全局 var 绑定）。
-                        out.top_level_function_names.insert(id.name.to_string());
-                        out.top_level_function_names_ordered.push(id.name.to_string());
+                        out.top_level_function_names.insert(name.clone());
+                        out.top_level_function_names_ordered.push(name);
                     } else if !fd.generator && !fd.r#async {
                         // 块级函数面：仅普通函数（async/生成器是块级词法绑定），
                         // 源序去重，重名只记一次。
@@ -146,9 +213,10 @@ fn collect_fn_scope_names_impl(stmts: &[Statement], out: &mut FnScopeNames, top:
             }
             Statement::ClassDeclaration(cd) => {
                 if let Some(id) = &cd.id {
+                    // own 面：类名是本作用域 const 绑定，词法族。
+                    let frame = out.frame;
                     let name = id.name.to_string();
-                    // own 面：类名是本作用域 const 绑定。
-                    out.own_binding_names.insert(name.clone());
+                    mark_own(out, name.clone(), frame, BindingDecl::Lexical);
                     // 抑制面：类名是词法声明，与块函数名同名时退化纯块作用域（各层均收集）。
                     out.block_fn_suppressed.insert(name.clone());
                     if top {
@@ -161,18 +229,18 @@ fn collect_fn_scope_names_impl(stmts: &[Statement], out: &mut FnScopeNames, top:
                 }
             }
             Statement::ImportDeclaration(imp) => {
-                // own 面：import 绑定是模块作用域 const 绑定。
+                // own 面：import 绑定是模块作用域 const 绑定，归模块环境。
                 if let Some(specifiers) = &imp.specifiers {
                     for sp in specifiers {
                         match sp {
                             oxide_parser::ImportDeclarationSpecifier::ImportSpecifier(s) => {
-                                out.own_binding_names.insert(s.local.name.to_string());
+                                mark_own(out, s.local.name.to_string(), EnvKind::Module, BindingDecl::Lexical);
                             }
                             oxide_parser::ImportDeclarationSpecifier::ImportDefaultSpecifier(s) => {
-                                out.own_binding_names.insert(s.local.name.to_string());
+                                mark_own(out, s.local.name.to_string(), EnvKind::Module, BindingDecl::Lexical);
                             }
                             oxide_parser::ImportDeclarationSpecifier::ImportNamespaceSpecifier(s) => {
-                                out.own_binding_names.insert(s.local.name.to_string());
+                                mark_own(out, s.local.name.to_string(), EnvKind::Module, BindingDecl::Lexical);
                             }
                         }
                     }
@@ -188,8 +256,10 @@ fn collect_fn_scope_names_impl(stmts: &[Statement], out: &mut FnScopeNames, top:
                                     collect_binding_pattern_names(&d.id, &mut out.var_binding_names);
                                 }
                             }
+                            let decl = if is_var { BindingDecl::Var } else { BindingDecl::Lexical };
+                            let env = decl_env(out, is_var, top);
                             for d in &vd.declarations {
-                                collect_binding_pattern_names(&d.id, &mut out.own_binding_names);
+                                mark_binding_pattern(&d.id, out, env, decl);
                             }
                             if !is_var && !top {
                                 for d in &vd.declarations {
@@ -210,13 +280,15 @@ fn collect_fn_scope_names_impl(stmts: &[Statement], out: &mut FnScopeNames, top:
                         }
                         oxide_parser::Declaration::FunctionDeclaration(fd) => {
                             if let Some(id) = &fd.id {
-                                out.own_binding_names.insert(id.name.to_string());
+                                let frame = out.frame;
+                                mark_own(out, id.name.to_string(), frame, BindingDecl::Var);
                             }
                         }
                         oxide_parser::Declaration::ClassDeclaration(cd) => {
                             if let Some(id) = &cd.id {
+                                let frame = out.frame;
                                 let name = id.name.to_string();
-                                out.own_binding_names.insert(name.clone());
+                                mark_own(out, name.clone(), frame, BindingDecl::Lexical);
                                 if top {
                                     out.direct_lexical_names.insert(name);
                                 } else {
@@ -232,13 +304,15 @@ fn collect_fn_scope_names_impl(stmts: &[Statement], out: &mut FnScopeNames, top:
                 match &exp.declaration {
                     oxide_parser::ExportDefaultDeclarationKind::FunctionDeclaration(fd) => {
                         if let Some(id) = &fd.id {
-                            out.own_binding_names.insert(id.name.to_string());
+                            let frame = out.frame;
+                            mark_own(out, id.name.to_string(), frame, BindingDecl::Var);
                         }
                     }
                     oxide_parser::ExportDefaultDeclarationKind::ClassDeclaration(cd) => {
                         if let Some(id) = &cd.id {
+                            let frame = out.frame;
                             let name = id.name.to_string();
-                            out.own_binding_names.insert(name.clone());
+                            mark_own(out, name.clone(), frame, BindingDecl::Lexical);
                             // 直接子词法面仅顶层：export default class 是 lexical 绑定。
                             if top {
                                 out.direct_lexical_names.insert(name);
@@ -265,10 +339,13 @@ fn collect_fn_scope_names_impl(stmts: &[Statement], out: &mut FnScopeNames, top:
                             collect_binding_pattern_names(&d.id, &mut out.var_binding_names);
                         }
                     }
-                    // own 面：for 头声明是本函数局部绑定（仅标识符形态，与旧趟一致）。
+                    // own 面：for 头声明是本函数局部绑定（仅标识符形态，与旧趟一致），
+                    // var 族归帧环境，词法族是迭代级块绑定恒归块环境。
+                    let decl = if is_var { BindingDecl::Var } else { BindingDecl::Lexical };
+                    let env = decl_env(out, is_var, false);
                     for d in &vd.declarations {
                         if let oxide_parser::BindingPattern::BindingIdentifier(bi) = &d.id {
-                            out.own_binding_names.insert(bi.name.to_string());
+                            mark_own(out, bi.name.to_string(), env, decl);
                         }
                     }
                     // 块级面：for 头 let/const 是循环作用域绑定（各层均收集）。
@@ -293,7 +370,9 @@ fn collect_fn_scope_names_impl(stmts: &[Statement], out: &mut FnScopeNames, top:
                         // 仅 var 头名提升到函数作用域，let/const 头名是迭代级绑定。
                         collect_for_left_decl_names(&fi.left, &mut out.var_binding_names);
                     }
-                    collect_for_left_decl_names(&fi.left, &mut out.own_binding_names);
+                    let decl = if is_var { BindingDecl::Var } else { BindingDecl::Lexical };
+                    let env = decl_env(out, is_var, false);
+                    mark_for_left(&fi.left, out, env, decl);
                     if !is_var {
                         collect_for_left_decl_names(&fi.left, &mut out.block_level_decl_names);
                         // 抑制面：for 头词法名与块函数名同名时退化纯块作用域（各层均收集）。
@@ -308,7 +387,9 @@ fn collect_fn_scope_names_impl(stmts: &[Statement], out: &mut FnScopeNames, top:
                     if is_var {
                         collect_for_left_decl_names(&fo.left, &mut out.var_binding_names);
                     }
-                    collect_for_left_decl_names(&fo.left, &mut out.own_binding_names);
+                    let decl = if is_var { BindingDecl::Var } else { BindingDecl::Lexical };
+                    let env = decl_env(out, is_var, false);
+                    mark_for_left(&fo.left, out, env, decl);
                     if !is_var {
                         collect_for_left_decl_names(&fo.left, &mut out.block_level_decl_names);
                         // 抑制面：for 头词法名与块函数名同名时退化纯块作用域（各层均收集）。
@@ -332,7 +413,8 @@ fn collect_fn_scope_names_impl(stmts: &[Statement], out: &mut FnScopeNames, top:
                     // catch 参数（CatchParameter:BindingIdentifier）按 B.3.5 例外条款
                     // 豁免 var 碰撞早期错误，同名块函数仍提升全局，不入抑制集。
                     if let Some(param) = &h.param {
-                        collect_binding_pattern_names(&param.pattern, &mut out.own_binding_names);
+                        // catch 参数是所在块环境的词法绑定。
+                        mark_binding_pattern(&param.pattern, out, EnvKind::Block, BindingDecl::Lexical);
                         collect_binding_pattern_names(&param.pattern, &mut out.block_level_decl_names);
                         if !matches!(param.pattern, oxide_parser::BindingPattern::BindingIdentifier(_)) {
                             collect_binding_pattern_names(&param.pattern, &mut out.block_fn_suppressed);
@@ -519,7 +601,8 @@ mod tests {
         } else {
             oxide_parser::parse(&alloc, src).unwrap_or_else(|e| panic!("parse 失败 {src:?}: {e:?}"))
         };
-        let names = collect_fn_scope_names(params, &program.body);
+        let names =
+            collect_fn_scope_names(params, &program.body, if is_module { EnvKind::Module } else { EnvKind::Global });
         let eq = |got: &HashSet<String>, want: &[&str], face: &str| {
             let want_set: HashSet<String> = want.iter().map(|s| s.to_string()).collect();
             assert_eq!(got, &want_set, "{face} 面漂移：{src:?}");
@@ -1110,5 +1193,86 @@ mod tests {
             &["fl"],
             &["fl"],
         );
+    }
+
+    /// 环境归属与旧扁平集对比：own 集与归属表键集一致，var 族与顶层函数名归帧
+    /// 环境，顶层词法归帧环境，块级词法名（块函数名除外）归块环境，import 归模块
+    /// 环境。逐源串与旧八面钉值同源。
+    #[test]
+    fn binding_envs_match_flat_faces() {
+        let cases: &[(&str, bool)] = &[
+            ("var a; let b = 1; function f() {}", false),
+            ("{ let x = 1; var y; function g() {} }", false),
+            ("for (let i of xs) { function h() {} }", false),
+            ("try { } catch (e) { let z = 1; }", false),
+            ("class K { m() {} } let w = 1;", false),
+            ("import a from 'm'; export const k = 1;", true),
+        ];
+        for (src, is_module) in cases {
+            let alloc = oxide_parser::Allocator::default();
+            let program = if *is_module {
+                oxide_parser::parse_module(&alloc, src).unwrap_or_else(|e| panic!("parse_module 失败 {src:?}: {e:?}"))
+            } else {
+                oxide_parser::parse(&alloc, src).unwrap_or_else(|e| panic!("parse 失败 {src:?}: {e:?}"))
+            };
+            let frame = if *is_module { EnvKind::Module } else { EnvKind::Global };
+            let names = collect_fn_scope_names(&[], &program.body, frame);
+            let owned: HashSet<String> = names.binding_envs.keys().cloned().collect();
+            assert_eq!(&owned, &names.own_binding_names, "归属键集与 own 面漂移：{src:?}");
+            for name in &names.var_binding_names {
+                assert_eq!(names.binding_envs[name], (frame, BindingDecl::Var), "var 归属漂移：{src:?}");
+            }
+            for name in &names.top_level_function_names {
+                assert_eq!(names.binding_envs[name], (frame, BindingDecl::Var), "顶层函数归属漂移：{src:?}");
+            }
+            for name in &names.direct_lexical_names {
+                assert_eq!(names.binding_envs[name], (frame, BindingDecl::Lexical), "顶层词法归属漂移：{src:?}");
+            }
+            for name in &names.block_level_decl_names {
+                // 块函数名是 var 族泄漏名，归帧环境；其余块级名是块环境词法绑定。
+                if names.block_function_names.contains(name) {
+                    assert_eq!(names.binding_envs[name], (frame, BindingDecl::Var), "块函数归属漂移：{src:?}");
+                } else {
+                    assert_eq!(
+                        names.binding_envs[name],
+                        (EnvKind::Block, BindingDecl::Lexical),
+                        "块级归属漂移：{src:?}"
+                    );
+                }
+            }
+            if *is_module {
+                assert_eq!(
+                    names.binding_envs.get("a"),
+                    Some(&(EnvKind::Module, BindingDecl::Lexical)),
+                    "import 归属漂移：{src:?}"
+                );
+            }
+        }
+    }
+
+    /// 自身层新旧构造对比：按环境描述构造的自身层名集与旧扁平构造（own 集并入
+    /// 块级声明名）逐名相等，环境种类仅随归属变化不改变名集。
+    #[test]
+    fn own_layer_matches_old_flat_construction() {
+        let cases: &[(&str, bool)] = &[
+            ("var a; { let b; } function f() {}", false),
+            ("for (let i of xs) {} try { } catch (e) {}", false),
+            ("import x from 'm'; export let y;", true),
+        ];
+        for (src, is_module) in cases {
+            let alloc = oxide_parser::Allocator::default();
+            let program = if *is_module {
+                oxide_parser::parse_module(&alloc, src).unwrap_or_else(|e| panic!("parse_module 失败 {src:?}: {e:?}"))
+            } else {
+                oxide_parser::parse(&alloc, src).unwrap_or_else(|e| panic!("parse 失败 {src:?}: {e:?}"))
+            };
+            let frame = if *is_module { EnvKind::Module } else { EnvKind::Global };
+            let names = collect_fn_scope_names(&[], &program.body, frame);
+            let mut old: HashSet<String> = names.own_binding_names.clone();
+            old.extend(names.block_level_decl_names.iter().cloned());
+            let layer = super::super::eval_prescan::own_layer_from_envs(&names.own_binding_names, &names, frame);
+            let new: HashSet<String> = layer.into_iter().map(|(name, _)| name).collect();
+            assert_eq!(old, new, "自身层名集漂移：{src:?}");
+        }
     }
 }

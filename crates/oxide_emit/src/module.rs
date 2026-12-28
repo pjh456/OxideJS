@@ -17,9 +17,11 @@ use std::path::Path;
 
 use crate::capture::{
     collect_captured_bindings, collect_eval_prescan, collect_fn_scope_names, merge_injected_capture_names,
+    own_layer_from_envs, CaptureEnv,
 };
 use crate::compile_ctx::StringMap;
 use crate::expr::call::pack_arg_regs;
+use crate::shared::env_record::EnvKind;
 use crate::{CompileCtx, Emitter};
 use oxc_allocator::Box;
 use oxide_bytecode::module::Constant;
@@ -808,7 +810,8 @@ impl Emitter {
 
         // 模块作用域六个名字面单趟收集（模块顶层无形参，param_names 传空）：
         // builtin 排除 / own 绑定 / 入口 var 与词法实例化各调用点共用此结果。
-        let scope_names = collect_fn_scope_names(&[], body);
+        // 模块帧的顶层绑定归模块环境。
+        let scope_names = collect_fn_scope_names(&[], body, EnvKind::Module);
 
         // —— 预声明（镜像 emit_program；import/export 包装的声明也计入 hoisting）——
         self.predeclare_function_declarations(body, ctx);
@@ -821,14 +824,16 @@ impl Emitter {
 
         // 闭包捕获分析（import 绑定名纳入 own_bindings，供嵌套函数 cell 捕获）。
         ctx.bindings.own_bindings = scope_names.own_binding_names.clone();
-        let captured = collect_captured_bindings(body, &[], &ctx.bindings.own_bindings);
+        // 捕获扫描环境上下文：模块帧归模块环境，父链读编译上下文环境描述。
+        let capture_env = CaptureEnv::from_ctx(ctx, EnvKind::Module);
+        let captured = collect_captured_bindings(&capture_env, body, &[], &ctx.bindings.own_bindings);
         // eval 可见名注入：嵌套直接 eval 点可见的模块顶层名并入捕获集（eval
         // 字符串对 AST 分析不透明，仅被 eval 引用的名字不进静态捕获集）。模块帧
         // 为它们建 cell，嵌套函数帧经 upvalue 持有，eval 物化点读 upvalue 而非
         // 继承拷贝的死寄存器。块级声明名一并纳入自身层（与函数帧同规则）。
-        let mut eval_own_layer = ctx.bindings.own_bindings.clone();
-        eval_own_layer.extend(scope_names.block_level_decl_names.iter().cloned());
-        let eval_prescan = collect_eval_prescan(&eval_own_layer, body);
+        // 自身层按环境描述构造：模块环境绑定携带环境归属，块级名补块环境种类。
+        let eval_own_layer = own_layer_from_envs(&ctx.bindings.own_bindings, &scope_names, capture_env.frame);
+        let eval_prescan = collect_eval_prescan(capture_env, &eval_own_layer, body);
         ctx.set_captured_bindings(merge_injected_capture_names(captured, &eval_prescan.own_at_nested));
         // 模块顶层函数级绑定 cell 索引回填：预声明已完成，绑定已齐。
         ctx.backfill_captured_cell_idxs();

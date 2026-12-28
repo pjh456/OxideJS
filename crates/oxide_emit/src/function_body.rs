@@ -17,10 +17,10 @@ use oxide_parser::{Expression, Statement, VariableDeclarationKind};
 
 use crate::capture::{
     collect_binding_pattern_names, collect_captures_and_upvalues, collect_eval_prescan, collect_fn_scope_names,
-    merge_injected_capture_names, FnScopeNames,
+    merge_injected_capture_names, own_layer_from_envs, CaptureEnv, FnScopeNames,
 };
 use crate::compile_ctx::{collect_unsuppressed_block_fn_positions, CompileCtx, FieldBuffer, WithSrc};
-use crate::shared::env_record::BindingDecl;
+use crate::shared::env_record::{BindingDecl, EnvKind};
 use crate::symbol_table::{Binding, ScopeKind};
 use crate::Emitter;
 use oxide_diag::CompileError;
@@ -72,7 +72,7 @@ fn collect_eval_source_decl_names(src: &str, out: &mut HashSet<String>) {
     let Ok(program) = oxide_parser::parse(&alloc, src) else {
         return;
     };
-    let names = collect_fn_scope_names(&[], &program.body);
+    let names = collect_fn_scope_names(&[], &program.body, EnvKind::Function);
     out.extend(names.var_binding_names.iter().cloned());
     out.extend(names.top_level_function_names.iter().cloned());
     out.extend(names.block_function_names.iter().cloned());
@@ -704,7 +704,7 @@ impl Emitter {
         // 编译链各调用点（参数 prologue / builtin 排除 / 块函数 / 入口实例化）
         // 共用此结果。
         let param_name_refs: Vec<&str> = param_specs.iter().map(|s| s.register_name()).collect();
-        let mut scope_names = collect_fn_scope_names(&param_name_refs, body_stmts);
+        let mut scope_names = collect_fn_scope_names(&param_name_refs, body_stmts, EnvKind::Function);
         // 抑制集口径是规范 paramNames（含解构叶名），合并趟形参注入按登记名，
         // 叶名在此补入（登记名已入集，重复插入无副作用）。
         for name in ctx.param_names.iter() {
@@ -1155,7 +1155,10 @@ impl Emitter {
         } else {
             BTreeMap::new()
         };
+        // 捕获扫描环境上下文：函数帧归函数环境，父链读编译上下文环境描述。
+        let capture_env = CaptureEnv::from_ctx(ctx, EnvKind::Function);
         let (captured_map, upvalue_vec) = collect_captures_and_upvalues(
+            &capture_env,
             body_stmts,
             &capture_exprs,
             &ctx.bindings.own_bindings,
@@ -1169,9 +1172,9 @@ impl Emitter {
         // 块级声明名一并纳入本帧自身层：块级词法名是嵌套帧与 eval 帧的值来源，
         // 建 cell 后物化走运行期初始化态（TDZ 哨兵按调用时刻判定，提升编译的
         // 嵌套帧不再因编译期未初始化标志误落哨兵）。
-        let mut eval_own_layer = ctx.bindings.own_bindings.clone();
-        eval_own_layer.extend(scope_names.block_level_decl_names.iter().cloned());
-        let eval_prescan = collect_eval_prescan(&eval_own_layer, body_stmts);
+        // 自身层按环境描述构造：函数环境绑定携带环境归属，块级名补块环境种类。
+        let eval_own_layer = own_layer_from_envs(&ctx.bindings.own_bindings, scope_names, capture_env.frame);
+        let eval_prescan = collect_eval_prescan(capture_env, &eval_own_layer, body_stmts);
         let captured_map = merge_injected_capture_names(captured_map, &eval_prescan.own_at_nested);
         ctx.set_captured_bindings(captured_map);
         // 参数默认值内的直接 eval 物化调用方绑定须见 cell 索引（写回经 STORE_UPVALUE

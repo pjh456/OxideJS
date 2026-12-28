@@ -1,23 +1,29 @@
 //! 闭包捕获分析，遮蔽感知引用收集：`CaptureEngine` 捆绑双引用集（own ×
-//! parent_names）× shadow（遮蔽名计次映射）× 双输出累加器（captured_out ×
-//! upvalue_out）× depth（嵌套深度），遍历语句/表达式/赋值目标/类体 AST，嵌套
-//! 函数/类/for 头/catch 参数逐层遮蔽，按深度分区写两输出。
+//! parent_names）× 环境链（逐层环境：种类 + 名计次映射）× 双输出累加器
+//! （captured_out × upvalue_out）× depth（嵌套深度），遍历语句/表达式/赋值目标/类体
+//! AST，嵌套函数/类/for 头/catch 参数逐层压环境，按深度分区写两输出。
 
 use std::collections::{HashMap, HashSet};
 
+use crate::shared::env_record::EnvKind;
 use oxide_parser::{ClassBody, ClassElement, Expression, Statement};
 
 use super::names::collect_own_binding_names_into;
-use super::{
-    collect_binding_pattern_names_into, collect_fn_param_names_into, collect_for_left_decl_names_into,
-    collect_for_left_decl_names_remove, shadow_dec,
-};
+use super::{collect_binding_pattern_names_into, collect_fn_param_names_into, collect_for_left_decl_names_into};
+
+/// 捕获环境链中的一层环境：环境种类与该层声明名的计次映射。
+struct EnvLayer {
+    /// 环境种类：嵌套函数边界为 Function，for 头 / catch / 类名边界为 Block。
+    kind: EnvKind,
+    /// 该层声明名的计次映射。
+    names: HashMap<String, u32>,
+}
 
 /// 双引用集引擎：捆绑 own（深度 ≥ 1 引用集）、parent_names（全深度引用集）、
-/// sub_own（upvalue 显式排除集）、shadow（遮蔽名计次映射）、depth（嵌套深度）与双输出
-/// 累加器，本族十五个收集函数共享单一 `&mut CaptureEngine` 参数。作用域边界（嵌套
-/// 函数/类/for 头/catch 参数）对 shadow 计次映射做计次增减（函数边界清空重建，
-/// catch 参数只增不减），逐层遮蔽外层绑定；函数/类
+/// sub_own（upvalue 显式排除集）、环境链、depth（嵌套深度）与双输出
+/// 累加器，本族十五个收集函数共享单一 `&mut CaptureEngine` 参数。作用域边界
+/// （嵌套函数/类/for 头/catch 参数）逐层压弹环境（函数边界保存/恢复链并以本函数
+/// 自身名重建，catch 层只压不弹），逐层遮蔽外层绑定；函数/类
 /// 边界对 depth 做增减，区分本函数体层与嵌套层。
 pub(crate) struct CaptureEngine<'a> {
     /// 深度 ≥ 1 的引用集：本函数 own 绑定集（父层捕获判定）。
@@ -26,9 +32,10 @@ pub(crate) struct CaptureEngine<'a> {
     parent_names: &'a HashSet<String>,
     /// upvalue 判定的显式排除集：本函数 own 绑定集。
     sub_own: &'a HashSet<String>,
-    /// 遮蔽名计次映射：当前作用域内被遮蔽的名字及其计次；作用域边界计次增减，
-    /// 函数边界清空重建，每边界零分配。
-    shadow: HashMap<String, u32>,
+    /// 捕获扫描环境上下文：帧环境种类与父环境链。
+    env: &'a super::CaptureEnv,
+    /// 环境链：每元素一层环境，最内层在最后。遮蔽判定沿链自内向外查。
+    envs: Vec<EnvLayer>,
     /// 嵌套深度：0 = 本函数体层，≥ 1 = 嵌套函数/类内。
     depth: u32,
     /// 输出累加器：被嵌套函数捕获的名字（父层捕获判定）。
@@ -39,17 +46,19 @@ pub(crate) struct CaptureEngine<'a> {
 
 impl<'a> CaptureEngine<'a> {
     /// 构造引擎：`own` 为深度 ≥ 1 引用集，`parent_names` 为全深度引用集，
-    /// `sub_own` 为 upvalue 显式排除集，`captured_out` 与 `upvalue_out` 为双输出
-    /// 累加器。shadow 初始空，depth 初始 0。
+    /// `sub_own` 为 upvalue 显式排除集，`env` 为捕获扫描环境上下文，
+    /// `captured_out` 与 `upvalue_out` 为双输出
+    /// 累加器。环境链初始空，depth 初始 0。
     pub(crate) fn new(
         own: &'a HashSet<String>, parent_names: &'a HashSet<String>, sub_own: &'a HashSet<String>,
-        captured_out: &'a mut HashSet<String>, upvalue_out: &'a mut HashSet<String>,
+        env: &'a super::CaptureEnv, captured_out: &'a mut HashSet<String>, upvalue_out: &'a mut HashSet<String>,
     ) -> Self {
         CaptureEngine {
             own,
             parent_names,
             sub_own,
-            shadow: HashMap::new(),
+            env,
+            envs: Vec::new(),
             depth: 0,
             captured_out,
             upvalue_out,
@@ -57,8 +66,8 @@ impl<'a> CaptureEngine<'a> {
     }
 
     /// 单一标识符检查点：按深度分区写两输出。
-    /// 深度 ≥ 1 且名字在 own 且不在 shadow → captured_out；
-    /// 名字在 parent_names 且不在 shadow 且不在 sub_own → upvalue_out。
+    /// 深度 ≥ 1 且名字在 own 且不在环境链遮蔽集 → captured_out；
+    /// 名字在 parent_names 且不在环境链遮蔽集且不在 sub_own → upvalue_out。
     fn check_identifier(&mut self, name: &str) {
         if self.depth >= 1 && self.own.contains(name) && !self.shadow_contains(name) {
             self.captured_out.insert(name.to_string());
@@ -68,9 +77,34 @@ impl<'a> CaptureEngine<'a> {
         }
     }
 
-    /// 遮蔽判定：名字在计次映射中的计次大于零即被遮蔽。
+    /// 遮蔽判定：名字在环境链任一层中的计次大于零即被遮蔽。链上各环境种类
+    /// （函数/块/模块/全局）一律参与遮蔽。
     fn shadow_contains(&self, name: &str) -> bool {
-        self.shadow.get(name).is_some_and(|&c| c > 0)
+        self.envs.iter().rev().any(|layer| {
+            matches!(
+                layer.kind,
+                EnvKind::Global | EnvKind::Function | EnvKind::Block | EnvKind::Object | EnvKind::Module
+            ) && layer.names.get(name).is_some_and(|&c| c > 0)
+        })
+    }
+
+    /// 压入一层环境。
+    fn push_env(&mut self, kind: EnvKind, names: HashMap<String, u32>) {
+        self.envs.push(EnvLayer { kind, names });
+    }
+
+    /// 压入仅含单个名字的类名环境层：模块帧的类名是模块环境词法绑定，其余帧
+    /// 是块环境词法绑定。
+    fn push_single_env(&mut self, name: &str) {
+        let kind = if self.env.frame == EnvKind::Module { EnvKind::Module } else { EnvKind::Block };
+        let mut names: HashMap<String, u32> = HashMap::new();
+        *names.entry(name.to_string()).or_insert(0) += 1;
+        self.push_env(kind, names);
+    }
+
+    /// 弹出最内层环境。
+    fn pop_env(&mut self) {
+        self.envs.pop();
     }
 }
 
@@ -104,27 +138,29 @@ pub(crate) fn collect_capture_names_stmt(stmt: &Statement, eng: &mut CaptureEngi
         Statement::FunctionDeclaration(fd) => {
             let body: &[Statement] = fd.body.as_ref().map(|b| &b.statements[..]).unwrap_or(&[]);
             collect_fn_default_names(&fd.params, eng);
-            // 函数形参与体内声明遮蔽外层绑定：影子计次映射保存/恢复，清空重建为
-            // 本函数自身名，深度增一。
-            let saved = std::mem::take(&mut eng.shadow);
-            collect_fn_param_names_into(&fd.params, &mut eng.shadow);
-            collect_own_binding_names_into(&[], body, &mut eng.shadow);
+            // 函数形参与体内声明遮蔽外层绑定：环境链保存/恢复，清空重建为本函数
+            // 的函数环境，深度增一。
+            let saved = std::mem::take(&mut eng.envs);
+            let mut names: HashMap<String, u32> = HashMap::new();
+            collect_fn_param_names_into(&fd.params, &mut names);
+            collect_own_binding_names_into(&[], body, &mut names);
+            eng.push_env(EnvKind::Function, names);
             eng.depth += 1;
             collect_capture_names_shadowed(body, eng);
             eng.depth -= 1;
-            eng.shadow = saved;
+            eng.envs = saved;
         }
         Statement::ClassDeclaration(cd) => {
             // 类体（构造器/方法体、字段键与值、静态块）是嵌套作用域：
             // 类名遮蔽外层绑定，方法形参与方法体局部进一步遮蔽。深度增一。
             if let Some(id) = &cd.id {
-                *eng.shadow.entry(id.name.as_str().to_string()).or_insert(0) += 1;
+                eng.push_single_env(id.name.as_str());
             }
             eng.depth += 1;
             collect_class_capture_names(&cd.body, eng);
             eng.depth -= 1;
-            if let Some(id) = &cd.id {
-                shadow_dec(&mut eng.shadow, id.name.as_str().to_string());
+            if cd.id.is_some() {
+                eng.pop_env();
             }
         }
         Statement::IfStatement(is) => {
@@ -175,10 +211,13 @@ pub(crate) fn collect_capture_names_stmt(stmt: &Statement, eng: &mut CaptureEngi
                 // 赋值头是既有绑定引用：头名与默认值表达式须纳入捕获判定。
                 collect_capture_names_for_left(&fi.left, eng);
             }
-            // left 的 var 声明遮蔽外层同名绑定，body 内引用不视为捕获外层。
-            collect_for_left_decl_names_into(&fi.left, &mut eng.shadow);
+            // left 的 var 声明遮蔽外层同名绑定，body 内引用不视为捕获外层：
+            // 头声明名压入块环境层，body 扫完弹出。
+            let mut names: HashMap<String, u32> = HashMap::new();
+            collect_for_left_decl_names_into(&fi.left, &mut names);
+            eng.push_env(EnvKind::Block, names);
             collect_capture_names_shadowed(std::slice::from_ref(&fi.body), eng);
-            collect_for_left_decl_names_remove(&fi.left, &mut eng.shadow);
+            eng.pop_env();
         }
         Statement::ForOfStatement(fo) => {
             collect_capture_names_expr(&fo.right, eng);
@@ -189,9 +228,11 @@ pub(crate) fn collect_capture_names_stmt(stmt: &Statement, eng: &mut CaptureEngi
             } else {
                 collect_capture_names_for_left(&fo.left, eng);
             }
-            collect_for_left_decl_names_into(&fo.left, &mut eng.shadow);
+            let mut names: HashMap<String, u32> = HashMap::new();
+            collect_for_left_decl_names_into(&fo.left, &mut names);
+            eng.push_env(EnvKind::Block, names);
             collect_capture_names_shadowed(std::slice::from_ref(&fo.body), eng);
-            collect_for_left_decl_names_remove(&fo.left, &mut eng.shadow);
+            eng.pop_env();
         }
         Statement::BlockStatement(b) => collect_capture_names_shadowed(&b.body, eng),
         Statement::TryStatement(ts) => {
@@ -204,7 +245,10 @@ pub(crate) fn collect_capture_names_stmt(stmt: &Statement, eng: &mut CaptureEngi
                 // 映射遮蔽 catch 作用域（只增不减，与旧代码一致）。
                 if let Some(param) = &h.param {
                     collect_binding_pattern_exprs(&param.pattern, eng);
-                    collect_binding_pattern_names_into(&param.pattern, &mut eng.shadow);
+                    // catch 参数压入块环境层且只压不弹（与旧版影子计次只增不减一致）。
+                    let mut names: HashMap<String, u32> = HashMap::new();
+                    collect_binding_pattern_names_into(&param.pattern, &mut names);
+                    eng.push_env(EnvKind::Block, names);
                 }
                 for s in &h.body.body {
                     collect_capture_names_stmt(s, eng);
@@ -230,23 +274,25 @@ pub(crate) fn collect_capture_names_stmt(stmt: &Statement, eng: &mut CaptureEngi
                     oxide_parser::Declaration::FunctionDeclaration(fd) => {
                         let body: &[Statement] = fd.body.as_ref().map(|b| &b.statements[..]).unwrap_or(&[]);
                         collect_fn_default_names(&fd.params, eng);
-                        let saved = std::mem::take(&mut eng.shadow);
-                        collect_fn_param_names_into(&fd.params, &mut eng.shadow);
-                        collect_own_binding_names_into(&[], body, &mut eng.shadow);
+                        let saved = std::mem::take(&mut eng.envs);
+                        let mut names: HashMap<String, u32> = HashMap::new();
+                        collect_fn_param_names_into(&fd.params, &mut names);
+                        collect_own_binding_names_into(&[], body, &mut names);
+                        eng.push_env(EnvKind::Function, names);
                         eng.depth += 1;
                         collect_capture_names_shadowed(body, eng);
                         eng.depth -= 1;
-                        eng.shadow = saved;
+                        eng.envs = saved;
                     }
                     oxide_parser::Declaration::ClassDeclaration(cd) => {
                         if let Some(id) = &cd.id {
-                            *eng.shadow.entry(id.name.as_str().to_string()).or_insert(0) += 1;
+                            eng.push_single_env(id.name.as_str());
                         }
                         eng.depth += 1;
                         collect_class_capture_names(&cd.body, eng);
                         eng.depth -= 1;
-                        if let Some(id) = &cd.id {
-                            shadow_dec(&mut eng.shadow, id.name.as_str().to_string());
+                        if cd.id.is_some() {
+                            eng.pop_env();
                         }
                     }
                     _ => {}
@@ -257,23 +303,25 @@ pub(crate) fn collect_capture_names_stmt(stmt: &Statement, eng: &mut CaptureEngi
             oxide_parser::ExportDefaultDeclarationKind::FunctionDeclaration(fd) => {
                 let body: &[Statement] = fd.body.as_ref().map(|b| &b.statements[..]).unwrap_or(&[]);
                 collect_fn_default_names(&fd.params, eng);
-                let saved = std::mem::take(&mut eng.shadow);
-                collect_fn_param_names_into(&fd.params, &mut eng.shadow);
-                collect_own_binding_names_into(&[], body, &mut eng.shadow);
+                let saved = std::mem::take(&mut eng.envs);
+                let mut names: HashMap<String, u32> = HashMap::new();
+                collect_fn_param_names_into(&fd.params, &mut names);
+                collect_own_binding_names_into(&[], body, &mut names);
+                eng.push_env(EnvKind::Function, names);
                 eng.depth += 1;
                 collect_capture_names_shadowed(body, eng);
                 eng.depth -= 1;
-                eng.shadow = saved;
+                eng.envs = saved;
             }
             oxide_parser::ExportDefaultDeclarationKind::ClassDeclaration(cd) => {
                 if let Some(id) = &cd.id {
-                    *eng.shadow.entry(id.name.as_str().to_string()).or_insert(0) += 1;
+                    eng.push_single_env(id.name.as_str());
                 }
                 eng.depth += 1;
                 collect_class_capture_names(&cd.body, eng);
                 eng.depth -= 1;
-                if let Some(id) = &cd.id {
-                    shadow_dec(&mut eng.shadow, id.name.as_str().to_string());
+                if cd.id.is_some() {
+                    eng.pop_env();
                 }
             }
             other => {
@@ -326,14 +374,16 @@ pub(crate) fn collect_class_capture_names(class_body: &ClassBody, eng: &mut Capt
         match element {
             ClassElement::MethodDefinition(method) => {
                 collect_fn_default_names(&method.value.params, eng);
-                // 方法形参与方法体局部遮蔽外层绑定：影子计次映射保存/恢复，
-                // 清空重建为本方法自身名。
-                let saved = std::mem::take(&mut eng.shadow);
-                collect_fn_param_names_into(&method.value.params, &mut eng.shadow);
+                // 方法形参与方法体局部遮蔽外层绑定：环境链保存/恢复，
+                // 清空重建为本方法的函数环境。
+                let saved = std::mem::take(&mut eng.envs);
+                let mut names: HashMap<String, u32> = HashMap::new();
+                collect_fn_param_names_into(&method.value.params, &mut names);
                 let body: &[Statement] = method.value.body.as_ref().map(|b| &b.statements[..]).unwrap_or(&[]);
-                collect_own_binding_names_into(&[], body, &mut eng.shadow);
+                collect_own_binding_names_into(&[], body, &mut names);
+                eng.push_env(EnvKind::Function, names);
                 collect_capture_names_shadowed(body, eng);
-                eng.shadow = saved;
+                eng.envs = saved;
             }
             ClassElement::PropertyDefinition(prop) => {
                 if let Some(expr) = prop.key.as_expression() {
@@ -616,38 +666,42 @@ pub(crate) fn collect_capture_names_expr(expr: &Expression, eng: &mut CaptureEng
         Expression::FunctionExpression(fe) => {
             let body: &[Statement] = fe.body.as_ref().map(|b| &b.statements[..]).unwrap_or(&[]);
             collect_fn_default_names(&fe.params, eng);
-            // 函数形参与体内声明遮蔽外层绑定：影子计次映射保存/恢复，清空重建为
-            // 本函数自身名，深度增一。
-            let saved = std::mem::take(&mut eng.shadow);
-            collect_fn_param_names_into(&fe.params, &mut eng.shadow);
-            collect_own_binding_names_into(&[], body, &mut eng.shadow);
+            // 函数形参与体内声明遮蔽外层绑定：环境链保存/恢复，清空重建为本函数
+            // 的函数环境，深度增一。
+            let saved = std::mem::take(&mut eng.envs);
+            let mut names: HashMap<String, u32> = HashMap::new();
+            collect_fn_param_names_into(&fe.params, &mut names);
+            collect_own_binding_names_into(&[], body, &mut names);
+            eng.push_env(EnvKind::Function, names);
             eng.depth += 1;
             collect_capture_names_shadowed(body, eng);
             eng.depth -= 1;
-            eng.shadow = saved;
+            eng.envs = saved;
         }
         Expression::ArrowFunctionExpression(ae) => {
             collect_fn_default_names(&ae.params, eng);
-            // 函数形参与体内声明遮蔽外层绑定：影子计次映射保存/恢复，清空重建为
-            // 本函数自身名，深度增一。
-            let saved = std::mem::take(&mut eng.shadow);
-            collect_fn_param_names_into(&ae.params, &mut eng.shadow);
-            collect_own_binding_names_into(&[], &ae.body.statements, &mut eng.shadow);
+            // 函数形参与体内声明遮蔽外层绑定：环境链保存/恢复，清空重建为本函数
+            // 的函数环境，深度增一。
+            let saved = std::mem::take(&mut eng.envs);
+            let mut names: HashMap<String, u32> = HashMap::new();
+            collect_fn_param_names_into(&ae.params, &mut names);
+            collect_own_binding_names_into(&[], &ae.body.statements, &mut names);
+            eng.push_env(EnvKind::Function, names);
             eng.depth += 1;
             collect_capture_names_shadowed(&ae.body.statements, eng);
             eng.depth -= 1;
-            eng.shadow = saved;
+            eng.envs = saved;
         }
         Expression::ClassExpression(class) => {
             // 类表达式：方法/构造器体与字段表达式是嵌套作用域，引用须捕获。深度增一。
             if let Some(id) = &class.id {
-                *eng.shadow.entry(id.name.as_str().to_string()).or_insert(0) += 1;
+                eng.push_single_env(id.name.as_str());
             }
             eng.depth += 1;
             collect_class_capture_names(&class.body, eng);
             eng.depth -= 1;
-            if let Some(id) = &class.id {
-                shadow_dec(&mut eng.shadow, id.name.as_str().to_string());
+            if class.id.is_some() {
+                eng.pop_env();
             }
         }
         Expression::BinaryExpression(be) => {

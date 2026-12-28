@@ -391,13 +391,11 @@ impl CompileCtx {
     }
 
     /// 按作用域下标查其环境记录 ID，供环境层级遍历消费。
-    #[allow(dead_code)]
     pub(crate) fn env_of_scope(&self, scope_idx: usize) -> Option<EnvRecordId> {
         self.scopes.symbols.scopes.get(scope_idx).map(|scope| scope.env)
     }
 
     /// 环境父链，自内向外含自身。
-    #[allow(dead_code)]
     pub(crate) fn env_chain(&self, env: EnvRecordId) -> impl Iterator<Item = EnvRecordId> + '_ {
         self.env_records.walk(env)
     }

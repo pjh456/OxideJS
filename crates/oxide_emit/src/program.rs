@@ -18,8 +18,10 @@ use oxide_parser::{Expression, Statement, VariableDeclarationKind};
 
 use crate::capture::{
     collect_captured_bindings, collect_eval_prescan, collect_fn_scope_names, merge_injected_capture_names,
+    own_layer_from_envs, CaptureEnv,
 };
 use crate::compile_ctx::{collect_unsuppressed_block_fn_positions, CompileCtx};
+use crate::shared::env_record::EnvKind;
 use crate::Emitter;
 use oxide_diag::CompileError;
 
@@ -488,8 +490,8 @@ impl Emitter {
 
         // 程序作用域八个名字面单趟收集（程序无形参，param_names 传空）：
         // GDI 检查 / eval 门禁 / builtin 排除 / 块函数 / own 绑定 / tier 名集 /
-        // 入口实例化各调用点共用此结果。
-        let scope_names = collect_fn_scope_names(&[], &program.body);
+        // 入口实例化各调用点共用此结果。程序帧的顶层绑定归全局环境。
+        let scope_names = collect_fn_scope_names(&[], &program.body, EnvKind::Global);
 
         // eval 代码顶层函数声明撞不可写全局内置（三常量的全局绑定在任何符合规范的
         // 实现中均不可配置，声明实例化无法建立全局绑定）：规范在建立全局 var 绑定
@@ -707,14 +709,16 @@ impl Emitter {
         // TDZ 占位与声明写会覆掉链/环境 cell 现值。捕获名 cell 整体错位到合成段
         // 之上，计数器同步抬升，后续追加索引不与两段重叠。
         let synthetic_cells = ctx.bindings.next_cell_idx;
-        let captured = collect_captured_bindings(&program.body, &[], &ctx.bindings.own_bindings);
+        // 捕获扫描环境上下文：程序帧归全局环境，父链读编译上下文环境描述。
+        let capture_env = CaptureEnv::from_ctx(&ctx, EnvKind::Global);
+        let captured = collect_captured_bindings(&capture_env, &program.body, &[], &ctx.bindings.own_bindings);
         // eval 可见名并入：嵌套直接 eval 点可见的顶层名建 cell（eval 字符串对 AST
         // 分析不透明，仅被 eval 引用的名字不进静态捕获集）。块级声明名一并纳入
         // 自身层（与函数帧/模块帧同规则）：块级词法名建 cell 后物化按运行期初始化
         // 态判定，提升编译的嵌套帧不再因编译期未初始化标志误落 TDZ 哨兵。
-        let mut eval_own_layer = ctx.bindings.own_bindings.clone();
-        eval_own_layer.extend(scope_names.block_level_decl_names.iter().cloned());
-        let eval_prescan = collect_eval_prescan(&eval_own_layer, &program.body);
+        // 自身层按环境描述构造：帧环境绑定携带环境归属，块级名补块环境种类。
+        let eval_own_layer = own_layer_from_envs(&ctx.bindings.own_bindings, &scope_names, capture_env.frame);
+        let eval_prescan = collect_eval_prescan(capture_env, &eval_own_layer, &program.body);
         let captured = merge_injected_capture_names(captured, &eval_prescan.own_at_nested);
         ctx.set_captured_bindings(captured);
         if synthetic_cells > 0 {
