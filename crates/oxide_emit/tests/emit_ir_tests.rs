@@ -868,3 +868,50 @@ fn bare_let_declaration_point_writes_mirror() {
     assert!(stores[0].ext[0] & bit != 0, "预声明占位写应带未初始化标记位");
     assert_eq!(stores[1].ext[0] & bit, 0, "声明点普通镜像写不带标记位");
 }
+
+// ── 1028.1.1：形参默认值直接 eval 的 var 注入函数 var 环境 ──
+
+/// 形参默认值内直接 eval 声明 var：注入名预注册为函数 var 绑定，入口建 cell，
+/// eval 调用后发 CELL_SET 写回，嵌套闭包经 upvalue 读声明值。
+#[test]
+fn param_eval_injected_builds_cell_and_writeback() {
+    let src = "function f(_ = eval(\"var zz_inj = 1;\"), __) { return function g() { return zz_inj; }; }";
+    let ir = emit_ir(src);
+    let f = &ir.nested[0];
+    assert!(count_op(&f.insts, OpCode::MAKE_CELL) >= 1, "注入名应在函数入口建 cell");
+    assert!(count_op(&f.insts, OpCode::CELL_SET) >= 1, "eval 写回应发 CELL_SET 把声明值同步进 cell");
+    let g = &f.nested[0];
+    assert!(g.upvalue_captures.iter().any(|c| c.name == "zz_inj"), "嵌套闭包应经 upvalue 捕获注入名");
+}
+
+/// 注入名与形参同名：实例化期抛 SyntaxError（THROW），先于函数体与默认值求值。
+#[test]
+fn param_eval_injected_collision_throws_syntax_error() {
+    let src = "function f(x = eval(\"var x = 1;\")) { return x; }";
+    let ir = emit_ir(src);
+    let f = &ir.nested[0];
+    assert!(count_op(&f.insts, OpCode::THROW) >= 1, "注入名撞形参名应发 THROW 抛 SyntaxError");
+}
+
+/// 箭头函数注入名预注册占形参前寄存器：param_base 指向实际首参槽（VM 实参拷贝
+/// 按 base+i 初始化形参），否则次形参默认值读垃圾值被跳过。结构 + 发射序锁定。
+#[test]
+fn arrow_param_eval_injected_param_base_covers_first_param() {
+    let src = "(( _ = function() { return 1; }, \
+                __ = (eval(\"var zz_arr = 2;\"), function() { return zz_arr; }) ) => {})();";
+    let ir = emit_ir(src);
+    let arrow = &ir.nested[0];
+    assert!(arrow.is_arrow, "首层嵌套应为箭头函数");
+    assert_eq!(arrow.param_layout.count, 2, "箭头函数两个固定形参");
+    assert!(
+        count_op(&arrow.insts, OpCode::CELL_SET) >= 1,
+        "次形参默认值 eval 写回应发 CELL_SET（param_base 正确才会执行）"
+    );
+    let probe = arrow
+        .nested
+        .iter()
+        .find(|n| n.upvalue_captures.iter().any(|c| c.name == "zz_arr"))
+        .expect("次形参默认值内的探针闭包应捕获注入名");
+    assert!(!probe.upvalue_captures.is_empty());
+    assert_emission_stable(src, false);
+}

@@ -62,6 +62,275 @@ impl ParamSpec<'_> {
     }
 }
 
+/// 解析直接 eval 的字符串源码，收集其 var/函数声明名。eval 字符串对 AST 分析
+/// 不透明，仅字符串字面量实参能静态解析；解析失败静默跳过（运行期才知内容）。
+/// 收集口径是 eval 自身 var 环境：var 声明（递归进块）+ 顶层函数声明 + 块级函数
+/// 泄漏名（sloppy 语义都落 eval var 环境）。
+fn collect_eval_source_decl_names(src: &str, out: &mut HashSet<String>) {
+    let alloc = oxide_parser::Allocator::default();
+    let Ok(program) = oxide_parser::parse(&alloc, src) else {
+        return;
+    };
+    let names = collect_fn_scope_names(&[], &program.body);
+    out.extend(names.var_binding_names.iter().cloned());
+    out.extend(names.top_level_function_names.iter().cloned());
+    out.extend(names.block_function_names.iter().cloned());
+}
+
+/// 递归遍历表达式收集直接 eval 字符串字面量的声明名。裸 `eval(...)` 调用点取首个
+/// 实参，为字符串字面量时解析收集；其余子表达式继续下钻。嵌套函数/箭头表达式的
+/// 形参默认值与体一并扫描（其内 eval 同样落本帧参数/体环境）。
+fn collect_expr_eval_decl_names(expr: &Expression, out: &mut HashSet<String>) {
+    match expr {
+        Expression::CallExpression(ce) => {
+            if matches!(&ce.callee, Expression::Identifier(id) if id.name.as_str() == "eval") {
+                if let Some(Expression::StringLiteral(s)) = ce.arguments.first().and_then(|a| a.as_expression()) {
+                    collect_eval_source_decl_names(&s.value, out);
+                }
+            }
+            collect_expr_eval_decl_names(&ce.callee, out);
+            for a in &ce.arguments {
+                if let Some(e) = a.as_expression() {
+                    collect_expr_eval_decl_names(e, out);
+                }
+            }
+        }
+        Expression::NewExpression(ne) => {
+            collect_expr_eval_decl_names(&ne.callee, out);
+            for a in &ne.arguments {
+                if let Some(e) = a.as_expression() {
+                    collect_expr_eval_decl_names(e, out);
+                }
+            }
+        }
+        Expression::SequenceExpression(se) => {
+            for e in &se.expressions {
+                collect_expr_eval_decl_names(e, out);
+            }
+        }
+        Expression::ParenthesizedExpression(p) => collect_expr_eval_decl_names(&p.expression, out),
+        Expression::BinaryExpression(be) => {
+            collect_expr_eval_decl_names(&be.left, out);
+            collect_expr_eval_decl_names(&be.right, out);
+        }
+        Expression::LogicalExpression(le) => {
+            collect_expr_eval_decl_names(&le.left, out);
+            collect_expr_eval_decl_names(&le.right, out);
+        }
+        Expression::ConditionalExpression(ce) => {
+            collect_expr_eval_decl_names(&ce.test, out);
+            collect_expr_eval_decl_names(&ce.consequent, out);
+            collect_expr_eval_decl_names(&ce.alternate, out);
+        }
+        Expression::AssignmentExpression(ae) => collect_expr_eval_decl_names(&ae.right, out),
+        Expression::UpdateExpression(ue) => collect_simple_target_eval_decl_names(&ue.argument, out),
+        Expression::UnaryExpression(ue) => collect_expr_eval_decl_names(&ue.argument, out),
+        Expression::ArrayExpression(ae) => {
+            for e in &ae.elements {
+                if let Some(e) = e.as_expression() {
+                    collect_expr_eval_decl_names(e, out);
+                }
+            }
+        }
+        Expression::StaticMemberExpression(m) => collect_expr_eval_decl_names(&m.object, out),
+        Expression::ComputedMemberExpression(m) => {
+            collect_expr_eval_decl_names(&m.object, out);
+            collect_expr_eval_decl_names(&m.expression, out);
+        }
+        Expression::TemplateLiteral(tl) => {
+            for e in &tl.expressions {
+                collect_expr_eval_decl_names(e, out);
+            }
+        }
+        Expression::TaggedTemplateExpression(tt) => {
+            collect_expr_eval_decl_names(&tt.tag, out);
+            for e in &tt.quasi.expressions {
+                collect_expr_eval_decl_names(e, out);
+            }
+        }
+        Expression::ObjectExpression(o) => {
+            for prop in &o.properties {
+                match prop {
+                    oxide_parser::ObjectPropertyKind::ObjectProperty(p) => {
+                        if p.computed {
+                            collect_expr_eval_decl_names(p.key.to_expression(), out);
+                        }
+                        collect_expr_eval_decl_names(&p.value, out);
+                    }
+                    oxide_parser::ObjectPropertyKind::SpreadProperty(s) => {
+                        collect_expr_eval_decl_names(&s.argument, out)
+                    }
+                }
+            }
+        }
+        Expression::FunctionExpression(fe) => {
+            collect_params_eval_decl_names(&fe.params, out);
+            if let Some(body) = &fe.body {
+                collect_stmts_eval_decl_names(&body.statements, out);
+            }
+        }
+        Expression::ArrowFunctionExpression(ae) => {
+            collect_params_eval_decl_names(&ae.params, out);
+            collect_stmts_eval_decl_names(&ae.body.statements, out);
+        }
+        Expression::ClassExpression(class) => {
+            for element in &class.body.body {
+                match element {
+                    oxide_parser::ClassElement::MethodDefinition(m) => {
+                        collect_params_eval_decl_names(&m.value.params, out);
+                        if let Some(body) = &m.value.body {
+                            collect_stmts_eval_decl_names(&body.statements, out);
+                        }
+                    }
+                    oxide_parser::ClassElement::PropertyDefinition(p) => {
+                        if let Some(e) = p.key.as_expression() {
+                            collect_expr_eval_decl_names(e, out);
+                        }
+                        if let Some(v) = &p.value {
+                            collect_expr_eval_decl_names(v, out);
+                        }
+                    }
+                    oxide_parser::ClassElement::StaticBlock(b) => collect_stmts_eval_decl_names(&b.body, out),
+                    _ => {}
+                }
+            }
+        }
+        Expression::ChainExpression(c) => collect_chain_elem_eval_decl_names(&c.expression, out),
+        _ => {}
+    }
+}
+
+fn collect_simple_target_eval_decl_names(target: &oxide_parser::SimpleAssignmentTarget, out: &mut HashSet<String>) {
+    match target {
+        oxide_parser::SimpleAssignmentTarget::AssignmentTargetIdentifier(_) => {}
+        oxide_parser::SimpleAssignmentTarget::StaticMemberExpression(m) => collect_expr_eval_decl_names(&m.object, out),
+        oxide_parser::SimpleAssignmentTarget::ComputedMemberExpression(m) => {
+            collect_expr_eval_decl_names(&m.object, out);
+            collect_expr_eval_decl_names(&m.expression, out);
+        }
+        oxide_parser::SimpleAssignmentTarget::PrivateFieldExpression(m) => collect_expr_eval_decl_names(&m.object, out),
+        oxide_parser::SimpleAssignmentTarget::TSAsExpression(_)
+        | oxide_parser::SimpleAssignmentTarget::TSSatisfiesExpression(_)
+        | oxide_parser::SimpleAssignmentTarget::TSNonNullExpression(_)
+        | oxide_parser::SimpleAssignmentTarget::TSTypeAssertion(_) => {}
+    }
+}
+
+fn collect_chain_elem_eval_decl_names(element: &oxide_parser::ChainElement, out: &mut HashSet<String>) {
+    match element {
+        oxide_parser::ChainElement::StaticMemberExpression(m) => collect_expr_eval_decl_names(&m.object, out),
+        oxide_parser::ChainElement::ComputedMemberExpression(m) => {
+            collect_expr_eval_decl_names(&m.object, out);
+            collect_expr_eval_decl_names(&m.expression, out);
+        }
+        oxide_parser::ChainElement::PrivateFieldExpression(m) => collect_expr_eval_decl_names(&m.object, out),
+        oxide_parser::ChainElement::CallExpression(call) => {
+            if matches!(&call.callee, Expression::Identifier(id) if id.name.as_str() == "eval") {
+                if let Some(Expression::StringLiteral(s)) = call.arguments.first().and_then(|a| a.as_expression()) {
+                    collect_eval_source_decl_names(&s.value, out);
+                }
+            }
+            collect_expr_eval_decl_names(&call.callee, out);
+            for a in &call.arguments {
+                if let Some(e) = a.as_expression() {
+                    collect_expr_eval_decl_names(e, out);
+                }
+            }
+        }
+        oxide_parser::ChainElement::TSNonNullExpression(_) => {}
+    }
+}
+
+fn collect_stmts_eval_decl_names(stmts: &[Statement], out: &mut HashSet<String>) {
+    for stmt in stmts {
+        match stmt {
+            Statement::ExpressionStatement(es) => collect_expr_eval_decl_names(&es.expression, out),
+            Statement::VariableDeclaration(vd) => {
+                for d in &vd.declarations {
+                    if let Some(init) = &d.init {
+                        collect_expr_eval_decl_names(init, out);
+                    }
+                }
+            }
+            Statement::FunctionDeclaration(fd) => {
+                collect_params_eval_decl_names(&fd.params, out);
+                if let Some(body) = &fd.body {
+                    collect_stmts_eval_decl_names(&body.statements, out);
+                }
+            }
+            Statement::ReturnStatement(rs) => {
+                if let Some(a) = &rs.argument {
+                    collect_expr_eval_decl_names(a, out);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn collect_params_eval_decl_names(params: &oxide_parser::FormalParameters, out: &mut HashSet<String>) {
+    for p in &params.items {
+        if let Some(init) = &p.initializer {
+            collect_expr_eval_decl_names(init, out);
+        }
+    }
+}
+
+/// 收集函数全部形参默认值（含解构内嵌默认值与计算键）中直接 eval 字符串字面量的
+/// 声明名并集。这些名注入函数 var 环境：与形参环境同名在实例化期抛 SyntaxError，
+/// 否则预注册为 var 绑定，被嵌套闭包捕获时建 cell。
+fn collect_param_eval_injected_names(param_specs: &[ParamSpec]) -> HashSet<String> {
+    let mut out = HashSet::new();
+    for spec in param_specs {
+        match spec {
+            ParamSpec::Identifier { initializer, .. } => {
+                if let Some(init) = initializer {
+                    collect_expr_eval_decl_names(init, &mut out);
+                }
+            }
+            ParamSpec::Pattern { pattern, initializer, .. } => {
+                if let Some(init) = initializer {
+                    collect_expr_eval_decl_names(init, &mut out);
+                }
+                collect_pattern_eval_decl_names(pattern, &mut out);
+            }
+            ParamSpec::Rest { .. } => {}
+        }
+    }
+    out
+}
+
+/// 解构形参内嵌的运行时求值表达式：计算键、内嵌默认值右侧。模式声明名不进 eval
+/// 声明收集（它们本就是形参绑定）。
+fn collect_pattern_eval_decl_names(pattern: &oxide_parser::BindingPattern, out: &mut HashSet<String>) {
+    match pattern {
+        oxide_parser::BindingPattern::BindingIdentifier(_) => {}
+        oxide_parser::BindingPattern::ArrayPattern(ap) => {
+            for p in ap.elements.iter().flatten() {
+                collect_pattern_eval_decl_names(p, out);
+            }
+            if let Some(rest) = &ap.rest {
+                collect_pattern_eval_decl_names(&rest.argument, out);
+            }
+        }
+        oxide_parser::BindingPattern::ObjectPattern(op) => {
+            for prop in &op.properties {
+                if prop.computed {
+                    collect_expr_eval_decl_names(prop.key.to_expression(), out);
+                }
+                collect_pattern_eval_decl_names(&prop.value, out);
+            }
+            if let Some(rest) = &op.rest {
+                collect_pattern_eval_decl_names(&rest.argument, out);
+            }
+        }
+        oxide_parser::BindingPattern::AssignmentPattern(ap) => {
+            collect_expr_eval_decl_names(&ap.right, out);
+            collect_pattern_eval_decl_names(&ap.left, out);
+        }
+    }
+}
+
 /// 函数体编译标志：函数体种类与严格性，随函数体编译核心入口整体传入。
 #[derive(Clone, Copy)]
 pub struct FunctionFlags<'a> {
@@ -431,6 +700,12 @@ impl Emitter {
                 scope_names.block_fn_suppressed.insert(name.clone());
             }
         }
+        // 参数默认值内直接 eval 的 var/函数声明名注入函数 var 环境：与形参环境
+        // 同名在实例化期抛 SyntaxError（参数 prologue 处理），否则预注册为 var
+        // 绑定，被嵌套闭包捕获时建 cell。own 面同步注入供捕获分析识别为本帧绑定。
+        let param_eval_injected = collect_param_eval_injected_names(param_specs);
+        scope_names.var_binding_names.extend(param_eval_injected.iter().cloned());
+        scope_names.own_binding_names.extend(param_eval_injected.iter().cloned());
 
         let param_base = self.emit_params_prologue(
             param_specs,
@@ -442,6 +717,7 @@ impl Emitter {
             hooks.extra_upvalue_names,
             flags.name,
             &scope_names,
+            &param_eval_injected,
             flags.is_block_function,
         )?;
         // 实例字段 computed key 数组所在 upvalue 下标，供字段初始化 emit 定位。
@@ -669,13 +945,36 @@ impl Emitter {
     fn emit_params_prologue<'a>(
         &self, param_specs: &[ParamSpec<'a>], body_stmts: &[Statement<'a>], parent_ctx: &CompileCtx,
         ctx: &mut CompileCtx, body_context: FunctionBodyContext, extra_capture_exprs: &[&'a Expression<'a>],
-        extra_upvalue_names: &[(String, u8)], name: Option<&str>, scope_names: &FnScopeNames, is_block_function: bool,
+        extra_upvalue_names: &[(String, u8)], name: Option<&str>, scope_names: &FnScopeNames,
+        param_eval_injected: &HashSet<String>, is_block_function: bool,
     ) -> Result<u32, CompileError> {
         ctx.push_scope_with_kind(ScopeKind::FunctionScope);
-        let param_base = ctx.next_reg;
         // 本帧自声明下标下界：函数作用域下标。继承拷贝与内置镜像槽恒在作用域 0，
         // 低于此下界，据此排除出自声明判定（with 内部判定按对象层区间分流）。
         ctx.bindings.own_scope_floor = ctx.scopes.symbols.scopes.len() - 1;
+
+        // 参数默认值 eval 注入名撞形参环境：实例化期抛 SyntaxError，先于函数体与
+        // 参数默认值求值（FunctionDeclarationInstantiation 撞词法检查口径）。sloppy
+        // eval 声明落调用方 var 环境，注入名与形参同名即撞。排序发射保跨进程稳定。
+        let mut collision: Vec<&String> = param_eval_injected.iter().filter(|n| ctx.param_names.contains(*n)).collect();
+        collision.sort_unstable();
+        for name in collision {
+            self.emit_throw_error("SyntaxError", &format!("Identifier '{name}' has already been declared"), ctx)?;
+        }
+
+        // 注入名预注册为函数 var 绑定（撞形参名的名不预注册：实例化期已抛）。排序
+        // 发射保寄存器分配与字节码跨进程稳定。声明先于参数默认值 emit，写回物化与
+        // 捕获分析才能识别为绑定。
+        let mut injected_sorted: Vec<&String> =
+            param_eval_injected.iter().filter(|n| !ctx.param_names.contains(*n)).collect();
+        injected_sorted.sort_unstable();
+        for name in injected_sorted {
+            self.predeclare_var_name(name, ctx);
+        }
+
+        // 注入名预注册在形参之前占寄存器，形参实首参寄存器后移；param_base 须取
+        // 形参循环前的实际首参槽（VM 实参拷贝按 base+i 初始化形参）。
+        let param_base = ctx.next_reg;
 
         // 发参数声明（分配寄存器；分析用 register_name 引用）。
         for spec in param_specs {
@@ -859,6 +1158,10 @@ impl Emitter {
         let eval_prescan = collect_eval_prescan(&eval_own_layer, body_stmts);
         let captured_map = merge_injected_capture_names(captured_map, &eval_prescan.own_at_nested);
         ctx.set_captured_bindings(captured_map);
+        // 参数默认值内的直接 eval 物化调用方绑定须见 cell 索引（写回经 STORE_UPVALUE
+        // 落共享 cell），捕获索引在 set_captured_bindings 后即回填，早于默认值发射。
+        // 主函数尾部同调一次幂等，不重复分配。
+        ctx.backfill_captured_cell_idxs();
         // 帧入口预置 eval overlay cell：含直接 eval 调用点的帧在指令流最前段把空
         // overlay 对象放进保留 cell，消费端不受调用点被分支跳转跳过的影响。
         if !eval_prescan.site_decls.is_empty() {
@@ -1117,6 +1420,29 @@ impl Emitter {
             seen.len() < total
         };
 
+        // 参数 eval 注入名的函数入口 cell：先于参数默认值发射建 cell（undefined），
+        // 默认值里的直接 eval 写注入名后经写回同步进 cell，嵌套闭包经 upvalue 读到
+        // 声明值。排序发射保跨进程稳定；撞形参名的注入名不建（实例化期已抛）。
+        let mut injected_cells: Vec<&String> = param_eval_injected
+            .iter()
+            .filter(|n| !ctx.param_names.contains(*n))
+            .filter(|n| ctx.bindings.captured_bindings.contains_key(*n))
+            .collect();
+        injected_cells.sort_unstable();
+        if !injected_cells.is_empty() {
+            let undef_reg = self.emit_undefined(ctx);
+            for name in injected_cells {
+                if let Some(&cell_idx) = ctx.bindings.captured_bindings.get(name) {
+                    ctx.inst(Inst::new(
+                        OpCode::MAKE_CELL,
+                        Operand::Reg(undef_reg),
+                        Operand::Imm(cell_idx as u16),
+                        Operand::None,
+                    ));
+                }
+            }
+        }
+
         for (idx, spec) in param_specs.iter().enumerate() {
             // 循环首置 TDZ 集：当前形参自身名（含解构叶）加其后全部形参名；
             // 重名面保持空集。
@@ -1209,6 +1535,9 @@ impl Emitter {
         }
         let mut var_names: Vec<String> = captured_entry_names
             .into_iter()
+            // 参数 eval 注入名已在参数默认值前建 cell（上方专属臂），此处排除以免
+            // 入口 undefined 覆写 eval 写回值。
+            .filter(|n| !param_eval_injected.contains(n))
             .filter(|n| !param_names.contains(&n.as_str()) && n != "arguments")
             .filter(|n| ctx.bindings.captured_bindings.contains_key(n))
             // 函数名（抑制面 var 同名）由专属 MAKE_CELL 处理（值源是帧槽写入的
