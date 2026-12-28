@@ -20,11 +20,11 @@ fn eval_marker_ptr() -> oxide_types::object::NativeFnPtr {
 
 impl Vm {
     /// 判定本次 native 调用是否为直接 eval 调用：目标函数指针等于内置 eval 入口，
-    /// 且实参数量比声明参数数量多七个（编译器追加的环境寄存器、with 链寄存器、
-    /// 标记寄存器与 lex/nodel/const/overlay 四个辅助寄存器）。
+    /// 且实参数量比声明参数数量多三个（编译器追加的环境寄存器、with 链寄存器与
+    /// meta 数组寄存器，meta 承载 marker/lex/nodel/const/overlay）。
     ///
     /// # 边界与前提
-    /// - 仅 CALL_NATIVE 的静态实参路径会追加七寄存器；spread 与间接路径实参数量不变。
+    /// - 仅 CALL_NATIVE 的静态实参路径会追加三寄存器；spread 与间接路径实参数量不变。
     /// - 标记判定纯函数指针比较，不读寄存器值。
     #[inline(always)]
     fn is_direct_eval_marker(obj: &JsObject, arg_count: usize) -> bool {
@@ -37,41 +37,69 @@ impl Vm {
         arg_count > obj.native_arg_count() as usize
     }
 
-    /// 直接 eval 调用收口：实参域剥掉末尾的七个隐藏寄存器（环境、with 链、标记、
-    /// lex、nodel、const、overlay）后，按直接调用形态执行 eval；调用方 this
-    /// （receiver 寄存器）经隐藏通道传作 eval 帧 this。
+    /// 直接 eval 调用收口：实参域剥掉末尾的三个隐藏寄存器（环境、with 链、meta）
+    /// 后，按直接调用形态执行 eval；调用方 this（receiver 寄存器）经隐藏通道传作
+    /// eval 帧 this。meta 是调用点打包的 `[marker, lex, nodel, const, overlay]`
+    /// 数组，marker 取第 0 位，四个辅助容器经 meta 转传 eval 帧解包。
     ///
     /// # 步骤
-    /// 1. 实参数量减七（去掉编译器追加的七个隐藏寄存器）。
+    /// 1. 实参数量减三（去掉编译器追加的三个隐藏寄存器）。
     /// 2. 环境寄存器是追加实参域的首位（下标 = first_arg_reg + 用户实参数），with
-    ///    链寄存器紧随其后，标记寄存器占第 3 位，lex/nodel/const/overlay 依次占
-    ///    第 4-7 位，读出备用。
-    /// 3. 打包实参下标表后去掉 receiver 位：`build_native_args` 的 `buf[0]` 是
+    ///    链寄存器紧随其后，meta 寄存器占第 3 位。
+    /// 3. meta 解包成运行期值：marker=meta[0]、lex=meta[1]、nodel=meta[2]、
+    ///    const=meta[3]、overlay=meta[4]；meta 数组整体转传 eval 帧。
+    /// 4. 打包实参下标表后去掉 receiver 位：`build_native_args` 的 `buf[0]` 是
     ///    this 寄存器下标，`eval_with_form` 的实参域自首个用户实参起。
-    /// 4. 按直接调用形态执行 eval 入口（环境对象、with 链与四个辅助容器经隐藏
-    ///    实参通道转传动态编译入口）并回写结果。
+    /// 5. 按直接调用形态执行 eval 入口（环境对象、with 链与 meta 经隐藏实参通道
+    ///    转传动态编译入口）并回写结果。
     #[inline(never)]
     fn dispatch_direct_eval_call(
         &mut self, _obj: &JsObject, callee: JsValue, this_reg: u8, first_arg_reg: u8, arg_count: usize,
     ) -> Result<(), VmError> {
-        let user_arg_count = arg_count.saturating_sub(7);
+        let user_arg_count = arg_count.saturating_sub(3);
         // 环境寄存器是追加实参域的首位：下标 = first_arg_reg + 用户实参数（回绕口径
-        // 与 build_native_args 一致），with 链、标记、lex、nodel、const、overlay 依次
-        // 紧随其后。
+        // 与 build_native_args 一致），with 链、meta 依次紧随其后。
         let env_reg = first_arg_reg.wrapping_add(user_arg_count as u8);
         let caller_env = self.regs[env_reg as usize];
         let with_chain = self.regs[env_reg.wrapping_add(1) as usize];
-        let lex_names = self.regs[env_reg.wrapping_add(3) as usize];
-        let nodel_names = self.regs[env_reg.wrapping_add(4) as usize];
-        let const_map = self.regs[env_reg.wrapping_add(5) as usize];
-        let overlay = self.regs[env_reg.wrapping_add(6) as usize];
+        let meta = self.regs[env_reg.wrapping_add(2) as usize];
+        // meta 解包：marker 取第 0 位（占位，供检测与嵌套对照），lex/nodel/const/
+        // overlay 取第 1-4 位。meta 数组整体转传 eval 帧，帧头按位解包进辅助寄存器。
+        let meta_elem = |v: &JsValue, i: usize| -> JsValue {
+            if v.is_object() {
+                // SAFETY: is_object 判定后指针指向存活 JsObject。
+                let obj = unsafe { &*v.as_js_object_ptr() };
+                if obj.is_array() {
+                    if let Some(elems) = obj.array_elements_vec() {
+                        if let Some(val) = elems.get(i) {
+                            return *val;
+                        }
+                    }
+                }
+            }
+            JsValue::undefined()
+        };
+        let marker = meta_elem(&meta, 0);
+        let lex_names = meta_elem(&meta, 1);
+        let nodel_names = meta_elem(&meta, 2);
+        let const_map = meta_elem(&meta, 3);
+        let overlay = meta_elem(&meta, 4);
         // 调用方上下文的 this：作直接 eval 的 eval 帧 this（模块顶层 undefined，
         // 方法调用随 receiver），间接形态不消费。
         let caller_this = self.regs[this_reg as usize];
         let (args_buf, len) = Self::build_native_args(first_arg_reg, user_arg_count, this_reg);
         // 下标表去掉 receiver 位：len >= 1 恒成立（receiver 恒在 buf[0]）。
         let args_slice = if len >= 1 { &args_buf[1..len] } else { &args_buf[..0] };
-        runtime_api_debug!("direct_eval_call depth={} args={}", self.native_call_depth, user_arg_count);
+        runtime_api_debug!(
+            "direct_eval_call depth={} args={} marker={} lex={} nodel={} const={} overlay={}",
+            self.native_call_depth,
+            user_arg_count,
+            marker.is_object(),
+            lex_names.is_object(),
+            nodel_names.is_object(),
+            const_map.is_object(),
+            overlay.is_object()
+        );
 
         let saved_this = self.regs[254];
         self.regs[254] = callee;
@@ -83,10 +111,7 @@ impl Vm {
             args_slice,
             caller_env,
             with_chain,
-            lex_names,
-            nodel_names,
-            const_map,
-            overlay,
+            meta,
             caller_this,
         );
         self.native_call_depth -= 1;
@@ -240,9 +265,10 @@ impl Vm {
         if self.native_call_depth >= self.kernel_core.config.max_call_depth {
             return self.raise_range_error("Maximum call stack size exceeded");
         }
-        // 直接 eval 调用由编译器在实参末尾追加环境寄存器与标记寄存器：实参数量 +2
-        // 且末两位是环境与标记。运行期据此把调用形态定为直接调用，实参域剥掉两个
-        // 寄存器后转交 eval 入口（环境对象经隐藏实参通道转传动态编译入口）。
+        // 直接 eval 调用由编译器在实参末尾追加环境寄存器、with 链寄存器与 meta
+        // 数组寄存器：实参数量 +3 且末三位是环境、链与 meta。运行期据此把调用形态
+        // 定为直接调用，实参域剥掉三个寄存器后转交 eval 入口（环境对象与 meta 经
+        // 隐藏实参通道转传动态编译入口）。
         // 间接调用路径（取值后调用、可选链、转调）实参数量不变，保持原样进入 native。
         if Self::is_direct_eval_marker(obj, arg_count) {
             return self.dispatch_direct_eval_call(obj, callee, this_reg, first_arg_reg, arg_count);

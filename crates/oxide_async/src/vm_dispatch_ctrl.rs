@@ -549,15 +549,15 @@ impl Vm {
     }
 
     /// 直接 eval 删除保护检查：rd = 结果寄存器、a = 命中对象寄存器、b = 键寄存器。
-    /// 容器取 eval 帧 nodel 合成形参槽（恒 4 号寄存器：0 号结果槽、1 号环境、
-    /// 2 号链、3 号 lex、4 号 nodel；带环境 eval 帧的删除保护名集容器）。命中对象 @@nodel 属性与容器同一对象时线性扫描键名，命中写
+    /// 容器取 eval 帧 nodel 合成形参槽（恒 5 号寄存器：0 号结果槽、1 号环境、
+    /// 2 号链、3 号 meta、4 号 lex、5 号 nodel；带环境 eval 帧的删除保护名集容器）。命中对象 @@nodel 属性与容器同一对象时线性扫描键名，命中写
     /// true——eval 帧内 delete 命中名集时空操作返回 false 且属性保留，写回读
     /// 现值；未命中写 false。命中对象非对象、无 @@nodel 属性、属性非数组、与
     /// 容器不同一（用户 with 对象与伪造数组）宽容写 false。
     pub fn dispatch_check_eval_no_del(&mut self, rd: usize, a: usize, b: usize) -> Result<(), VmError> {
         let obj_val = self.regs[a];
         let key_val = self.regs[b];
-        let container_val = self.regs[4];
+        let container_val = self.regs[5];
         if !obj_val.is_object() {
             self.regs[rd] = JsValue::bool(false);
             return Ok(());

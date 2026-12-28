@@ -195,12 +195,12 @@ impl Emitter {
                 }
                 _ => OpCode::CALL,
             };
-            // 直接 eval 调用在实参末尾追加环境寄存器、with 链寄存器与标记寄存器：
+            // 直接 eval 调用在实参末尾追加环境寄存器、with 链寄存器与 meta 数组寄存器：
             // 环境寄存器承载调用点物化的调用方词法环境对象（仅调用方帧存在时物化，
             // 否则 undefined），with 链寄存器承载调用点 with 栈各层域对象打包的数组
-            // （栈空时为 undefined），标记寄存器供运行期判定直接调用形态并剥除三个
-            // 寄存器后按调用方严格性路由。判定与内置名检查同源：裸 eval 标识符
-            // （剥括号壳后）且未遮蔽内置名即直接调用。
+            // （栈空时为 undefined），meta 承载 marker/lex/nodel/const/overlay，运行期
+            // 据此判定直接调用形态并剥除三个寄存器后按调用方严格性路由。判定与内置名
+            // 检查同源：裸 eval 标识符（剥括号壳后）且未遮蔽内置名即直接调用。
             let is_direct_eval = op == OpCode::CALL_NATIVE
                 && matches!(strip_parentheses(&call.callee), Expression::Identifier(ident) if ident.name.as_str() == "eval");
             // 直接 eval 的环境寄存器、写回名单与声明 overlay：写回名单在调用指令之后
@@ -212,28 +212,38 @@ impl Emitter {
                 // undefined）。裸调 arm 的 this 操作数是 undefined 常量，不携带调用方
                 // this，此处重载本帧 this 槽；运行期 dispatch 经该寄存器取调用方 this。
                 ctx.inst(Inst::new(OpCode::LOAD_VAR, Operand::Reg(this_reg), Operand::This, Operand::None));
-                // 七个隐藏寄存器（环境、with 链、标记、lex、nodel、const、overlay）
-                // 在实参块之后、物化临时寄存器之前连续预分配：static_regs 保持连续，
-                // pack_arg_regs 走零拷贝路径，环境对象直接落环境寄存器。物化临时寄存器
-                // 插在中间会让 static_regs 非连续，pack 暂存载体被 regalloc 着色进绑定
-                // 寄存器死窗口（物化读取后、写回写入前）；eval 抛错展开跳过写回时绑定
-                // 寄存器会留在载体值。
+                // 三个隐藏寄存器（环境、with 链、meta）在实参块之后、物化临时寄存器
+                // 之前连续预分配：static_regs 保持连续，pack_arg_regs 走零拷贝路径，
+                // 环境对象直接落环境寄存器。marker、lex、nodel、const、overlay 打包进
+                // meta 数组寄存器（meta[0] 是 marker 占位），调用点只传三个隐藏实参。
+                // 物化临时寄存器与 meta 打包临时寄存器都排在 meta_reg 之后，不让
+                // static_regs 非连续；pack 暂存载体被 regalloc 着色进绑定寄存器死
+                // 窗口（物化读取后、写回写入前）时，eval 抛错展开跳过写回会让绑定
+                // 寄存器留在载体值。
                 let env_reg = ctx.alloc_reg();
                 let with_chain_reg = ctx.alloc_reg();
-                let marker_reg = ctx.alloc_reg();
+                let meta_reg = ctx.alloc_reg();
                 let lex_reg = ctx.alloc_reg();
                 let nodel_reg = ctx.alloc_reg();
                 let const_reg = ctx.alloc_reg();
                 let overlay_reg = ctx.alloc_reg();
                 let mat = self.emit_direct_eval_env(env_reg, lex_reg, nodel_reg, const_reg, overlay_reg, ctx)?;
                 self.emit_eval_with_chain(ctx, mat.chain_wrap, with_chain_reg);
+                // meta 数组打包：[marker 占位, lex, nodel, const, overlay]。marker 取
+                // 第 0 位（undefined 占位，运行期检测与嵌套对照用），四个辅助容器
+                // 取第 1-4 位，eval 帧头按位解包进辅助寄存器。
+                ctx.inst(Inst::new(OpCode::NEW_ARRAY, Operand::Reg(meta_reg), Operand::Imm(5), Operand::None));
+                let marker_idx = ctx.add_constant(Constant::Undefined);
+                let marker_tmp = ctx.alloc_reg();
+                ctx.inst(Inst::load_const(Operand::Reg(marker_tmp), marker_idx));
+                self.emit_chain_slot(meta_reg, 0, marker_tmp, ctx);
+                self.emit_chain_slot(meta_reg, 1, mat.lex, ctx);
+                self.emit_chain_slot(meta_reg, 2, mat.nodel, ctx);
+                self.emit_chain_slot(meta_reg, 3, mat.const_map, ctx);
+                self.emit_chain_slot(meta_reg, 4, mat.overlay, ctx);
                 static_regs.push(env_reg);
                 static_regs.push(with_chain_reg);
-                static_regs.push(marker_reg);
-                static_regs.push(mat.lex);
-                static_regs.push(mat.nodel);
-                static_regs.push(mat.const_map);
-                static_regs.push(mat.overlay);
+                static_regs.push(meta_reg);
                 eval_env = Some((env_reg, mat.writeback, mat.overlay, mat.push_overlay));
             }
             let first_arg_reg = if static_regs.is_empty() { 0u32 } else { pack_arg_regs(&mut static_regs, ctx) };

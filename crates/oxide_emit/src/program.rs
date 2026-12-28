@@ -426,15 +426,17 @@ impl Emitter {
                 Operand::None,
             ));
         }
-        // 辅助合成形参（lex/nodel/const/overlay）恒 3-6 号：带环境的直接 eval
+        // 辅助合成形参（lex/nodel/const/overlay）恒 4-7 号：带环境的直接 eval 在 3 号
+        // 放 meta 数组寄存器，帧头从 meta 解包 lex/nodel/const/overlay 进四个辅助寄存器，
         // 声明四个绑定与入口 cell（嵌套帧经 upvalue 捕获 cell 来源），0 号是调用
-        // 结果槽、1 号环境、2 号链，预留起点抬到 7 并把 next_reg 顶到 7，寄存器
-        // 分配从 7 号起发放，不与 0-6 号形参槽及内置镜像槽相撞。声明先于链预置：
-        // 预置循环的临时寄存器从 7 号起分配。
+        // 结果槽、1 号环境、2 号链、3 号 meta，预留起点抬到 8 并把 next_reg 顶到 8，
+        // 寄存器分配从 8 号起发放，不与 0-7 号形参槽及内置镜像槽相撞。声明先于链预置：
+        // 预置循环的临时寄存器从 8 号起分配。
         if is_eval_script && has_env {
-            ctx.reserved_reg_start = ctx.reserved_reg_start.max(7);
+            ctx.reserved_reg_start = ctx.reserved_reg_start.max(8);
+            ctx.reserve_reg(7);
+            self.unpack_eval_meta_aux(&mut ctx)?;
             self.declare_eval_aux_params(&mut ctx)?;
-            ctx.reserve_reg(6);
         }
         if is_eval_script && self.eval_with_chain_len > 0 {
             ctx.eval_with_chain_param = Some(crate::EVAL_WITH_CHAIN_PARAM_NAME.to_string());
@@ -910,13 +912,15 @@ impl Emitter {
                 } else {
                     0
                 },
-                // 合成形参使 count 覆盖到最远形参位：带环境的直接 eval 声明六个
-                // 形参（0 环境、1 链、2 lex、3 nodel、4 const、5 overlay），压帧
-                // 实参拷贝按 count 复制实参域写入 0-5 号寄存器。仅带链无环境（顶层
-                // 直接 eval，调用方帧不存在）时链占 1 号、count 2（0 号补 undefined）。
-                // 间接形态无合成形参，count 0。
+                // 合成形参使 count 覆盖到最远形参位：带环境的直接 eval 声明七个合成槽
+                // （环境、链、meta、lex、nodel、const、overlay），压帧实参拷贝按 count
+                // 复制实参域写入 1-7 号寄存器（base=1，调用方只传环境/链/meta 三值，
+                // 4-7 号补 undefined 后由帧头从 meta 解包覆盖）。count 同时让 regalloc
+                // 恒等预着色 1-7 号物理槽，运行期按固定物理号读取的探针（删除保护容器
+                // 等）不受重排。仅带链无环境（顶层直接 eval，调用方帧不存在）时链占
+                // 2 号、count 2（1 号补 undefined）。间接形态无合成形参，count 0。
                 count: if ctx.is_eval_script_with_env {
-                    6
+                    7
                 } else if ctx.eval_with_chain_param.is_some() {
                     2
                 } else {
@@ -950,14 +954,40 @@ impl Emitter {
         Ok(())
     }
 
-    /// 声明四个辅助合成形参（lex 3 号、nodel 4 号、const 5 号、overlay 6 号）
+    /// 帧头从 meta 数组解包辅助容器：meta 在 3 号寄存器，承载
+    /// `[marker, lex, nodel, const, overlay]`。把 meta[1..5] 解包进 4-7 号辅助寄存器
+    /// （lex/nodel/const/overlay），供 [`Emitter::declare_eval_aux_params`] 登记绑定与
+    /// 入口 cell。marker（meta[0]）是占位，帧内不消费。
+    ///
+    /// # 步骤
+    /// 1. 逐辅助容器发一条 GET_PROP：键常量 = meta 下标（1-4），目标 = 辅助寄存器。
+    ///
+    /// # 副作用
+    /// - 指令流追加四条 GET_PROP（临时下标寄存器从 next_reg 起分配，不与 4-7 号相撞）。
+    fn unpack_eval_meta_aux(&self, ctx: &mut CompileCtx) -> Result<(), CompileError> {
+        let meta_reg = 3u32;
+        for (slot, reg) in [(1u32, 4u32), (2, 5), (3, 6), (4, 7)] {
+            let idx_const = ctx.add_constant(Constant::Int(slot as i32));
+            let idx_reg = ctx.alloc_reg();
+            ctx.inst(Inst::load_const(Operand::Reg(idx_reg), idx_const));
+            ctx.inst(Inst::new(
+                OpCode::GET_PROP,
+                Operand::Reg(meta_reg),
+                Operand::Reg(reg),
+                Operand::Reg(idx_reg),
+            ));
+        }
+        Ok(())
+    }
+
+    /// 声明四个辅助合成形参（lex 4 号、nodel 5 号、const 6 号、overlay 7 号）
     /// 并各分配一个入口 cell：MAKE_CELL_FRESH 把形参寄存器的值放进 cell，
     /// 嵌套帧经 upvalue 捕获时以 cell 为来源。0 号是调用结果槽，1 号环境，
-    /// 2 号链，运行期形参从 1 号起（param_base=1）。
+    /// 2 号链，3 号 meta（[`Emitter::unpack_eval_meta_aux`] 已解包进 4-7 号）。
     ///
     /// # 步骤
     /// 1. 符号表作用域 0 依次登记四个绑定（已初始化，非词法）。
-    /// 2. 每个形参分配 cell 并发 MAKE_CELL_FRESH（程序头部，压帧实参拷贝之后）。
+    /// 2. 每个形参分配 cell 并发 MAKE_CELL_FRESH（程序头部，解包之后）。
     ///
     /// # 副作用
     /// - 符号表多四条绑定；四个 cell 置位；指令流追加四条 MAKE_CELL_FRESH。
@@ -975,13 +1005,16 @@ impl Emitter {
                     Operand::Imm(cell_idx as u16),
                     Operand::None,
                 ));
+                // 辅助合成形参 vreg 由 ParamLayout count 覆盖恒等预着色（见 emit_program），
+                // 不进 builtin 槽表，避免 reload_builtin_mirror_slots 在压帧时把 4-7 号
+                // 清成 undefined。
                 *$slot = Some(cell_idx);
             }};
         }
-        declare_aux!(crate::EVAL_LEX_PARAM_NAME, 3u32, &mut ctx.eval_lex_cell);
-        declare_aux!(crate::EVAL_NODEL_PARAM_NAME, 4, &mut ctx.eval_nodel_cell);
-        declare_aux!(crate::EVAL_CONST_PARAM_NAME, 5, &mut ctx.eval_const_cell);
-        declare_aux!(crate::EVAL_OVERLAY_PARAM_NAME, 6, &mut ctx.eval_overlay_param_cell);
+        declare_aux!(crate::EVAL_LEX_PARAM_NAME, 4u32, &mut ctx.eval_lex_cell);
+        declare_aux!(crate::EVAL_NODEL_PARAM_NAME, 5, &mut ctx.eval_nodel_cell);
+        declare_aux!(crate::EVAL_CONST_PARAM_NAME, 6, &mut ctx.eval_const_cell);
+        declare_aux!(crate::EVAL_OVERLAY_PARAM_NAME, 7, &mut ctx.eval_overlay_param_cell);
         Ok(())
     }
 
