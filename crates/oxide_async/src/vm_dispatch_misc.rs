@@ -172,12 +172,18 @@ impl Vm {
                 }
             }
         };
-        if let Some(v) = proto_val {
-            if v.is_object() {
-                let new_obj_mut = unsafe { &mut *new_obj };
-                let proto_obj_ptr = v.as_js_object_ptr();
-                let _ = new_obj_mut.set_proto(JsValue::from_js_object(proto_obj_ptr));
+        let proto_object = proto_val.filter(|v| v.is_object());
+        // GetFunctionRealm：原型缺失时，已撤销代理没有 [[ProxyHandler]]，抛 TypeError。
+        if proto_object.is_none() && new_target_obj.is_proxy_obj() {
+            let state = oxide_builtins_core::proxy::proxy_state_ref(new_target_obj).expect("状态盒");
+            if state.revoked {
+                return self.raise_type_error("revoked proxy has no realm").map(|_| true);
             }
+        }
+        if let Some(v) = proto_object {
+            let new_obj_mut = unsafe { &mut *new_obj };
+            let proto_obj_ptr = v.as_js_object_ptr();
+            let _ = new_obj_mut.set_proto(JsValue::from_js_object(proto_obj_ptr));
         }
 
         if ctor_obj.native_fn().is_some() {
