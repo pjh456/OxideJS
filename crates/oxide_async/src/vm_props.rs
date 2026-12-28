@@ -149,14 +149,11 @@ impl Vm {
                 }
                 let value = obj.get_prop_at(pos);
                 // ES5.1 15.3.5.4：sloppy 函数的 own caller 数据属性保存调用方函数。
-                // 调用方是严格函数时，本次 [[Get]] 抛 TypeError；原生函数按严格处理。
+                // 调用方是严格 JS 函数（有严格子模块）时本次 [[Get]] 抛 TypeError；
+                // native 调用方无子模块，不抛错，原样返回已存值。
                 if obj.is_function() && prop_name_si == self.perm_intern("caller") && value.is_object() {
                     let caller = unsafe { &*value.as_js_object_ptr() };
-                    let name_si = self.perm_intern("name");
-                    // 动态 eval 的帧函数不设 name/length，按非严格调用方处理。
-                    let named_function =
-                        caller.is_function() && PropOps::get_own_property_slot(self, caller, name_si).is_some();
-                    if named_function && self.function_is_strict(caller) {
+                    if self.callee_module(caller).is_some_and(|m| m.is_strict) {
                         let msg = "function caller access from strict function";
                         if self.native_call_depth == 0 {
                             self.raise_error_kind("TypeError", msg)?;
@@ -166,6 +163,11 @@ impl Vm {
                     }
                 }
                 return Ok(value);
+            }
+            // sloppy 函数无 own caller（从未调用）返回 null；严格函数落到原型链上的
+            // Function.prototype 受限访问器抛 TypeError。
+            if obj.is_function() && prop_name_si == self.perm_intern("caller") && !self.function_is_strict(obj) {
+                return Ok(JsValue::null());
             }
             if depth >= MAX_PROTO_CHAIN_DEPTH {
                 break;

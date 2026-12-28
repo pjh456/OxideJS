@@ -255,6 +255,12 @@ impl Vm {
         table.immutables.resize(table.modules.len(), OnceLock::new());
         table.si_tables.resize(table.modules.len(), OnceLock::new());
         let func = self.create_function_object(base, self.current_gen, FunctionFlags::none());
+        // eval 帧严格性标记：调用上下文严格（直接 eval 随调用方，间接 eval 在严格
+        // 上下文里也算严格）或 eval 源码自带严格指令时置真。dispatch_create_arguments
+        // 据此给从本 eval 帧调用的 sloppy 函数写 null 调用方（V8 口径）。
+        let eval_strict = module.is_strict || self.current_strict();
+        // SAFETY: func 是刚创建的非空函数对象指针。
+        unsafe { &mut *func.as_js_object_ptr() }.set_eval_strict_marker(eval_strict);
         // eval 帧 home object 从调用方帧 callee 继承（派生构造器 home = Class.prototype，
         // 方法 home = 其宿主对象）：eval 体内 super 属性读经 callee.home_object() 取基
         // （GetSuperBase = [[GetPrototypeOf]](home) = 父类原型）。嵌套箭头经 CREATE_CLOSURE

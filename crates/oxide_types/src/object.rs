@@ -141,6 +141,7 @@ pub struct JsObject {
     pub upvalues: *mut u8,
     /// deferred namespace 标志位：bit 0 = is_deferred。仅对 module namespace
     /// 对象有语义（deferred ns 同时置 module_namespace 与本位）；其余对象恒 0。
+    /// bit 1 = eval 函数对象的调用上下文严格性标记，仅 eval 函数对象有语义。
     /// 占尾部对齐填充 1 字节，136B 布局钉不变。
     deferred_flags: u8,
 }
@@ -758,6 +759,23 @@ impl JsObject {
             self.deferred_flags |= 1;
         } else {
             self.deferred_flags &= !1;
+        }
+    }
+
+    /// eval 函数对象的调用上下文严格性标记（`deferred_flags` bit 1）。
+    ///
+    /// eval 帧严格时，从该帧调用的 sloppy 函数 own caller 写 null（V8 口径：
+    /// 严格 eval 帧调用方为 null）。仅 eval 函数对象有语义，其余对象恒 false。
+    pub fn is_eval_strict_marker(&self) -> bool {
+        self.deferred_flags & 2 != 0
+    }
+
+    /// 设置 eval 函数对象的调用上下文严格性标记（写 `deferred_flags` bit 1）。
+    pub fn set_eval_strict_marker(&mut self, value: bool) {
+        if value {
+            self.deferred_flags |= 2;
+        } else {
+            self.deferred_flags &= !2;
         }
     }
 

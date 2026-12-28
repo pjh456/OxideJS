@@ -835,10 +835,18 @@ impl Vm {
         if !strict && callee.is_object() {
             // 调用方帧取次顶帧；inline 回调只压了被调函数一帧时，调用方是
             // inline 目标函数，不能越过 inline_frames_base 取外层帧。
-            let caller = if self.frames.len() > self.inline_frames_base + 1 {
+            // 次顶帧（或 inline 目标）是严格 eval 函数时，调用方写 null（V8 口径：
+            // 严格 eval 帧调用方为 null）。
+            let raw_caller = if self.frames.len() > self.inline_frames_base + 1 {
                 self.frames[self.frames.len() - 2].callee
             } else {
                 self.inline_callee.unwrap_or(JsValue::undefined())
+            };
+            let caller = if raw_caller.is_object() && unsafe { &*raw_caller.as_js_object_ptr() }.is_eval_strict_marker()
+            {
+                JsValue::null()
+            } else {
+                raw_caller
             };
             let callee_obj = unsafe { &mut *callee.as_js_object_ptr() };
             let caller_si = self.kernel_core.perm_interner().intern("caller").0;
