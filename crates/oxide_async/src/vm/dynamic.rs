@@ -187,15 +187,19 @@ impl Vm {
         } else {
             0
         };
-        // 链内标记：环境对象隐藏属性（调用方帧自有 with 语句形态由物化侧写入）。
-        // 真表示 with 对象在调用方帧环境之内，eval 帧环境层压最外（链层最内）；
-        // 属性缺失（旧编译产物）或非布尔宽容为假（环境层最内）。
-        let chain_inner = if caller_env.is_object() {
-            // SAFETY: caller_env 经 is_object 判定，指针指向存活的 JsObject。
-            let env_obj = unsafe { &*caller_env.as_js_object_ptr() };
-            let flag_si = self.string_key_text(oxide_bytecode::opcode::EVAL_CHAIN_INNER_KEY);
-            self.resolve_own_property(env_obj, flag_si)
-                .is_some_and(|v| v.is_bool() && v.as_bool())
+        // 链内标记：链内形态调用方物化把环境对象放链数组 0 号槽（最外），非链内
+        // 形态 0 号槽是最外 with 层域对象。指针比较判定形态；链缺失、空数组或
+        // 环境非对象宽容为假（环境层最内）。
+        let chain_inner = if caller_env.is_object() && with_chain.is_object() {
+            // SAFETY: caller_env 与 with_chain 经 is_object 判定，指针指向存活 JsObject。
+            let chain_obj = unsafe { &*with_chain.as_js_object_ptr() };
+            let env_ptr = caller_env.as_js_object_ptr();
+            chain_obj.is_array()
+                && chain_obj.array_prop_count > 0
+                && chain_obj
+                    .array_elements_vec()
+                    .and_then(|elems| elems.first().copied())
+                    .is_some_and(|v| v.is_object() && v.as_object_ptr() == (env_ptr as *mut u8))
         } else {
             false
         };

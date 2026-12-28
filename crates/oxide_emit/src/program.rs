@@ -240,28 +240,20 @@ impl Emitter {
             Operand::Reg(key_reg),
             Operand::Reg(val_reg),
         ));
-        // 声明 overlay 追加落点：声明同步写环境对象保留键挂出的 overlay 对象
-        // （sloppy 语义声明落调用方变量环境，调用返回后的读取见声明值）。
-        // overlay 缺失（环境对象未挂保留键）时跳过，声明维持环境对象单落点。
-        let ov_key_idx = ctx.add_constant(Constant::String(oxide_bytecode::opcode::EVAL_OVERLAY_KEY.to_string()));
-        let ov_key_reg = ctx.alloc_reg();
-        ctx.inst(Inst::load_const(Operand::Reg(ov_key_reg), ov_key_idx));
-        let ov_reg = ctx.alloc_reg();
-        ctx.inst(Inst::new(
-            OpCode::GET_PROP,
-            Operand::Reg(env_reg),
-            Operand::Reg(ov_reg),
-            Operand::Reg(ov_key_reg),
-        ));
-        let ov_skip = ctx.next_label_id();
-        ctx.inst(Inst::jmp_if_nullish(ov_reg, ov_skip));
-        ctx.inst(Inst::new(
-            OpCode::SET_PROP_DYNAMIC,
-            Operand::Reg(ov_reg),
-            Operand::Reg(key_reg),
-            Operand::Reg(val_reg),
-        ));
-        ctx.labels.set_label_pos(ov_skip, ctx.insts.len());
+        // 声明 overlay 追加落点：overlay 合成形参寄存器（sloppy 语义声明落调用方
+        // 变量环境，调用返回后的读取见声明值）。寄存器缺失时跳过，声明维持环境
+        // 对象单落点。
+        if let Some(ov_reg) = ctx.eval_overlay_reg() {
+            let ov_skip = ctx.next_label_id();
+            ctx.inst(Inst::jmp_if_nullish(ov_reg, ov_skip));
+            ctx.inst(Inst::new(
+                OpCode::SET_PROP_DYNAMIC,
+                Operand::Reg(ov_reg),
+                Operand::Reg(key_reg),
+                Operand::Reg(val_reg),
+            ));
+            ctx.labels.set_label_pos(ov_skip, ctx.insts.len());
+        }
         true
     }
 
@@ -440,12 +432,25 @@ impl Emitter {
                 Operand::None,
             ));
         }
+        // 辅助合成形参（lex/nodel/const/overlay）恒 2-5 号：带环境的直接 eval
+        // 声明四个绑定与入口 cell（嵌套帧经 upvalue 捕获 cell 来源），预留起点
+        // 抬到 6 并把 next_reg 顶到 6，寄存器分配从 6 号起发放，不与 0-5 号形参
+        // 槽及内置镜像槽相撞。声明先于链预置：预置循环的临时寄存器从 6 号起
+        // 分配。
+        if is_eval_script && has_env {
+            ctx.reserved_reg_start = ctx.reserved_reg_start.max(6);
+            self.declare_eval_aux_params(&mut ctx)?;
+            ctx.reserve_reg(5);
+        }
         if is_eval_script && self.eval_with_chain_len > 0 {
             ctx.eval_with_chain_param = Some(crate::EVAL_WITH_CHAIN_PARAM_NAME.to_string());
             self.declare_eval_with_chain_param(&mut ctx)?;
-            // 合成形参占 1 号：预留起点抬到 2，寄存器分配不再发放 1 号。
-            ctx.reserved_reg_start = ctx.reserved_reg_start.max(2);
-            ctx.reserve_reg(1);
+            // 链合成形参占 1 号寄存器。带环境形态 reserve_reg(5) 已覆盖；仅带链
+            // 无环境（顶层直接 eval）时补预留 1 号，寄存器分配从 2 号起发放，
+            // 链预置的 idx/obj 临时寄存器不与 1 号链形参相撞。
+            if !has_env {
+                ctx.reserve_reg(1);
+            }
             let arr_reg = ctx.eval_with_chain_reg().expect("eval 帧 with 链合成形参寄存器须已声明");
             for i in 0..self.eval_with_chain_len {
                 let idx_const = ctx.add_constant(Constant::Int(i as i32));
@@ -628,28 +633,19 @@ impl Emitter {
                 ));
                 // overlay 同步写 undefined：调用返回后的自由读经 overlay 命中（overlay
                 // 以调用方变量环境身份压 with 栈）。只写环境对象不写 overlay，调用方读
-                // 漏掉该名（环境对象不是调用返回后的读取落点）。overlay 缺失（本帧首次
-                // 物化前）时跳过，环境对象维持单落点。
-                let ov_key_idx =
-                    ctx.add_constant(Constant::String(oxide_bytecode::opcode::EVAL_OVERLAY_KEY.to_string()));
-                let ov_key_reg = ctx.alloc_reg();
-                ctx.inst(Inst::load_const(Operand::Reg(ov_key_reg), ov_key_idx));
-                let ov_reg = ctx.alloc_reg();
-                ctx.inst(Inst::new(
-                    OpCode::GET_PROP,
-                    Operand::Reg(env_reg),
-                    Operand::Reg(ov_reg),
-                    Operand::Reg(ov_key_reg),
-                ));
-                let ov_skip = ctx.next_label_id();
-                ctx.inst(Inst::jmp_if_nullish(ov_reg, ov_skip));
-                ctx.inst(Inst::new(
-                    OpCode::SET_PROP_DYNAMIC,
-                    Operand::Reg(ov_reg),
-                    Operand::Reg(key_reg),
-                    Operand::Reg(undef_reg),
-                ));
-                ctx.labels.set_label_pos(ov_skip, ctx.insts.len());
+                // 漏掉该名（环境对象不是调用返回后的读取落点）。overlay 寄存器缺失时
+                // 跳过，环境对象维持单落点。
+                if let Some(ov_reg) = ctx.eval_overlay_reg() {
+                    let ov_skip = ctx.next_label_id();
+                    ctx.inst(Inst::jmp_if_nullish(ov_reg, ov_skip));
+                    ctx.inst(Inst::new(
+                        OpCode::SET_PROP_DYNAMIC,
+                        Operand::Reg(ov_reg),
+                        Operand::Reg(key_reg),
+                        Operand::Reg(undef_reg),
+                    ));
+                    ctx.labels.set_label_pos(ov_skip, ctx.insts.len());
+                }
                 ctx.labels.set_label_pos(end_label, ctx.insts.len());
                 // eval var 槽用环境对象值初始化：调用方有绑定见其值，无则 undefined。
                 if let Some(slot_reg) = ctx.scopes.symbols.lookup_any(name) {
@@ -902,15 +898,18 @@ impl Emitter {
                 // 顶层模块无父函数：base 恒 0。base 若误含父函数槽偏移，会把模块自身
                 // 低号虚拟寄存器误判为父槽，寄存器分配的恒等约束（identity 约束）
                 // 随之收缩可分配色集并增加 spill。
-                // 合成形参使 count 覆盖到最远形参位：环境形参（直接 eval 带调用方
-                // 词法环境）占 0 号，压帧实参拷贝把环境对象写入 0 号寄存器；with 链
-                // 形参占 1 号，在场时 count 抬到 2（环境缺席时 1 号仍是链的写入目标，
-                // 0 号由实参域补 undefined）。压帧实参拷贝按 count 复制实参域。
+                // 合成形参使 count 覆盖到最远形参位：带环境的直接 eval 声明六个
+                // 形参（0 环境、1 链、2 lex、3 nodel、4 const、5 overlay），压帧
+                // 实参拷贝按 count 复制实参域写入 0-5 号寄存器。仅带链无环境（顶层
+                // 直接 eval，调用方帧不存在）时链占 1 号、count 2（0 号补 undefined）。
+                // 间接形态无合成形参，count 0。
                 base: 0,
-                count: match (ctx.is_eval_script_with_env, ctx.eval_with_chain_param.is_some()) {
-                    (true, true) | (false, true) => 2,
-                    (true, false) => 1,
-                    (false, false) => 0,
+                count: if ctx.is_eval_script_with_env {
+                    6
+                } else if ctx.eval_with_chain_param.is_some() {
+                    2
+                } else {
+                    0
                 },
             },
             None,
@@ -937,6 +936,40 @@ impl Emitter {
     fn declare_eval_env_param(&self, ctx: &mut CompileCtx) -> Result<(), CompileError> {
         let name = ctx.eval_env_param.as_deref().expect("合成形参名已置位");
         ctx.scopes.symbols.declare_initialized(name, 0, VariableDeclarationKind::Var)?;
+        Ok(())
+    }
+
+    /// 声明四个辅助合成形参（lex 2 号、nodel 3 号、const 4 号、overlay 5 号）
+    /// 并各分配一个入口 cell：MAKE_CELL_FRESH 把形参寄存器的值放进 cell，
+    /// 嵌套帧经 upvalue 捕获时以 cell 为来源。
+    ///
+    /// # 步骤
+    /// 1. 符号表作用域 0 依次登记四个绑定（已初始化，非词法）。
+    /// 2. 每个形参分配 cell 并发 MAKE_CELL_FRESH（程序头部，压帧实参拷贝之后）。
+    ///
+    /// # 副作用
+    /// - 符号表多四条绑定；四个 cell 置位；指令流追加四条 MAKE_CELL_FRESH。
+    fn declare_eval_aux_params(&self, ctx: &mut CompileCtx) -> Result<(), CompileError> {
+        // 逐形参展开：登记绑定、分配 cell、MAKE_CELL_FRESH 入 cell。
+        macro_rules! declare_aux {
+            ($name:expr, $reg:expr, $slot:expr) => {{
+                ctx.scopes
+                    .symbols
+                    .declare_initialized($name, $reg, VariableDeclarationKind::Var)?;
+                let cell_idx = ctx.alloc_cell_idx();
+                ctx.inst(Inst::new(
+                    OpCode::MAKE_CELL_FRESH,
+                    Operand::Reg($reg),
+                    Operand::Imm(cell_idx as u16),
+                    Operand::None,
+                ));
+                *$slot = Some(cell_idx);
+            }};
+        }
+        declare_aux!(crate::EVAL_LEX_PARAM_NAME, 2u32, &mut ctx.eval_lex_cell);
+        declare_aux!(crate::EVAL_NODEL_PARAM_NAME, 3, &mut ctx.eval_nodel_cell);
+        declare_aux!(crate::EVAL_CONST_PARAM_NAME, 4, &mut ctx.eval_const_cell);
+        declare_aux!(crate::EVAL_OVERLAY_PARAM_NAME, 5, &mut ctx.eval_overlay_param_cell);
         Ok(())
     }
 

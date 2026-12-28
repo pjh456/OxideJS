@@ -121,6 +121,18 @@ pub struct CompileCtx {
     /// 落该寄存器，[`CompileCtx::eval_env_reg`] 嵌套帧优先返回它。eval 帧为 None
     /// （环境对象即合成形参寄存器），仅嵌套帧置位。
     pub(crate) eval_env_mat_reg: Option<u32>,
+    /// eval 帧入口为 lex/nodel/const/overlay 四个辅助合成形参分配的 cell：
+    /// 嵌套帧经 upvalue 捕获时以 cell 为来源。仅带环境的 eval 帧置位。
+    pub(crate) eval_lex_cell: Option<u8>,
+    pub(crate) eval_nodel_cell: Option<u8>,
+    pub(crate) eval_const_cell: Option<u8>,
+    pub(crate) eval_overlay_param_cell: Option<u8>,
+    /// 嵌套帧入口物化的四个辅助合成形参寄存器：对应 upvalue 经 LOAD_UPVALUE
+    /// 落位，`eval_*_reg` 辅助器嵌套帧优先返回。仅嵌套帧置位。
+    pub(crate) eval_lex_mat: Option<u32>,
+    pub(crate) eval_nodel_mat: Option<u32>,
+    pub(crate) eval_const_mat: Option<u32>,
+    pub(crate) eval_overlay_mat: Option<u32>,
     /// 环境通道所属 eval 帧的严格性：驻留名写回判定据此裁决（严格 eval 帧的 var
     /// 绑定是局部的不写回；sloppy eval 帧内的严格嵌套闭包仍写回，node 口径——
     /// 嵌套帧自身指令的严格性不改变环境通道落点）。仅 eval 帧置位，随嵌套继承。
@@ -282,6 +294,14 @@ impl CompileCtx {
             eval_overlay_cell: None,
             eval_env_cell: None,
             eval_env_mat_reg: None,
+            eval_lex_cell: None,
+            eval_nodel_cell: None,
+            eval_const_cell: None,
+            eval_overlay_param_cell: None,
+            eval_lex_mat: None,
+            eval_nodel_mat: None,
+            eval_const_mat: None,
+            eval_overlay_mat: None,
             eval_env_frame_strict: false,
             global_lexical_root: false,
             source_encoded: false,
@@ -1176,6 +1196,39 @@ impl CompileCtx {
     pub(crate) fn eval_with_chain_reg(&self) -> Option<u32> {
         let name = self.eval_with_chain_param.as_deref()?;
         self.scopes.symbols.lookup_any(name)
+    }
+
+    /// 辅助合成形参寄存器（lex/nodel/const/overlay）统一取值：嵌套帧优先返回
+    /// 入口物化寄存器，eval 帧按合成形参名查符号表（恒 2-5 号）。非带环境的
+    /// eval 帧返回 None。
+    fn eval_aux_reg(&self, mat: Option<u32>, name: &str) -> Option<u32> {
+        if let Some(reg) = mat {
+            return Some(reg);
+        }
+        if !self.is_eval_script_with_env {
+            return None;
+        }
+        self.scopes.symbols.lookup_any(name)
+    }
+
+    /// lex 名字集寄存器（撞词法检查与快照成员探测的扫描素材）。
+    pub(crate) fn eval_lex_reg(&self) -> Option<u32> {
+        self.eval_aux_reg(self.eval_lex_mat, crate::EVAL_LEX_PARAM_NAME)
+    }
+
+    /// nodel 名字集寄存器（delete 保护探针的扫描素材）。
+    pub(crate) fn eval_nodel_reg(&self) -> Option<u32> {
+        self.eval_aux_reg(self.eval_nodel_mat, crate::EVAL_NODEL_PARAM_NAME)
+    }
+
+    /// const 名映射寄存器（const 写门的命中素材）。
+    pub(crate) fn eval_const_reg(&self) -> Option<u32> {
+        self.eval_aux_reg(self.eval_const_mat, crate::EVAL_CONST_PARAM_NAME)
+    }
+
+    /// overlay 对象寄存器（声明同步写与调用后自由读的命中落点）。
+    pub(crate) fn eval_overlay_reg(&self) -> Option<u32> {
+        self.eval_aux_reg(self.eval_overlay_mat, crate::EVAL_OVERLAY_PARAM_NAME)
     }
 
     /// 组装 IRFunction（两出口共用），take 走编译产物状态。

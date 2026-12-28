@@ -1413,6 +1413,45 @@ impl Emitter {
                     ));
                     ctx.eval_env_mat_reg = Some(mat_reg);
                 }
+                // lex/nodel/const/overlay 四个辅助合成形参注入：与 env 同形，
+                // 父帧是 eval 帧自身时以帧入口 cell 为来源，父帧是嵌套闭包时按
+                // 其捕获位置透传。帧入口 LOAD_UPVALUE 物化进专用寄存器。
+                macro_rules! inject_aux {
+                    ($name:expr, $cell:expr, $mat:expr) => {
+                        if !ctx.bindings.own_bindings.contains($name)
+                            && !ctx.current_upvalue_captures.iter().any(|u| u.name == $name)
+                        {
+                            let (cell_idx, parent_uv_idx) =
+                                match parent_ctx.current_upvalue_captures.iter().position(|u| u.name == $name) {
+                                    Some(p) => (0, Some(p as u8)),
+                                    None => ($cell.expect("带环境的 eval 帧须已分配辅助合成形参 cell"), None),
+                                };
+                            ctx.current_upvalue_captures.push(UpvalueCapture {
+                                name: $name.to_string(),
+                                enclosing_reg: 0,
+                                cell_idx,
+                                parent_uv_idx,
+                            });
+                            let pos = ctx
+                                .current_upvalue_captures
+                                .iter()
+                                .position(|u| u.name == $name)
+                                .expect("上方注入点已追加辅助合成形参捕获");
+                            let mat_reg = ctx.alloc_reg();
+                            ctx.inst(Inst::new(
+                                OpCode::LOAD_UPVALUE,
+                                Operand::Reg(mat_reg),
+                                Operand::Imm(pos as u16),
+                                Operand::None,
+                            ));
+                            $mat = Some(mat_reg);
+                        }
+                    };
+                }
+                inject_aux!(crate::EVAL_LEX_PARAM_NAME, parent_ctx.eval_lex_cell, ctx.eval_lex_mat);
+                inject_aux!(crate::EVAL_NODEL_PARAM_NAME, parent_ctx.eval_nodel_cell, ctx.eval_nodel_mat);
+                inject_aux!(crate::EVAL_CONST_PARAM_NAME, parent_ctx.eval_const_cell, ctx.eval_const_mat);
+                inject_aux!(crate::EVAL_OVERLAY_PARAM_NAME, parent_ctx.eval_overlay_param_cell, ctx.eval_overlay_mat);
             }
         }
 

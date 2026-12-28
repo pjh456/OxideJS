@@ -20,11 +20,11 @@ fn eval_marker_ptr() -> oxide_types::object::NativeFnPtr {
 
 impl Vm {
     /// 判定本次 native 调用是否为直接 eval 调用：目标函数指针等于内置 eval 入口，
-    /// 且实参数量比声明参数数量多三个（编译器追加的环境寄存器、with 链寄存器与
-    /// 标记寄存器）。
+    /// 且实参数量比声明参数数量多七个（编译器追加的环境寄存器、with 链寄存器、
+    /// 标记寄存器与 lex/nodel/const/overlay 四个辅助寄存器）。
     ///
     /// # 边界与前提
-    /// - 仅 CALL_NATIVE 的静态实参路径会追加三寄存器（环境、with 链、标记）；spread 与间接路径实参数量不变。
+    /// - 仅 CALL_NATIVE 的静态实参路径会追加七寄存器；spread 与间接路径实参数量不变。
     /// - 标记判定纯函数指针比较，不读寄存器值。
     #[inline(always)]
     fn is_direct_eval_marker(obj: &JsObject, arg_count: usize) -> bool {
@@ -37,28 +37,34 @@ impl Vm {
         arg_count > obj.native_arg_count() as usize
     }
 
-    /// 直接 eval 调用收口：实参域剥掉末尾的环境寄存器、with 链寄存器与标记寄存器后，
-    /// 按直接调用形态执行 eval；调用方 this（receiver 寄存器）经隐藏通道传作
-    /// eval 帧 this。
+    /// 直接 eval 调用收口：实参域剥掉末尾的七个隐藏寄存器（环境、with 链、标记、
+    /// lex、nodel、const、overlay）后，按直接调用形态执行 eval；调用方 this
+    /// （receiver 寄存器）经隐藏通道传作 eval 帧 this。
     ///
     /// # 步骤
-    /// 1. 实参数量减三（去掉编译器追加的环境寄存器、with 链寄存器与标记寄存器）。
-    /// 2. 环境寄存器与 with 链寄存器承载调用点物化的调用方词法环境对象与 with 栈
-    ///    域对象数组，读出备用（链寄存器在环境寄存器后一位）。
+    /// 1. 实参数量减七（去掉编译器追加的七个隐藏寄存器）。
+    /// 2. 环境寄存器是追加实参域的首位（下标 = first_arg_reg + 用户实参数），with
+    ///    链寄存器紧随其后，标记寄存器占第 3 位，lex/nodel/const/overlay 依次占
+    ///    第 4-7 位，读出备用。
     /// 3. 打包实参下标表后去掉 receiver 位：`build_native_args` 的 `buf[0]` 是
     ///    this 寄存器下标，`eval_with_form` 的实参域自首个用户实参起。
-    /// 4. 按直接调用形态执行 eval 入口（环境对象与 with 链经隐藏实参通道转传
-    ///    动态编译入口）并回写结果。
+    /// 4. 按直接调用形态执行 eval 入口（环境对象、with 链与四个辅助容器经隐藏
+    ///    实参通道转传动态编译入口）并回写结果。
     #[inline(never)]
     fn dispatch_direct_eval_call(
         &mut self, _obj: &JsObject, callee: JsValue, this_reg: u8, first_arg_reg: u8, arg_count: usize,
     ) -> Result<(), VmError> {
-        let user_arg_count = arg_count.saturating_sub(3);
+        let user_arg_count = arg_count.saturating_sub(7);
         // 环境寄存器是追加实参域的首位：下标 = first_arg_reg + 用户实参数（回绕口径
-        // 与 build_native_args 一致），with 链寄存器紧随其后。
+        // 与 build_native_args 一致），with 链、标记、lex、nodel、const、overlay 依次
+        // 紧随其后。
         let env_reg = first_arg_reg.wrapping_add(user_arg_count as u8);
         let caller_env = self.regs[env_reg as usize];
         let with_chain = self.regs[env_reg.wrapping_add(1) as usize];
+        let lex_names = self.regs[env_reg.wrapping_add(3) as usize];
+        let nodel_names = self.regs[env_reg.wrapping_add(4) as usize];
+        let const_map = self.regs[env_reg.wrapping_add(5) as usize];
+        let overlay = self.regs[env_reg.wrapping_add(6) as usize];
         // 调用方上下文的 this：作直接 eval 的 eval 帧 this（模块顶层 undefined，
         // 方法调用随 receiver），间接形态不消费。
         let caller_this = self.regs[this_reg as usize];
@@ -77,6 +83,10 @@ impl Vm {
             args_slice,
             caller_env,
             with_chain,
+            lex_names,
+            nodel_names,
+            const_map,
+            overlay,
             caller_this,
         );
         self.native_call_depth -= 1;
