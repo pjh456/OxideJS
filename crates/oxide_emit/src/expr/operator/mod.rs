@@ -184,10 +184,10 @@ impl Emitter {
                     let del_label = ctx.next_label_id();
                     let end_label = ctx.next_label_id();
                     ctx.inst(Inst::jmp_if_false(has_reg, fallback_label));
-                    // 调用方物化条目的删除保护：环境对象 @@eval_no_del 名集命中
-                    // （调用方帧绑定；node 对调用方帧绑定是上下文槽，delete 空操作
-                    // 返回 false 且值保留）时属性保留，写回读现值无副作用。用户
-                    // with 对象不携该属性，检查宽容未命中，照常真删。
+                    // 调用方物化条目的删除保护：命中对象挂 nodel 名集数组（调用方
+                    // 帧绑定物化挂出，node 对调用方帧绑定是上下文槽，delete 空操作
+                    // 返回 false 且值保留）时属性保留，写回读现值无副作用。用户 with
+                    // 对象不挂该属性，检查宽容未命中，照常真删。
                     let nd_reg = ctx.alloc_reg();
                     ctx.inst(Inst::new(
                         OpCode::CHECK_EVAL_NO_DEL,

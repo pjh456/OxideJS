@@ -509,10 +509,10 @@ impl Vm {
         Ok(())
     }
 
-    /// 带调用方词法环境的直接 eval HasLexicalDeclaration 检查：rd 寄存器 = 环境对象、
-    /// imm16 = 键常量池下标。读环境对象 @@eval_lexical 名字集数组（调用方帧词法绑定的
-    /// 物化快照），线性扫描键名，命中抛 SyntaxError（消息与 0xF6 逐字一致）；未命中
-    /// 放行。属性缺失（旧编译产物的环境对象）与非数组值宽容放行。
+    /// 带调用方词法环境的直接 eval HasLexicalDeclaration 检查：rd 寄存器 = lex
+    /// 名字集数组寄存器（合成形参）、imm16 = 键常量池下标。读数组线性扫描键名，
+    /// 命中抛 SyntaxError（消息与 0xF6 逐字一致）；未命中放行。寄存器值非数组
+    /// （旧编译产物缺位）宽容放行。
     pub fn dispatch_check_var_lex_collision_env(&mut self, instr: u32) -> Result<(), VmError> {
         let env_reg = opcode::rd(instr) as usize;
         let idx = opcode::imm16(instr) as usize;
@@ -523,17 +523,7 @@ impl Vm {
                 "CHECK_VAR_LEX_COLLISION_ENV constant index {idx} is not a string key"
             )));
         }
-        let env_val = self.regs[env_reg];
-        if !env_val.is_object() {
-            return Ok(());
-        }
-        let Some(env_ptr) = self.checked_object_ptr(env_val, "CHECK_VAR_LEX_COLLISION_ENV env")? else {
-            return Ok(());
-        };
-        let lex_si = self.string_key_text(opcode::EVAL_LEXICAL_KEY);
-        let Some(arr_val) = self.resolve_own_property(unsafe { &*env_ptr }, lex_si) else {
-            return Ok(());
-        };
+        let arr_val = self.regs[env_reg];
         if !arr_val.is_object() {
             return Ok(());
         }
@@ -558,11 +548,11 @@ impl Vm {
         Ok(())
     }
 
-    /// 直接 eval 删除保护检查：rd = 结果寄存器、a = 环境对象寄存器、b = 键寄存器。
-    /// 读环境对象隐藏属性 @@eval_no_del 的名字集数组（调用方帧绑定的物化快照），
-    /// 线性扫描键名，命中写 true——eval 帧内 delete 命中名集时空操作返回 false 且
-    /// 属性保留，写回读现值；未命中写 false。环境对象非对象、属性缺失（用户 with
-    /// 对象或旧编译产物的环境对象）与非数组值宽容写 false。
+    /// 直接 eval 删除保护检查：rd = 结果寄存器、a = 命中对象寄存器、b = 键寄存器。
+    /// 读命中对象 nodel 名集属性（调用方帧绑定物化挂出的数组），线性扫描键名，
+    /// 命中写 true——eval 帧内 delete 命中名集时空操作返回 false 且属性保留，写回
+    /// 读现值；未命中写 false。命中对象非对象、无 nodel 属性（用户 with 对象）与
+    /// 非数组值宽容写 false。
     pub fn dispatch_check_eval_no_del(&mut self, rd: usize, a: usize, b: usize) -> Result<(), VmError> {
         let obj_val = self.regs[a];
         let key_val = self.regs[b];
@@ -574,7 +564,7 @@ impl Vm {
             self.regs[rd] = JsValue::bool(false);
             return Ok(());
         };
-        let no_del_si = self.string_key_text(opcode::EVAL_NO_DEL_KEY);
+        let no_del_si = self.string_key_text("nodel");
         let Some(arr_val) = self.resolve_own_property(unsafe { &*obj_ptr }, no_del_si) else {
             self.regs[rd] = JsValue::bool(false);
             return Ok(());
@@ -629,28 +619,14 @@ impl Vm {
         Ok(())
     }
 
-    /// 调用方词法快照成员探测：rd = 结果寄存器（布尔），a = 环境对象寄存器，
-    /// b = 键寄存器。读环境对象 @@eval_lexical 名字集数组（调用方帧词法绑定的
-    /// 物化快照），线性扫描键名，命中写 true 未命中写 false。泄漏名撞调用方
-    /// 词法的探测：命中时声明写跳过环境同步（函数对象丢弃，写回保留调用方值）。
-    /// 环境对象非对象、属性缺失（旧编译产物的环境对象）与非数组值宽容写 false。
+    /// 调用方词法快照成员探测：rd = 结果寄存器（布尔），a = lex 名字集数组寄存器
+    /// （合成形参），b = 键寄存器。读数组线性扫描键名，命中写 true 未命中写 false。
+    /// 泄漏名撞调用方词法的探测：命中时声明写跳过环境同步（函数对象丢弃，写回保留
+    /// 调用方值）。数组寄存器非数组（旧产物缺位）宽容写 false。
     pub fn dispatch_check_var_lex_env_member(&mut self, rd: usize, a: usize, b: usize) -> Result<(), VmError> {
         vm_trace!("CHECK_VAR_LEX_ENV_MEMBER rd={rd} env={a} key={b}");
-        let obj_val = self.regs[a];
+        let arr_val = self.regs[a];
         let key_val = self.regs[b];
-        if !obj_val.is_object() {
-            self.regs[rd] = JsValue::bool(false);
-            return Ok(());
-        }
-        let Some(obj_ptr) = self.checked_object_ptr(obj_val, "CHECK_VAR_LEX_ENV_MEMBER env")? else {
-            self.regs[rd] = JsValue::bool(false);
-            return Ok(());
-        };
-        let lex_si = self.string_key_text(opcode::EVAL_LEXICAL_KEY);
-        let Some(arr_val) = self.resolve_own_property(unsafe { &*obj_ptr }, lex_si) else {
-            self.regs[rd] = JsValue::bool(false);
-            return Ok(());
-        };
         if !arr_val.is_object() {
             self.regs[rd] = JsValue::bool(false);
             return Ok(());

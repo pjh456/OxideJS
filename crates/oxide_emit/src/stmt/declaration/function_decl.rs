@@ -124,11 +124,12 @@ impl Emitter {
                 // 泄漏名落调用方变量环境。探测前移到写入之前，命中分支以环境对象现值恢复
                 // 声明物化已覆写的 eval var 槽与承载 cell。
                 if let Some(env_reg) = ctx.eval_env_reg() {
+                    let lex_reg = ctx.eval_lex_reg().expect("带环境的 eval 帧 lex 合成形参寄存器须已声明");
                     let member_reg = ctx.alloc_reg();
                     let key_reg = ctx.alloc_reg();
                     let key_idx = ctx.add_constant(Constant::String(name.clone()));
                     ctx.inst(Inst::load_const(Operand::Reg(key_reg), key_idx));
-                    ctx.inst(Inst::check_var_lex_env_member(member_reg, env_reg, key_reg));
+                    ctx.inst(Inst::check_var_lex_env_member(member_reg, lex_reg, key_reg));
                     // 承载寄存器二选一：命中取环境对象现值，未命中取声明镜像值。
                     let carry_reg = ctx.alloc_reg();
                     let miss_label = ctx.next_label_id();

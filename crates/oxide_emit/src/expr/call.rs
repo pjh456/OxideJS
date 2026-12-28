@@ -921,8 +921,7 @@ impl Emitter {
                 ));
             }
             let key_reg = ctx.alloc_reg();
-            let no_del_key_idx =
-                ctx.add_constant(Constant::String(oxide_bytecode::opcode::EVAL_NO_DEL_KEY.to_string()));
+            let no_del_key_idx = ctx.add_constant(Constant::String("nodel".to_string()));
             ctx.inst(Inst::load_const(Operand::Reg(key_reg), no_del_key_idx));
             ctx.inst(Inst::new(
                 OpCode::SET_PROP_DYNAMIC,
@@ -946,7 +945,7 @@ impl Emitter {
                 ctx.inst(Inst::set_prop_batch(Operand::Reg(map_reg), Operand::Reg(true_reg), i as u16));
             }
             let key_reg = ctx.alloc_reg();
-            let const_key_idx = ctx.add_constant(Constant::String(oxide_bytecode::opcode::EVAL_CONST_KEY.to_string()));
+            let const_key_idx = ctx.add_constant(Constant::String("const".to_string()));
             ctx.inst(Inst::load_const(Operand::Reg(key_reg), const_key_idx));
             ctx.inst(Inst::new(
                 OpCode::SET_PROP_DYNAMIC,

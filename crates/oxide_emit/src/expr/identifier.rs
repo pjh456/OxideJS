@@ -582,21 +582,11 @@ impl Emitter {
         let recheck_false_label = ctx.next_label_id();
         ctx.inst(Inst::jmp_if_false(recheck_reg, recheck_false_label));
 
-        // eval 环境层 const 写门：调用方把 const 名集物化为命中对象的隐藏属性
-        // @@eval_const（名 → true）。对象携该属性且名在集内 → 写抛 TypeError
-        // （node 的 Assignment to constant variable）；链对象与无环境帧不携该
-        // 属性，经 nullish 跳过。
-        if ctx.is_eval_script_with_env {
-            let const_key_reg = ctx.alloc_reg();
-            let const_key_idx = ctx.add_constant(Constant::String(oxide_bytecode::opcode::EVAL_CONST_KEY.to_string()));
-            ctx.inst(Inst::load_const(Operand::Reg(const_key_reg), const_key_idx));
-            let cmap_reg = ctx.alloc_reg();
-            ctx.inst(Inst::new(
-                OpCode::GET_PROP,
-                Operand::Reg(obj_reg),
-                Operand::Reg(cmap_reg),
-                Operand::Reg(const_key_reg),
-            ));
+        // eval 环境层 const 写门：const 合成形参寄存器携本帧 const 名映射（名 →
+        // true，调用方 const 与帧自身 const 的并集，嵌套帧经 upvalue 继承）。名在
+        // 集内 → 写抛 TypeError（node 的 Assignment to constant variable）；映射缺
+        // 失（无环境帧）或名不在集内查得 undefined，跳过。
+        if let Some(cmap_reg) = ctx.eval_const_reg() {
             let const_skip_label = ctx.next_label_id();
             ctx.inst(Inst::jmp_if_nullish(cmap_reg, const_skip_label));
             let const_hit_reg = ctx.alloc_reg();

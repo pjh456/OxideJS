@@ -207,33 +207,27 @@ impl Emitter {
         let idx = ctx.add_constant(Constant::String(name.to_string()));
         let key_reg = ctx.alloc_reg();
         ctx.inst(Inst::load_const(Operand::Reg(key_reg), idx));
-        // 调用方词法 const 写门：环境对象携 @@eval_const（名 → true 映射，调用方帧
-        // 词法快照物化）。名字在集内说明裸写命中调用方 const 绑定，赋值点抛 TypeError
-        // （node 的 Assignment to constant variable）；映射缺失（无环境帧 / 调用方无
-        // 词法绑定）经 nullish 跳过，let 形参等可写绑定不入映射同样跳过。
-        // 声明写不经此门：撞调用方词法时成员探测命中已跳过环境同步，门只见赋值。
-        let const_key_idx = ctx.add_constant(Constant::String(oxide_bytecode::opcode::EVAL_CONST_KEY.to_string()));
-        let const_key_reg = ctx.alloc_reg();
-        ctx.inst(Inst::load_const(Operand::Reg(const_key_reg), const_key_idx));
-        let cmap_reg = ctx.alloc_reg();
-        ctx.inst(Inst::new(
-            OpCode::GET_PROP,
-            Operand::Reg(env_reg),
-            Operand::Reg(cmap_reg),
-            Operand::Reg(const_key_reg),
-        ));
-        let const_skip = ctx.next_label_id();
-        ctx.inst(Inst::jmp_if_nullish(cmap_reg, const_skip));
-        let const_hit_reg = ctx.alloc_reg();
-        ctx.inst(Inst::new(
-            OpCode::GET_PROP,
-            Operand::Reg(cmap_reg),
-            Operand::Reg(const_hit_reg),
-            Operand::Reg(key_reg),
-        ));
-        ctx.inst(Inst::jmp_if_false(const_hit_reg, const_skip));
-        let _ = self.emit_throw_error("TypeError", "Assignment to constant variable.", ctx);
-        ctx.labels.set_label_pos(const_skip, ctx.insts.len());
+        // 调用方词法 const 写门：const 合成形参寄存器携名 → true 映射。名字在集内
+        // 说明裸写命中调用方 const 绑定，赋值点抛 TypeError（node 的 Assignment to
+        // constant variable）；映射缺失（无环境帧 / 调用方无词法绑定）查得 undefined，
+        // jmp_if_false 跳过。声明写不经此门：撞调用方词法时成员探测命中已跳过环境
+        // 同步，门只见赋值。
+        if let Some(cmap_reg) = ctx.eval_const_reg() {
+            let const_map_skip = ctx.next_label_id();
+            ctx.inst(Inst::jmp_if_nullish(cmap_reg, const_map_skip));
+            let const_hit_reg = ctx.alloc_reg();
+            ctx.inst(Inst::new(
+                OpCode::GET_PROP,
+                Operand::Reg(cmap_reg),
+                Operand::Reg(const_hit_reg),
+                Operand::Reg(key_reg),
+            ));
+            let const_skip = ctx.next_label_id();
+            ctx.inst(Inst::jmp_if_false(const_hit_reg, const_skip));
+            let _ = self.emit_throw_error("TypeError", "Assignment to constant variable.", ctx);
+            ctx.labels.set_label_pos(const_skip, ctx.insts.len());
+            ctx.labels.set_label_pos(const_map_skip, ctx.insts.len());
+        }
         ctx.inst(Inst::new(
             OpCode::SET_PROP_DYNAMIC,
             Operand::Reg(env_reg),
@@ -544,15 +538,15 @@ impl Emitter {
             // HashSet 迭代序带随机种子，排序去重后检查发射序跨进程稳定。
             collision_names.sort();
             collision_names.dedup();
-            // 带环境臂的环境对象来源是合成形参寄存器（上方声明预置，恒存在）。
-            let env_reg = if ctx.is_eval_script_with_env {
-                Some(ctx.eval_env_reg().expect("带环境的 eval 帧合成形参寄存器须已声明"))
+            // 带环境臂的扫描素材是 lex 合成形参寄存器（上方声明预置，恒存在）。
+            let lex_reg = if ctx.is_eval_script_with_env {
+                Some(ctx.eval_lex_reg().expect("带环境的 eval 帧 lex 合成形参寄存器须已声明"))
             } else {
                 None
             };
             for name in &collision_names {
                 let key_idx = ctx.add_constant(Constant::String(name.clone()));
-                match env_reg {
+                match lex_reg {
                     Some(reg) => ctx.inst(Inst::check_var_lex_collision_env(reg, key_idx)),
                     None => ctx.inst(Inst::check_var_lex_collision(key_idx)),
                 }
