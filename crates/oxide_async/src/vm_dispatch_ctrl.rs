@@ -1195,6 +1195,7 @@ impl Vm {
         // 未清理的纯 catch handler，先弹出再弹帧。
         self.pop_frame_catch_handlers();
         if let Some(frame) = self.frames.pop() {
+            self.record_popped_super_frame(&frame);
             self.cell_stack.pop();
             let construct_result_reg = frame.construct_result_reg;
             let constructed_this = if frame.has_constructed_this { Some(frame.constructed_this) } else { None };

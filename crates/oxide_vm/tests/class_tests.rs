@@ -192,6 +192,153 @@ fn intermediate_derived_double_super_throws() {
 }
 
 #[test]
+fn arrow_super_shared_state_with_outer_constructor() {
+    // 箭头 super 的重复调用状态绑外层 derived 构造调用：同一箭头连调两次，
+    // 第二次抛 ReferenceError（Node 对齐）。
+    let mut vm = support::new_vm();
+    let err = eval(
+        &mut vm,
+        "class A { constructor(x){ this.v = x; } } class B extends A { constructor(){ const f = () => super(11); f(); return f(); } } new B().v",
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("ReferenceError"), "expected ReferenceError, got: {err}");
+}
+
+#[test]
+fn arrow_super_after_outer_super_throws() {
+    // 外层 super 完成后再调箭头 super：须抛 ReferenceError。
+    let mut vm = support::new_vm();
+    let err = eval(
+        &mut vm,
+        "class A { constructor(x){ this.v = x; } } class B extends A { constructor(){ const f = () => super(12); super(13); return f(); } } new B().v",
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("ReferenceError"), "expected ReferenceError, got: {err}");
+}
+
+#[test]
+fn escaped_arrow_super_after_constructor_returns_throws() {
+    // 箭头逃出构造器，外层帧弹出后晚调：构造期已调 super，须抛 ReferenceError。
+    let mut vm = support::new_vm();
+    let err = eval(
+        &mut vm,
+        "var f; class A { constructor(x){ this.v = x; } } class B extends A { constructor(){ f = () => super(14); super(15); } } new B(); f()",
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("ReferenceError"), "expected ReferenceError, got: {err}");
+}
+
+#[test]
+fn escaped_arrow_created_after_super_throws() {
+    // 箭头在外层 super 之后创建（创建期标志已置位），晚调须抛 ReferenceError。
+    let mut vm = support::new_vm();
+    let err = eval(
+        &mut vm,
+        "var f; class A { constructor(x){ this.v = x; } } class B extends A { constructor(){ super(16); f = () => super(17); } } new B(); f()",
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("ReferenceError"), "expected ReferenceError, got: {err}");
+}
+
+#[test]
+fn nested_arrow_super_consecutive_throws() {
+    // 嵌套箭头上溯同一外层帧：内层箭头连调两次，第二次抛 ReferenceError。
+    let mut vm = support::new_vm();
+    let err = eval(
+        &mut vm,
+        "class A { constructor(x){ this.v = x; } } class B extends A { constructor(){ const f = () => { const g = () => super(20); g(); return g(); }; return f(); } } new B().v",
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("ReferenceError"), "expected ReferenceError, got: {err}");
+}
+
+#[test]
+fn arrow_super_single_call_succeeds() {
+    // 箭头 super 单次调用成功，返回父构造器实例。
+    let mut vm = support::new_vm();
+    let result = eval(
+        &mut vm,
+        "class A { constructor(x){ this.v = x; } } class B extends A { constructor(){ const f = () => super(30); f(); } } new B().v",
+    )
+    .unwrap();
+    assert_eq!(result.as_int(), 30);
+}
+
+#[test]
+fn nested_arrow_super_single_call_succeeds() {
+    // 嵌套箭头单次 super 成功。
+    let mut vm = support::new_vm();
+    let result = eval(
+        &mut vm,
+        "class A { constructor(x){ this.v = x; } } class B extends A { constructor(){ const f = () => { const g = () => super(31); g(); }; f(); } } new B().v",
+    )
+    .unwrap();
+    assert_eq!(result.as_int(), 31);
+}
+
+#[test]
+fn three_level_inheritance_arrow_super_succeeds() {
+    // 三层继承下箭头 super 正常：中间层父构造器逐层完成。
+    let mut vm = support::new_vm();
+    let result = eval(
+        &mut vm,
+        "class A { constructor(x){ this.v = x; } } class C extends A { constructor(){ super(40); this.w = 2; } } class D extends C { constructor(){ const f = () => super(41); f(); } } new D().v",
+    )
+    .unwrap();
+    assert_eq!(result.as_int(), 40);
+}
+
+#[test]
+fn arrow_super_then_explicit_super_throws() {
+    // 箭头 super 成功后外层显式 super 须抛 ReferenceError。
+    let mut vm = support::new_vm();
+    let err = eval(
+        &mut vm,
+        "class A { constructor(x){ this.v = x; } } class B extends A { constructor(){ const f = () => super(50); f(); return super(51); } } new B().v",
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("ReferenceError"), "expected ReferenceError, got: {err}");
+}
+
+#[test]
+fn explicit_super_then_arrow_super_throws() {
+    // 外层显式 super 成功后箭头 super 须抛 ReferenceError。
+    let mut vm = support::new_vm();
+    let err = eval(
+        &mut vm,
+        "class A { constructor(x){ this.v = x; } } class B extends A { constructor(){ super(60); const f = () => super(61); return f(); } } new B().v",
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("ReferenceError"), "expected ReferenceError, got: {err}");
+}
+
+#[test]
+fn two_arrows_super_shared_state_second_throws() {
+    // 两个不同箭头共享外层 super 状态：第二个须抛 ReferenceError。
+    let mut vm = support::new_vm();
+    let err = eval(
+        &mut vm,
+        "class A { constructor(x){ this.v = x; } } class B extends A { constructor(){ const f = () => super(70); const g = () => super(71); f(); return g(); } } new B().v",
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("ReferenceError"), "expected ReferenceError, got: {err}");
+}
+
+#[test]
+fn late_arrow_super_success_blocks_second_call() {
+    // 外层帧弹出且构造期未调 super：晚调箭头 super 成功，同一箭头第二次晚调抛
+    // ReferenceError（创建期标志晚调成功后置位）。
+    let mut vm = support::new_vm();
+    let result = eval(
+        &mut vm,
+        "var f; class A { constructor(x){ this.v = x; } } try { class B extends A { constructor(){ f = () => super(80); } } new B(); } catch(e) {} f(); try { f(); 'no-throw' } catch(e) { e.name }",
+    )
+    .unwrap();
+    let name = vm.lookup_str(result).expect("error name should be string");
+    assert_eq!(name, "ReferenceError");
+}
+
+#[test]
 fn derived_constructor_returning_primitive_without_super_throws() {
     // 规范 §9.2.2.2 步骤 13：derived 返回非对象原始值（42）抛 TypeError，
     // 与是否调用 super 无关。

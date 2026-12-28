@@ -194,6 +194,9 @@ pub struct Vm {
     /// 帧身份单调计数器：压帧时分配 `CallFrame.frame_id`（mapped arguments 状态盒
     /// 按此判定创建帧是否仍在栈上）。
     pub next_frame_id: u64,
+    /// 已弹出且 super 已调用的 derived 帧 id 记录（环形，上限 64）：逃逸箭头晚调
+    /// super 时按创建期捕获的 frame id 查外层帧是否已完成构造。
+    pub popped_super_frame_ids: Vec<u64>,
     pub kernel_core: Arc<KernelCore>,
     /// 动态编译服务句柄：`Function` 构造器 / eval / `$262.evalScript` 经它编译
     /// 源码（`dynamic.rs` 三方法）。缺省为 no-op stub（返 `Err`），生产 entry

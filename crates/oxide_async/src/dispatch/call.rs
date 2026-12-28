@@ -1,5 +1,5 @@
 use crate::native::NativeFn;
-use crate::vm::{native_fn_ptr_to_fn, ConstructArgs, FrameArgs, FrameContinuation, Vm};
+use crate::vm::{native_fn_ptr_to_fn, CallFrame, ConstructArgs, FrameArgs, FrameContinuation, Vm};
 use crate::vm_support::FunctionFlags;
 use crate::PropOps;
 use oxide_builtins_iterators::iterator::make_iterator_for_value;
@@ -400,15 +400,34 @@ impl Vm {
         if is_arrow {
             let func_obj = unsafe { &mut *result.as_js_object_ptr() };
             func_obj.set_captured_new_target(self.regs[255]);
-            let derived = self
-                .frames
-                .last()
-                .map(|f| (f.is_derived_constructor, f.constructed_this, f.frame_id, f.super_called))
-                .unwrap_or((false, JsValue::undefined(), 0, false));
+            // 创建期捕获沿箭头链上溯：连续嵌套箭头捕获同一最外层非箭头帧，
+            // super_called 状态随外层构造调用共享。
+            let mut walk = self.frames.len();
+            while walk > 0 {
+                let f = &self.frames[walk - 1];
+                let is_arrow_frame = f.callee.is_object() && unsafe { &*f.callee.as_js_object_ptr() }.is_arrow();
+                if !is_arrow_frame {
+                    break;
+                }
+                walk -= 1;
+            }
+            let derived = if walk > 0 {
+                let f = &self.frames[walk - 1];
+                (f.is_derived_constructor, f.constructed_this, f.frame_id, f.super_called)
+            } else {
+                (false, JsValue::undefined(), 0, false)
+            };
             if derived.0 {
                 if let Some(callee) = self.current_callee() {
                     if callee.is_object() {
-                        let super_ctor = self.get_prototype_of(unsafe { &*callee.as_js_object_ptr() })?;
+                        let callee_obj = unsafe { &*callee.as_js_object_ptr() };
+                        // super 构造器与 dispatch_super_call 同口径：嵌套箭头继承外层
+                        // 箭头创建期捕获的 super 构造器，其余取当前 callee 的原型。
+                        let super_ctor = if callee_obj.is_arrow() && callee_obj.arrow_super_ctor().is_object() {
+                            callee_obj.arrow_super_ctor()
+                        } else {
+                            self.get_prototype_of(callee_obj)?
+                        };
                         func_obj.set_arrow_super_ctor(super_ctor);
                         func_obj.set_arrow_derived_this(derived.1);
                         func_obj.set_arrow_super_frame_id(derived.2);
@@ -895,7 +914,7 @@ impl Vm {
             return Ok(true);
         }
         if frame.super_called {
-            self.raise_error_kind("ReferenceError", "super() called more than once")?;
+            self.raise_error_kind("ReferenceError", "Super constructor may only be called once")?;
             return Ok(true);
         }
         if !frame.has_constructed_this {
@@ -904,6 +923,18 @@ impl Vm {
         }
         let derived_this = frame.constructed_this;
         let callee = frame.callee;
+        // 箭头 super 状态绑外层 derived 构造调用：按创建期捕获的 frame id 查外层帧
+        // 的 super_called。外层帧在栈上直接读；已弹出查已弹出记录与创建期标志。
+        if callee.is_object() {
+            let o = unsafe { &*callee.as_js_object_ptr() };
+            if o.is_arrow() && o.arrow_super_frame_id() != 0 {
+                let frame_id = o.arrow_super_frame_id();
+                if self.arrow_outer_super_called(frame_id, o.arrow_this_init()) {
+                    self.raise_error_kind("ReferenceError", "Super constructor may only be called once")?;
+                    return Ok(true);
+                }
+            }
+        }
 
         let new_target = self.regs[255];
         if !new_target.is_object() {
@@ -1041,9 +1072,30 @@ impl Vm {
         }
     }
 
+    /// 记录一个已弹出的 derived 帧的 super 调用状态：帧 id 单调不复用，逃逸箭头
+    /// 晚调 super 时据此判定外层构造是否已调用过 super。环形上限 64，只保留最近帧。
+    pub(crate) fn record_popped_super_frame(&mut self, frame: &CallFrame) {
+        if frame.is_derived_constructor && frame.super_called {
+            if self.popped_super_frame_ids.len() == 64 {
+                self.popped_super_frame_ids.remove(0);
+            }
+            self.popped_super_frame_ids.push(frame.frame_id);
+        }
+    }
+
+    /// 按创建期捕获的 frame id 查外层 derived 帧是否已调用 super：帧仍在栈上读其
+    /// super_called；已弹出则查已弹出记录与创建期 arrow_this_init。返回 true 表示
+    /// super 已调用过（须抛 only-once）。
+    fn arrow_outer_super_called(&self, frame_id: u64, this_init: bool) -> bool {
+        if let Some(outer) = self.frames.iter().rev().find(|f| f.frame_id == frame_id) {
+            return outer.super_called;
+        }
+        this_init || self.popped_super_frame_ids.contains(&frame_id)
+    }
+
     /// 箭头函数 super() 完成后的收尾：super_called 传播到所属外层 derived 帧
-    /// （按创建期捕获的 frame_id）；创建时外层 this 已初始化则 BindThisValue
-    /// 抛 ReferenceError。返回 true 表示已抛错。
+    /// （按创建期捕获的 frame_id）；外层帧已弹出（逃逸箭头晚调）则置位创建期
+    /// arrow_this_init 挡第二次调用。返回 true 表示已抛错。
     pub fn arrow_super_post_call(&mut self) -> Result<bool, VmError> {
         let ctx = self.frames.last().and_then(|f| {
             if f.callee.is_object() {
@@ -1059,8 +1111,19 @@ impl Vm {
         });
         if let Some((frame_id, this_init)) = ctx {
             if frame_id != 0 {
-                if let Some(parent) = self.frames.iter_mut().rev().find(|f| f.frame_id == frame_id) {
-                    parent.super_called = true;
+                let found = self.frames.iter_mut().rev().any(|f| {
+                    if f.frame_id == frame_id {
+                        f.super_called = true;
+                        true
+                    } else {
+                        false
+                    }
+                });
+                if !found {
+                    // 晚调：外层帧已弹出，置位创建期标志挡同一箭头的第二次调用。
+                    if let Some(callee) = self.frames.last().map(|f| f.callee).filter(|c| c.is_object()) {
+                        unsafe { &mut *callee.as_js_object_ptr() }.set_arrow_this_init(true);
+                    }
                 }
             }
             if this_init {
@@ -1450,7 +1513,7 @@ impl Vm {
             return Ok(true);
         }
         if frame.super_called {
-            self.raise_error_kind("ReferenceError", "super() called more than once")?;
+            self.raise_error_kind("ReferenceError", "Super constructor may only be called once")?;
             return Ok(true);
         }
         if !frame.has_constructed_this {
@@ -1459,6 +1522,18 @@ impl Vm {
         }
         let derived_this = frame.constructed_this;
         let callee = frame.callee;
+        // 箭头 super 状态绑外层 derived 构造调用：按创建期捕获的 frame id 查外层帧
+        // 的 super_called。外层帧在栈上直接读；已弹出查已弹出记录与创建期标志。
+        if callee.is_object() {
+            let o = unsafe { &*callee.as_js_object_ptr() };
+            if o.is_arrow() && o.arrow_super_frame_id() != 0 {
+                let frame_id = o.arrow_super_frame_id();
+                if self.arrow_outer_super_called(frame_id, o.arrow_this_init()) {
+                    self.raise_error_kind("ReferenceError", "Super constructor may only be called once")?;
+                    return Ok(true);
+                }
+            }
+        }
 
         let new_target = self.regs[255];
         if !new_target.is_object() {

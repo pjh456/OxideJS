@@ -984,6 +984,7 @@ impl Vm {
             }
             while self.frames.len() > handler.frame_depth {
                 if let Some(frame) = self.frames.pop() {
+                    self.record_popped_super_frame(&frame);
                     self.cell_stack.pop();
                     self.restore_frame(frame);
                 }
@@ -1031,6 +1032,7 @@ impl Vm {
             return Ok(());
         }
         while let Some(frame) = self.frames.pop() {
+            self.record_popped_super_frame(&frame);
             self.cell_stack.pop();
             self.restore_frame(frame);
         }
