@@ -689,36 +689,6 @@ impl Emitter {
         fetch_obj_prop(dst_reg, "const", const_reg, ctx);
         // 声明 overlay：本次 eval 的 var/函数声明追加落点，NEW_OBJECT 新建。
         ctx.inst(Inst::new(OpCode::NEW_OBJECT, Operand::Reg(overlay_reg), Operand::None, Operand::None));
-        // @@eval_lexical 名集挂环境对象隐藏属性（旧协议并行）：NEW_ARRAY 预置个数，
-        // SET_ELEM 逐名写入，SET_PROP_DYNAMIC 挂在属性区尾部。
-        if !lexical_names.is_empty() {
-            let arr_reg = ctx.alloc_reg();
-            self.emit_eval_name_array(arr_reg, &lexical_names, ctx);
-            let key_reg = ctx.alloc_reg();
-            let lex_key_idx = ctx.add_constant(Constant::String(oxide_bytecode::opcode::EVAL_LEXICAL_KEY.to_string()));
-            ctx.inst(Inst::load_const(Operand::Reg(key_reg), lex_key_idx));
-            ctx.inst(Inst::new(
-                OpCode::SET_PROP_DYNAMIC,
-                Operand::Reg(dst_reg),
-                Operand::Reg(key_reg),
-                Operand::Reg(arr_reg),
-            ));
-        }
-        // 链内标记挂环境对象（旧协议并行）：动态编译入口读取它决定 eval 帧的链包裹压栈序。
-        if chain_inner {
-            let key_reg = ctx.alloc_reg();
-            let key_idx = ctx.add_constant(Constant::String(oxide_bytecode::opcode::EVAL_CHAIN_INNER_KEY.to_string()));
-            ctx.inst(Inst::load_const(Operand::Reg(key_reg), key_idx));
-            let val_reg = ctx.alloc_reg();
-            let true_idx = ctx.add_constant(Constant::Boolean(true));
-            ctx.inst(Inst::load_const(Operand::Reg(val_reg), true_idx));
-            ctx.inst(Inst::new(
-                OpCode::SET_PROP_DYNAMIC,
-                Operand::Reg(dst_reg),
-                Operand::Reg(key_reg),
-                Operand::Reg(val_reg),
-            ));
-        }
         Ok(EvalEnvMaterialized {
             writeback,
             chain_wrap: chain_inner.then_some((dst_reg, block_reg)),
@@ -895,9 +865,9 @@ impl Emitter {
                 writeback.push((key_idxs[i] as u16, reg, cell_idx, dst_reg, uv_pos.map(|p| p as u16)));
             }
         }
-        // @@eval_no_del 保护名集：eval 帧内 delete 命中名集时空操作返回 false 且属性
-        // 保留（node 对调用方帧绑定是上下文槽，delete 空操作、值保留），写回读现值
-        // 无副作用。eval 帧自有声明不进调用方物化，不在集内，delete 照常。
+        // nodel 保护名集挂命中对象普通属性：eval 帧内 delete 命中名集时空操作返回
+        // false 且属性保留（node 对调用方帧绑定是上下文槽，delete 空操作、值保留），
+        // 写回读现值无副作用。eval 帧自有声明不进调用方物化，不在集内，delete 照常。
         if !no_del_names.is_empty() {
             let arr_reg = ctx.alloc_reg();
             ctx.inst(Inst::new(
@@ -930,7 +900,7 @@ impl Emitter {
                 Operand::Reg(arr_reg),
             ));
         }
-        // @@eval_const 隐藏属性：const 名 → true 的映射对象。
+        // const 名映射挂命中对象普通属性 const：const 名 → true 的映射对象。
         if !const_names.is_empty() {
             let map_key_idxs: Vec<u32> = const_names
                 .iter()
@@ -1057,6 +1027,7 @@ impl Emitter {
     /// # 副作用
     /// - 指令流追加一条 MOV 与逐条目刷新序列（键常量 + 值源指令 + SET_PROP_DYNAMIC）；
     ///   写回名单返回调用方发射，本函数不发读回指令。
+    #[expect(clippy::too_many_arguments)]
     fn emit_nested_eval_env(
         &self, dst_reg: u32, lex_reg: u32, nodel_reg: u32, const_reg: u32, overlay_reg: u32, e1_reg: u32,
         ctx: &mut CompileCtx,
@@ -1194,250 +1165,19 @@ impl Emitter {
         self.emit_eval_union_array(lex_reg, &frame_lexical, ctx);
         self.emit_eval_union_array(nodel_reg, &nested_no_del, ctx);
         self.emit_eval_merge_const_map(const_reg, &const_names, ctx);
-        // @@eval_no_del 合并：E1 既有名集（调用方物化挂出）在场则从逻辑长度起就地
-        // 追加本帧名（SET_ELEM 越界写扩元素区），缺失（旧编译产物的环境对象无此属性）
-        // 则新建本帧名的数组挂上。调用方物化名已在集内，并集只增不减。
-        if !nested_no_del.is_empty() {
-            let key_reg = ctx.alloc_reg();
-            let key_idx = ctx.add_constant(Constant::String(oxide_bytecode::opcode::EVAL_NO_DEL_KEY.to_string()));
-            ctx.inst(Inst::load_const(Operand::Reg(key_reg), key_idx));
-            let arr_reg = ctx.alloc_reg();
-            ctx.inst(Inst::new(
-                OpCode::GET_PROP,
-                Operand::Reg(e1_reg),
-                Operand::Reg(arr_reg),
-                Operand::Reg(key_reg),
-            ));
-            let missing_label = ctx.next_label_id();
-            ctx.inst(Inst::jmp_if_nullish(arr_reg, missing_label));
-            // 在场臂：从逻辑长度起就地追加本帧名。
-            let len_key_reg = ctx.alloc_reg();
-            let len_idx = ctx.add_constant(Constant::String("length".to_string()));
-            ctx.inst(Inst::load_const(Operand::Reg(len_key_reg), len_idx));
-            let cur_reg = ctx.alloc_reg();
-            ctx.inst(Inst::new(
-                OpCode::GET_PROP,
-                Operand::Reg(arr_reg),
-                Operand::Reg(cur_reg),
-                Operand::Reg(len_key_reg),
-            ));
-            let one_reg = ctx.alloc_reg();
-            let one_idx = ctx.add_constant(Constant::Int(1));
-            ctx.inst(Inst::load_const(Operand::Reg(one_reg), one_idx));
-            for name in &nested_no_del {
-                let val_reg = ctx.alloc_reg();
-                let name_idx = ctx.add_constant(Constant::String(name.clone()));
-                ctx.inst(Inst::load_const(Operand::Reg(val_reg), name_idx));
-                ctx.inst(Inst::new(
-                    OpCode::SET_ELEM,
-                    Operand::Reg(arr_reg),
-                    Operand::Reg(cur_reg),
-                    Operand::Reg(val_reg),
-                ));
-                ctx.inst(Inst::new(
-                    OpCode::ADD,
-                    Operand::Reg(cur_reg),
-                    Operand::Reg(cur_reg),
-                    Operand::Reg(one_reg),
-                ));
-            }
-            let end_label = ctx.next_label_id();
-            ctx.inst(Inst::jmp(end_label));
-            // 缺失臂：新建本帧名的数组挂 E1。
-            ctx.labels.set_label_pos(missing_label, ctx.insts.len());
-            let fresh_reg = ctx.alloc_reg();
-            ctx.inst(Inst::new(
-                OpCode::NEW_ARRAY,
-                Operand::Reg(fresh_reg),
-                Operand::Imm(nested_no_del.len() as u16),
-                Operand::None,
-            ));
-            for (i, name) in nested_no_del.iter().enumerate() {
-                let val_reg = ctx.alloc_reg();
-                let name_idx = ctx.add_constant(Constant::String(name.clone()));
-                ctx.inst(Inst::load_const(Operand::Reg(val_reg), name_idx));
-                let idx_reg = ctx.alloc_reg();
-                let idx_const = ctx.add_constant(Constant::Int(i as i32));
-                ctx.inst(Inst::load_const(Operand::Reg(idx_reg), idx_const));
-                ctx.inst(Inst::new(
-                    OpCode::SET_ELEM,
-                    Operand::Reg(fresh_reg),
-                    Operand::Reg(idx_reg),
-                    Operand::Reg(val_reg),
-                ));
-            }
-            ctx.inst(Inst::new(
-                OpCode::SET_PROP_DYNAMIC,
-                Operand::Reg(e1_reg),
-                Operand::Reg(key_reg),
-                Operand::Reg(fresh_reg),
-            ));
-            ctx.labels.set_label_pos(end_label, ctx.insts.len());
-        }
-        // @@eval_lexical 并集刷新：读 E1 既有名集，在场则从逻辑长度起就地追加本帧名
-        // （SET_ELEM 越界写扩元素区），缺失（旧编译产物的环境对象无此属性）则新建本帧
-        // 名的数组挂上。并集仅被 CHECK_VAR_LEX_COLLISION_ENV 线性扫描消费，重复与顺序
-        // 无关；本帧词法名为空时既有并集即全集，无刷新必要。
-        if !frame_lexical.is_empty() {
-            let lex_key_reg = ctx.alloc_reg();
-            let lex_key_idx = ctx.add_constant(Constant::String(oxide_bytecode::opcode::EVAL_LEXICAL_KEY.to_string()));
-            ctx.inst(Inst::load_const(Operand::Reg(lex_key_reg), lex_key_idx));
-            let arr_reg = ctx.alloc_reg();
-            ctx.inst(Inst::new(
-                OpCode::GET_PROP,
-                Operand::Reg(e1_reg),
-                Operand::Reg(arr_reg),
-                Operand::Reg(lex_key_reg),
-            ));
-            let missing_label = ctx.next_label_id();
-            ctx.inst(Inst::jmp_if_nullish(arr_reg, missing_label));
-            // 在场臂：从逻辑长度起就地追加本帧名。
-            let len_key_reg = ctx.alloc_reg();
-            let len_idx = ctx.add_constant(Constant::String("length".to_string()));
-            ctx.inst(Inst::load_const(Operand::Reg(len_key_reg), len_idx));
-            let cur_reg = ctx.alloc_reg();
-            ctx.inst(Inst::new(
-                OpCode::GET_PROP,
-                Operand::Reg(arr_reg),
-                Operand::Reg(cur_reg),
-                Operand::Reg(len_key_reg),
-            ));
-            let one_reg = ctx.alloc_reg();
-            let one_idx = ctx.add_constant(Constant::Int(1));
-            ctx.inst(Inst::load_const(Operand::Reg(one_reg), one_idx));
-            for name in &frame_lexical {
-                let val_reg = ctx.alloc_reg();
-                let name_idx = ctx.add_constant(Constant::String(name.clone()));
-                ctx.inst(Inst::load_const(Operand::Reg(val_reg), name_idx));
-                ctx.inst(Inst::new(
-                    OpCode::SET_ELEM,
-                    Operand::Reg(arr_reg),
-                    Operand::Reg(cur_reg),
-                    Operand::Reg(val_reg),
-                ));
-                ctx.inst(Inst::new(
-                    OpCode::ADD,
-                    Operand::Reg(cur_reg),
-                    Operand::Reg(cur_reg),
-                    Operand::Reg(one_reg),
-                ));
-            }
-            let end_label = ctx.next_label_id();
-            ctx.inst(Inst::jmp(end_label));
-            // 缺失臂：新建本帧名的数组挂 E1。
-            ctx.labels.set_label_pos(missing_label, ctx.insts.len());
-            let fresh_reg = ctx.alloc_reg();
-            ctx.inst(Inst::new(
-                OpCode::NEW_ARRAY,
-                Operand::Reg(fresh_reg),
-                Operand::Imm(frame_lexical.len() as u16),
-                Operand::None,
-            ));
-            for (i, name) in frame_lexical.iter().enumerate() {
-                let val_reg = ctx.alloc_reg();
-                let name_idx = ctx.add_constant(Constant::String(name.clone()));
-                ctx.inst(Inst::load_const(Operand::Reg(val_reg), name_idx));
-                let idx_reg = ctx.alloc_reg();
-                let idx_const = ctx.add_constant(Constant::Int(i as i32));
-                ctx.inst(Inst::load_const(Operand::Reg(idx_reg), idx_const));
-                ctx.inst(Inst::new(
-                    OpCode::SET_ELEM,
-                    Operand::Reg(fresh_reg),
-                    Operand::Reg(idx_reg),
-                    Operand::Reg(val_reg),
-                ));
-            }
-            ctx.inst(Inst::new(
-                OpCode::SET_PROP_DYNAMIC,
-                Operand::Reg(e1_reg),
-                Operand::Reg(lex_key_reg),
-                Operand::Reg(fresh_reg),
-            ));
-            ctx.labels.set_label_pos(end_label, ctx.insts.len());
-        }
-        // @@eval_const 合并：E1 既有 const 名集在场则逐名并入（name → true），缺失
-        // 则新建本帧 const 名映射挂 E1。内层 eval 动态写侧据此对 const 写抛
-        // TypeError。
-        if !const_names.is_empty() {
-            let const_key_reg = ctx.alloc_reg();
-            let const_key_idx = ctx.add_constant(Constant::String(oxide_bytecode::opcode::EVAL_CONST_KEY.to_string()));
-            ctx.inst(Inst::load_const(Operand::Reg(const_key_reg), const_key_idx));
-            let cmap_reg = ctx.alloc_reg();
-            ctx.inst(Inst::new(
-                OpCode::GET_PROP,
-                Operand::Reg(e1_reg),
-                Operand::Reg(cmap_reg),
-                Operand::Reg(const_key_reg),
-            ));
-            let missing_label = ctx.next_label_id();
-            ctx.inst(Inst::jmp_if_nullish(cmap_reg, missing_label));
-            // 在场臂：本帧 const 名逐个并入既有映射。
-            let true_reg = ctx.alloc_reg();
-            let true_idx = ctx.add_constant(Constant::Boolean(true));
-            ctx.inst(Inst::load_const(Operand::Reg(true_reg), true_idx));
-            for name in &const_names {
-                let name_key_reg = ctx.alloc_reg();
-                let name_idx = ctx.add_constant(Constant::String(name.clone()));
-                ctx.inst(Inst::load_const(Operand::Reg(name_key_reg), name_idx));
-                ctx.inst(Inst::new(
-                    OpCode::SET_PROP_DYNAMIC,
-                    Operand::Reg(cmap_reg),
-                    Operand::Reg(name_key_reg),
-                    Operand::Reg(true_reg),
-                ));
-            }
-            let end_label = ctx.next_label_id();
-            ctx.inst(Inst::jmp(end_label));
-            // 缺失臂：新建本帧 const 名映射挂 E1。
-            ctx.labels.set_label_pos(missing_label, ctx.insts.len());
-            let map_key_idxs: Vec<u32> = const_names
-                .iter()
-                .map(|n| u32::from(ctx.add_constant(Constant::String(n.clone()))))
-                .collect();
-            let fresh_reg = ctx.alloc_reg();
-            ctx.inst(Inst::new_object(Operand::Reg(fresh_reg), map_key_idxs.len() as u32, &map_key_idxs));
-            let true_reg = ctx.alloc_reg();
-            let true_idx = ctx.add_constant(Constant::Boolean(true));
-            ctx.inst(Inst::load_const(Operand::Reg(true_reg), true_idx));
-            for i in 0..const_names.len() {
-                ctx.inst(Inst::set_prop_batch(Operand::Reg(fresh_reg), Operand::Reg(true_reg), i as u16));
-            }
-            ctx.inst(Inst::new(
-                OpCode::SET_PROP_DYNAMIC,
-                Operand::Reg(e1_reg),
-                Operand::Reg(const_key_reg),
-                Operand::Reg(fresh_reg),
-            ));
-            ctx.labels.set_label_pos(end_label, ctx.insts.len());
-        }
-        // 链内形态：E1 自有 with 层 → E1 挂链内真值（内层 eval 预置按链包裹），块级
-        // 绑定物化进块对象（内层 eval 的最内层），E1 对象居链数组 0 号槽（最外）。
+        // 链内形态：E1 自有 with 层 → 块级绑定物化进块对象（内层 eval 的最内层）。
         let mut block_reg = None;
-        if e1_own_with {
-            if !block_source.is_empty() {
-                let r = ctx.alloc_reg();
-                let mut block_entries: Vec<EvalMaterializeEntry> = block_source
-                    .into_iter()
-                    .map(|(name, reg, initialized, is_const, cell_idx, _scope_idx)| {
-                        (name, reg, cell_idx.is_some() || !initialized, false, cell_idx, initialized, is_const)
-                    })
-                    .collect();
-                block_entries.sort_by(|a, b| a.0.cmp(&b.0));
-                writeback.extend(self.materialize_eval_entries(block_entries, r, ctx));
-                block_reg = Some(r);
-            }
-            let key_reg = ctx.alloc_reg();
-            let key_idx = ctx.add_constant(Constant::String(oxide_bytecode::opcode::EVAL_CHAIN_INNER_KEY.to_string()));
-            ctx.inst(Inst::load_const(Operand::Reg(key_reg), key_idx));
-            let val_reg = ctx.alloc_reg();
-            let true_idx = ctx.add_constant(Constant::Boolean(true));
-            ctx.inst(Inst::load_const(Operand::Reg(val_reg), true_idx));
-            ctx.inst(Inst::new(
-                OpCode::SET_PROP_DYNAMIC,
-                Operand::Reg(dst_reg),
-                Operand::Reg(key_reg),
-                Operand::Reg(val_reg),
-            ));
+        if e1_own_with && !block_source.is_empty() {
+            let r = ctx.alloc_reg();
+            let mut block_entries: Vec<EvalMaterializeEntry> = block_source
+                .into_iter()
+                .map(|(name, reg, initialized, is_const, cell_idx, _scope_idx)| {
+                    (name, reg, cell_idx.is_some() || !initialized, false, cell_idx, initialized, is_const)
+                })
+                .collect();
+            block_entries.sort_by(|a, b| a.0.cmp(&b.0));
+            writeback.extend(self.materialize_eval_entries(block_entries, r, ctx));
+            block_reg = Some(r);
         }
         Ok(EvalEnvMaterialized {
             writeback,

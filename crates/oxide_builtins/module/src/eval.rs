@@ -62,6 +62,7 @@ pub fn eval<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 /// 名集与删除保护名集数组，`const_map` 是 const 名映射，`overlay` 是声明
 /// overlay 对象；六个值转传动态编译入口的隐藏实参通道；`caller_this` 是调用方
 /// 上下文的 this（仅直接调用形态消费：作 eval 帧 this，间接调用恒 global）。
+#[expect(clippy::too_many_arguments)]
 pub fn eval_with_form<H: VmHost>(
     vm: &mut H, form: EvalCallForm, args: &[u8], caller_env: JsValue, with_chain: JsValue, lex_names: JsValue,
     nodel_names: JsValue, const_map: JsValue, overlay: JsValue, caller_this: JsValue,
