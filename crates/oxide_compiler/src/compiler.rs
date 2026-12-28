@@ -33,6 +33,9 @@ pub struct Compiler {
     eval_super_derived: bool,
     /// 源码是否为 `source_escape` 产物（动态编译入口：eval / Function 构造器）。
     is_source_encoded: bool,
+    /// 脚本编译的模块规范路径（test262 script 臂）：置位时脚本 ctx 据此取
+    /// module_path，import() 的 base_dir 烤成其父目录绝对路径。
+    script_module_path: Option<String>,
 }
 
 impl Compiler {
@@ -48,7 +51,15 @@ impl Compiler {
             eval_chain_inner: false,
             eval_super_derived: false,
             is_source_encoded: false,
+            script_module_path: None,
         }
+    }
+
+    /// 置位脚本编译的模块规范路径（test262 script 臂）：import() 的 base_dir
+    /// 烤成其父目录绝对路径。
+    pub fn with_script_module_path(mut self, path: Option<String>) -> Self {
+        self.script_module_path = path;
+        self
     }
 
     /// 显式设置 DCE 开关（`with_dce(false)` 关闭死代码消除）。
@@ -126,6 +137,7 @@ impl Compiler {
             .with_eval_with_chain(self.eval_with_chain_len)
             .with_eval_chain_inner(self.eval_chain_inner)
             .with_eval_super_derived(self.eval_super_derived)
+            .with_script_module_path(self.script_module_path.clone())
             .emit_program(program, self.repl_persist, self.is_eval_script, self.has_eval_env)?;
         self.compile_ir(ir)
     }

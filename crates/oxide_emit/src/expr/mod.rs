@@ -12,6 +12,7 @@ pub mod await_expr;
 pub mod call;
 pub mod function;
 pub mod identifier;
+pub mod import_expr;
 pub mod literal;
 pub mod member;
 pub mod meta_property;
@@ -58,6 +59,7 @@ impl Emitter {
             Expression::SequenceExpression(seq) => self.emit_sequence_expression(seq, ctx),
             Expression::ParenthesizedExpression(p) => self.emit_parenthesized_expression(p, ctx),
             Expression::MetaProperty(mp) => self.emit_meta_property_expression(mp, ctx),
+            Expression::ImportExpression(ie) => self.emit_import_expression(ie, ctx),
             _ => self.emit_unsupported_expression(expr, ctx),
         }
     }

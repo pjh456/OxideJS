@@ -26,4 +26,10 @@ pub trait HostDynamicCompile {
     fn create_dynamic_script(
         &mut self, code: &str, form: EvalCallForm, caller_env: JsValue, with_chain: JsValue,
     ) -> Result<JsValue, VmError>;
+    /// 动态 `import()` 表达式入口：解析说明符（相对 base_dir）、读文件、编译 ES
+    /// module、子树落平表、建工厂函数同步调用并复用模块记录缓存，结果包 Promise
+    /// capability 返回（同步成功立即 resolve，TLA 模块经 then 链接）。`spec` 为
+    /// 说明符原始值，ToString 在本入口完成，强转失败、加载与编译失败均转 Promise
+    /// 拒绝，恒不抛同步异常。
+    fn dynamic_import(&mut self, spec: JsValue, base_dir: &str) -> Result<JsValue, VmError>;
 }

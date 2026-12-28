@@ -790,6 +790,21 @@ pub fn module_eval<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     result
 }
 
+/// `__dynamicImport(spec, base_dir)`：动态 `import()` 表达式入口。说明符 ToString、
+/// 路径解析、读文件、编译求值与 Promise 装配全在 VM 入口完成：强转失败、加载/
+/// 编译/求值失败均转 Promise 拒绝，恒不抛同步异常，返回值恒为 Promise。
+pub fn dynamic_import<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+    if args.len() < 3 {
+        return type_error(vm, "__dynamicImport: 2 arguments required");
+    }
+    let spec = vm.reg(args[1]);
+    let base_dir = to_string(vm.reg(args[2]));
+    match vm.dynamic_import(spec, &base_dir) {
+        Ok(promise) => NativeResult::Ok(promise),
+        Err(e) => NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e.to_string())),
+    }
+}
+
 /// `__moduleBegin(path)`：记录协议入口，按规范路径写 Linking 记录。命名空间与
 /// 导出名留空，Evaluated 记录由 `__moduleEnd` 补写；与 `__moduleEval` 写的
 /// Linking 记录同值，重复写入幂等。记录已 Error 或 Evaluated 时不覆盖：

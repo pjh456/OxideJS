@@ -783,6 +783,9 @@ impl oxide_runtime_api::HostDynamicCompile for Vm {
     ) -> Result<JsValue, VmError> {
         self.create_dynamic_script(code, form, caller_env, with_chain)
     }
+    fn dynamic_import(&mut self, spec: JsValue, base_dir: &str) -> Result<JsValue, VmError> {
+        self.dynamic_import(spec, base_dir)
+    }
 }
 
 impl oxide_runtime_api::HostSymbols for Vm {

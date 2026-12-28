@@ -145,8 +145,11 @@ fn run_test_inner(
     let is_module = meta.flags.iter().any(|f| f == "module");
     let is_only_strict = meta.flags.iter().any(|f| f == "onlyStrict");
 
-    // compiler 由两臂共享，no_regalloc 旗标对两臂同口径生效。
-    let compiler = if no_regalloc { no_regalloc_compiler() } else { Compiler::new() };
+    // compiler 由两臂共享，no_regalloc 旗标对两臂同口径生效。script 臂带测试
+    // 文件路径编译：script 上下文无模块规范路径，import() 的 base_dir 据此烤成
+    // 测试文件父目录绝对路径（模块臂经 compile_module_with 另传路径，不受影响）。
+    let compiler = (if no_regalloc { no_regalloc_compiler() } else { Compiler::new() })
+        .with_script_module_path(Some(path.to_string_lossy().into_owned()));
 
     // 编译模块：module 臂单模块（前缀 + 测试体），script 臂两模块（缓存前缀模块 + 测试体模块）。
     let modules: Vec<Arc<oxide_bytecode::CompiledModule>> = if is_module {

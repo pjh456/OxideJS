@@ -303,10 +303,10 @@ fn self_import_default_alias_has_no_placeholder_writeback() {
 #[test]
 fn no_pre_register_for_non_live_modules() {
     let (ir, _) = emit_module("export let x = 1;", "./entry.js", &[]).expect("导出声明应编译成功");
-    assert_eq!(native_calls_to(&ir, "__modulePreRegister"), 0, "纯导出模块不得预注册");
+    assert_eq!(native_calls_to(&ir, "__modulePreRegister"), 1, "可重赋 let 导出入口应预注册 x");
 
     let (ir, _) = emit_module("export default 42;", "./entry.js", &[]).expect("default 应编译成功");
-    assert_eq!(native_calls_to(&ir, "__modulePreRegister"), 0, "default 表达式模块不得预注册");
+    assert_eq!(native_calls_to(&ir, "__modulePreRegister"), 1, "default 导出入口应预注册 default");
 
     let (ir, _) = emit_module(
         "import * as ns from './dep.js'; ns;",
@@ -354,9 +354,10 @@ fn write_through_only_for_live_modules() {
     .expect("live 模块应编译成功");
     assert_eq!(native_calls_to(&ir, "__moduleRegSet"), 4, "live 模块重赋应写穿两个导出名");
 
-    // 非 live：重赋只写绑定槽，不得追加 `__moduleRegSet`。
-    let (ir, _) = emit_module("export let a = 1; a = 2;", "./entry.js", &[]).expect("非 live 模块应编译成功");
-    assert_eq!(native_calls_to(&ir, "__moduleRegSet"), 1, "非 live 模块重赋不得写穿");
+    // 入口模块与依赖同口径（动态 import 把模块编译为根）：export 声明注册一次，
+    // 重赋写穿一次，共 2 次 `__moduleRegSet`。
+    let (ir, _) = emit_module("export let a = 1; a = 2;", "./entry.js", &[]).expect("入口模块应编译成功");
+    assert_eq!(native_calls_to(&ir, "__moduleRegSet"), 2, "入口模块重赋应写穿");
 }
 
 /// 面 12：可重赋依赖激活活读与 Cell——依赖预注册并挂共享 cell，导入方顶层读走
@@ -391,12 +392,13 @@ fn reassignable_dep_activates_live_read_and_cell() {
     assert!(native_calls_to(&ir, "__moduleGet") >= 1, "导入方顶层读应活读");
 }
 
-/// 面 13：入口模块的可重赋导出不激活预注册（`module_live_dep` 仅依赖模块成立）。
+/// 面 13：入口模块的可重赋导出激活 live 预注册与写穿：动态 import 把模块编译为根，
+/// 其命名空间被外部当依赖观测，入口与依赖同口径（`module_live_dep` 对入口同样判定）。
 #[test]
-fn entry_module_reassignable_export_not_pre_registered() {
+fn entry_module_reassignable_export_pre_registered() {
     let (ir, _) = emit_module("export let x = 1; x = 2;", "./entry.js", &[]).expect("入口模块应编译成功");
-    assert_eq!(native_calls_to(&ir, "__modulePreRegister"), 0, "入口模块不得预注册");
-    assert_eq!(native_calls_to(&ir, "__moduleRegSetCell"), 0, "入口模块不得挂 cell");
+    assert_eq!(native_calls_to(&ir, "__modulePreRegister"), 1, "入口模块应预注册 x");
+    assert!(native_calls_to(&ir, "__moduleRegSet") >= 1, "入口模块写 x 应经 __moduleRegSet 写穿");
 }
 
 /// 面 14：defer-only 依赖不求值——无 `__moduleEval`，发 `__moduleDeferObject`

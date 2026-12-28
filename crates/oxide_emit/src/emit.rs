@@ -32,6 +32,10 @@ pub struct Emitter {
     /// `decode_key` 还原为原始单元，`.source` 按原始源返回）；静态源切片不含
     /// 注入 marker，走 `pool_key_plain`。
     pub(crate) source_encoded: bool,
+    /// 脚本编译的模块规范路径（test262 script 臂等无模块上下文但需 import()
+    /// 相对解析的场景）：置位时脚本 ctx 据此取 module_path，import() 的 base_dir
+    /// 烤成其父目录的绝对路径。静态脚本与 eval 恒 None。
+    pub(crate) script_module_path: Option<String>,
     /// eval 脚本的调用方 with 链长度：调用点 with 栈打包的域对象个数，
     /// 经隐藏实参通道在运行期到达；预置时逐元素物化进环境 cell 压成
     /// with 层。非 eval 脚本与无 with 链的直接 eval 恒 0。
@@ -80,10 +84,18 @@ impl Emitter {
     pub fn new() -> Self {
         Self {
             source_encoded: false,
+            script_module_path: None,
             eval_with_chain_len: 0,
             eval_chain_inner: false,
             eval_super_derived: false,
         }
+    }
+
+    /// 置位脚本编译的模块规范路径（见 [`Emitter::script_module_path`]）：仅
+    /// test262 script 臂等需要 import() 相对解析的调用方经编译器设置。
+    pub fn with_script_module_path(mut self, path: Option<String>) -> Self {
+        self.script_module_path = path;
+        self
     }
 
     /// 置位编码源口径（见 [`Emitter::source_encoded`]）：仅动态编译入口

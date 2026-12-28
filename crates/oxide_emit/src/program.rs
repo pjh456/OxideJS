@@ -353,6 +353,15 @@ impl Emitter {
     ) -> Result<IRFunction, CompileError> {
         emit_debug!("emit_program: {} stmts", program.body.len());
         let mut ctx = CompileCtx::new();
+        // 脚本臂带模块规范路径时（test262 script 臂等）：ctx.module_path 置位，
+        // import() 的 base_dir 烤成其父目录绝对路径。路径归一为规范绝对路径，
+        // 文件不存在时保留原路径（同 emit_program_module 口径）。
+        if let Some(p) = &self.script_module_path {
+            let canonical = std::fs::canonicalize(p)
+                .map(|c| c.to_string_lossy().into_owned())
+                .unwrap_or_else(|_| p.clone());
+            ctx.module_path = Some(canonical);
+        }
         ctx.frame_env = ctx.scopes.symbols.current_env();
         // 脚本顶层：var/function 声明需落到全局对象，let/const/class 不进全局。
         ctx.is_global_scope = true;

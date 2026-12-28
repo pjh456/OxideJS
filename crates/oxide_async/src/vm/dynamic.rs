@@ -2,15 +2,17 @@
 //! 编译经 `Vm` 持有的 `CompilerService` 句柄完成（`self.compiler`），
 //! 本 crate 生产代码不直接依赖 `oxide_compiler` / `oxide_parser`。
 
+use crate::native::NativeFn;
 use crate::PropOps;
+use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
 use oxide_types::error::VmError;
 use std::sync::{Arc, OnceLock};
 
 use oxide_bytecode::module::CompiledModule;
 use oxide_bytecode::opcode::{self, OpCode};
 use oxide_compiler_api::{CompilerService, ModuleSourceLoader};
-use oxide_runtime_api::EvalCallForm;
-use oxide_types::object::PropAttributes;
+use oxide_runtime_api::{EvalCallForm, HostCalls, ModuleRecord, ModuleStatus, NativeResult};
+use oxide_types::object::{JsObject, NativeFnPtr, PropAttributes};
 use oxide_types::value::JsValue;
 
 use super::Vm;
@@ -330,6 +332,260 @@ impl Vm {
         table.immutables.resize(table.modules.len(), OnceLock::new());
         table.si_tables.resize(table.modules.len(), OnceLock::new());
         Ok(self.create_function_object(base, self.current_gen, FunctionFlags::none()))
+    }
+
+    /// 动态 `import()` 表达式：解析说明符（相对 base_dir）、读文件编译 ES module、
+    /// 子树落平表、建工厂函数同步调用并复用模块记录缓存，结果包 capability promise
+    /// 返回：同步成功立即 resolve，TLA 模块经 then 链接，同路径重导入链接缓存。
+    /// ToString 强转失败、加载/编译失败与求值同步抛错均转 Promise 拒绝，恒不抛
+    /// 同步异常。
+    ///
+    /// # 步骤
+    /// 1. ToString 说明符，失败拒绝 capability 返回。
+    /// 2. 解析规范路径：绝对说明符去前导斜杠原样用，相对说明符 join base_dir 后
+    ///    canonicalize，失败拒绝。
+    /// 3. 查模块记录缓存：已求值直接以缓存命名空间 resolve（记录 Error 时原值
+    ///    拒绝，保 sameValue 身份），启动中链接在途 capability promise。
+    /// 4. 读文件经 compile_module 编译（依赖经文件加载器解析），子树落当前代际平表
+    ///    （同 `create_dynamic_function` 契约：重编号 + 追加 + 扩容常量缓存），
+    ///    建工厂函数。
+    /// 5. 写 Linking 记录（携带既有 import_meta）后同步调用工厂函数：成功写状态盒
+    ///    与记录并 resolve；TLA 写挂起状态盒并链接；同步抛错写 Error 记录并拒绝。
+    ///
+    /// # 副作用
+    /// - 扩展当前代际平表（`tables[current_gen]`）与常量缓存。
+    /// - 写 per-module 状态与模块记录（键 = 规范路径）。
+    pub fn dynamic_import(&mut self, spec: JsValue, base_dir: &str) -> Result<JsValue, VmError> {
+        let (promise, _resolve, _reject) = self.new_promise_capability();
+        let specifier = match oxide_runtime_api::to_string_full(spec, self) {
+            Ok(s) => s,
+            Err(e) => {
+                let error = oxide_runtime_api::error::create_from_text(self, &e.to_string());
+                self.reject_promise(promise, error)?;
+                return Ok(promise);
+            }
+        };
+        let full = if specifier.starts_with('/') {
+            std::path::PathBuf::from(specifier.trim_start_matches('/'))
+        } else {
+            std::path::Path::new(base_dir).join(&specifier)
+        };
+        let canonical = match full.canonicalize() {
+            Ok(p) => p,
+            Err(e) => {
+                let error = oxide_runtime_api::error::create_from_text(
+                    self,
+                    &format!("cannot resolve module {specifier}: {e}"),
+                );
+                self.reject_promise(promise, error)?;
+                return Ok(promise);
+            }
+        };
+        let path = canonical.to_string_lossy().to_string();
+        let source = match std::fs::read_to_string(&canonical) {
+            Ok(s) => s,
+            Err(e) => {
+                let error =
+                    oxide_runtime_api::error::create_from_text(self, &format!("cannot read module {specifier}: {e}"));
+                self.reject_promise(promise, error)?;
+                return Ok(promise);
+            }
+        };
+        // 模块记录缓存：已求值直接以缓存命名空间 resolve；启动中链接在途 capability
+        // promise（与静态依赖 `__moduleEval` 同键同契约）。
+        if let Some(state) = self.get_module_eval_state(&path) {
+            if state.evaluated {
+                if let Some(record) = self.get_module_record(&path) {
+                    if record.status == ModuleStatus::Error {
+                        if let Some(err) = record.error {
+                            self.reject_promise(promise, err)?;
+                            return Ok(promise);
+                        }
+                    }
+                }
+                self.resolve_promise(promise, state.namespace)?;
+                return Ok(promise);
+            }
+            self.resolve_promise(promise, state.namespace)?;
+            return Ok(promise);
+        }
+        let module = match self.compiler.compile_module(&source, &path, &mut DynamicImportLoader) {
+            Ok(m) => m,
+            Err(e) => {
+                let error = oxide_runtime_api::error::create_from_text(self, &e.to_string());
+                self.reject_promise(promise, error)?;
+                return Ok(promise);
+            }
+        };
+        // 子树落平表：同 `create_dynamic_function` 契约（重编号 + 追加 + 扩容当前
+        // 代际常量缓存与 si 侧表）。
+        let table = self.current_table_mut();
+        if table.modules.is_empty() {
+            Arc::make_mut(&mut table.modules).insert(0, Arc::new(CompiledModule::new()));
+            table.immutables.insert(0, OnceLock::new());
+            table.si_tables.insert(0, OnceLock::new());
+        }
+        let base = table.modules.len() as u32;
+        let mut added = Vec::new();
+        rehome_subtree(&module, base + 1, &mut added);
+        Arc::make_mut(&mut table.modules).extend(added);
+        table.immutables.resize(table.modules.len(), OnceLock::new());
+        table.si_tables.resize(table.modules.len(), OnceLock::new());
+        let factory = self.create_function_object(base, self.current_gen, FunctionFlags::none());
+        // 记录协议入口：写 Linking 记录（携带既有 import_meta），随后同步调用工厂
+        // 函数；cyclic 守卫标记 save/restore 同 `__moduleEval`。
+        let import_meta = self.get_module_record(&path).and_then(|r| r.import_meta);
+        self.set_module_record(
+            &path,
+            ModuleRecord {
+                namespace: JsValue::undefined(),
+                error: None,
+                export_names: Vec::new(),
+                status: ModuleStatus::Linking,
+                import_meta,
+            },
+        );
+        let saved = self.evaluating_module();
+        self.set_evaluating_module(Some(factory));
+        let result = self.call_function_sync(factory, JsValue::undefined(), &[]);
+        self.set_evaluating_module(saved);
+        match result {
+            Ok(v) => {
+                if self.is_promise_value(v) {
+                    // TLA 模块：写挂起状态盒，经 then 桥接：模块 promise 结算后从模块
+                    // 记录取命名空间 resolve import promise（根模块完成值为空记录，
+                    // 命名空间以记录为准）。
+                    self.set_module_eval_state(&path, false, v);
+                    let ful = self.make_dyn_import_closure(Self::dyn_import_fulfill, promise, &path);
+                    let rej = self.make_dyn_import_closure(Self::dyn_import_reject, promise, &path);
+                    let then_si = self.kernel_core.perm_interner().intern("then").0;
+                    // SAFETY: is_promise_value 保证指针非空且指向存活 Promise。
+                    let then = {
+                        let v_obj = unsafe { &*v.as_js_object_ptr() };
+                        self.ordinary_get(v_obj, then_si, v).unwrap_or(JsValue::undefined())
+                    };
+                    if oxide_runtime_api::is_callable(then) {
+                        let _ = self.call_function_sync(then, v, &[ful, rej]);
+                    } else {
+                        let _ = self.resolve_promise(promise, v);
+                    }
+                } else {
+                    // 同步模块：根模块完成值为空记录（undefined），命名空间在
+                    // `__moduleEnd` 写的 Evaluated 记录里；记录缺失时回退完成值。
+                    let ns = match self.get_module_record(&path) {
+                        Some(r) if r.status == ModuleStatus::Evaluated => r.namespace,
+                        _ => v,
+                    };
+                    self.set_module_eval_state(&path, true, ns);
+                    self.resolve_promise(promise, ns)?;
+                }
+            }
+            Err(e) => {
+                let error = oxide_runtime_api::error::create_from_text(self, &e.to_string());
+                self.set_module_eval_state(&path, true, JsValue::undefined());
+                self.set_module_record(
+                    &path,
+                    ModuleRecord {
+                        namespace: JsValue::undefined(),
+                        error: Some(error),
+                        export_names: Vec::new(),
+                        status: ModuleStatus::Error,
+                        import_meta,
+                    },
+                );
+                self.reject_promise(promise, error)?;
+            }
+        }
+        Ok(promise)
+    }
+
+    /// 动态 import TLA 桥接闭包构造：携带 import promise 与模块路径的 native
+    /// 函数（fulfill / reject 角色各一）。
+    fn make_dyn_import_closure(&mut self, native: NativeFn, import_p: JsValue, path: &str) -> JsValue {
+        let fn_proto = self.realm.session.borrow().builtin_world().fn_proto_val();
+        let mut func = JsObject::new_empty(EMPTY_SHAPE_ID, fn_proto);
+        func.set_function(true);
+        // SAFETY: native 是合法 NativeFn 函数项。
+        func.set_native_fn(Some(unsafe { NativeFnPtr::from_raw(native as *const ()) }));
+        func.set_native_arg_count(1);
+        let ptr = self.alloc_object(func);
+        // SAFETY: alloc_object 返回非空 arena 指针，后续属性分配不改对象地址。
+        let obj = unsafe { &mut *ptr };
+        let si = self.kernel_core.perm_interner().intern(DYN_IMPORT_PROMISE_PROP).0;
+        self.set_or_create_prop_value(obj, si, import_p);
+        let psi = self.kernel_core.perm_interner().intern(DYN_IMPORT_PATH_PROP).0;
+        let path_val = self.new_string(path);
+        self.set_or_create_prop_value(obj, psi, path_val);
+        self.add_fn_name_length(obj, "", 1);
+        JsValue::from_js_object(ptr)
+    }
+
+    /// TLA 桥接 fulfill：模块 promise 结算后从模块记录取命名空间，resolve
+    /// import promise。
+    fn dyn_import_fulfill(&mut self, _args: &[u8]) -> NativeResult {
+        let callee = self.regs[254];
+        let (import_p, path) = if callee.is_object() {
+            // SAFETY: is_object 保证指针非空；只读两 prop，不跨 GC。
+            let obj = unsafe { &*callee.as_js_object_ptr() };
+            let si = self.kernel_core.perm_interner().intern(DYN_IMPORT_PROMISE_PROP).0;
+            let p = self.resolve_property(obj, si).unwrap_or(JsValue::undefined());
+            let psi = self.kernel_core.perm_interner().intern(DYN_IMPORT_PATH_PROP).0;
+            let path = self
+                .resolve_property(obj, psi)
+                .map(oxide_runtime_api::to_string)
+                .unwrap_or_default();
+            (p, path)
+        } else {
+            (JsValue::undefined(), String::new())
+        };
+        let ns = self
+            .get_module_record(&path)
+            .map(|r| r.namespace)
+            .unwrap_or(JsValue::undefined());
+        let _ = self.resolve_promise(import_p, ns);
+        NativeResult::Ok(JsValue::undefined())
+    }
+
+    /// TLA 桥接 reject：模块 promise 拒绝时以拒绝原因拒绝 import promise。
+    fn dyn_import_reject(&mut self, args: &[u8]) -> NativeResult {
+        let callee = self.regs[254];
+        let import_p = if callee.is_object() {
+            // SAFETY: is_object 保证指针非空；只读一 prop，不跨 GC。
+            let obj = unsafe { &*callee.as_js_object_ptr() };
+            let si = self.kernel_core.perm_interner().intern(DYN_IMPORT_PROMISE_PROP).0;
+            self.resolve_property(obj, si).unwrap_or(JsValue::undefined())
+        } else {
+            JsValue::undefined()
+        };
+        let reason = self.reg(if args.is_empty() { 0 } else { args[0] });
+        let _ = self.reject_promise(import_p, reason);
+        NativeResult::Ok(JsValue::undefined())
+    }
+}
+
+/// 动态 import TLA 桥接闭包的隐藏属性键：import promise 与模块规范路径。
+const DYN_IMPORT_PROMISE_PROP: &str = "@@dyn_import_promise";
+const DYN_IMPORT_PATH_PROP: &str = "@@dyn_import_path";
+
+/// 动态 import 的文件加载器：相对说明符以 base_dir 为基准解析读磁盘源码；被导入
+/// 模块的静态依赖同样经此解析。
+struct DynamicImportLoader;
+
+impl oxide_compiler_api::ModuleSourceLoader for DynamicImportLoader {
+    fn resolve(&mut self, base_dir: &str, specifier: &str) -> Result<(String, String), oxide_diag::CompileError> {
+        let base = std::path::Path::new(base_dir);
+        let full = if specifier.starts_with('/') {
+            std::path::PathBuf::from(specifier.trim_start_matches('/'))
+        } else {
+            base.join(specifier)
+        };
+        let canonical = full.canonicalize().map_err(|e| oxide_diag::CompileError::Unsupported {
+            detail: format!("cannot resolve module {specifier}: {e}"),
+        })?;
+        let content = std::fs::read_to_string(&canonical).map_err(|e| oxide_diag::CompileError::Unsupported {
+            detail: format!("cannot read module {specifier}: {e}"),
+        })?;
+        Ok((content, canonical.to_string_lossy().to_string()))
     }
 }
 

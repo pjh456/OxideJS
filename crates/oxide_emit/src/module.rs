@@ -1236,9 +1236,10 @@ impl Emitter {
         // 导出名 → 本模块源绑定名：self-import 的局部名别名到该源绑定。star 转发的
         // 自导入名不在表内（退化为下方非别名占位路径）。
         let export_name_map = module_export_name_map(body, &ctx.module_self_import_specs);
-        // 依赖模块的可重赋导出标志：仅依赖模块（非入口）参与判定，入口模块恒假，
-        // 使纯导出入口（含 `export let x`）的 IR 逐字节不变。
-        ctx.module_live_dep = !top_level && module_has_reassignable_export(body, &export_name_map);
+        // 可重赋导出标志：入口模块同样参与判定（动态 import 把模块编译为根，
+        // 其命名空间被外部当依赖观测，需 live 写穿与预注册；纯导出入口的
+        // 预注册与写穿对依赖语义无副作用）。
+        ctx.module_live_dep = module_has_reassignable_export(body, &export_name_map);
         // live 命名空间门控：仅自导入 `import * as ns from './self'` 的模块需要预注册
         // 真实导出槽，其余模块（含普通外部命名空间导入）编译产物逐字节不变。
         let mut has_self_ns_import = false;
