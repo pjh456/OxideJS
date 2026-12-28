@@ -9,7 +9,7 @@ use oxide_builtins_host::message_value::MessageValue;
 use oxide_kernel::KernelCore;
 use oxide_kernel::SharedBuffer;
 use oxide_runtime_api::module_ns::{ns_table_ptr, ModuleNsOrigin};
-use oxide_runtime_api::{EvalCallForm, HostKernel, HostProperties, ModuleEvalState, ProtoKind, ShapeNode};
+use oxide_runtime_api::{to_string, EvalCallForm, HostKernel, HostProperties, ModuleEvalState, ProtoKind, ShapeNode};
 use oxide_types::error::VmError;
 use oxide_types::mem::P;
 use oxide_types::object::{Cell, JsObject, PropAttributes};
@@ -506,6 +506,10 @@ impl oxide_runtime_api::HostCalls for Vm {
         });
         record.namespace = namespace;
         record.status = if evaluated { ModuleStatus::Evaluated } else { ModuleStatus::Evaluating };
+        if evaluated {
+            // 成功清旧错误：先失败后成功的模块记录不得残留错误值。
+            record.error = None;
+        }
         self.module_registry.insert(path.to_string(), record);
     }
     fn get_module_record(&self, path: &str) -> Option<ModuleRecord> {
@@ -568,6 +572,15 @@ impl oxide_runtime_api::HostCalls for Vm {
         // 提升求值过的 TLA 模块：per-module 状态已结算（或结算中），直接取缓存
         // 命名空间，防 `evaluate_module_async` 重跑模块函数（双求值）。
         let path = state.path.clone();
+        // 记录已 Error：原错误值重抛（保 sameValue 身份），状态盒不再取。
+        if let Some(record) = self.get_module_record(&path) {
+            if record.status == ModuleStatus::Error {
+                if let Some(err) = record.error {
+                    self.last_uncaught_value = Some(err);
+                    return Err(VmError::Flattened(self.error_text(err)));
+                }
+            }
+        }
         if let Some(ms) = self.get_module_eval_state(&path) {
             if ms.evaluated {
                 state.namespace = ms.namespace;
@@ -575,14 +588,36 @@ impl oxide_runtime_api::HostCalls for Vm {
                 self.sync_module_record_exports(&path, ms.namespace);
                 return Ok(());
             }
-            if let Some((true, value)) = self.promise_settled_value(ms.namespace) {
-                self.set_module_eval_state(&path, true, value);
-                state.namespace = value;
-                state.evaluated = true;
-                self.sync_module_record_exports(&path, value);
-                return Ok(());
+            match self.promise_settled_value(ms.namespace) {
+                Some((true, value)) => {
+                    self.set_module_eval_state(&path, true, value);
+                    state.namespace = value;
+                    state.evaluated = true;
+                    self.sync_module_record_exports(&path, value);
+                    return Ok(());
+                }
+                Some((false, reason)) => {
+                    // capability promise 已拒绝：状态盒与记录同写 Error，
+                    // 原拒绝原因转错误对象缓存，经侧通道还原供调用方原值重抛。
+                    let error = oxide_runtime_api::error::create_from_text(self, &to_string(reason));
+                    self.set_module_eval_state(&path, true, JsValue::undefined());
+                    self.set_module_record(
+                        &path,
+                        ModuleRecord {
+                            namespace: JsValue::undefined(),
+                            error: Some(error),
+                            export_names: Vec::new(),
+                            status: ModuleStatus::Error,
+                        },
+                    );
+                    state.error = Some(error);
+                    state.evaluated = true;
+                    self.last_uncaught_value = Some(error);
+                    return Err(VmError::Flattened(self.error_text(error)));
+                }
+                // pending 且未结算：落入下方正常求值（聚合 gate 后不应发生，兜底）。
+                None => {}
             }
-            // pending 且未结算：落入下方正常求值（聚合 gate 后不应发生，兜底）。
         }
         self.set_module_record_status(&path, ModuleStatus::Evaluating);
         // EvaluateSync：调依赖模块函数（异步驱动到静止），缓存结果命名空间或失败错误。
@@ -621,7 +656,7 @@ impl oxide_runtime_api::HostCalls for Vm {
 }
 
 impl Vm {
-    fn set_module_record_error(&mut self, path: &str, error: Option<JsValue>) {
+    pub(crate) fn set_module_record_error(&mut self, path: &str, error: Option<JsValue>) {
         let mut record = self.module_registry.remove(path).unwrap_or(ModuleRecord {
             namespace: JsValue::undefined(),
             error: None,

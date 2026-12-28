@@ -883,14 +883,24 @@ mod tests {
         vm.set_module_record_status("p", ModuleStatus::Linking);
         assert_eq!(vm.get_module_record("p").unwrap().status, ModuleStatus::Linking);
 
+        // pending：合并写入口把状态盒与记录同置 Evaluating。
         vm.set_module_eval_state("p", false, JsValue::undefined());
-        assert_eq!(vm.get_module_record("p").unwrap().status, ModuleStatus::Evaluating);
+        let record = vm.get_module_record("p").unwrap();
+        assert_eq!(record.status, ModuleStatus::Evaluating);
 
+        // 成功：合并写入口清旧错误并置 Evaluated。
+        vm.set_module_record_error("p", Some(JsValue::null()));
         vm.set_module_eval_state("p", true, JsValue::undefined());
-        assert_eq!(vm.get_module_record("p").unwrap().status, ModuleStatus::Evaluated);
+        let record = vm.get_module_record("p").unwrap();
+        assert_eq!(record.status, ModuleStatus::Evaluated);
+        assert!(record.error.is_none(), "成功应清旧错误");
 
-        vm.set_module_record_status("p", ModuleStatus::Error);
-        assert_eq!(vm.get_module_record("p").unwrap().status, ModuleStatus::Error);
+        // 求值失败路径：写 Error 并保留错误值。
+        let err = JsValue::null();
+        vm.set_module_record_error("p", Some(err));
+        let record = vm.get_module_record("p").unwrap();
+        assert_eq!(record.status, ModuleStatus::Error);
+        assert_eq!(record.error, Some(err));
     }
 
     #[test]

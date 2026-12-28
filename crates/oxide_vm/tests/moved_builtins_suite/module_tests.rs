@@ -298,3 +298,245 @@ fn module_get_uninitialized_export_reads_reference_error() {
         .expect("name 应沿原型链解析");
     assert_eq!(vm.lookup_str(name).as_deref(), Some("ReferenceError"));
 }
+
+/// 建一个同步抛错的模块函数（`__moduleEval` 失败路径用）。
+fn throwing_function(vm: &mut Vm) -> JsValue {
+    vm.create_dynamic_function(&[], "throw new Error('boom');", false, false)
+        .expect("create function")
+}
+
+/// 同步抛错：记录 Error 且状态盒补 evaluated=true；二次导入走缓存分支，
+/// 原错误值重抛（保 sameValue 身份），Linking 重写不清错误。
+#[test]
+fn module_eval_sync_error_second_import_rethrows_same_error() {
+    let (mut vm, _) = vm_with_function();
+    let boom = throwing_function(&mut vm);
+    vm.set_reg(1, boom);
+    let path = vm.new_string("p");
+    vm.set_reg(2, path);
+    let NativeResult::Err(err) = module_eval(&mut vm, &[0, 1, 2]) else {
+        panic!("同步抛错应返回 Err");
+    };
+    let record = vm.get_module_record("p").expect("记录应存在");
+    assert_eq!(record.status, ModuleStatus::Error);
+    assert_eq!(record.error, Some(err));
+    let state = vm.get_module_eval_state("p").expect("状态盒应存在");
+    assert!(state.evaluated, "同步抛错应补状态盒 evaluated=true");
+
+    let NativeResult::Err(err2) = module_eval(&mut vm, &[0, 1, 2]) else {
+        panic!("二次导入应重抛 Err");
+    };
+    assert!(std::ptr::eq(err.as_js_object_ptr(), err2.as_js_object_ptr()), "二次导入应原值重抛");
+    assert_eq!(vm.get_module_record("p").unwrap().status, ModuleStatus::Error);
+}
+
+/// 同步成功：记录 Evaluated 且无错误；先失败后成功的记录不得残留错误值。
+#[test]
+fn module_eval_sync_success_records_evaluated() {
+    let (mut vm, _) = vm_with_function();
+    let ok_fn = vm
+        .create_dynamic_function(&[], "return 42;", false, false)
+        .expect("create function");
+    vm.set_reg(1, ok_fn);
+    let path = vm.new_string("ok");
+    vm.set_reg(2, path);
+    let NativeResult::Ok(v) = module_eval(&mut vm, &[0, 1, 2]) else {
+        panic!("同步成功应返回 Ok");
+    };
+    assert_eq!(v, JsValue::int(42));
+    let record = vm.get_module_record("ok").unwrap();
+    assert_eq!(record.status, ModuleStatus::Evaluated);
+    assert!(record.error.is_none());
+    let state = vm.get_module_eval_state("ok").unwrap();
+    assert!(state.evaluated);
+    assert_eq!(state.namespace, JsValue::int(42));
+}
+
+/// TLA 模块首启动 pending、记录 Evaluating；结算成功后合并写清旧错误并置
+/// Evaluated，状态盒与记录一致。
+#[test]
+fn module_eval_pending_then_settled_success_clears_stale_error() {
+    let (mut vm, _) = vm_with_function();
+    let mod_fn = vm
+        .create_dynamic_function(&[], "return Promise.resolve(42);", false, false)
+        .expect("create function");
+    vm.set_reg(1, mod_fn);
+    let path = vm.new_string("p");
+    vm.set_reg(2, path);
+    let NativeResult::Ok(_) = module_eval(&mut vm, &[0, 1, 2]) else {
+        panic!("首启动应返回 promise");
+    };
+    let state = vm.get_module_eval_state("p").unwrap();
+    assert!(!state.evaluated, "首启动状态盒应 pending");
+    assert_eq!(vm.get_module_record("p").unwrap().status, ModuleStatus::Evaluating);
+
+    // 残留旧错误（上一次失败），结算成功后必须清掉。
+    let old_err = vm.new_string("old");
+    vm.set_module_record(
+        "p",
+        ModuleRecord {
+            namespace: JsValue::undefined(),
+            error: Some(old_err),
+            export_names: Vec::new(),
+            status: ModuleStatus::Error,
+        },
+    );
+    let NativeResult::Ok(v) = module_eval(&mut vm, &[0, 1, 2]) else {
+        panic!("结算成功应返回 Ok");
+    };
+    assert_eq!(v, JsValue::int(42));
+    let record = vm.get_module_record("p").unwrap();
+    assert_eq!(record.status, ModuleStatus::Evaluated);
+    assert!(record.error.is_none(), "成功应清旧错误");
+    let state = vm.get_module_eval_state("p").unwrap();
+    assert!(state.evaluated);
+    assert_eq!(state.namespace, JsValue::int(42));
+}
+
+/// capability promise 拒绝：状态盒补 evaluated=true，记录写 Error 且存错误
+/// 对象；三次导入原值重抛（保 sameValue 身份）。
+#[test]
+fn module_eval_promise_rejection_settles_box_and_record() {
+    let (mut vm, _) = vm_with_function();
+    let mod_fn = vm
+        .create_dynamic_function(&[], "return Promise.reject('nope');", false, false)
+        .expect("create function");
+    vm.set_reg(1, mod_fn);
+    let path = vm.new_string("p");
+    vm.set_reg(2, path);
+    let NativeResult::Ok(_) = module_eval(&mut vm, &[0, 1, 2]) else {
+        panic!("首启动应返回 promise");
+    };
+    let NativeResult::Err(err) = module_eval(&mut vm, &[0, 1, 2]) else {
+        panic!("拒绝应返回 Err");
+    };
+    let state = vm.get_module_eval_state("p").unwrap();
+    assert!(state.evaluated, "拒绝应补状态盒 evaluated=true");
+    let record = vm.get_module_record("p").unwrap();
+    assert_eq!(record.status, ModuleStatus::Error);
+    assert_eq!(record.error, Some(err));
+
+    let NativeResult::Err(err2) = module_eval(&mut vm, &[0, 1, 2]) else {
+        panic!("三次导入应重抛 Err");
+    };
+    assert!(std::ptr::eq(err.as_js_object_ptr(), err2.as_js_object_ptr()), "三次导入应原值重抛");
+}
+
+/// `__moduleBegin` 幂等守卫：未登记与 Evaluating 记录重写 Linking；
+/// Evaluated 与 Error 记录不覆盖（顶层模块与依赖共用 path 时二次导入
+/// 不清错误与已求值结果）。
+#[test]
+fn module_begin_rewrites_only_unsettled_records() {
+    let (mut vm, _) = vm_with_function();
+    let path = vm.new_string("p");
+    vm.set_reg(1, path);
+
+    module_begin(&mut vm, &[0, 1]).unwrap();
+    assert_eq!(vm.get_module_record("p").unwrap().status, ModuleStatus::Linking);
+
+    vm.set_module_eval_state("p", false, JsValue::undefined());
+    module_begin(&mut vm, &[0, 1]).unwrap();
+    assert_eq!(vm.get_module_record("p").unwrap().status, ModuleStatus::Linking);
+
+    vm.set_module_eval_state("p", true, JsValue::undefined());
+    module_begin(&mut vm, &[0, 1]).unwrap();
+    assert_eq!(vm.get_module_record("p").unwrap().status, ModuleStatus::Evaluated);
+
+    let old_err = vm.new_string("old");
+    vm.set_module_record(
+        "p",
+        ModuleRecord {
+            namespace: JsValue::undefined(),
+            error: Some(old_err),
+            export_names: Vec::new(),
+            status: ModuleStatus::Error,
+        },
+    );
+    module_begin(&mut vm, &[0, 1]).unwrap();
+    let record = vm.get_module_record("p").unwrap();
+    assert_eq!(record.status, ModuleStatus::Error);
+    assert_eq!(record.error, Some(old_err));
+}
+
+/// deferred ns 求值触发：模块已求值（状态盒 evaluated）直接取缓存命名空间，
+/// 不重跑模块函数（hoisted TLA 与 deferred 双求值防护）。
+#[test]
+fn deferred_ns_evaluation_uses_cached_state_without_rerun() {
+    let (mut vm, _) = vm_with_function();
+    vm.set_module_eval_state("p", true, JsValue::int(42));
+    vm.set_module_record(
+        "p",
+        ModuleRecord {
+            namespace: JsValue::int(42),
+            error: None,
+            export_names: Vec::new(),
+            status: ModuleStatus::Evaluated,
+        },
+    );
+    // 模块函数换成必抛错版本：若重跑必失败。
+    let boom = throwing_function(&mut vm);
+    vm.set_reg(1, boom);
+    vm.set_reg(2, JsValue::undefined());
+    let path = vm.new_string("p");
+    vm.set_reg(3, path);
+    let ns_val = module_defer_object(&mut vm, &[0, 1, 2, 3]).unwrap();
+    let ns_obj = unsafe { &*ns_val.as_js_object_ptr() };
+    vm.ensure_deferred_ns_evaluation(ns_obj, None).expect("已求值不应重跑");
+    let state = deferred_state(ns_obj).expect("deferred state 应已安装");
+    assert!(state.evaluated);
+    assert_eq!(state.namespace, JsValue::int(42));
+}
+
+/// deferred ns 求值触发：记录已 Error（同步抛错残留），原错误值重抛，
+/// 经 uncaught 侧通道还原供调用方原值重抛。
+#[test]
+fn deferred_ns_evaluation_rethrows_record_error_same_value() {
+    let (mut vm, _) = vm_with_function();
+    let boom = throwing_function(&mut vm);
+    vm.set_reg(1, boom);
+    let path = vm.new_string("p");
+    vm.set_reg(2, path);
+    let NativeResult::Err(err) = module_eval(&mut vm, &[0, 1, 2]) else {
+        panic!("同步抛错应返回 Err");
+    };
+    vm.set_reg(1, boom);
+    vm.set_reg(2, JsValue::undefined());
+    let path = vm.new_string("p");
+    vm.set_reg(3, path);
+    let ns_val = module_defer_object(&mut vm, &[0, 1, 2, 3]).unwrap();
+    let ns_obj = unsafe { &*ns_val.as_js_object_ptr() };
+    assert!(vm.ensure_deferred_ns_evaluation(ns_obj, None).is_err());
+    assert_eq!(vm.last_uncaught_value, Some(err), "侧通道应还原原错误值");
+}
+
+/// deferred ns 求值触发：状态盒 pending 且 capability promise 已拒绝，
+/// settled-false 分支补状态盒与记录 Error，原拒绝原因转错误对象缓存重抛。
+#[test]
+fn deferred_ns_evaluation_settles_rejected_capability() {
+    let (mut vm, _) = vm_with_function();
+    let mod_fn = vm
+        .create_dynamic_function(&[], "return Promise.reject(new Error('boom'));", false, false)
+        .expect("create function");
+    vm.set_reg(1, mod_fn);
+    let path = vm.new_string("p");
+    vm.set_reg(2, path);
+    let NativeResult::Ok(_) = module_eval(&mut vm, &[0, 1, 2]) else {
+        panic!("首启动应返回 promise");
+    };
+    assert!(!vm.get_module_eval_state("p").unwrap().evaluated);
+
+    vm.set_reg(1, mod_fn);
+    vm.set_reg(2, JsValue::undefined());
+    let path = vm.new_string("p");
+    vm.set_reg(3, path);
+    let ns_val = module_defer_object(&mut vm, &[0, 1, 2, 3]).unwrap();
+    let ns_obj = unsafe { &*ns_val.as_js_object_ptr() };
+    assert!(vm.ensure_deferred_ns_evaluation(ns_obj, None).is_err());
+    let state = deferred_state(ns_obj).expect("deferred state 应已安装");
+    assert!(state.evaluated);
+    assert!(state.error.is_some());
+    let record = vm.get_module_record("p").unwrap();
+    assert_eq!(record.status, ModuleStatus::Error);
+    assert_eq!(record.error, state.error);
+    assert_eq!(vm.last_uncaught_value, state.error);
+}

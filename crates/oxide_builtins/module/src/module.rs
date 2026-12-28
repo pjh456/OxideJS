@@ -611,16 +611,18 @@ pub fn module_ns_export_snapshot<H: VmHost>(vm: &mut H, namespace: JsValue) -> V
 /// path 为模块规范路径），返回其命名空间。有状态：per-module 状态按 path 键防双求值。
 ///
 /// # 步骤
-/// 1. 查 per-module 状态（按 path 键）：已求值返缓存命名空间（no-op）；
-///    启动中（capability promise）已结算取结算值返命名空间，未结算返 promise
+/// 1. 查 per-module 状态（按 path 键）：已求值先查记录，Error 原值重抛（保
+///    sameValue 身份），否则返缓存命名空间（no-op）；启动中（capability promise）
+///    已结算取结算值返命名空间（拒绝补状态盒与记录 Error），未结算返 promise
 ///    本体（调用方聚合 gate 据 async 标志 await 之，不重跑、不抛错）。
 /// 2. 未求值：启动模块（`call_function_sync`，TLA 模块挂起返 promise、同步模块
-///    返命名空间），置状态（pending 载 promise / evaluated 载命名空间），返返值。
+///    返命名空间），置状态（pending 载 promise / evaluated 载命名空间），同步
+///    抛错写记录 Error 且状态盒 evaluated=true，返返值。
 ///
 /// # 副作用
 /// - 调用前置「正在求值模块」标记为 `Some(fn)`、返回后还原（save/restore，嵌套
 ///   `__moduleEval` 安全）：deferred namespace 求值触发的 cyclic 守卫据此判自求值。
-/// - 写 per-module 状态（键 = path）。
+/// - 写 per-module 状态与模块记录（键 = path）。
 pub fn module_eval<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     if args.len() < 3 {
         return type_error(vm, "__moduleEval: 2 arguments required");
@@ -639,6 +641,14 @@ pub fn module_eval<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     // prelude 的双求值）。
     if let Some(state) = vm.get_module_eval_state(&path) {
         if state.evaluated {
+            // 记录已 Error：原错误值重抛（保 sameValue 身份），状态盒不再取。
+            if let Some(record) = vm.get_module_record(&path) {
+                if record.status == ModuleStatus::Error {
+                    if let Some(err) = record.error {
+                        return NativeResult::Err(err);
+                    }
+                }
+            }
             return NativeResult::Ok(state.namespace);
         }
         // 启动中：capability promise 已结算（调用方在聚合 gate 之后），取结算值；
@@ -663,10 +673,13 @@ pub fn module_eval<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
             Some((false, reason)) => {
                 let text = to_string(reason);
                 let error = oxide_runtime_api::error::create_from_text(vm, &text.to_string());
+                // 拒绝补状态盒 evaluated=true：记录与状态盒同写 Error，二次导入
+                // 走缓存分支原值重抛。
+                vm.set_module_eval_state(&path, true, JsValue::undefined());
                 vm.set_module_record(
                     &path,
                     ModuleRecord {
-                        namespace: promise,
+                        namespace: JsValue::undefined(),
                         error: Some(error),
                         export_names: Vec::new(),
                         status: ModuleStatus::Error,
@@ -711,6 +724,9 @@ pub fn module_eval<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         }
         Err(e) => {
             let error = oxide_runtime_api::error::create_from_text(vm, &e.to_string());
+            // 同步抛错补状态盒 evaluated=true：二次导入走缓存分支，
+            // 记录 Error 原值重抛，Linking 重写不清错误。
+            vm.set_module_eval_state(&path, true, JsValue::undefined());
             vm.set_module_record(
                 &path,
                 ModuleRecord {
@@ -729,15 +745,21 @@ pub fn module_eval<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 
 /// `__moduleBegin(path)`：记录协议入口，按规范路径写 Linking 记录。命名空间与
 /// 导出名留空，Evaluated 记录由 `__moduleEnd` 补写；与 `__moduleEval` 写的
-/// Linking 记录同值，重复写入幂等。
+/// Linking 记录同值，重复写入幂等。记录已 Error 或 Evaluated 时不覆盖：
+/// 二次导入不得清掉错误状态与已求值结果。
 ///
 /// # 副作用
-/// - 写模块记录表（键 = path）。
+/// - 写模块记录表（键 = path），仅当记录不存在或处于 Linking/Evaluating。
 pub fn module_begin<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     if args.len() < 2 {
         return type_error(vm, "__moduleBegin: 1 argument required");
     }
     let path = to_string(vm.reg(args[1]));
+    if let Some(record) = vm.get_module_record(&path) {
+        if matches!(record.status, ModuleStatus::Error | ModuleStatus::Evaluated) {
+            return NativeResult::Ok(JsValue::undefined());
+        }
+    }
     vm.set_module_record(
         &path,
         ModuleRecord {
