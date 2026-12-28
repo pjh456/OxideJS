@@ -38,6 +38,11 @@ use oxide_parser::{
 };
 use oxide_types::{MODULE_NAMESPACE_BINDING, MODULE_SOURCE_BINDING};
 
+/// 记录协议双分支开关：真时模块工厂入口物化规范路径寄存器并发 `__moduleBegin`，
+/// 导出注册走 `__moduleReg*` 族，封冻后发 `__moduleEnd` 写 Evaluated 记录；
+/// 假时回退旧 `__moduleSet*` 路径，无记录写入。C4/C5 回归稳定后删除旧路径与本开关。
+pub const MODULE_RECORD_PROTOCOL: bool = true;
+
 /// 数据模块种类（非 JS 源码模块）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModuleKind {
@@ -847,6 +852,15 @@ impl Emitter {
         let ns_reg = self.emit_module_call(ctx, "__moduleObject", &[])?;
         ctx.module_ns_reg = Some(ns_reg);
 
+        // —— 记录协议入口：物化规范路径寄存器并写 Linking 记录。顶层模块经
+        // `vm.run` 直跑时由此登记；依赖模块与 `__moduleEval` 写的 Linking 记录
+        // 同值，重复写入幂等。——
+        if MODULE_RECORD_PROTOCOL {
+            let path_reg = self.load_string_const(module_path, ctx);
+            ctx.module_path_reg = Some(path_reg);
+            self.emit_module_call(ctx, "__moduleBegin", &[path_reg])?;
+        }
+
         // —— 依赖收集（import + re-export/star 的 source，按首次出现去重，记 phase）——
         // eager_order 为各 spec 首个 eager 语句的出现序（编译序）；defer_order 为各
         // spec 首次出现序（求值发射序，evaluationList 序）。无 defer 的模块两序与
@@ -1532,6 +1546,14 @@ impl Emitter {
 
         // —— 收尾：封冻命名空间并返回（顶层 RETURN 亦终止 run）——
         self.emit_module_call(ctx, "__moduleSeal", &[ns_reg])?;
+        // —— 记录协议收尾：封冻后写 Evaluated 记录（导出名快照取条目表）。
+        // 顶层 body 中途抛异常时本调用不执行，记录停在 Linking（Error 状态留给
+        // 后续状态机处理）。——
+        if MODULE_RECORD_PROTOCOL {
+            if let Some(path_reg) = ctx.module_path_reg {
+                self.emit_module_call(ctx, "__moduleEnd", &[path_reg, ns_reg])?;
+            }
+        }
         if top_level {
             // 顶层模块求值完成值为空记录（对外表现 undefined）；依赖模块求值必须返回
             // 命名空间对象（`__moduleEval` 以依赖返回值作命名空间）——两条路径的返回
@@ -1711,7 +1733,8 @@ impl Emitter {
             return Ok(());
         };
         let name_reg = self.load_string_const(name, ctx);
-        self.emit_module_call(ctx, "__moduleSet", &[ns_reg, name_reg, value_reg])?;
+        let fname = if MODULE_RECORD_PROTOCOL { "__moduleRegSet" } else { "__moduleSet" };
+        self.emit_module_call(ctx, fname, &[ns_reg, name_reg, value_reg])?;
         Ok(())
     }
 
@@ -1733,15 +1756,16 @@ impl Emitter {
         let idx = ctx.add_constant(Constant::Int(cell_idx as i32));
         let cell_reg = ctx.alloc_reg();
         ctx.inst(Inst::load_const(Operand::Reg(cell_reg), idx));
-        self.emit_module_call(ctx, "__moduleSetCell", &[ns_reg, name_reg, cell_reg])?;
+        let fname = if MODULE_RECORD_PROTOCOL { "__moduleRegSetCell" } else { "__moduleSetCell" };
+        self.emit_module_call(ctx, fname, &[ns_reg, name_reg, cell_reg])?;
         Ok(())
     }
 
     /// 导出注册：被捕获的源绑定在 live 模块挂共享 cell（闭包写随活读可见），
-    /// 其余回退 `__moduleSet` 快照/写穿路径。
+    /// 其余回退快照/写穿路径（`__moduleRegSet`，开关关时为 `__moduleSet`）。
     ///
     /// # 边界与前提
-    /// - 仅 `module_live_ns_active` 模块激活；非 live 模块恒回退 `__moduleSet`，
+    /// - 仅 `module_live_ns_active` 模块激活；非 live 模块恒回退本地注册，
     ///   编译产物与引入 Cell 前逐字节一致。
     /// - `source_name` 命中 `module_live_imports`（导入快照）时回退：不得把导入
     ///   本地槽误注册为活条目。
@@ -1749,7 +1773,7 @@ impl Emitter {
     ///   有值）——块退出后残留的同名 cell 不可见，此时回退快照注册。
     ///
     /// # 副作用
-    /// - 命中时发 `__moduleSetCell`（条目状态改 Cell）；否则发 `__moduleSet`。
+    /// - 命中时发 `__moduleRegSetCell`（条目状态改 Cell）；否则发 `__moduleRegSet`。
     fn emit_export_registration(
         &self, ctx: &mut CompileCtx, exported_name: &str, source_name: &str, value_reg: u32,
     ) -> Result<(), CompileError> {
@@ -1775,7 +1799,12 @@ impl Emitter {
         let name_reg = self.load_string_const(export_name, ctx);
         let path_reg = self.load_string_const(dep_path, ctx);
         let imported_reg = self.load_string_const(imported, ctx);
-        self.emit_module_call(ctx, "__moduleSetReexport", &[ns_reg, name_reg, value_reg, path_reg, imported_reg])?;
+        let fname = if MODULE_RECORD_PROTOCOL {
+            "__moduleRegSetReexport"
+        } else {
+            "__moduleSetReexport"
+        };
+        self.emit_module_call(ctx, fname, &[ns_reg, name_reg, value_reg, path_reg, imported_reg])?;
         Ok(())
     }
 
@@ -1789,7 +1818,7 @@ impl Emitter {
     /// - 调用方保证 `value_reg` 是写入后的当前值；const 抛错分支不得调用本函数。
     ///
     /// # 副作用
-    /// - 每个命中导出名发射一次 `__moduleSet` 调用，更新命名空间条目与真实槽值。
+    /// - 每个命中导出名发射一次本地注册调用（`__moduleRegSet`），更新命名空间条目与真实槽值。
     pub(crate) fn emit_module_write_through(
         &self, name: &str, value_reg: u32, ctx: &mut CompileCtx,
     ) -> Result<(), CompileError> {

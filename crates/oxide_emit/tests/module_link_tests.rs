@@ -106,15 +106,15 @@ fn import_binding_prelude() {
     assert_eq!(ir.nested.len(), 1, "依赖模块应编入子模块树");
     let dep = &ir.nested[0];
     assert!(!dep.insts.is_empty());
-    assert!(builtin_names(dep).contains("__moduleSet"), "依赖的 export 应就地注册");
+    assert!(builtin_names(dep).contains("__moduleRegSet"), "依赖的 export 应就地注册");
 }
 
-/// 面 2：export 声明就地注册导出值到命名空间（`__moduleSet` 逐名成对）。
+/// 面 2：export 声明就地注册导出值到命名空间（`__moduleRegSet` 逐名成对）。
 #[test]
 fn export_in_place_register() {
     let (ir, _) = emit_module("export function f() {} export const c = 2;", "./entry.js", &[]).expect("模块编译应成功");
-    assert!(builtin_names(&ir).contains("__moduleSet"));
-    assert_eq!(native_calls_to(&ir, "__moduleSet"), 2, "f 与 c 各注册一次");
+    assert!(builtin_names(&ir).contains("__moduleRegSet"));
+    assert_eq!(native_calls_to(&ir, "__moduleRegSet"), 2, "f 与 c 各注册一次");
     let pool = pool_strings(&ir);
     assert!(pool.contains("f") && pool.contains("c"), "导出名应成对入池: {pool:?}");
 }
@@ -260,7 +260,7 @@ fn store_var_count(ir: &IRFunction) -> usize {
 fn default_expression_module_has_no_synthetic_binding() {
     let (ir, _) = emit_module("export default 42", "./entry.js", &[]).expect("字面量应编译成功");
     assert_eq!(store_var_count(&ir), 0, "default 表达式模块不应建合成绑定槽");
-    assert_eq!(native_calls_to(&ir, "__moduleSet"), 1, "default 只注册一次导出");
+    assert_eq!(native_calls_to(&ir, "__moduleRegSet"), 1, "default 只注册一次导出");
 }
 
 /// 面 8b：无 self-import 的 `export let x = 1` 不因 default 面多出槽位/指令。
@@ -269,7 +269,7 @@ fn default_expression_module_has_no_synthetic_binding() {
 fn named_export_without_self_import_keeps_single_store() {
     let (ir, _) = emit_module("export let x = 1;", "./entry.js", &[]).expect("导出声明应编译成功");
     assert_eq!(store_var_count(&ir), 1, "x 声明只应有一条 STORE_VAR");
-    assert_eq!(native_calls_to(&ir, "__moduleSet"), 1, "x 只注册一次导出");
+    assert_eq!(native_calls_to(&ir, "__moduleRegSet"), 1, "x 只注册一次导出");
 }
 
 /// 面 8c：无 source 再导出 `export { x }` 不引入合成绑定。
@@ -282,7 +282,7 @@ fn local_reexport_without_self_import_keeps_single_store() {
 
 /// 面 9：self-import 别名以源绑定槽位承载，导出注册不再回写占位槽。
 /// `export default 42` 有 self-import default 时合成绑定存在，但别名与源共享
-/// 槽位：export 语句只发一次 LOAD_CONST + `__moduleSet`，无额外的回写 STORE_VAR。
+/// 槽位：export 语句只发一次 LOAD_CONST + `__moduleRegSet`，无额外的回写 STORE_VAR。
 #[test]
 fn self_import_default_alias_has_no_placeholder_writeback() {
     let (ir, _) = emit_module(
@@ -291,7 +291,7 @@ fn self_import_default_alias_has_no_placeholder_writeback() {
         &[("./self.js", ModuleKind::Js, "export default 42;")],
     )
     .expect("self-import default 应编译成功");
-    assert_eq!(native_calls_to(&ir, "__moduleSet"), 1, "default 只注册一次导出");
+    assert_eq!(native_calls_to(&ir, "__moduleRegSet"), 1, "default 只注册一次导出");
     // 别名与合成源绑定共享槽位：仅 default 表达式的绑定写入一条 STORE_VAR，
     // 不出现旧占位路径的额外回写。
     assert_eq!(store_var_count(&ir), 1, "不应出现占位回写带来的第二条 STORE_VAR");
@@ -340,23 +340,23 @@ fn pre_register_for_self_namespace_import() {
     assert_eq!(object_calls[0].ext.first().copied(), Some(0), "__moduleObject 应保持零实参");
 }
 
-/// 面 11：写穿发射门控——live 模块顶层重赋按导出名集合追加 `__moduleSet`；
+/// 面 11：写穿发射门控——live 模块顶层重赋按导出名集合追加 `__moduleRegSet`；
 /// 非 live 模块（无自导入 ns）重赋不得产生任何额外注册，IR 零变化。
 #[test]
 fn write_through_only_for_live_modules() {
     // 一个源绑定 a 背两个导出名 a/b：export 声明注册一次、再导出注册一次，
-    // a = 2 的写穿各写 a、b 一次，共 4 次 `__moduleSet`。
+    // a = 2 的写穿各写 a、b 一次，共 4 次 `__moduleRegSet`。
     let (ir, _) = emit_module(
         "import * as ns from './self.js'; export let a = 1; export { a as b }; a = 2;",
         "./self.js",
         &[("./self.js", ModuleKind::Js, "export let a = 1;")],
     )
     .expect("live 模块应编译成功");
-    assert_eq!(native_calls_to(&ir, "__moduleSet"), 4, "live 模块重赋应写穿两个导出名");
+    assert_eq!(native_calls_to(&ir, "__moduleRegSet"), 4, "live 模块重赋应写穿两个导出名");
 
-    // 非 live：重赋只写绑定槽，不得追加 `__moduleSet`。
+    // 非 live：重赋只写绑定槽，不得追加 `__moduleRegSet`。
     let (ir, _) = emit_module("export let a = 1; a = 2;", "./entry.js", &[]).expect("非 live 模块应编译成功");
-    assert_eq!(native_calls_to(&ir, "__moduleSet"), 1, "非 live 模块重赋不得写穿");
+    assert_eq!(native_calls_to(&ir, "__moduleRegSet"), 1, "非 live 模块重赋不得写穿");
 }
 
 /// 面 12：可重赋依赖激活活读与 Cell——依赖预注册并挂共享 cell，导入方顶层读走
@@ -373,7 +373,7 @@ fn reassignable_dep_activates_live_read_and_cell() {
     assert!(native_calls_to(&ir, "__moduleLinkGet") >= 1, "导入绑定仍走链接期快照");
     let dep = &ir.nested[0];
     assert_eq!(native_calls_to(dep, "__modulePreRegister"), 0, "const-only 依赖不得预注册");
-    assert_eq!(native_calls_to(dep, "__moduleSetCell"), 0, "const-only 依赖不得挂 cell");
+    assert_eq!(native_calls_to(dep, "__moduleRegSetCell"), 0, "const-only 依赖不得挂 cell");
 
     let (ir, _) = emit_module(
         "import { x } from './dep.js'; x;",
@@ -387,7 +387,7 @@ fn reassignable_dep_activates_live_read_and_cell() {
     .expect("可重赋依赖应编译成功");
     let dep = &ir.nested[0];
     assert!(native_calls_to(dep, "__modulePreRegister") >= 1, "可重赋依赖应预注册导出");
-    assert!(native_calls_to(dep, "__moduleSetCell") >= 1, "被捕获导出应挂共享 cell");
+    assert!(native_calls_to(dep, "__moduleRegSetCell") >= 1, "被捕获导出应挂共享 cell");
     assert!(native_calls_to(&ir, "__moduleGet") >= 1, "导入方顶层读应活读");
 }
 
@@ -396,7 +396,7 @@ fn reassignable_dep_activates_live_read_and_cell() {
 fn entry_module_reassignable_export_not_pre_registered() {
     let (ir, _) = emit_module("export let x = 1; x = 2;", "./entry.js", &[]).expect("入口模块应编译成功");
     assert_eq!(native_calls_to(&ir, "__modulePreRegister"), 0, "入口模块不得预注册");
-    assert_eq!(native_calls_to(&ir, "__moduleSetCell"), 0, "入口模块不得挂 cell");
+    assert_eq!(native_calls_to(&ir, "__moduleRegSetCell"), 0, "入口模块不得挂 cell");
 }
 
 /// 面 14：defer-only 依赖不求值——无 `__moduleEval`，发 `__moduleDeferObject`
@@ -714,7 +714,7 @@ fn import_source_phase_binds_module_source_object() {
 }
 
 /// 面 34：source-phase 导入再导出（`export { x }`）按 `~source~` 来源身份转发——
-/// 经 `__moduleSetReexport` 注册，来源路径与绑定名入池。
+/// 经 `__moduleRegSetReexport` 注册，来源路径与绑定名入池。
 #[test]
 fn import_source_phase_reexport_registrs_source_origin() {
     let (ir, _) = emit_module(
@@ -724,11 +724,11 @@ fn import_source_phase_reexport_registrs_source_origin() {
     )
     .expect("source-phase 导入再导出应编译成功");
     assert!(
-        builtin_names(&ir).contains("__moduleSetReexport"),
-        "source-phase 再导出应走 __moduleSetReexport"
+        builtin_names(&ir).contains("__moduleRegSetReexport"),
+        "source-phase 再导出应走 __moduleRegSetReexport"
     );
-    assert_eq!(native_calls_to(&ir, "__moduleSetReexport"), 1, "再导出应注册一次来源身份");
-    assert_eq!(native_calls_to(&ir, "__moduleSet"), 0, "source-phase 再导出不得走本地注册");
+    assert_eq!(native_calls_to(&ir, "__moduleRegSetReexport"), 1, "再导出应注册一次来源身份");
+    assert_eq!(native_calls_to(&ir, "__moduleRegSet"), 0, "source-phase 再导出不得走本地注册");
 }
 
 /// 面 35：普通导入（phase 缺省）产物零 diff 守卫——source-phase 分支不得改变
@@ -743,4 +743,27 @@ fn default_import_unchanged_by_source_phase_branch() {
     .expect("默认导入应编译成功");
     assert!(builtin_names(&ir).contains("__moduleLinkGet"), "默认导入应经 __moduleLinkGet 链接");
     assert_eq!(native_calls_to(&ir, "__moduleSourceObject"), 0, "普通默认导入不得发 source 对象调用");
+}
+
+/// 面 36：记录协议——每个模块工厂头尾各发一次 `__moduleBegin`/`__moduleEnd`，
+/// 旧 `__moduleSet*` 直调为零；模块规范路径常量入池原样传递。
+#[test]
+fn module_record_protocol_begin_end_per_factory() {
+    let (ir, _) = emit_module(
+        "import { y } from \"./dep.js\"; export var x = 1;",
+        "./entry.js",
+        &[("./dep.js", ModuleKind::Js, "export var y = 2;")],
+    )
+    .expect("模块编译应成功");
+    let factories: Vec<&IRFunction> = std::iter::once(&ir).chain(ir.nested.iter()).collect();
+    for f in factories {
+        assert_eq!(native_calls_to(f, "__moduleBegin"), 1, "每个工厂应发一次 Begin");
+        assert_eq!(native_calls_to(f, "__moduleEnd"), 1, "每个工厂应发一次 End");
+        assert_eq!(native_calls_to(f, "__moduleSet"), 0, "旧 __moduleSet 直调应为零");
+        assert_eq!(native_calls_to(f, "__moduleSetCell"), 0, "旧 __moduleSetCell 直调应为零");
+        assert_eq!(native_calls_to(f, "__moduleSetReexport"), 0, "旧 __moduleSetReexport 直调应为零");
+        assert!(native_calls_to(f, "__moduleRegSet") >= 1, "导出注册应走 reg 族");
+    }
+    assert!(pool_strings(&ir).contains("./entry.js"), "入口规范路径应入池");
+    assert!(pool_strings(&ir.nested[0]).contains("./dep.js"), "依赖规范路径应原样入池");
 }

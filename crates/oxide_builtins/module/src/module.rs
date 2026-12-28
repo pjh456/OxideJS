@@ -198,13 +198,22 @@ fn remove_export_slot<H: VmHost>(vm: &mut H, obj: &mut JsObject, name_si: u32) {
 /// # 副作用
 /// - 同 `set_export`；本地导出来源身份恒为 `Local`，覆盖先前 star 条目时复位来源。
 pub fn module_set<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+    module_set_inner(vm, args, "__moduleSet")
+}
+
+/// `__moduleRegSet(ns, name, value)`：记录协议的导出注册，行为同 `module_set`。
+pub fn module_reg_set<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+    module_set_inner(vm, args, "__moduleRegSet")
+}
+
+fn module_set_inner<H: VmHost>(vm: &mut H, args: &[u8], label: &str) -> NativeResult {
     if args.len() < 4 {
-        return type_error(vm, "__moduleSet: 3 arguments required");
+        return type_error(vm, &format!("{label}: 3 arguments required"));
     }
     let ns_val = vm.reg(args[1]);
-    let ns_ptr = match vm.checked_object_ptr(ns_val, "__moduleSet: target is not an object") {
+    let ns_ptr = match vm.checked_object_ptr(ns_val, &format!("{label}: target is not an object")) {
         Ok(Some(p)) => p,
-        Ok(None) => return type_error(vm, "__moduleSet: target is not an object"),
+        Ok(None) => return type_error(vm, &format!("{label}: target is not an object")),
         Err(e) => return NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e.to_string())),
     };
     let name_val = vm.reg(args[2]);
@@ -231,13 +240,23 @@ pub fn module_set<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 /// # 副作用
 /// - 修改条目表状态与 ns 真实槽值；后续活值由共享 cell 承载。
 pub fn module_set_cell<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+    module_set_cell_inner(vm, args, "__moduleSetCell")
+}
+
+/// `__moduleRegSetCell(ns, name, cell_idx)`：记录协议的 cell 导出注册，行为同
+/// `module_set_cell`。
+pub fn module_reg_set_cell<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+    module_set_cell_inner(vm, args, "__moduleRegSetCell")
+}
+
+fn module_set_cell_inner<H: VmHost>(vm: &mut H, args: &[u8], label: &str) -> NativeResult {
     if args.len() < 4 {
-        return type_error(vm, "__moduleSetCell: 3 arguments required");
+        return type_error(vm, &format!("{label}: 3 arguments required"));
     }
     let ns_val = vm.reg(args[1]);
-    let ns_ptr = match vm.checked_object_ptr(ns_val, "__moduleSetCell: target is not an object") {
+    let ns_ptr = match vm.checked_object_ptr(ns_val, &format!("{label}: target is not an object")) {
         Ok(Some(p)) => p,
-        Ok(None) => return type_error(vm, "__moduleSetCell: target is not an object"),
+        Ok(None) => return type_error(vm, &format!("{label}: target is not an object")),
         Err(e) => return NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e.to_string())),
     };
     let name_val = vm.reg(args[2]);
@@ -245,18 +264,18 @@ pub fn module_set_cell<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let cell_idx = oxide_runtime_api::to_int32(vm.reg(args[3])) as u32;
     let obj = unsafe { &mut *ns_ptr };
     if !obj.is_module_namespace() {
-        return type_error(vm, "__moduleSetCell: target is not a module namespace");
+        return type_error(vm, &format!("{label}: target is not a module namespace"));
     }
     let table = ns_table_ptr(obj);
     if table.is_null() {
-        return type_error(vm, "__moduleSetCell: export is not registered");
+        return type_error(vm, &format!("{label}: export is not registered"));
     }
     // SAFETY: table 归本 ns 对象持有，生命周期见 `module_ns_export`。
     let Some(idx) = (unsafe { entry_index(&*table, name_si) }) else {
-        return type_error(vm, "__moduleSetCell: export is not registered");
+        return type_error(vm, &format!("{label}: export is not registered"));
     };
     let Some(cell) = vm.module_frame_cell(cell_idx) else {
-        return type_error(vm, "__moduleSetCell: cell is not available");
+        return type_error(vm, &format!("{label}: cell is not available"));
     };
     // SAFETY: cell 由 alloc_cell 分配并登记，参与 mark-sweep、full_reset 收尾兜底。
     let value = unsafe { (*cell).value };
@@ -278,13 +297,23 @@ pub fn module_set_cell<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 /// # 副作用
 /// - 同 `module_set`；ns 无条目表时惰性安装，来源标为 `direct` 再导出。
 pub fn module_set_reexport<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+    module_set_reexport_inner(vm, args, "__moduleSetReexport")
+}
+
+/// `__moduleRegSetReexport(ns, name, value, dep_path, imported)`：记录协议的再导出
+/// 注册，行为同 `module_set_reexport`；依赖路径原样入池，不再次归一。
+pub fn module_reg_set_reexport<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+    module_set_reexport_inner(vm, args, "__moduleRegSetReexport")
+}
+
+fn module_set_reexport_inner<H: VmHost>(vm: &mut H, args: &[u8], label: &str) -> NativeResult {
     if args.len() < 6 {
-        return type_error(vm, "__moduleSetReexport: 5 arguments required");
+        return type_error(vm, &format!("{label}: 5 arguments required"));
     }
     let ns_val = vm.reg(args[1]);
-    let ns_ptr = match vm.checked_object_ptr(ns_val, "__moduleSetReexport: target is not an object") {
+    let ns_ptr = match vm.checked_object_ptr(ns_val, &format!("{label}: target is not an object")) {
         Ok(Some(p)) => p,
-        Ok(None) => return type_error(vm, "__moduleSetReexport: target is not an object"),
+        Ok(None) => return type_error(vm, &format!("{label}: target is not an object")),
         Err(e) => return NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e.to_string())),
     };
     let name_val = vm.reg(args[2]);
@@ -293,10 +322,10 @@ pub fn module_set_reexport<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let imported_val = vm.reg(args[5]);
     let name_si = vm.property_key_si(name_val);
     let Some(dep_path) = vm.lookup_str(path_val) else {
-        return type_error(vm, "__moduleSetReexport: module path is not a string");
+        return type_error(vm, &format!("{label}: module path is not a string"));
     };
     let Some(imported) = vm.lookup_str(imported_val) else {
-        return type_error(vm, "__moduleSetReexport: imported name is not a string");
+        return type_error(vm, &format!("{label}: imported name is not a string"));
     };
     let obj = unsafe { &mut *ns_ptr };
     if !obj.is_module_namespace() {
@@ -696,6 +725,53 @@ pub fn module_eval<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     };
     vm.set_evaluating_module(saved);
     result
+}
+
+/// `__moduleBegin(path)`：记录协议入口，按规范路径写 Linking 记录。命名空间与
+/// 导出名留空，Evaluated 记录由 `__moduleEnd` 补写；与 `__moduleEval` 写的
+/// Linking 记录同值，重复写入幂等。
+///
+/// # 副作用
+/// - 写模块记录表（键 = path）。
+pub fn module_begin<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+    if args.len() < 2 {
+        return type_error(vm, "__moduleBegin: 1 argument required");
+    }
+    let path = to_string(vm.reg(args[1]));
+    vm.set_module_record(
+        &path,
+        ModuleRecord {
+            namespace: JsValue::undefined(),
+            error: None,
+            export_names: Vec::new(),
+            status: ModuleStatus::Linking,
+        },
+    );
+    NativeResult::Ok(JsValue::undefined())
+}
+
+/// `__moduleEnd(path, ns)`：记录协议收尾，按规范路径写 Evaluated 记录，导出名
+/// 取命名空间条目表快照（歧义条目不计入）。
+///
+/// # 副作用
+/// - 写模块记录表（键 = path），覆盖 `__moduleBegin` 的 Linking 记录。
+pub fn module_end<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+    if args.len() < 3 {
+        return type_error(vm, "__moduleEnd: 2 arguments required");
+    }
+    let path = to_string(vm.reg(args[1]));
+    let ns = vm.reg(args[2]);
+    let export_names = module_ns_export_snapshot(vm, ns);
+    vm.set_module_record(
+        &path,
+        ModuleRecord {
+            namespace: ns,
+            error: None,
+            export_names,
+            status: ModuleStatus::Evaluated,
+        },
+    );
+    NativeResult::Ok(ns)
 }
 
 /// `__moduleDeferObject(fn, real_ns, path)`：创建 deferred namespace 对象

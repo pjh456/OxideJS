@@ -184,6 +184,9 @@ pub struct CompileCtx {
     pub(crate) control_flow: ControlFlowCtx,
     /// 模块编译上下文：当前模块命名空间对象寄存器（`__moduleObject` 返回值）。
     pub(crate) module_ns_reg: Option<u32>,
+    /// 模块规范路径寄存器（记录协议）：工厂入口物化，`__moduleBegin`/`__moduleEnd`
+    /// 与记录读写共用；非模块上下文恒 None。
+    pub(crate) module_path_reg: Option<u32>,
     /// 写穿反演表：本模块源绑定槽寄存器 → 引用它的导出名集合。仅自导入 ns 的
     /// live 模块填充；顶层赋值按解析后的绑定槽命中此表时同步命名空间条目。
     /// 以槽位而非名字为键，块级/catch 同名遮蔽解析到不同槽位，天然不误触发。
@@ -324,6 +327,7 @@ impl CompileCtx {
                 with_env_snapshot: Vec::new(),
             },
             module_ns_reg: None,
+            module_path_reg: None,
             module_local_export_regs: HashMap::new(),
             module_dep_ns_regs: HashMap::new(),
             module_defer_ns_regs: HashMap::new(),
