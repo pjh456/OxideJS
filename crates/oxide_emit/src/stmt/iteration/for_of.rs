@@ -170,7 +170,8 @@ impl Emitter {
 
     /// for-of/for-await-of 左侧绑定：把当前迭代值 `val_reg` 写入声明/赋值目标。
     /// let/const 声明对被捕获绑定用 fresh cell（每迭代新 cell，规范 per-iteration 绑定）；
-    /// var 保持单绑定。
+    /// var 保持单绑定。非声明左值（标识符、成员、解构）统一走 `emit_for_left_target`：
+    /// 标识符写继承统一写链，成员对象与键每迭代重求值（PutValue）。
     fn emit_for_of_left_assignment(
         &self, left: &ForStatementLeft, val_reg: u32, ctx: &mut CompileCtx,
     ) -> Result<(), CompileError> {
@@ -183,77 +184,7 @@ impl Emitter {
                 // using/await using 头声明登记释放栈（资源值即本迭代值）。
                 self.emit_dispose_register(val_reg, decl.kind, ctx);
             }
-            ForStatementLeft::AssignmentTargetIdentifier(id_ref) => {
-                let name = id_ref.name.as_str();
-                // 写仅在本迭代实际产生值后发生（for-of NEXT 之后），空集合不抛。
-                // 目标若是 upvalue 引用，走 STORE_UPVALUE（与表达式赋值写点同臂序）。
-                if let Some(uv_idx) = ctx.current_upvalue_captures.iter().position(|u| u.name == name) {
-                    ctx.inst(Inst::new(
-                        OpCode::STORE_UPVALUE,
-                        Operand::Imm(0),
-                        Operand::Reg(val_reg),
-                        Operand::Imm(uv_idx as u16),
-                    ));
-                    return Ok(());
-                }
-                // 目标若是被捕获 cell，走 CELL_SET；仅当名字当前可解析为真实词法
-                // 绑定时才写 cell（`visible_cell` 已含可见性判定），否则落下方
-                // 全局解析（未声明名不建隐式全局登记）。
-                if let Some((cell_idx, _)) = ctx.visible_cell(name) {
-                    ctx.inst(Inst::new(
-                        OpCode::CELL_SET,
-                        Operand::None,
-                        Operand::Reg(val_reg),
-                        Operand::Imm(cell_idx as u16),
-                    ));
-                    return Ok(());
-                }
-                let var_reg = ctx.lookup_or_global(name);
-                if ctx.targets_readonly_builtin(name, var_reg) {
-                    // 全局不可写内置：sloppy 静默跳过写（槽保留入口预载原值）；
-                    // strict 在本迭代抛 TypeError（put 失败）。
-                    if ctx.is_strict {
-                        self.emit_throw_error("TypeError", "cannot assign to read-only property", ctx)?;
-                    }
-                } else {
-                    let is_tier = self.is_global_tier_name(ctx, name);
-                    let is_implicit = ctx.is_implicit_global_reg(var_reg);
-                    if is_tier {
-                        // 顶层 for-of 赋值头：迭代值写入全局对象属性（顶层 var 的唯一存储）。
-                        self.emit_tier_global_write(name, val_reg, ctx);
-                    } else {
-                        ctx.inst(Inst::new(
-                            OpCode::STORE_VAR,
-                            Operand::Reg(var_reg),
-                            Operand::Reg(val_reg),
-                            Operand::None,
-                        ));
-                        if is_implicit {
-                            if ctx.is_strict {
-                                // 严格未声明写：运行期回退查全局对象自有属性，
-                                // 缺失抛 ReferenceError。
-                                self.emit_strict_undeclared_write(name, var_reg, ctx)?;
-                            } else {
-                                self.emit_implicit_global_write(name, var_reg, ctx);
-                            }
-                        } else if ctx.targets_writable_builtin(name, var_reg) {
-                            // 可写内置名：迭代值同步落全局对象属性。
-                            self.emit_global_put_write(name, var_reg, ctx);
-                        }
-                    }
-                }
-            }
-            ForStatementLeft::ArrayAssignmentTarget(ap) => {
-                self.emit_array_assignment(ap, val_reg, ctx)?;
-            }
-            ForStatementLeft::ObjectAssignmentTarget(op) => {
-                self.emit_object_assignment(op, val_reg, ctx)?;
-            }
-            _ => {
-                return Err(CompileError::Unsupported {
-                    detail: "unsupported for-of left-hand side".into(),
-                })
-            }
+            _ => self.emit_for_left_target(left, val_reg, ctx)?,
         }
         Ok(())
     }

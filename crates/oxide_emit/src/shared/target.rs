@@ -2,6 +2,8 @@
 //! 成员目标在 `build_target_spec` 时求值对象与键并缓存到寄存器（super 先装
 //! this，计算键先求对象再求键，副作用各一次），`emit_store` 一次提交，复用
 //! 现有指令（IC_SET_PROP / SET_PROP_DYNAMIC / SET_PRIVATE / SUPER_PUT_PROP）。
+//! for-of/for-in 的非声明左值经 `emit_for_left_target` 进入同一套构造与提交：
+//! 每次调用重求值成员对象与键（每迭代一次，符合 PutValue）。
 
 use crate::{CompileCtx, Emitter};
 use oxide_bytecode::module::Constant;
@@ -9,7 +11,7 @@ use oxide_bytecode::opcode::OpCode;
 use oxide_diag::CompileError;
 use oxide_ir::inst::Inst;
 use oxide_ir::operand::Operand;
-use oxide_parser::{AssignmentTarget, Expression};
+use oxide_parser::{AssignmentTarget, Expression, ForStatementLeft};
 
 /// 赋值目标统一表示。成员目标的 `object_reg`/`key_reg` 是已求值缓存槽；
 /// super 目标以 `super_this` 承载 this 寄存器（`object_reg` 为 0 占位，
@@ -47,43 +49,97 @@ impl Emitter {
                 name: id.name.as_str().to_string(),
             }),
             AssignmentTarget::StaticMemberExpression(member) => {
-                let super_this = self.super_target_this(&member.object, ctx)?;
-                let object_reg = self.member_object_reg(&member.object, super_this.is_some(), ctx)?;
-                let key_name = member.property.name.as_str().to_string();
-                let idx = ctx.add_constant(Constant::String(key_name));
-                let key_reg = ctx.alloc_reg();
-                ctx.inst(Inst::load_const(Operand::Reg(key_reg), idx));
-                Ok(TargetSpec::StaticMember {
-                    object_reg,
-                    key_reg,
-                    super_this,
-                })
+                self.build_static_member_spec(&member.object, member.property.name.as_str(), ctx)
             }
             AssignmentTarget::ComputedMemberExpression(member) => {
-                let super_this = self.super_target_this(&member.object, ctx)?;
-                let object_reg = self.member_object_reg(&member.object, super_this.is_some(), ctx)?;
-                let key_reg = self.emit_expression(&member.expression, ctx)?;
-                Ok(TargetSpec::ComputedMember {
-                    object_reg,
-                    key_reg,
-                    super_this,
-                })
+                self.build_computed_member_spec(&member.object, &member.expression, ctx)
             }
             AssignmentTarget::PrivateFieldExpression(member) => {
-                let name = member.field.name.as_str().to_string();
-                let object_reg = self.emit_expression(&member.object, ctx)?;
-                // brand 检查编码在写指令 dispatch 执行，先于写发生。
-                let (brand_reg, brand_id) = self.private_access_brand(object_reg, &name, ctx)?;
-                let key_reg = self.emit_private_id_reg(&name, ctx)?;
-                Ok(TargetSpec::PrivateMember {
-                    object_reg,
-                    key_reg,
-                    brand_reg,
-                    brand_id,
-                })
+                self.build_private_member_spec(&member.object, member.field.name.as_str(), ctx)
             }
             _ => Err(CompileError::Unsupported {
                 detail: "assignment target not supported".into(),
+            }),
+        }
+    }
+
+    /// 静态成员目标构造：super 先装 this，对象求值，键名入常量池。
+    fn build_static_member_spec(
+        &self, object: &Expression, key_name: &str, ctx: &mut CompileCtx,
+    ) -> Result<TargetSpec, CompileError> {
+        let super_this = self.super_target_this(object, ctx)?;
+        let object_reg = self.member_object_reg(object, super_this.is_some(), ctx)?;
+        let idx = ctx.add_constant(Constant::String(key_name.to_string()));
+        let key_reg = ctx.alloc_reg();
+        ctx.inst(Inst::load_const(Operand::Reg(key_reg), idx));
+        Ok(TargetSpec::StaticMember {
+            object_reg,
+            key_reg,
+            super_this,
+        })
+    }
+
+    /// 计算成员目标构造：super 先装 this，先求对象再求键表达式。
+    fn build_computed_member_spec(
+        &self, object: &Expression, key_expr: &Expression, ctx: &mut CompileCtx,
+    ) -> Result<TargetSpec, CompileError> {
+        let super_this = self.super_target_this(object, ctx)?;
+        let object_reg = self.member_object_reg(object, super_this.is_some(), ctx)?;
+        let key_reg = self.emit_expression(key_expr, ctx)?;
+        Ok(TargetSpec::ComputedMember {
+            object_reg,
+            key_reg,
+            super_this,
+        })
+    }
+
+    /// 私有成员目标构造：对象求值后做 brand 编码，brand 检查在写指令
+    /// dispatch 执行，先于写发生。
+    fn build_private_member_spec(
+        &self, object: &Expression, name: &str, ctx: &mut CompileCtx,
+    ) -> Result<TargetSpec, CompileError> {
+        let object_reg = self.emit_expression(object, ctx)?;
+        let (brand_reg, brand_id) = self.private_access_brand(object_reg, name, ctx)?;
+        let key_reg = self.emit_private_id_reg(name, ctx)?;
+        Ok(TargetSpec::PrivateMember {
+            object_reg,
+            key_reg,
+            brand_reg,
+            brand_id,
+        })
+    }
+
+    /// for-of/for-in 非声明左值入口：ForStatementLeft 继承的 AssignmentTarget
+    /// 形态逐形构造目标 spec 经 `emit_store` 提交；数组与对象解构走与
+    /// `emit_assign_target` 相同的赋值路径。标识符写继承统一写链（TDZ/const
+    /// 守卫、词法镜像与模块写穿）。成员对象与键在每次调用时求值，循环体内
+    /// 每迭代一次，符合 PutValue。
+    pub(crate) fn emit_for_left_target(
+        &self, left: &ForStatementLeft, val_reg: u32, ctx: &mut CompileCtx,
+    ) -> Result<(), CompileError> {
+        match left {
+            ForStatementLeft::AssignmentTargetIdentifier(id) => {
+                let spec = TargetSpec::Identifier {
+                    name: id.name.as_str().to_string(),
+                };
+                self.emit_store(spec, val_reg, ctx)
+            }
+            ForStatementLeft::StaticMemberExpression(member) => {
+                let spec = self.build_static_member_spec(&member.object, member.property.name.as_str(), ctx)?;
+                self.emit_store(spec, val_reg, ctx)
+            }
+            ForStatementLeft::ComputedMemberExpression(member) => {
+                let spec = self.build_computed_member_spec(&member.object, &member.expression, ctx)?;
+                self.emit_store(spec, val_reg, ctx)
+            }
+            ForStatementLeft::PrivateFieldExpression(member) => {
+                let spec = self.build_private_member_spec(&member.object, member.field.name.as_str(), ctx)?;
+                self.emit_store(spec, val_reg, ctx)
+            }
+            ForStatementLeft::ArrayAssignmentTarget(ap) => self.emit_array_assignment(ap, val_reg, ctx),
+            ForStatementLeft::ObjectAssignmentTarget(op) => self.emit_object_assignment(op, val_reg, ctx),
+            _ => Err(CompileError::Unsupported {
+                detail: "for left-hand side not supported".into(),
             }),
         }
     }

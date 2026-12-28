@@ -1002,3 +1002,145 @@ fn destructure_super_member_target() {
     assert!(count_op(&n.insts, OpCode::LOAD_VAR) >= 1, "super 目标应先装载 this");
     assert_emission_stable(src, false);
 }
+
+/// B2 for-of 成员左值：静态键发 IC_SET_PROP，计算键发 SET_PROP_DYNAMIC，
+/// 私有目标发 SET_PRIVATE，for-of 左值兜底错误清零。
+#[test]
+fn for_of_member_lvalue_targets() {
+    let src = "var o = {}; var k = 'a'; for (o.a of [1]) ; for (o[k] of [2]) ;";
+    let ir = emit_ir(src);
+    assert!(count_op(&ir.insts, OpCode::IC_SET_PROP) >= 1, "for-of 静态成员左值应发 IC_SET_PROP");
+    assert!(
+        count_op(&ir.insts, OpCode::SET_PROP_DYNAMIC) >= 1,
+        "for-of 计算成员左值应发 SET_PROP_DYNAMIC"
+    );
+    assert_emission_stable(src, false);
+
+    let src = "class C { #p = 1; m() { for (this.#p of [2]) ; } }";
+    let ir = emit_ir(src);
+    assert!(tree_count(&ir, OpCode::SET_PRIVATE) >= 1, "for-of 私有成员左值应发 SET_PRIVATE");
+    assert_emission_stable(src, false);
+}
+
+/// B2 for-in 成员左值：静态键发 IC_SET_PROP，计算键发 SET_PROP_DYNAMIC，
+/// 私有目标发 SET_PRIVATE，for-in 左值兜底错误清零。
+#[test]
+fn for_in_member_lvalue_targets() {
+    let src = "var o = {}; var k = 'a'; for (o.a in {b: 1}) ; for (o[k] in {c: 2}) ;";
+    let ir = emit_ir(src);
+    assert!(count_op(&ir.insts, OpCode::IC_SET_PROP) >= 1, "for-in 静态成员左值应发 IC_SET_PROP");
+    assert!(
+        count_op(&ir.insts, OpCode::SET_PROP_DYNAMIC) >= 1,
+        "for-in 计算成员左值应发 SET_PROP_DYNAMIC"
+    );
+    assert_emission_stable(src, false);
+
+    let src = "class C { #p = 1; m() { for (this.#p in {a: 1}) ; } }";
+    let ir = emit_ir(src);
+    assert!(tree_count(&ir, OpCode::SET_PRIVATE) >= 1, "for-in 私有成员左值应发 SET_PRIVATE");
+    assert_emission_stable(src, false);
+}
+
+/// B2 for-in 解构左值：对象与数组 pattern 头经统一赋值路径编译通过。
+#[test]
+fn for_in_destructure_lvalue_targets() {
+    let src = "var a, b; for ({a, b} in [{a: 1, b: 2}]) ; for ([a] in ['x']) ;";
+    let ir = emit_ir(src);
+    assert!(count_op(&ir.insts, OpCode::FOR_IN_NEXT) >= 2, "两个解构头各发一次循环");
+    assert_emission_stable(src, false);
+}
+
+/// B2 for-of 标识符左值继承统一写链：函数作用域 var 头走 STORE_VAR，
+/// 写指令位于 FOR_OF_NEXT 之后（本迭代产生值后才写）。
+#[test]
+fn for_of_identifier_lvalue_write_after_next() {
+    let src = "function f() { var x; for (x of [1, 2]) ; }";
+    let ir = emit_ir(src);
+    let f = ir
+        .nested
+        .iter()
+        .find(|n| n.function_name.as_deref() == Some("f"))
+        .expect("函数 f 应存在");
+    let next_pos = f
+        .insts
+        .iter()
+        .position(|i| i.op == OpCode::FOR_OF_NEXT)
+        .expect("FOR_OF_NEXT 应存在");
+    let store_pos = f
+        .insts
+        .iter()
+        .enumerate()
+        .filter(|(_, i)| i.op == OpCode::STORE_VAR)
+        .map(|(p, _)| p)
+        .find(|&p| p > next_pos);
+    assert!(store_pos.is_some(), "for-of 标识符左值写应在 FOR_OF_NEXT 之后");
+    assert_emission_stable(src, false);
+}
+
+/// B2 for-in 标识符左值继承统一写链：写指令位于 FOR_IN_NEXT 之后，
+/// 重复全局槽写清理后不再多发写指令。
+#[test]
+fn for_in_identifier_lvalue_write_after_next() {
+    let src = "var o = {a: 1}; function f() { var x; for (x in o) ; }";
+    let ir = emit_ir(src);
+    let f = ir
+        .nested
+        .iter()
+        .find(|n| n.function_name.as_deref() == Some("f"))
+        .expect("函数 f 应存在");
+    let next_pos = f
+        .insts
+        .iter()
+        .position(|i| i.op == OpCode::FOR_IN_NEXT)
+        .expect("FOR_IN_NEXT 应存在");
+    let store_pos = f
+        .insts
+        .iter()
+        .enumerate()
+        .filter(|(_, i)| i.op == OpCode::STORE_VAR)
+        .map(|(p, _)| p)
+        .find(|&p| p > next_pos);
+    assert!(store_pos.is_some(), "for-in 标识符左值写应在 FOR_IN_NEXT 之后");
+    assert_emission_stable(src, false);
+}
+
+/// B2 成员左值每迭代重求值：键常量装载与提交写均位于 FOR_OF_NEXT 之后
+/// （循环体内每迭代一次，符合 PutValue）。
+#[test]
+fn for_of_member_lvalue_reevaluated_each_iteration() {
+    let src = "var o = {}; for (o.a of [1, 2]) ;";
+    let ir = emit_ir(src);
+    let next_pos = ir
+        .insts
+        .iter()
+        .position(|i| i.op == OpCode::FOR_OF_NEXT)
+        .expect("FOR_OF_NEXT 应存在");
+    let key_load = ir
+        .insts
+        .iter()
+        .position(|i| {
+            i.op == OpCode::LOAD_CONST
+                && matches!(&i.a, Operand::Const(c) if matches!(ir.constants[*c as usize], Constant::String(ref s) if s == "a"))
+        })
+        .expect("键常量 'a' 的 LOAD_CONST 应存在");
+    let store_pos = ir
+        .insts
+        .iter()
+        .position(|i| i.op == OpCode::IC_SET_PROP)
+        .expect("IC_SET_PROP 应存在");
+    assert!(key_load > next_pos, "成员键装载应在 FOR_OF_NEXT 之后（每迭代重求值）");
+    assert!(store_pos > next_pos, "成员提交写应在 FOR_OF_NEXT 之后（每迭代一次）");
+    assert_emission_stable(src, false);
+}
+
+/// B2 for-of/for-in 标识符左值统一守卫链：const 撞名由编译期 const 守卫拦截。
+#[test]
+fn for_lvalue_identifier_const_guard() {
+    let src = "const x = 1; for (x of [1]) ; for (x in {a: 1}) ;";
+    let ir = emit_ir(src);
+    assert!(
+        pool_strings(&ir).contains("Assignment to constant variable."),
+        "const 撞名左值应由 const 守卫拦截"
+    );
+    assert_emission_stable(src, false);
+}
