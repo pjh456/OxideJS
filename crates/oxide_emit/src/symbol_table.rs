@@ -1,8 +1,8 @@
 //! 标识符合法化 / 作用域符号表。
 //!
 //! 层叠作用域栈：`var` 声明提升到最近函数作用域，`let`/`const` 留在当前块。
-//! 绑定记录寄存器号 + 初始化标志（TDZ 检查）+ const 标志。声明即写入，
-//! `lookup` 在未初始化时报 TDZ 错误。
+//! 绑定记录寄存器号 + 初始化标志（TDZ 检查）+ const 标志 + 声明所在作用域的
+//! 环境记录 ID 与声明种类。声明即写入，`lookup` 在未初始化时报 TDZ 错误。
 
 use std::collections::HashMap;
 
@@ -10,6 +10,7 @@ use oxide_diag::CompileError;
 use oxide_parser::VariableDeclarationKind;
 
 use crate::compile_ctx::StringMap;
+use crate::shared::env_record::{BindingDecl, EnvRecordId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ScopeKind {
@@ -20,6 +21,8 @@ pub(crate) enum ScopeKind {
 pub(crate) struct Scope {
     pub(crate) bindings: HashMap<String, Binding>,
     pub(crate) kind: ScopeKind,
+    /// 本作用域所属环境记录 ID：父链在编译上下文的环境记录表中维护。
+    pub(crate) env: EnvRecordId,
 }
 
 pub(crate) struct Binding {
@@ -40,6 +43,10 @@ pub(crate) struct Binding {
     /// 函数名不可写绑定标志（与 `is_const` 正交）：函数名绑定在 sloppy 模式
     /// 写静默失败、strict 抛 TypeError，模式相关故独立于 const 的无条件抛错。
     pub(crate) non_writable: bool,
+    /// 声明本绑定所在作用域的环境记录 ID。
+    pub(crate) env: EnvRecordId,
+    /// 绑定声明种类：var 族 / 词法族。
+    pub(crate) decl: BindingDecl,
 }
 
 /// 作用域符号表：名字 → 寄存器号/初始化状态/const 标志。
@@ -61,35 +68,51 @@ impl Default for SymbolTable {
 }
 
 impl SymbolTable {
-    /// 构造符号表：预置一个全局函数作用域。
+    /// 构造符号表：预置一个全局函数作用域，挂根环境记录。
     pub fn new() -> Self {
         Self {
             scopes: vec![Scope {
                 bindings: HashMap::new(),
                 kind: ScopeKind::FunctionScope,
+                env: EnvRecordId::ROOT,
             }],
             aliases: HashMap::new(),
         }
     }
 
-    /// 压入新的块作用域（`let`/`const` 限定于此）。
-    pub fn push_scope(&mut self) {
+    /// 压入新的块作用域（`let`/`const` 限定于此）；`env` 为调用方在环境记录表
+    /// 分配的 ID，父链由调用方侧记录。
+    pub(crate) fn push_scope(&mut self, env: EnvRecordId) {
         self.scopes.push(Scope {
             bindings: HashMap::new(),
             kind: ScopeKind::BlockScope,
+            env,
         });
     }
 
     /// 按给定类型压入新作用域（函数或块）。
-    pub(crate) fn push_scope_with_kind(&mut self, kind: ScopeKind) {
-        self.scopes.push(Scope { bindings: HashMap::new(), kind });
+    pub(crate) fn push_scope_with_kind(&mut self, kind: ScopeKind, env: EnvRecordId) {
+        self.scopes.push(Scope {
+            bindings: HashMap::new(),
+            kind,
+            env,
+        });
     }
 
-    /// 弹出最内层作用域；全局作用域不可弹出。
-    pub fn pop_scope(&mut self) {
+    /// 弹出最内层作用域；全局作用域不可弹出。返回是否弹出了作用域，
+    /// 调用方据此同步弹出环境记录。
+    pub fn pop_scope(&mut self) -> bool {
         if self.scopes.len() > 1 {
             self.scopes.pop();
+            true
+        } else {
+            false
         }
+    }
+
+    /// 当前最内层作用域的环境记录 ID。
+    pub(crate) fn current_env(&self) -> EnvRecordId {
+        self.scopes.last().map(|scope| scope.env).unwrap_or(EnvRecordId::ROOT)
     }
 
     /// 从内向外查找最近的函数作用域下标，作为 `var` 的提升目标；全局作用域即函数作用域，故恒能命中，兜底返回 0。
@@ -117,6 +140,8 @@ impl SymbolTable {
                 detail: format!("Identifier '{name}' has already been declared"),
             });
         }
+        let env = target.env;
+        let decl = BindingDecl::from_declaration_kind(kind);
         target.bindings.insert(
             name.to_string(),
             Binding {
@@ -127,6 +152,8 @@ impl SymbolTable {
                 predeclared: false,
                 cell_idx: None,
                 non_writable: false,
+                env,
+                decl,
             },
         );
         Ok(())
@@ -163,6 +190,16 @@ impl SymbolTable {
             }
         }
         result
+    }
+
+    /// 收集可见绑定并携带所在作用域的环境记录 ID，遮蔽判定与
+    /// `collect_visible_bindings` 相同。
+    #[allow(dead_code)]
+    pub(crate) fn collect_visible_bindings_with_env(&self) -> Vec<(String, &Binding, usize, EnvRecordId)> {
+        self.collect_visible_bindings()
+            .into_iter()
+            .map(|(name, binding, scope_idx)| (name, binding, scope_idx, binding.env))
+            .collect()
     }
 
     /// 从内向外查绑定并仅返回寄存器号；不检查初始化态，供无需 TDZ 判定的写路径使用。
@@ -214,6 +251,7 @@ impl SymbolTable {
                 return b.reg;
             }
         }
+        let global_env = self.scopes[0].env;
         self.scopes[0].bindings.insert(
             name.to_string(),
             Binding {
@@ -224,6 +262,8 @@ impl SymbolTable {
                 predeclared: false,
                 cell_idx: None,
                 non_writable: false,
+                env: global_env,
+                decl: BindingDecl::Var,
             },
         );
         reg_for_new
@@ -270,6 +310,8 @@ impl SymbolTable {
             b.initialized = true;
             return Ok(());
         }
+        let env = target.env;
+        let decl = BindingDecl::from_declaration_kind(kind);
         target.bindings.insert(
             name.to_string(),
             Binding {
@@ -280,6 +322,8 @@ impl SymbolTable {
                 predeclared: false,
                 cell_idx: None,
                 non_writable: false,
+                env,
+                decl,
             },
         );
         Ok(())
@@ -287,6 +331,7 @@ impl SymbolTable {
 
     /// 在全局作用域预登记绑定（builtin 全局等），不覆盖已存在的同名绑定。
     pub fn pre_register_global(&mut self, name: &str, reg: u32) {
+        let global_env = self.scopes[0].env;
         self.scopes[0].bindings.entry(name.to_string()).or_insert(Binding {
             reg,
             initialized: true,
@@ -295,6 +340,8 @@ impl SymbolTable {
             predeclared: false,
             cell_idx: None,
             non_writable: false,
+            env: global_env,
+            decl: BindingDecl::Var,
         });
     }
 
@@ -314,6 +361,8 @@ impl SymbolTable {
                 detail: format!("Identifier '{name}' has already been declared"),
             });
         }
+        let env = target.env;
+        let decl = BindingDecl::from_declaration_kind(kind);
         target.bindings.insert(
             name.to_string(),
             Binding {
@@ -324,6 +373,8 @@ impl SymbolTable {
                 predeclared: true,
                 cell_idx: None,
                 non_writable: false,
+                env,
+                decl,
             },
         );
         Ok(())
@@ -379,6 +430,7 @@ impl SymbolTable {
                 detail: format!("Identifier '{local}' has already been declared"),
             });
         }
+        let env = target.env;
         target.bindings.insert(
             local.to_string(),
             Binding {
@@ -390,6 +442,8 @@ impl SymbolTable {
                 predeclared: false,
                 cell_idx: None,
                 non_writable: false,
+                env,
+                decl: BindingDecl::Lexical,
             },
         );
         self.aliases.insert(local.to_string(), base);
@@ -418,7 +472,7 @@ impl SymbolTable {
 
 #[cfg(test)]
 mod tests {
-    use super::SymbolTable;
+    use super::{BindingDecl, EnvRecordId, SymbolTable};
     use oxide_parser::VariableDeclarationKind;
 
     fn v() -> VariableDeclarationKind {
@@ -464,7 +518,7 @@ mod tests {
         let mut st = SymbolTable::new();
         st.declare("x", 0, l()).unwrap();
         st.init_var("x");
-        st.push_scope();
+        st.push_scope(EnvRecordId(1));
         st.declare("x", 1, l()).unwrap();
         st.init_var("x");
         assert_eq!(st.lookup("x").unwrap(), 1);
@@ -496,7 +550,7 @@ mod tests {
         st.declare("x", 0, l()).unwrap();
         st.init_var("x");
         // 压入块作用域
-        st.push_scope();
+        st.push_scope(EnvRecordId(1));
         // 块内的 var 声明应落到函数作用域
         st.declare("y", 1, v()).unwrap();
         st.init_var("y");
@@ -510,7 +564,7 @@ mod tests {
         let mut st = SymbolTable::new();
         st.declare("x", 0, l()).unwrap();
         st.init_var("x");
-        st.push_scope();
+        st.push_scope(EnvRecordId(1));
         st.declare("x", 1, l()).unwrap();
         st.init_var("x");
         assert_eq!(st.lookup("x").unwrap(), 1);
@@ -530,10 +584,10 @@ mod tests {
     #[test]
     fn var_in_two_blocks_same_function_scope_is_duplicate() {
         let mut st = SymbolTable::new();
-        st.push_scope();
+        st.push_scope(EnvRecordId(1));
         st.declare("y", 1, v()).unwrap();
         st.pop_scope();
-        st.push_scope();
+        st.push_scope(EnvRecordId(1));
         // 同一函数作用域，故应为重复声明
         assert!(st.declare("y", 2, v()).is_err());
         st.pop_scope();
@@ -581,7 +635,7 @@ mod tests {
     fn set_binding_cell_idx_innermost_first() {
         let mut st = SymbolTable::new();
         st.declare("x", 0, l()).unwrap();
-        st.push_scope();
+        st.push_scope(EnvRecordId(1));
         st.declare("x", 1, l()).unwrap();
         st.set_binding_cell_idx("x", 3);
         let (inner, _) = st.lookup_any_binding("x").unwrap();
@@ -597,5 +651,54 @@ mod tests {
         let mut st = SymbolTable::new();
         st.set_binding_cell_idx("missing", 0);
         assert!(st.lookup_any_binding("missing").is_none());
+    }
+
+    #[test]
+    fn scope_carries_env_id() {
+        let mut st = SymbolTable::new();
+        assert_eq!(st.scopes[0].env, EnvRecordId::ROOT);
+        assert_eq!(st.current_env(), EnvRecordId::ROOT);
+        st.push_scope(EnvRecordId(1));
+        assert_eq!(st.scopes[1].env, EnvRecordId(1));
+        assert_eq!(st.current_env(), EnvRecordId(1));
+        assert!(st.pop_scope());
+        assert_eq!(st.current_env(), EnvRecordId::ROOT);
+        // 全局作用域不可弹出，pop 返回 false。
+        assert!(!st.pop_scope());
+    }
+
+    #[test]
+    fn binding_carries_env_and_decl() {
+        let mut st = SymbolTable::new();
+        st.declare("x", 0, l()).unwrap();
+        st.push_scope(EnvRecordId(1));
+        st.declare("y", 1, l()).unwrap();
+        // 词法声明落当前块环境，声明种类为词法族。
+        let (block_binding, _) = st.lookup_any_binding("y").unwrap();
+        assert_eq!(block_binding.env, EnvRecordId(1));
+        assert_eq!(block_binding.decl, BindingDecl::Lexical);
+        // var 在块内声明仍提升到全局函数环境。
+        st.declare("z", 2, v()).unwrap();
+        let (var_binding, _) = st.lookup_any_binding("z").unwrap();
+        assert_eq!(var_binding.env, EnvRecordId::ROOT);
+        assert_eq!(var_binding.decl, BindingDecl::Var);
+        // 全局作用域的词法声明挂根环境。
+        let (global_binding, _) = st.lookup_any_binding("x").unwrap();
+        assert_eq!(global_binding.env, EnvRecordId::ROOT);
+    }
+
+    #[test]
+    fn collect_visible_bindings_with_env_matches_plain() {
+        let mut st = SymbolTable::new();
+        st.declare("x", 0, l()).unwrap();
+        st.push_scope(EnvRecordId(1));
+        st.declare("x", 1, l()).unwrap();
+        let with_env = st.collect_visible_bindings_with_env();
+        let plain = st.collect_visible_bindings();
+        assert_eq!(with_env.len(), plain.len());
+        for ((name, binding, scope_idx, _), (pname, pbinding, pscope_idx)) in with_env.into_iter().zip(plain) {
+            assert_eq!((name, scope_idx), (pname, pscope_idx));
+            assert_eq!(binding.env, pbinding.env);
+        }
     }
 }

@@ -20,6 +20,7 @@ use crate::capture::{
     merge_injected_capture_names, FnScopeNames,
 };
 use crate::compile_ctx::{collect_unsuppressed_block_fn_positions, CompileCtx, FieldBuffer, WithSrc};
+use crate::shared::env_record::BindingDecl;
 use crate::symbol_table::{Binding, ScopeKind};
 use crate::Emitter;
 use oxide_diag::CompileError;
@@ -565,6 +566,9 @@ impl Emitter {
         // with 内部判定按父帧下标与父帧 with 深度比较（父帧下标 >= 父帧 with 深度时判为
         // with 内部，否则排除出静态面）。
         let mut inherited_reg_start = 1u32.max(ctx.builtin_reg_floor());
+        // 继承绑定落子帧全局作用域：环境记录 ID 取子帧作用域 0 的环境，
+        // 声明种类照抄父帧绑定。
+        let child_global_env = ctx.scopes.symbols.scopes[0].env;
         for (name, binding) in &parent_ctx.scopes.symbols.scopes[0].bindings {
             ctx.bindings.inherited_outer_names.insert(name.clone(), 0);
             ctx.scopes.symbols.scopes[0].bindings.insert(
@@ -579,6 +583,8 @@ impl Emitter {
                     // 绑定，不复制索引（复制会让解析点误发子帧 cell 表读）。
                     cell_idx: None,
                     non_writable: binding.non_writable,
+                    env: child_global_env,
+                    decl: binding.decl,
                 },
             );
             inherited_reg_start = inherited_reg_start.max(binding.reg.saturating_add(1));
@@ -605,6 +611,8 @@ impl Emitter {
                             predeclared: false,
                             cell_idx: None,
                             non_writable: binding.non_writable,
+                            env: child_global_env,
+                            decl: binding.decl,
                         },
                     );
                     inherited_reg_start = inherited_reg_start.max(binding.reg.saturating_add(1));
@@ -632,6 +640,8 @@ impl Emitter {
                         predeclared: false,
                         cell_idx: None,
                         non_writable: binding.non_writable,
+                        env: child_global_env,
+                        decl: binding.decl,
                     },
                 );
                 inherited_reg_start = inherited_reg_start.max(binding.reg.saturating_add(1));
@@ -679,6 +689,8 @@ impl Emitter {
                     predeclared: false,
                     cell_idx: None,
                     non_writable: false,
+                    env: child_global_env,
+                    decl: BindingDecl::Var,
                 },
             );
             inherited_reg_start = inherited_reg_start.max(reg.saturating_add(1));
@@ -1047,7 +1059,9 @@ impl Emitter {
                 || (fn_name == "arguments" && arguments_reg.is_some());
             if !suppressed {
                 let reg = ctx.alloc_reg();
-                ctx.scopes.symbols.scopes.last_mut().expect("函数作用域已压入").bindings.insert(
+                let fn_scope = ctx.scopes.symbols.scopes.last_mut().expect("函数作用域已压入");
+                let fn_env = fn_scope.env;
+                fn_scope.bindings.insert(
                     fn_name.to_string(),
                     Binding {
                         reg,
@@ -1057,6 +1071,8 @@ impl Emitter {
                         predeclared: false,
                         cell_idx: None,
                         non_writable: ctx.is_strict || !is_block_function,
+                        env: fn_env,
+                        decl: BindingDecl::Var,
                     },
                 );
                 ctx.bindings.own_bindings.insert(fn_name.to_string());

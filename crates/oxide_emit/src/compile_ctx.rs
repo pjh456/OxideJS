@@ -20,6 +20,7 @@ use crate::emit_ctx::{
     LoopKind, ScopeCtx, SwitchEntry,
 };
 use crate::program::{BUILTIN_GLOBALS, NON_WRITABLE_GLOBAL_BUILTINS};
+use crate::shared::env_record::{EnvKind, EnvRecordId, EnvRecordTable};
 use crate::symbol_table::{ScopeKind, SymbolTable};
 use oxide_parser::{Statement, VariableDeclarationKind};
 
@@ -55,6 +56,8 @@ pub struct CompileCtx {
     pub(crate) reserved_reg_start: u32,
     pub(crate) labels: LabelCtx,
     pub(crate) scopes: ScopeCtx,
+    /// 环境记录表：随作用域压弹同步分配/弹出，0 号恒为全局环境。
+    pub(crate) env_records: EnvRecordTable,
     pub(crate) nested: Vec<IRFunction>,
     /// 外层函数上下文中持有 `this` 的寄存器。
     /// 箭头函数用它捕获词法 `this`；顶层初始化为 254（约定 this 寄存器）。
@@ -256,6 +259,7 @@ impl CompileCtx {
                 private_brand_id: None,
                 next_private_name_id: 1,
             },
+            env_records: EnvRecordTable::new(),
             nested: Vec::new(),
             enclosing_this_reg: 254, // conventional this register at top level
             in_derived_constructor: false,
@@ -371,11 +375,31 @@ impl CompileCtx {
     }
 
     pub(crate) fn push_scope(&mut self) {
-        self.scopes.symbols.push_scope();
+        let env = self.env_records.alloc(EnvKind::Block, Some(self.current_env()));
+        self.scopes.symbols.push_scope(env);
     }
 
     pub(crate) fn pop_scope(&mut self) {
-        self.scopes.symbols.pop_scope();
+        if self.scopes.symbols.pop_scope() {
+            self.env_records.pop();
+        }
+    }
+
+    /// 当前最内层作用域的环境记录 ID。
+    fn current_env(&self) -> EnvRecordId {
+        self.scopes.symbols.current_env()
+    }
+
+    /// 按作用域下标查其环境记录 ID，供环境层级遍历消费。
+    #[allow(dead_code)]
+    pub(crate) fn env_of_scope(&self, scope_idx: usize) -> Option<EnvRecordId> {
+        self.scopes.symbols.scopes.get(scope_idx).map(|scope| scope.env)
+    }
+
+    /// 环境父链，自内向外含自身。
+    #[allow(dead_code)]
+    pub(crate) fn env_chain(&self, env: EnvRecordId) -> impl Iterator<Item = EnvRecordId> + '_ {
+        self.env_records.walk(env)
     }
 
     pub(crate) fn declare(&mut self, name: &str, reg: u32, kind: VariableDeclarationKind) -> Result<(), CompileError> {
@@ -395,7 +419,12 @@ impl CompileCtx {
     }
 
     pub(crate) fn push_scope_with_kind(&mut self, kind: ScopeKind) {
-        self.scopes.symbols.push_scope_with_kind(kind);
+        let env_kind = match kind {
+            ScopeKind::FunctionScope => EnvKind::Function,
+            ScopeKind::BlockScope => EnvKind::Block,
+        };
+        let env = self.env_records.alloc(env_kind, Some(self.current_env()));
+        self.scopes.symbols.push_scope_with_kind(kind, env);
     }
 
     pub(crate) fn lookup(&self, name: &str) -> Result<u32, CompileError> {
