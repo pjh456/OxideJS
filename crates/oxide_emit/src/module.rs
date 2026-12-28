@@ -958,11 +958,13 @@ impl Emitter {
                         HashSet::from([DEFAULT_EXPORT_NAME.to_string()]),
                         false,
                     ),
-                    ModuleKind::Bytes => {
-                        return Err(CompileError::Unsupported {
-                            detail: "bytes module not supported".into(),
-                        })
-                    }
+                    ModuleKind::Bytes => (
+                        self.compile_data_dep("bytes", &resolved.source)?,
+                        false,
+                        HashSet::from([DEFAULT_EXPORT_NAME.to_string()]),
+                        HashSet::from([DEFAULT_EXPORT_NAME.to_string()]),
+                        false,
+                    ),
                 };
                 path_stack.pop();
                 ctx.nested.push(dep_ir);
@@ -1028,11 +1030,13 @@ impl Emitter {
                         HashSet::from([DEFAULT_EXPORT_NAME.to_string()]),
                         false,
                     ),
-                    ModuleKind::Bytes => {
-                        return Err(CompileError::Unsupported {
-                            detail: "bytes module not supported".into(),
-                        })
-                    }
+                    ModuleKind::Bytes => (
+                        self.compile_data_dep("bytes", &resolved.source)?,
+                        false,
+                        HashSet::from([DEFAULT_EXPORT_NAME.to_string()]),
+                        HashSet::from([DEFAULT_EXPORT_NAME.to_string()]),
+                        false,
+                    ),
                 };
                 path_stack.pop();
                 ctx.nested.push(dep_ir);
@@ -1604,7 +1608,7 @@ impl Emitter {
         Ok(())
     }
 
-    /// 编译数据模块（json/text）：body 仅为 __moduleData 调用 + RETURN。
+    /// 编译数据模块（json/text/bytes）：body 仅为 __moduleData 调用 + RETURN。
     fn compile_data_dep(&self, kind: &str, content: &str) -> Result<IRFunction, CompileError> {
         let mut ctx = CompileCtx::new();
         let kind_reg = self.load_string_const(kind, &mut ctx);

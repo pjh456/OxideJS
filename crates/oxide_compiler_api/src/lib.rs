@@ -7,12 +7,32 @@
 use oxide_bytecode::module::CompiledModule;
 use oxide_diag::CompileError;
 
+/// 已解析模块的种类（与 emit 层 `ModuleKind` 同形态）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModuleKind {
+    Js,
+    Json,
+    Text,
+    Bytes,
+}
+
 /// 模块源码加载器：按 `base_dir` 与 `specifier` 定位依赖模块源码。
 ///
 /// 供 `compile_module` 解析 ES module 依赖。返回 (源码, 规范路径)。
 pub trait ModuleSourceLoader {
     /// 解析依赖模块：返回 (源码, 规范路径)。
     fn resolve(&mut self, base_dir: &str, specifier: &str) -> Result<(String, String), CompileError>;
+
+    /// 解析依赖模块，携带 with 子句导入属性：返回 (源码, 规范路径, 种类)。
+    ///
+    /// 默认实现忽略属性委托 `resolve`，种类恒为 Js；需要数据模块的加载器
+    /// 覆写本方法按属性判种类并回填对应载荷。
+    fn resolve_module(
+        &mut self, base_dir: &str, specifier: &str, _attributes: &[(&str, &str)],
+    ) -> Result<(String, String, ModuleKind), CompileError> {
+        let (source, path) = self.resolve(base_dir, specifier)?;
+        Ok((source, path, ModuleKind::Js))
+    }
 }
 
 /// 动态编译服务：`Vm` 经它把源码编译为 `CompiledModule`。

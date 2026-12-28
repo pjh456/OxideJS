@@ -238,7 +238,9 @@ fn materialize_eval_result(value: JsValue) -> JsValue {
 
 /// 磁盘依赖加载器：绝对说明符（`/` 开头）去掉前导斜杠后直取路径，相对说明符
 /// 按 `base_dir`（调用方模块父目录，由 emit 层传入）拼接；导入属性 `type` 映射
-/// 模块种类（json/text/bytes，缺省 JS）。路径不存在或不可读时报错串带说明符。
+/// 模块种类（json/text/bytes，缺省 JS）。bytes 以原始字节读入并按 latin-1 逐字节
+/// 编入 source（每字节恰一字符，往返无损）；其余种类按 UTF-8 读文本。
+/// 路径不存在或不可读时报错串带说明符。
 struct FileModuleLoader;
 
 impl oxide_emit::module::ModuleSourceLoader for FileModuleLoader {
@@ -265,9 +267,16 @@ impl oxide_emit::module::ModuleSourceLoader for FileModuleLoader {
         let canonical = full.canonicalize().map_err(|e| oxide_diag::CompileError::Unsupported {
             detail: format!("cannot resolve module {specifier}: {e}"),
         })?;
-        let content = std::fs::read_to_string(&canonical).map_err(|e| oxide_diag::CompileError::Unsupported {
-            detail: format!("cannot read module {specifier}: {e}"),
-        })?;
+        let content = if kind == ModuleKind::Bytes {
+            let bytes = std::fs::read(&canonical).map_err(|e| oxide_diag::CompileError::Unsupported {
+                detail: format!("cannot read module {specifier}: {e}"),
+            })?;
+            bytes.iter().map(|&b| char::from(b)).collect::<String>()
+        } else {
+            std::fs::read_to_string(&canonical).map_err(|e| oxide_diag::CompileError::Unsupported {
+                detail: format!("cannot read module {specifier}: {e}"),
+            })?
+        };
         Ok(ResolvedModule {
             source: content,
             path: canonical.to_string_lossy().into_owned(),

@@ -72,24 +72,26 @@ fn parse_module_program<'a>(
 }
 
 /// 把 `oxide_compiler_api` 的模块加载器适配为 `oxide_emit` 的加载器：
-/// 依赖解析回调的桥接，种类恒为 JS（数据模块种类由 emit 层按需判定）。
+/// 依赖解析回调的桥接，导入属性原样转发，模块种类按加载器回传映射。
 struct EmitLoaderAdapter<'a> {
     inner: &'a mut dyn ModuleSourceLoader,
 }
 
 impl oxide_emit::module::ModuleSourceLoader for EmitLoaderAdapter<'_> {
     fn resolve(
-        &mut self, base_dir: &str, specifier: &str, _attributes: &[(&str, &str)],
+        &mut self, base_dir: &str, specifier: &str, attributes: &[(&str, &str)],
     ) -> Result<oxide_emit::module::ResolvedModule, oxide_diag::CompileError> {
-        let (source, path) = self
+        let (source, path, kind) = self
             .inner
-            .resolve(base_dir, specifier)
+            .resolve_module(base_dir, specifier, attributes)
             .map_err(|err| oxide_diag::CompileError::Unsupported { detail: err.to_string() })?;
-        Ok(oxide_emit::module::ResolvedModule {
-            source,
-            path,
-            kind: oxide_emit::module::ModuleKind::Js,
-        })
+        let kind = match kind {
+            oxide_compiler_api::ModuleKind::Js => oxide_emit::module::ModuleKind::Js,
+            oxide_compiler_api::ModuleKind::Json => oxide_emit::module::ModuleKind::Json,
+            oxide_compiler_api::ModuleKind::Text => oxide_emit::module::ModuleKind::Text,
+            oxide_compiler_api::ModuleKind::Bytes => oxide_emit::module::ModuleKind::Bytes,
+        };
+        Ok(oxide_emit::module::ResolvedModule { source, path, kind })
     }
 }
 

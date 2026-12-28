@@ -176,6 +176,31 @@ fn json_data_module() {
     assert!(pool.contains("json") && pool.contains(json), "json 源文本应入池: {pool:?}");
 }
 
+/// 面 5b：bytes 数据模块经 `__moduleData("bytes", …)` 物化，latin-1 载荷入子模块常量池。
+#[test]
+fn bytes_data_module() {
+    // 0..=255 全字节经 latin-1 编入 source（每字节恰一字符），钉死往返口径。
+    let payload: String = (0..=255u8).map(char::from).collect();
+    let (ir, loader) = emit_module(
+        "import data from \"./d.bin\" with { type: \"bytes\" }; data;",
+        "./entry.js",
+        &[("./d.bin", ModuleKind::Bytes, &payload)],
+    )
+    .expect("bytes 数据模块编译应成功");
+    let attrs = loader
+        .resolved
+        .iter()
+        .find(|(s, _)| s == "./d.bin")
+        .map(|(_, a)| a.clone())
+        .expect("d.bin 应被 resolve");
+    assert_eq!(attrs, vec![("type".to_string(), "bytes".to_string())]);
+    assert_eq!(ir.nested.len(), 1);
+    let data = &ir.nested[0];
+    assert!(builtin_names(data).contains("__moduleData"), "数据模块应链接 __moduleData");
+    let pool = pool_strings(data);
+    assert!(pool.contains("bytes") && pool.contains(&payload), "bytes latin-1 载荷应入池");
+}
+
 /// 面 6：`export default` 匿名函数/生成器/箭头/类经 SetFunctionName 落隐式名 "default"。
 /// 带方法的类必须命中构造器，而不是构造器之后 push 的方法子模块。
 #[test]

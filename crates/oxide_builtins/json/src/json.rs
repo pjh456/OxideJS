@@ -156,7 +156,7 @@ fn type_error<H: VmHost>(vm: &mut H, msg: &str) -> NativeResult {
     NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, msg))
 }
 
-/// `__moduleData(kind, content)`：构造数据模块命名空间（json/text；bytes 未支持）。
+/// `__moduleData(kind, content)`：构造数据模块命名空间（json/text/bytes）。
 ///
 /// # 副作用
 /// - 同 `__moduleObject`：标记 module namespace exotic 并置 non-extensible。
@@ -184,6 +184,34 @@ pub fn module_data<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
             // lossy 文本拷贝出 owned String 再入堆（模块数据文本桥接，131.2 边界）。
             let text = vm.lookup_str(content_val).unwrap_or_default();
             vm.new_string_owned(text)
+        }
+        "bytes" => {
+            // 加载器按 latin-1 逐字节编入 source（每字符恰一字节），此处还原回字节，
+            // 建不可变定长 ArrayBuffer 与 Uint8Array 视图作默认导出。
+            let text = vm.lookup_str(content_val).unwrap_or_default();
+            let bytes: Vec<u8> = text.chars().map(|c| c as u8).collect();
+            let len = bytes.len();
+            use oxide_builtins_typed_arrays::{array_buffer, typed_array};
+            let buf = array_buffer::new_array_buffer(vm, bytes, 0, array_buffer::default_array_buffer_proto(vm));
+            let buf_obj = unsafe { &mut *buf };
+            if let Some(payload_ptr) = array_buffer::array_buffer_payload_ptr(buf_obj) {
+                unsafe { (*payload_ptr).immutable = true };
+            }
+            let buf_val = JsValue::from_js_object(buf);
+            let proto = JsValue::from_js_object(typed_array::typed_array_proto_ptr(
+                vm,
+                oxide_types::object::TypedArrayKind::Uint8,
+            ));
+            let view = typed_array::create_typed_array(
+                vm,
+                oxide_types::object::TypedArrayKind::Uint8,
+                buf_val,
+                0,
+                len,
+                false,
+                proto,
+            );
+            JsValue::from_js_object(view)
         }
         _ => return type_error(vm, "__moduleData: unsupported data kind"),
     };

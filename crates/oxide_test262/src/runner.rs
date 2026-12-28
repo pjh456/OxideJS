@@ -106,9 +106,18 @@ impl oxide_engine::ModuleSourceLoader for Test262ModuleLoader {
         let canonical = full.canonicalize().map_err(|e| oxide_diag::CompileError::Unsupported {
             detail: format!("cannot resolve module {specifier}: {e}"),
         })?;
-        let content = std::fs::read_to_string(&canonical).map_err(|e| oxide_diag::CompileError::Unsupported {
-            detail: format!("cannot read module {specifier}: {e}"),
-        })?;
+        // bytes 以原始字节读入并按 latin-1 逐字节编入 source（每字节恰一字符），
+        // 其余种类按 UTF-8 读文本。
+        let content = if kind == ModuleKind::Bytes {
+            let bytes = std::fs::read(&canonical).map_err(|e| oxide_diag::CompileError::Unsupported {
+                detail: format!("cannot read module {specifier}: {e}"),
+            })?;
+            bytes.iter().map(|&b| char::from(b)).collect::<String>()
+        } else {
+            std::fs::read_to_string(&canonical).map_err(|e| oxide_diag::CompileError::Unsupported {
+                detail: format!("cannot read module {specifier}: {e}"),
+            })?
+        };
         Ok(ResolvedModule {
             source: content,
             path: canonical.to_string_lossy().to_string(),
