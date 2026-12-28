@@ -1,7 +1,9 @@
 //! 调用表达式 emit：普通/原生/`new`/`super` 调用与调用域分发。
 //! 函数：`emit_call_expression`、`emit_call_domain`。
 
+use crate::capture::CaptureEnv;
 use crate::compile_ctx::WithSrc;
+use crate::shared::env_record::{BindingDecl, EnvRecordId};
 use crate::{CompileCtx, Emitter};
 use oxide_bytecode::module::Constant;
 use oxide_bytecode::opcode::OpCode;
@@ -17,11 +19,11 @@ use oxide_parser::{ChainElement, ChainExpression, Expression};
 /// 两个对象）。
 type EvalWritebackEntry = (u16, u32, Option<u8>, u32, Option<u16>);
 
-/// eval 环境物化条目（带作用域下标）：（名，寄存器，占位，继承，cell 索引，已初始化，
-/// const，作用域下标）。作用域下标用于链内形态的帧级/块级拆分，物化前剥离。
-type EvalEnvEntry = (String, u32, bool, bool, Option<u8>, bool, bool, usize);
+/// eval 环境物化条目（带环境记录 ID）：（名，寄存器，占位，继承，cell 索引，已初始化，
+/// const，环境记录）。环境记录用于链内形态的帧级/块级拆分，物化前剥离。
+type EvalEnvEntry = (String, u32, bool, bool, Option<u8>, bool, bool, EnvRecordId);
 
-/// eval 环境物化条目（剥离作用域下标后）：交给 [`Emitter::materialize_eval_entries`]。
+/// eval 环境物化条目（剥离环境记录后）：交给 [`Emitter::materialize_eval_entries`]。
 type EvalMaterializeEntry = (String, u32, bool, bool, Option<u8>, bool, bool);
 
 /// 直接 eval 调用方环境物化结果。
@@ -475,80 +477,68 @@ impl Emitter {
         if let Some(e1_reg) = ctx.eval_env_reg() {
             return self.emit_nested_eval_env(dst_reg, e1_reg, ctx);
         }
-        // 收集可见绑定并过滤，按名字排序得到稳定键序（映射遍历序不稳定）。
-        let bindings = ctx.scopes.symbols.collect_visible_bindings();
+        // 收集可见绑定并携带环境记录，按名字排序得到稳定键序（映射遍历序不稳定）。
+        let bindings = ctx.scopes.symbols.collect_visible_bindings_with_env();
+        let capture_env = CaptureEnv::from_ctx(ctx, ctx.env_kind(ctx.frame_env()));
+        let mut outer_envs: std::collections::HashSet<EnvRecordId> = capture_env.parents.into_iter().collect();
+        outer_envs.retain(|env| !ctx.is_frame_env(*env));
         // @@eval_lexical 名集：调用方帧的词法绑定（函数自顶层与块级 let/const/class），
         // 供带环境的直接 eval 做 HasLexicalDeclaration 检查。排除：合成形参名、隐式
-        // 全局槽与宿主帧的作用域 0（全局层继承拷贝——全局词法环境的真源是镜像，
-        // 顶层直接 eval 由 CHECK_VAR_LEX_COLLISION 的全局镜像检查覆盖）。eval 脚本帧
-        // 的作用域 0 不排除：其顶层词法声明是 eval 帧自有词法环境的绑定，无镜像
-        // 存储，内层 eval 的撞词法检查只能命中这份名集。形参按 Var 种类声明
-        // lexical=false 天然排除；TDZ 绑定的词法标志在预声明时就位，TDZ 期碰撞同样命中。
+        // 全局槽与继承拷贝（全局词法环境的真源是镜像，顶层直接 eval 由
+        // CHECK_VAR_LEX_COLLISION 的全局镜像检查覆盖）。eval 脚本帧的根环境不排除：
+        // 其顶层词法声明是 eval 帧自有词法环境的绑定，无镜像存储，内层 eval 的撞
+        // 词法检查只能命中这份名集。TDZ 绑定的词法标志在预声明时就位，TDZ 期碰撞
+        // 同样命中。
         let mut lexical_names: Vec<String> = bindings
             .iter()
-            .filter(|(name, binding, scope_idx)| {
-                (*scope_idx > 0 || ctx.is_eval_script)
+            .filter(|(name, binding, _, env)| {
+                (!ctx.is_frame_env(*env) || ctx.is_eval_script || !ctx.is_global_scope)
                     && binding.lexical
+                    && !binding.inherited
+                    && !outer_envs.contains(env)
                     && !ctx.is_implicit_global_reg(binding.reg)
                     && Some(name.as_str()) != ctx.eval_env_param.as_deref()
             })
-            .map(|(name, _, _)| name.clone())
+            .map(|(name, _, _, _)| name.clone())
             .collect();
         lexical_names.sort();
         lexical_names.dedup();
         let mut entries: Vec<EvalEnvEntry> = bindings
             .into_iter()
-            .filter(|(name, _, _)| Some(name.as_str()) != ctx.eval_env_param.as_deref())
-            .filter(|(_, _, scope_idx)| *scope_idx != 0 || !ctx.is_global_scope || ctx.is_eval_script)
-            // eval 脚本帧的作用域 0 不排除：其顶层声明是 eval 帧自声明而非全局层
-            // 继承拷贝，真源在 eval 帧自身环境。var/函数名经下方 tier 名集过滤排除，
-            // 进入环境对象的恰好是词法名（严格帧为 var 名，严格 eval 的 var 绑定
-            // eval 自身声明式环境）。
-            // 宿主帧的全局层名不进环境对象：作用域 0 的继承拷贝中非词法（顶层
-            // var/函数声明）且名字在 tier 名集内者的唯一存储是全局对象属性。直接
-            // eval 对这些名字的读写回退全局对象（严格写经运行期自有属性回退，读经
-            // 全局词法环境读），不被环境快照遮蔽——快照持调用时刻的陈旧寄存器值。
-            // 词法绑定豁免：块级 let/const 与 tier 名同名（遮蔽顶层 var）时真源在
-            // 块寄存器（经 upvalue 注入或调用点寄存器），留在环境对象。
-            .filter(|(name, binding, scope_idx)| {
-                !(*scope_idx == 0 && ctx.decl.global_tier_names.contains(name.as_str()) && !binding.lexical)
+            .filter(|(name, _, _, _)| Some(name.as_str()) != ctx.eval_env_param.as_deref())
+            .filter(|(_, _, _, env)| !ctx.is_frame_env(*env) || ctx.is_eval_script || !ctx.is_global_scope)
+            // 宿主帧的全局层 var/函数名不进环境对象：唯一存储是全局对象属性，直接
+            // eval 对这些名字的读写回退全局对象。继承拷贝与脚本帧根环境自声明都
+            // 按此排除；函数帧自声明留在环境对象。词法绑定豁免 tier 名集过滤。
+            .filter(|(name, binding, _, env)| {
+                !(ctx.decl.global_tier_names.contains(name.as_str())
+                    && binding.decl == BindingDecl::Var
+                    && (binding.inherited || (ctx.is_frame_env(*env) && (ctx.is_eval_script || ctx.is_global_scope))))
             })
-            // 全局层继承词法名不进环境对象：作用域 0 的继承拷贝中带词法标志、且父帧
-            // 下标为 0 者（宿主脚本顶层 let/const/class 的继承拷贝）的唯一真源是全局
-            // 词法镜像。直接 eval 对这些名字的读写回退全局路径（读经全局词法环境读
-            // 命中镜像，写经全局写臂镜像查询落镜像槽位），不被环境快照遮蔽。父帧
-            // 自有函数作用域继承来的词法（下标 own_scope_floor，函数帧为 1）无镜像
-            // 存储，留在环境对象走快照与 upvalue 注入。eval 脚本与模块的顶层词法
-            // 继承名（global_lexical_root 为 false）无镜像存储，保留在环境对象走
-            // 快照与写回。
-            .filter(|(name, binding, scope_idx)| {
-                // 豁免：名字已注入本帧 upvalue 捕获（父帧持 cell 来源）时保留在
-                // 环境对象——cell 是捕获绑定的真源，快照与写回经 upvalue 通道与
-                // cell 同步，镜像写与 cell 读不再分叉。
-                !(*scope_idx == 0
-                    && binding.lexical
+            // 全局层继承词法名不进环境对象：唯一真源是全局词法镜像。已注入本帧
+            // upvalue 捕获的名字豁免：cell 是真源，快照与写回经 upvalue 通道同步。
+            .filter(|(name, binding, _, _)| {
+                !(binding.lexical
+                    && binding.inherited
                     && ctx.global_lexical_root
                     && ctx.bindings.inherited_outer_names.get(name.as_str()) == Some(&0)
                     && !ctx.current_upvalue_captures.iter().any(|u| u.name == name.as_str()))
             })
-            .filter(|(_, binding, _)| !ctx.is_implicit_global_reg(binding.reg))
-            .map(|(name, binding, scope_idx)| {
+            .filter(|(_, binding, _, _)| !ctx.is_implicit_global_reg(binding.reg))
+            .map(|(name, binding, _, env)| {
                 // 占位标记：cell 承载或未初始化的绑定。写循环据此分流：继承条目
                 // 选宽容/严格 upvalue 臂，非继承 TDZ 条目写哨兵串，cell 承载的
                 // 已初始化条目读 cell 现值。
                 let placeholder = binding.cell_idx.is_some() || !binding.initialized;
-                // 继承条目：父帧作用域 0 在本帧符号表中的拷贝，寄存器随父帧调用
-                // 失效。值来源优先本帧 upvalue 表（eval 可见继承名注入点），见写循环。
-                let inherited = scope_idx == 0 && ctx.bindings.inherited_outer_names.contains_key(name.as_str());
                 (
                     name,
                     binding.reg,
                     placeholder,
-                    inherited,
+                    binding.inherited,
                     binding.cell_idx,
                     binding.initialized,
                     binding.is_const,
-                    scope_idx,
+                    env,
                 )
             })
             .collect();
@@ -579,7 +569,7 @@ impl Emitter {
                 continue;
             }
             let reg = ctx.alloc_reg();
-            uv_entries.push((name, reg, true, true, None, true, is_const, ctx.bindings.own_scope_floor));
+            uv_entries.push((name, reg, true, true, None, true, is_const, ctx.frame_env()));
         }
         entries.extend(uv_entries);
         entries.sort_by(|a, b| a.0.cmp(&b.0));
@@ -601,11 +591,11 @@ impl Emitter {
         // 内，块级词法绑定先于 with 对象命中，与 node 的块环境在 with 对象之内
         // 一致；帧级绑定被 with 对象遮蔽（with 对象环境记录在函数环境之内）。
         // 继承形态保持单对象（环境层最内）。
-        // partition 首元素为谓词真侧：作用域下标高于 own_scope_floor 的是块级条目。
+        // partition 首元素为谓词真侧：块环境条目入块对象，帧环境条目留环境对象。
         let (block_entries, frame_entries): (Vec<_>, Vec<_>) = if chain_inner {
             entries
                 .into_iter()
-                .partition(|(_, _, _, _, _, _, _, scope_idx)| *scope_idx > ctx.bindings.own_scope_floor)
+                .partition(|(_, _, _, _, _, _, _, env)| ctx.is_block_env(*env))
         } else {
             (Vec::new(), entries)
         };
@@ -1041,43 +1031,43 @@ impl Emitter {
     fn emit_nested_eval_env(
         &self, dst_reg: u32, e1_reg: u32, ctx: &mut CompileCtx,
     ) -> Result<EvalEnvMaterialized, CompileError> {
-        let bindings = ctx.scopes.symbols.collect_visible_bindings();
+        let bindings = ctx.scopes.symbols.collect_visible_bindings_with_env();
         // 本帧词法名与 E1 既有名集的并集素材：内层 eval 的撞词法检查须同时看到调用方
         // 绑定（E1 既有属性）与外层 eval 代码自身的 let/const。eval 帧无继承条目，
-        // 作用域 0 的词法绑定即外层 eval 代码的自顶层声明，收集不按作用域过滤；
+        // 词法族绑定即外层 eval 代码的自顶层声明，收集不按环境过滤；
         // 合成形参名与隐式全局槽排除。
         let mut frame_lexical: Vec<String> = bindings
             .iter()
-            .filter(|(name, binding, _)| {
-                binding.lexical
+            .filter(|(name, binding, _, _)| {
+                binding.decl == BindingDecl::Lexical
                     && !ctx.is_implicit_global_reg(binding.reg)
                     && Some(name.as_str()) != ctx.eval_env_param.as_deref()
             })
-            .map(|(name, _, _)| name.clone())
+            .map(|(name, _, _, _)| name.clone())
             .collect();
         frame_lexical.sort();
         frame_lexical.dedup();
         // 嵌套删除保护并入名集：eval 帧自有绑定中 node 上下文槽等价者（词法、cell
-        // 承载、块级）并入 E1 的 @@eval_no_del 名集——内层 eval delete 命中时
+        // 承载、块环境）并入 E1 的 @@eval_no_del 名集——内层 eval delete 命中时
         // 空操作返回 false 且属性保留。帧级 var/函数（varEnv 形态）不并入，
         // delete 照常探针全局属性（node 对 eval 自有 var 声明判可删）。
         let mut nested_no_del: Vec<String> = bindings
             .iter()
-            .filter(|(_, binding, scope_idx)| {
-                binding.lexical || binding.cell_idx.is_some() || *scope_idx > ctx.bindings.own_scope_floor
+            .filter(|(_, binding, _, env)| {
+                binding.decl == BindingDecl::Lexical || binding.cell_idx.is_some() || ctx.is_block_env(*env)
             })
-            .filter(|(name, _, _)| Some(name.as_str()) != ctx.eval_env_param.as_deref())
-            .map(|(name, _, _)| name.clone())
+            .filter(|(name, _, _, _)| Some(name.as_str()) != ctx.eval_env_param.as_deref())
+            .map(|(name, _, _, _)| name.clone())
             .collect();
         nested_no_del.sort();
         nested_no_del.dedup();
-        let mut entries: Vec<(String, u32, bool, bool, Option<u8>, usize)> = bindings
+        let mut entries: Vec<(String, u32, bool, bool, Option<u8>, EnvRecordId)> = bindings
             .into_iter()
-            .filter(|(name, _, _)| Some(name.as_str()) != ctx.eval_env_param.as_deref())
-            .filter(|(name, _, _)| Some(name.as_str()) != ctx.eval_with_chain_param.as_deref())
-            .filter(|(_, binding, _)| !ctx.is_implicit_global_reg(binding.reg))
-            .map(|(name, binding, scope_idx)| {
-                (name, binding.reg, binding.initialized, binding.is_const, binding.cell_idx, scope_idx)
+            .filter(|(name, _, _, _)| Some(name.as_str()) != ctx.eval_env_param.as_deref())
+            .filter(|(name, _, _, _)| Some(name.as_str()) != ctx.eval_with_chain_param.as_deref())
+            .filter(|(_, binding, _, _)| !ctx.is_implicit_global_reg(binding.reg))
+            .map(|(name, binding, _, env)| {
+                (name, binding.reg, binding.initialized, binding.is_const, binding.cell_idx, env)
             })
             .collect();
         entries.sort_by(|a, b| a.0.cmp(&b.0));
@@ -1089,12 +1079,12 @@ impl Emitter {
         let e1_own_with = ctx.control_flow.with_stack[..scan_end]
             .iter()
             .any(|(_, src, _, depth)| matches!(src, WithSrc::Frame { .. }) && *depth >= 1);
-        // 链内形态块级拆分：E1 块级绑定（作用域下标 > own_scope_floor，eval 脚本帧
-        // 为 0）物化进块对象（内层 eval 的最内层），E1 对象继续承载全部声明刷新与
+        // 链内形态块级拆分：E1 块环境绑定物化进块对象（内层 eval 的最内层），
+        // E1 对象继续承载全部声明刷新与
         // 调用方快照（帧级解析与撞词法检查的既有消费面不变）。
-        let block_source: Vec<(String, u32, bool, bool, Option<u8>, usize)> = entries
+        let block_source: Vec<(String, u32, bool, bool, Option<u8>, EnvRecordId)> = entries
             .iter()
-            .filter(|(_, _, _, _, _, scope_idx)| *scope_idx > ctx.bindings.own_scope_floor)
+            .filter(|(_, _, _, _, _, env)| ctx.is_block_env(*env))
             .cloned()
             .collect();
 

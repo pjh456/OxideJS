@@ -1,8 +1,8 @@
 //! 环境记录描述：作用域环境 ID、种类、父链与绑定声明种类。
 //!
 //! 纯静态描述：`CompileCtx` 持有环境记录表，作用域压弹时同步分配/弹出记录，
-//! `SymbolTable` 的 Scope 与 Binding 挂环境 ID。捕获分析与 eval 预扫描后续按
-//! 环境层级消费本描述，发射路径不读本模块。
+//! `SymbolTable` 的 Scope 与 Binding 挂环境 ID。捕获分析、eval 预扫描与直接
+//! eval 物化按环境层级消费本描述。
 
 use oxide_parser::VariableDeclarationKind;
 

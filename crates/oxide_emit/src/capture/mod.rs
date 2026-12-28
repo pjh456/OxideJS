@@ -31,7 +31,6 @@ pub(crate) struct CaptureEnv {
     /// 帧环境种类：程序帧 Global、模块帧 Module、函数帧 Function。
     pub frame: EnvKind,
     /// 父环境链，自内向外不含自身；无父环境时为空。
-    #[allow(dead_code)] // A3 物化点消费。
     pub parents: Vec<EnvRecordId>,
 }
 

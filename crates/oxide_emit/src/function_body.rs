@@ -578,6 +578,7 @@ impl Emitter {
                     initialized: binding.initialized,
                     is_const: binding.is_const,
                     lexical: binding.lexical,
+                    inherited: true,
                     predeclared: false,
                     // 父层 cell 索引在子帧无效：子帧经 upvalue 路径访问父捕获
                     // 绑定，不复制索引（复制会让解析点误发子帧 cell 表读）。
@@ -608,6 +609,7 @@ impl Emitter {
                             initialized: binding.initialized,
                             is_const: binding.is_const,
                             lexical: binding.lexical,
+                            inherited: true,
                             predeclared: false,
                             cell_idx: None,
                             non_writable: binding.non_writable,
@@ -637,6 +639,7 @@ impl Emitter {
                         initialized: binding.initialized,
                         is_const: binding.is_const,
                         lexical: binding.lexical,
+                        inherited: true,
                         predeclared: false,
                         cell_idx: None,
                         non_writable: binding.non_writable,
@@ -686,6 +689,7 @@ impl Emitter {
                     is_const: true,
                     // 类 this 自绑定非用户词法声明，不置位。
                     lexical: false,
+                    inherited: false,
                     predeclared: false,
                     cell_idx: None,
                     non_writable: false,
@@ -961,6 +965,7 @@ impl Emitter {
         param_eval_injected: &HashSet<String>, is_block_function: bool,
     ) -> Result<u32, CompileError> {
         ctx.push_scope_with_kind(ScopeKind::FunctionScope);
+        ctx.frame_env = ctx.scopes.symbols.current_env();
         // 本帧自声明下标下界：函数作用域下标。继承拷贝与内置镜像槽恒在作用域 0，
         // 低于此下界，据此排除出自声明判定（with 内部判定按对象层区间分流）。
         ctx.bindings.own_scope_floor = ctx.scopes.symbols.scopes.len() - 1;
@@ -1068,6 +1073,7 @@ impl Emitter {
                         initialized: true,
                         is_const: false,
                         lexical: false,
+                        inherited: false,
                         predeclared: false,
                         cell_idx: None,
                         non_writable: ctx.is_strict || !is_block_function,

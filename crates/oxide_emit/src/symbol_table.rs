@@ -33,6 +33,8 @@ pub(crate) struct Binding {
     /// 顶层词法绑定遮蔽同名全局属性，写不落全局对象（var/隐式全局/镜像占位
     /// 不置位，其值存储本就是全局对象属性）。
     pub(crate) lexical: bool,
+    /// 继承拷贝标志：父帧绑定复制进子帧作用域 0 时置位，子帧自声明为假。
+    pub(crate) inherited: bool,
     /// 由块/函数级预声明（TDZ 占位）创建，声明点据此复用槽位。
     /// 非预声明的同名绑定（如同 scope 的参数/var）不计，避免误复用。
     pub(crate) predeclared: bool,
@@ -149,6 +151,7 @@ impl SymbolTable {
                 initialized: false,
                 is_const: matches!(kind, VariableDeclarationKind::Const),
                 lexical: !matches!(kind, VariableDeclarationKind::Var),
+                inherited: false,
                 predeclared: false,
                 cell_idx: None,
                 non_writable: false,
@@ -194,7 +197,6 @@ impl SymbolTable {
 
     /// 收集可见绑定并携带所在作用域的环境记录 ID，遮蔽判定与
     /// `collect_visible_bindings` 相同。
-    #[allow(dead_code)]
     pub(crate) fn collect_visible_bindings_with_env(&self) -> Vec<(String, &Binding, usize, EnvRecordId)> {
         self.collect_visible_bindings()
             .into_iter()
@@ -259,6 +261,7 @@ impl SymbolTable {
                 initialized: true,
                 is_const: false,
                 lexical: false,
+                inherited: false,
                 predeclared: false,
                 cell_idx: None,
                 non_writable: false,
@@ -319,6 +322,7 @@ impl SymbolTable {
                 initialized: true,
                 is_const: matches!(kind, VariableDeclarationKind::Const),
                 lexical: !matches!(kind, VariableDeclarationKind::Var),
+                inherited: false,
                 predeclared: false,
                 cell_idx: None,
                 non_writable: false,
@@ -337,6 +341,7 @@ impl SymbolTable {
             initialized: true,
             is_const: false,
             lexical: false,
+            inherited: false,
             predeclared: false,
             cell_idx: None,
             non_writable: false,
@@ -370,6 +375,7 @@ impl SymbolTable {
                 initialized: false,
                 is_const: matches!(kind, VariableDeclarationKind::Const),
                 lexical: !matches!(kind, VariableDeclarationKind::Var),
+                inherited: false,
                 predeclared: true,
                 cell_idx: None,
                 non_writable: false,
@@ -439,6 +445,7 @@ impl SymbolTable {
                 is_const: true,
                 // 导入绑定是模块作用域词法（const）绑定，同 let/const 置位。
                 lexical: true,
+                inherited: false,
                 predeclared: false,
                 cell_idx: None,
                 non_writable: false,

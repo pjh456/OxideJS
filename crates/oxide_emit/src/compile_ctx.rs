@@ -56,6 +56,8 @@ pub struct CompileCtx {
     pub(crate) reserved_reg_start: u32,
     pub(crate) labels: LabelCtx,
     pub(crate) scopes: ScopeCtx,
+    /// 本帧帧环境记录 ID：脚本帧为根环境，函数帧为函数作用域环境。
+    pub(crate) frame_env: EnvRecordId,
     /// 环境记录表：随作用域压弹同步分配/弹出，0 号恒为全局环境。
     pub(crate) env_records: EnvRecordTable,
     pub(crate) nested: Vec<IRFunction>,
@@ -259,6 +261,7 @@ impl CompileCtx {
                 private_brand_id: None,
                 next_private_name_id: 1,
             },
+            frame_env: EnvRecordId::ROOT,
             env_records: EnvRecordTable::new(),
             nested: Vec::new(),
             enclosing_this_reg: 254, // conventional this register at top level
@@ -398,6 +401,26 @@ impl CompileCtx {
     /// 环境父链，自内向外含自身。
     pub(crate) fn env_chain(&self, env: EnvRecordId) -> impl Iterator<Item = EnvRecordId> + '_ {
         self.env_records.walk(env)
+    }
+
+    /// 本帧帧环境记录 ID。
+    pub(crate) fn frame_env(&self) -> EnvRecordId {
+        self.frame_env
+    }
+
+    /// 环境记录种类；下标越界回退全局环境。
+    pub(crate) fn env_kind(&self, env: EnvRecordId) -> EnvKind {
+        self.env_records.kind_of(env).unwrap_or(EnvKind::Global)
+    }
+
+    /// 给定环境是否为本帧帧环境。
+    pub(crate) fn is_frame_env(&self, env: EnvRecordId) -> bool {
+        env == self.frame_env
+    }
+
+    /// 给定环境是否为块环境。
+    pub(crate) fn is_block_env(&self, env: EnvRecordId) -> bool {
+        matches!(self.env_kind(env), EnvKind::Block)
     }
 
     pub(crate) fn declare(&mut self, name: &str, reg: u32, kind: VariableDeclarationKind) -> Result<(), CompileError> {

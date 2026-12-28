@@ -367,6 +367,7 @@ impl Emitter {
     ) -> Result<IRFunction, CompileError> {
         emit_debug!("emit_program: {} stmts", program.body.len());
         let mut ctx = CompileCtx::new();
+        ctx.frame_env = ctx.scopes.symbols.current_env();
         // 脚本顶层：var/function 声明需落到全局对象，let/const/class 不进全局。
         ctx.is_global_scope = true;
         ctx.repl_persist = repl_persist;

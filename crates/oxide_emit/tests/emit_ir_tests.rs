@@ -845,6 +845,58 @@ fn direct_eval_env_excludes_inherited_top_level_lexical() {
     assert!(keys.contains("local_excl_lex"), "函数自身词法绑定照常进环境对象，got: {keys:?}");
 }
 
+/// 链内形态按环境种类拆分：函数环境条目进环境对象，块环境条目进块对象。
+#[test]
+fn direct_eval_env_splits_frame_and_block_by_env_kind() {
+    let ir = emit_ir("function f(){ var fv=1; with({q:1}){ let bl=2; eval(\"\"); } }");
+    let f = &ir.nested[0];
+    let key_sets: Vec<HashSet<String>> = f
+        .insts
+        .iter()
+        .filter(|i| i.op == OpCode::NEW_OBJECT && !i.ext.is_empty())
+        .map(|i| {
+            i.ext
+                .iter()
+                .map(|&k| match &f.constants[k as usize] {
+                    Constant::String(s) => s.clone(),
+                    other => panic!("env key is not a string: {other:?}"),
+                })
+                .collect()
+        })
+        .collect();
+    assert!(
+        key_sets.iter().any(|keys| keys.contains("fv")),
+        "帧环境对象应含函数 var，got: {key_sets:?}"
+    );
+    assert!(
+        key_sets.iter().any(|keys| keys.contains("bl")),
+        "块环境对象应含块级 let，got: {key_sets:?}"
+    );
+    assert!(key_sets.iter().any(|keys| keys.contains("q")), "with 对象应在指令流中，got: {key_sets:?}");
+}
+
+/// eval 脚本帧的根环境自声明进调用方环境对象，与宿主脚本根排除相对。
+#[test]
+fn direct_eval_env_keeps_eval_script_frame_lexical() {
+    let alloc = oxide_parser::Allocator::default();
+    let program = oxide_parser::parse(&alloc, "let a_eval_script=1; eval(\"a_eval_script\");").unwrap();
+    let ir = Emitter::new().emit_program(&program, false, true, false).unwrap();
+    let env = ir
+        .insts
+        .iter()
+        .find(|i| i.op == OpCode::NEW_OBJECT && !i.ext.is_empty())
+        .expect("eval 脚本帧环境对象 NEW_OBJECT");
+    let keys: HashSet<String> = env
+        .ext
+        .iter()
+        .map(|&k| match &ir.constants[k as usize] {
+            Constant::String(s) => s.clone(),
+            other => panic!("env key is not a string: {other:?}"),
+        })
+        .collect();
+    assert!(keys.contains("a_eval_script"), "eval 脚本帧根环境词法应进环境对象，got: {keys:?}");
+}
+
 // ── 预声明占位未初始化标记位 ──
 // STORE_GLOBAL_LEX ext 字第 16 位：预声明占位写带此位（运行期登记未初始化），
 // 声明点与赋值的普通镜像写不带（运行期移除登记，绑定就此初始化）。
