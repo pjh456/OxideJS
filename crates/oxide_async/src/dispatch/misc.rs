@@ -4,6 +4,7 @@ use oxide_builtins_core::{function::bound_state_values, proxy::proxy_state_ref};
 use oxide_bytecode::opcode;
 use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
 use oxide_runtime_api as coercion;
+use oxide_runtime_api::HostErrors;
 use oxide_types::arguments_map::ArgumentsMapState;
 use oxide_types::error::VmError;
 use oxide_types::mem::P;
@@ -454,21 +455,22 @@ impl Vm {
         Ok(false)
     }
 
-    /// 顶帧起向外找 this 归属帧：derived 构造器帧按 super_called 判定未初始化；
-    /// 箭头帧借用外层 this，继续外推；其余帧（普通函数、构造器）自有 this，终止。
+    /// 顶帧起向外找 this 归属帧：箭头帧借用外层 this，继续外推；derived 构造器帧
+    /// 按 super_called 判定未初始化；其余帧（普通函数、构造器）自有 this，终止。
     fn this_binding_uninitialized(&self) -> bool {
         for frame in self.frames.iter().rev() {
-            if frame.is_derived_constructor {
-                return !frame.super_called;
-            }
             let borrowed = if frame.callee.is_object() {
                 unsafe { (*frame.callee.as_js_object_ptr()).is_arrow() }
             } else {
                 false
             };
-            if !borrowed {
-                return false;
+            if borrowed {
+                continue;
             }
+            if frame.is_derived_constructor {
+                return !frame.super_called;
+            }
+            return false;
         }
         false
     }
@@ -831,20 +833,28 @@ impl Vm {
 
         // sloppy 函数：own caller/arguments 数据属性（ES5 遗留，node 行为）——
         // caller = 调用方函数（帧栈次顶帧 callee），arguments = 本对象。strict
-        // 函数无 own caller/arguments，经原型链解析到 FP 受限访问器（访问即抛）。
-        if !strict && callee.is_object() {
+        // 函数与受限函数（箭头、生成器/异步/异步生成器）无 own caller/arguments，
+        // 经原型链解析到 FP 受限访问器（访问即抛）。
+        if !strict && callee.is_object() && !self.function_is_restricted(unsafe { &*callee.as_js_object_ptr() })? {
             // 调用方帧取次顶帧；inline 回调只压了被调函数一帧时，调用方是
             // inline 目标函数，不能越过 inline_frames_base 取外层帧。
             // 次顶帧（或 inline 目标）是严格 eval 函数时，调用方写 null（V8 口径：
-            // 严格 eval 帧调用方为 null）。
+            // 严格 eval 帧调用方为 null）；严格 JS 函数调用方写 undefined（V8 口径：
+            // own caller 不得是严格函数对象）。native 调用方无子模块，原样写函数。
             let raw_caller = if self.frames.len() > self.inline_frames_base + 1 {
                 self.frames[self.frames.len() - 2].callee
             } else {
                 self.inline_callee.unwrap_or(JsValue::undefined())
             };
-            let caller = if raw_caller.is_object() && unsafe { &*raw_caller.as_js_object_ptr() }.is_eval_strict_marker()
-            {
-                JsValue::null()
+            let caller = if raw_caller.is_object() {
+                let caller_obj = unsafe { &*raw_caller.as_js_object_ptr() };
+                if caller_obj.is_eval_strict_marker() {
+                    JsValue::null()
+                } else if self.callee_module(caller_obj).is_some_and(|m| m.is_strict) {
+                    JsValue::undefined()
+                } else {
+                    raw_caller
+                }
             } else {
                 raw_caller
             };

@@ -243,6 +243,9 @@ impl SessionGc {
         }
         Self::process_edge(obj.proto(), stack, live_strings, live_bigints);
         Self::process_edge(obj.captured_this(), stack, live_strings, live_bigints);
+        Self::process_edge(obj.captured_new_target(), stack, live_strings, live_bigints);
+        Self::process_edge(obj.arrow_super_ctor(), stack, live_strings, live_bigints);
+        Self::process_edge(obj.arrow_derived_this(), stack, live_strings, live_bigints);
         Self::process_edge(obj.home_object(), stack, live_strings, live_bigints);
         Self::process_edge(obj.boxed_value(), stack, live_strings, live_bigints);
         // native 载荷家族边：单点分类 + 家族表函数引用驱动，

@@ -393,6 +393,30 @@ impl Vm {
                 }
             }
         }
+        // 箭头函数创建期捕获 new.target 与 derived 构造器 super 上下文：
+        // new.target 取当前帧 regs[255]；外层帧是 derived 构造器时，super
+        // 构造器取外层构造器 [[GetPrototypeOf]]，派生 this 取外层帧
+        // constructed_this。super_called 每次箭头调用 fresh，不在捕获内。
+        if is_arrow {
+            let func_obj = unsafe { &mut *result.as_js_object_ptr() };
+            func_obj.set_captured_new_target(self.regs[255]);
+            let derived = self
+                .frames
+                .last()
+                .map(|f| (f.is_derived_constructor, f.constructed_this, f.frame_id, f.super_called))
+                .unwrap_or((false, JsValue::undefined(), 0, false));
+            if derived.0 {
+                if let Some(callee) = self.current_callee() {
+                    if callee.is_object() {
+                        let super_ctor = self.get_prototype_of(unsafe { &*callee.as_js_object_ptr() })?;
+                        func_obj.set_arrow_super_ctor(super_ctor);
+                        func_obj.set_arrow_derived_this(derived.1);
+                        func_obj.set_arrow_super_frame_id(derived.2);
+                        func_obj.set_arrow_this_init(derived.3);
+                    }
+                }
+            }
+        }
         // 函数名推断：emit 端在变量声明/对象属性赋值点设置 function_name。
         let func_obj = unsafe { &mut *result.as_js_object_ptr() };
         let length_si = self.length_si;
@@ -896,8 +920,13 @@ impl Vm {
         }
         let callee_obj = unsafe { &*callee.as_js_object_ptr() };
         // super 构造器取当前帧 callee 的 [[GetPrototypeOf]]（规范 10.2.11 面）：
-        // 代理函数对象经 getPrototypeOf trap 取基。
-        let super_ctor = self.get_prototype_of(callee_obj)?;
+        // 代理函数对象经 getPrototypeOf trap 取基。箭头函数取创建期捕获的
+        // super 构造器（外层 derived 构造器的原型）。
+        let super_ctor = if callee_obj.is_arrow() && callee_obj.arrow_super_ctor().is_object() {
+            callee_obj.arrow_super_ctor()
+        } else {
+            self.get_prototype_of(callee_obj)?
+        };
         if !super_ctor.is_object() {
             self.raise_error_kind("TypeError", "super constructor is not an object")?;
             return Ok(true);
@@ -942,6 +971,9 @@ impl Vm {
                     self.regs[254] = instance;
                     self.regs[rd] = self.regs[254];
                     self.mark_super_called();
+                    if self.arrow_super_post_call()? {
+                        return Ok(true);
+                    }
                 }
                 Err(_) => {
                     let exc = self
@@ -1007,6 +1039,36 @@ impl Vm {
                 frame.super_called = true;
             }
         }
+    }
+
+    /// 箭头函数 super() 完成后的收尾：super_called 传播到所属外层 derived 帧
+    /// （按创建期捕获的 frame_id）；创建时外层 this 已初始化则 BindThisValue
+    /// 抛 ReferenceError。返回 true 表示已抛错。
+    pub fn arrow_super_post_call(&mut self) -> Result<bool, VmError> {
+        let ctx = self.frames.last().and_then(|f| {
+            if f.callee.is_object() {
+                let o = unsafe { &*f.callee.as_js_object_ptr() };
+                if o.is_arrow() {
+                    Some((o.arrow_super_frame_id(), o.arrow_this_init()))
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        });
+        if let Some((frame_id, this_init)) = ctx {
+            if frame_id != 0 {
+                if let Some(parent) = self.frames.iter_mut().rev().find(|f| f.frame_id == frame_id) {
+                    parent.super_called = true;
+                }
+            }
+            if this_init {
+                self.raise_error_kind("ReferenceError", "super() called after this binding initialized")?;
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     pub fn dispatch_super_get_prop(&mut self, rd: usize, a: usize, b: usize) -> Result<bool, VmError> {
@@ -1412,8 +1474,13 @@ impl Vm {
         }
         let callee_obj = unsafe { &*callee.as_js_object_ptr() };
         // super 构造器取当前帧 callee 的 [[GetPrototypeOf]]（规范 10.2.11 面）：
-        // 代理函数对象经 getPrototypeOf trap 取基。
-        let super_ctor = self.get_prototype_of(callee_obj)?;
+        // 代理函数对象经 getPrototypeOf trap 取基。箭头函数取创建期捕获的
+        // super 构造器（外层 derived 构造器的原型）。
+        let super_ctor = if callee_obj.is_arrow() && callee_obj.arrow_super_ctor().is_object() {
+            callee_obj.arrow_super_ctor()
+        } else {
+            self.get_prototype_of(callee_obj)?
+        };
         if !super_ctor.is_object() {
             self.raise_error_kind("TypeError", "super constructor is not an object")?;
             return Ok(true);
@@ -1458,6 +1525,9 @@ impl Vm {
                     self.regs[254] = instance;
                     self.regs[rd] = instance;
                     self.mark_super_called();
+                    if self.arrow_super_post_call()? {
+                        return Ok(true);
+                    }
                 }
                 Err(_) => {
                     let exc = self

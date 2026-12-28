@@ -346,7 +346,7 @@ impl Vm {
         } else {
             oxide_runtime_api::to_object(this_value, self)?
         };
-        self.regs[255] = construct.new_target;
+        self.regs[255] = if sub_is_arrow { obj.captured_new_target() } else { construct.new_target };
 
         self.saved_bytecode_stack.push(std::mem::take(&mut self.bytecode));
         self.saved_immutables_stack.push(self.active_immutables);
@@ -385,9 +385,23 @@ impl Vm {
             callee,
             arguments_obj: JsValue::undefined(),
             construct_result_reg: construct.result_reg,
-            constructed_this: construct.constructed_this.unwrap_or(JsValue::undefined()),
-            has_constructed_this: construct.constructed_this.is_some(),
-            is_derived_constructor: obj.is_derived_constructor(),
+            // 箭头函数带 derived super 上下文时，派生 this 与构造器标志取创建期
+            // 捕获值；其余按本次构造参数。
+            constructed_this: if sub_is_arrow && obj.arrow_super_ctor().is_object() {
+                obj.arrow_derived_this()
+            } else {
+                construct.constructed_this.unwrap_or(JsValue::undefined())
+            },
+            has_constructed_this: if sub_is_arrow {
+                obj.arrow_super_ctor().is_object()
+            } else {
+                construct.constructed_this.is_some()
+            },
+            is_derived_constructor: if sub_is_arrow {
+                obj.arrow_super_ctor().is_object()
+            } else {
+                obj.is_derived_constructor()
+            },
             super_called: false,
             strict: sub_is_strict,
             continuation,

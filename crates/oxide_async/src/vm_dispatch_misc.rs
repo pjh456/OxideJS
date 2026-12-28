@@ -1601,6 +1601,21 @@ impl Vm {
             assignments.push((si, val));
         }
 
+        // symbol 键（CopyDataProperties 含可枚举 symbol 自有属性）：排在字符串键后，
+        // 按插入序。
+        let sym_keys = oxide_builtins_core::object::walk_own_symbol_keys(self, src_obj);
+        for (si, pos) in sym_keys {
+            let enumerable = src_obj
+                .prop_meta_at(pos)
+                .map(|m| m.attributes.enumerable())
+                .unwrap_or(PropAttributes::DEFAULT_DATA.enumerable());
+            if !enumerable {
+                continue;
+            }
+            let val = PropOps::ordinary_get(self, src_obj, si, src)?;
+            assignments.push((si, val));
+        }
+
         // 提交：覆盖目标已有同名属性（从左到右求值，后展开者胜）。
         let target = unsafe { &mut *target_val.as_js_object_ptr() };
         for (si, val) in assignments {

@@ -622,9 +622,12 @@ impl oxide_runtime_api::HostErrors for Vm {
         self.callee_module(obj).map(|m| m.is_strict).unwrap_or(true)
     }
     fn function_is_restricted(&mut self, obj: &JsObject) -> Result<bool, VmError> {
-        // 严格函数对象，或 [[Prototype]] 为三个动态函数原型之一（生成器 /
+        // 严格函数对象、箭头函数，或 [[Prototype]] 为三个动态函数原型之一（生成器 /
         // 异步 / 异步生成器函数）：caller/arguments 访问一律受限。原型经
         // [[GetPrototypeOf]] 路由取（代理函数对象经 getPrototypeOf trap）。
+        if obj.is_arrow() {
+            return Ok(true);
+        }
         if self.function_is_strict(obj) {
             return Ok(true);
         }

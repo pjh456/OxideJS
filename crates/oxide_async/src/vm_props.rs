@@ -164,9 +164,10 @@ impl Vm {
                 }
                 return Ok(value);
             }
-            // sloppy 函数无 own caller（从未调用）返回 null；严格函数落到原型链上的
-            // Function.prototype 受限访问器抛 TypeError。
-            if obj.is_function() && prop_name_si == self.perm_intern("caller") && !self.function_is_strict(obj) {
+            // 从未调用的受限函数（严格、箭头、生成器/异步/异步生成器）落到原型链上
+            // Function.prototype 的受限访问器抛 TypeError；其余 sloppy 函数无 own
+            // caller 返回 null。
+            if obj.is_function() && prop_name_si == self.perm_intern("caller") && !self.function_is_restricted(obj)? {
                 return Ok(JsValue::null());
             }
             if depth >= MAX_PROTO_CHAIN_DEPTH {

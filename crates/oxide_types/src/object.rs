@@ -128,6 +128,18 @@ pub struct JsObject {
     /// 调用期与 sub_module_index 配对解析（跨 run 换表后按创建期代际仍命中原表）。
     table_gen: u32,
     captured_this: JsValue,
+    /// 箭头函数创建期捕获的 new.target（regs[255]），压帧时恢复词法值。
+    captured_new_target: JsValue,
+    /// derived 构造器内箭头函数捕获的 super 构造器（外层构造器 [[GetPrototypeOf]]）。
+    arrow_super_ctor: JsValue,
+    /// derived 构造器内箭头函数捕获的派生 this（外层帧 constructed_this）。
+    arrow_derived_this: JsValue,
+    /// 箭头函数 super 上下文所属外层帧的 frame_id（0 = 无），super() 完成后
+    /// 向外层 derived 帧传播 super_called。
+    arrow_super_frame_id: u64,
+    /// 箭头函数创建时外层 this 已初始化（外层 super_called 为真）：super()
+    /// 完成后 BindThisValue 抛 ReferenceError。
+    arrow_this_init: bool,
     home_object: JsValue,
     /// 装箱基元对象（Number/String/Boolean/Symbol 盒与 BigInt 包装）的被包
     /// 基元载荷：构造期直接写入本字段，不占用命名属性区——属性区存储位与
@@ -491,6 +503,11 @@ impl JsObject {
             sub_module_index: 0,
             table_gen: 0,
             captured_this: JsValue::undefined(),
+            captured_new_target: JsValue::undefined(),
+            arrow_super_ctor: JsValue::undefined(),
+            arrow_derived_this: JsValue::undefined(),
+            arrow_super_frame_id: 0,
+            arrow_this_init: false,
             home_object: JsValue::undefined(),
             boxed_value: JsValue::undefined(),
             regexp_source: JsValue::undefined(),
@@ -521,6 +538,11 @@ impl JsObject {
             sub_module_index: 0,
             table_gen: 0,
             captured_this: JsValue::undefined(),
+            captured_new_target: JsValue::undefined(),
+            arrow_super_ctor: JsValue::undefined(),
+            arrow_derived_this: JsValue::undefined(),
+            arrow_super_frame_id: 0,
+            arrow_this_init: false,
             home_object: JsValue::undefined(),
             boxed_value: JsValue::undefined(),
             regexp_source: JsValue::undefined(),
@@ -959,6 +981,56 @@ impl JsObject {
     /// 设置箭头函数捕获的词法 `this`。
     pub fn set_captured_this(&mut self, v: JsValue) {
         self.captured_this = v;
+    }
+
+    /// 箭头函数创建期捕获的 new.target。
+    pub fn captured_new_target(&self) -> JsValue {
+        self.captured_new_target
+    }
+
+    /// 设置箭头函数捕获的 new.target。
+    pub fn set_captured_new_target(&mut self, v: JsValue) {
+        self.captured_new_target = v;
+    }
+
+    /// derived 构造器内箭头函数捕获的 super 构造器。
+    pub fn arrow_super_ctor(&self) -> JsValue {
+        self.arrow_super_ctor
+    }
+
+    /// 设置箭头函数捕获的 super 构造器。
+    pub fn set_arrow_super_ctor(&mut self, v: JsValue) {
+        self.arrow_super_ctor = v;
+    }
+
+    /// derived 构造器内箭头函数捕获的派生 this。
+    pub fn arrow_derived_this(&self) -> JsValue {
+        self.arrow_derived_this
+    }
+
+    /// 设置箭头函数捕获的派生 this。
+    pub fn set_arrow_derived_this(&mut self, v: JsValue) {
+        self.arrow_derived_this = v;
+    }
+
+    /// 箭头函数 super 上下文所属外层帧的 frame_id。
+    pub fn arrow_super_frame_id(&self) -> u64 {
+        self.arrow_super_frame_id
+    }
+
+    /// 设置箭头函数 super 上下文所属外层帧的 frame_id。
+    pub fn set_arrow_super_frame_id(&mut self, v: u64) {
+        self.arrow_super_frame_id = v;
+    }
+
+    /// 箭头函数创建时外层 this 是否已初始化。
+    pub fn arrow_this_init(&self) -> bool {
+        self.arrow_this_init
+    }
+
+    /// 设置箭头函数创建时外层 this 是否已初始化。
+    pub fn set_arrow_this_init(&mut self, v: bool) {
+        self.arrow_this_init = v;
     }
 
     /// 类构造函数标志（header bit 27）。

@@ -1249,6 +1249,9 @@ impl Vm {
                         caller.super_called = true;
                     }
                 }
+                if self.arrow_super_post_call()? {
+                    return Ok(None);
+                }
             }
             // 生成器/异步/构造内嵌 dispatch：帧全部弹出后把结果交付恢复方，而非继续执行。
             // 三个调度标志经 InlineSyncState 在 state-swap 边界清零（嵌套内联调用不继承

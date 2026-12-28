@@ -1,6 +1,7 @@
 //! Function caller 遗留访问语义：严格调用方进入 sloppy callee 后，callee 的
 //! own caller 数据属性读取抛 TypeError。严格 eval 帧调用方写 null，native 调用方
-//! 不抛错，从未调用的 sloppy 函数读 caller 返回 null。
+//! 不抛错，从未调用的 sloppy 函数读 caller 返回 null。箭头函数与生成器函数
+//! 的 caller/arguments 恒受限，无 own 属性，读写抛 TypeError。
 
 use crate::support;
 
@@ -61,5 +62,33 @@ fn getter_reads_never_called_caller_null() {
     assert_eq!(
         eval("function g(){}; var o = { get c(){ return g.caller === null; } }; [1].forEach(function(){ o.c; }); o.c"),
         "true"
+    );
+}
+
+#[test]
+fn arrow_caller_arguments_restricted() {
+    // 箭头函数无 own caller/arguments：读写都经 Function.prototype 受限访问器，
+    // 从未调用也抛 TypeError。
+    assert_eq!(
+        eval(
+            "var a = () => 1; var r = a.hasOwnProperty('caller') ? 'own' : 'noown';\
+             try { a.caller } catch (e) { r += e instanceof TypeError ? '/throws' : e.name }\
+             try { a.arguments = 1 } catch (e) { r += '/setthrows' } r"
+        ),
+        "noown/throws/setthrows"
+    );
+}
+
+#[test]
+fn generator_caller_arguments_restricted() {
+    // sloppy 生成器函数（已调用过）也无 own caller/arguments：读经受限访问器抛错，
+    // 写同样抛错。
+    assert_eq!(
+        eval(
+            "function* g(){}; g(); var r = g.hasOwnProperty('caller') ? 'own' : 'noown';\
+             try { g.caller } catch (e) { r += e instanceof TypeError ? '/throws' : e.name }\
+             try { g.arguments = 1 } catch (e) { r += '/setthrows' } r"
+        ),
+        "noown/throws/setthrows"
     );
 }
