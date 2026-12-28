@@ -9,3 +9,4 @@ mod async_reason_identity_tests;
 mod async_tests;
 mod event_target_tests;
 mod exception_channel_tests;
+mod function_caller_tests;

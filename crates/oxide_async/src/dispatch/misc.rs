@@ -709,11 +709,13 @@ impl Vm {
         // caller = 调用方函数（帧栈次顶帧 callee），arguments = 本对象。strict
         // 函数无 own caller/arguments，经原型链解析到 FP 受限访问器（访问即抛）。
         if !strict && callee.is_object() {
-            let caller = self
-                .frames
-                .get(self.frames.len().saturating_sub(2))
-                .map(|f| f.callee)
-                .unwrap_or(JsValue::undefined());
+            // 调用方帧取次顶帧；inline 回调只压了被调函数一帧时，调用方是
+            // inline 目标函数，不能越过 inline_frames_base 取外层帧。
+            let caller = if self.frames.len() > self.inline_frames_base + 1 {
+                self.frames[self.frames.len() - 2].callee
+            } else {
+                self.inline_callee.unwrap_or(JsValue::undefined())
+            };
             let callee_obj = unsafe { &mut *callee.as_js_object_ptr() };
             let caller_si = self.kernel_core.perm_interner().intern("caller").0;
             let arguments_si = self.kernel_core.perm_interner().intern("arguments").0;

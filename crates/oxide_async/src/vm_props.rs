@@ -3,7 +3,7 @@ use crate::vm::{Vm, MAX_PROTO_CHAIN_DEPTH};
 use crate::PropOps;
 use oxide_kernel::shape_forge::EMPTY_SHAPE_ID;
 use oxide_runtime_api as coercion;
-use oxide_runtime_api::{HostCalls, HostKernel, HostProperties};
+use oxide_runtime_api::{HostCalls, HostErrors, HostKernel, HostProperties};
 use oxide_types::arguments_map::ArgumentsMapState;
 use oxide_types::error::VmError;
 use oxide_types::object::{JsObject, PropAttributes, PropMetaEntry};
@@ -147,7 +147,25 @@ impl Vm {
                         };
                     }
                 }
-                return Ok(obj.get_prop_at(pos));
+                let value = obj.get_prop_at(pos);
+                // ES5.1 15.3.5.4：sloppy 函数的 own caller 数据属性保存调用方函数。
+                // 调用方是严格函数时，本次 [[Get]] 抛 TypeError；原生函数按严格处理。
+                if obj.is_function() && prop_name_si == self.perm_intern("caller") && value.is_object() {
+                    let caller = unsafe { &*value.as_js_object_ptr() };
+                    let name_si = self.perm_intern("name");
+                    // 动态 eval 的帧函数不设 name/length，按非严格调用方处理。
+                    let named_function =
+                        caller.is_function() && PropOps::get_own_property_slot(self, caller, name_si).is_some();
+                    if named_function && self.function_is_strict(caller) {
+                        let msg = "function caller access from strict function";
+                        if self.native_call_depth == 0 {
+                            self.raise_error_kind("TypeError", msg)?;
+                            return Ok(JsValue::undefined());
+                        }
+                        return Err(self.error_message_text("TypeError", msg).into());
+                    }
+                }
+                return Ok(value);
             }
             if depth >= MAX_PROTO_CHAIN_DEPTH {
                 break;
