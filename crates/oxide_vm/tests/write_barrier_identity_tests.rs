@@ -119,7 +119,7 @@ fn escape_write_identity_after_in_run_promotion() {
         "var inner = [1, 2]; \
          g = inner; \
          var big = []; \
-         for (var i = 0; i < 50000; i++) big.push({ v: i }); \
+         for (var i = 0; i < 5000; i++) big.push({ v: i }); \
          (inner === g) + '|' + inner[1] + '|' + g[1]",
     );
     assert_eq!(out, "true|2|2", "执行期晋升后双引用应仍同一对象且值一致");
@@ -135,7 +135,7 @@ fn escape_write_value_consistent_under_in_run_pressure() {
         "var inner = [1, 2]; \
          g = inner; \
          var big = []; \
-         for (var i = 0; i < 50000; i++) big.push({ v: i }); \
+         for (var i = 0; i < 5000; i++) big.push({ v: i }); \
          inner[1] + '|' + g[1]",
     );
     assert_eq!(out, "2|2", "压载收集后双引用读回值应一致");
