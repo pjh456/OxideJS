@@ -69,11 +69,12 @@ fn sloppy_destructuring_undeclared_write_lands_on_global() {
     assert!(r.is_bool() && r.as_bool(), "解构未声明目标应落全局对象，实际 {:?}", r);
 }
 
-// ── 更新式赋值：未声明名 RMW 旧值 undefined，落全局 NaN（undefined + 1） ──
+// ── 更新式赋值：未声明名旧值读在引用解析步抛 ReferenceError（未解析引用不可
+// GetValue，与裸读及复合/逻辑赋值同），不物化全局 NaN ──
 #[test]
-fn sloppy_update_operator_undeclared_write_lands_on_global() {
-    let r = eval_many(&["z++", "Number.isNaN(globalThis.z)"]).unwrap();
-    assert!(r.is_bool() && r.as_bool(), "z++ 未声明写应落全局 NaN（undefined+1），实际 {:?}", r);
+fn sloppy_update_operator_undeclared_write_throws() {
+    let result = eval("z++");
+    assert_err_contains(result, "z is not defined");
 }
 
 // ── 复合赋值：未声明名旧值读在 lval 求值步抛 ReferenceError（未解析引用不可

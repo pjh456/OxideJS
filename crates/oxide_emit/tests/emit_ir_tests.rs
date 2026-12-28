@@ -1215,3 +1215,77 @@ fn for_lvalue_identifier_const_guard() {
     );
     assert_emission_stable(src, false);
 }
+
+/// B4 NaN 簇：顶层 var 后缀自增在嵌套闭包内用显式 ADD 算新值（非 INC_POST 双写 a 槽），
+/// 旧值读与 tier 写同名同槽；存活语义只记 rd def 的 INC_POST 在寄存器紧张时会错色，
+/// 旧值读成未初始化槽得 undefined，自增得 NaN。
+#[test]
+fn nested_closure_postfix_increment_explicit_add() {
+    let src = "var count = 0; function f() { count++; }";
+    let ir = emit_ir(src);
+    let f = find_fn_by_name(&ir, "f");
+    assert_eq!(count_op(&f.insts, OpCode::INC_POST), 0, "后缀自增不应再发 INC_POST");
+    assert!(count_op(&f.insts, OpCode::ADD) >= 1, "后缀自增应用显式 ADD 算新值");
+    assert!(count_op(&f.insts, OpCode::DEFINE_GLOBAL_PROP_C) >= 1, "tier 新值应落全局对象属性");
+    assert_emission_stable(src, false);
+}
+
+/// B4 putvalue lref：with 动态写的引用解析（WITH_HAS）先于 RHS 求值发射，
+/// RHS 副作用（delete）不改写已解析的引用基。
+#[test]
+fn with_write_lref_before_rhs() {
+    let src = "with({x: 1}) { x = (side(), 2); }";
+    let ir = emit_ir(src);
+    let with_has = ir.insts.iter().position(|i| i.op == OpCode::WITH_HAS).expect("WITH_HAS 应存在");
+    let call = ir
+        .insts
+        .iter()
+        .position(|i| i.op == OpCode::CALL || i.op == OpCode::CALL_NATIVE)
+        .expect("RHS side() 调用应存在");
+    assert!(with_has < call, "with 引用解析应先于 RHS 求值");
+    assert_emission_stable(src, false);
+}
+
+/// B4 with delete：with 写保留初始 obj_reg（WITH_HAS 命中对象），RHS delete 后写仍落
+/// 该对象（PUT_PROP_DYNAMIC），不回落静态作用域。
+#[test]
+fn with_write_keeps_initial_obj_reg_after_delete() {
+    let src = "var scope = {x: 1}; with (scope) { x = (delete scope.x, 2); }";
+    let ir = emit_ir(src);
+    let put = ir
+        .insts
+        .iter()
+        .position(|i| i.op == OpCode::SET_PROP_DYNAMIC)
+        .expect("with 命中写应发 SET_PROP_DYNAMIC");
+    let delete = ir
+        .insts
+        .iter()
+        .position(|i| i.op == OpCode::DELETE_PROP_STATIC || i.op == OpCode::DELETE_PROP_DYNAMIC)
+        .expect("RHS delete 应存在");
+    assert!(delete < put, "RHS delete 应先于 with 命中写");
+    assert_emission_stable(src, false);
+}
+
+/// B4 with 自增 putvalue：getter 读旧值可能删属性，自增在 GET_PROP_DYNAMIC 之后
+/// 复查 HasProperty（IN），复查为假时 strict 走抛错路径，与 PutValue 的 HasProperty
+/// 门同形（operator-x-postfix-increment-calls-putvalue-lhs-newvalue 簇）。
+#[test]
+fn with_update_rechecks_property_after_getter() {
+    let src = "with({get x(){delete this.x; return 2;}}) { x++; }";
+    let ir = emit_ir(src);
+    let get = ir
+        .insts
+        .iter()
+        .position(|i| i.op == OpCode::GET_PROP_DYNAMIC)
+        .expect("with 自增应发 GET_PROP_DYNAMIC 读旧值");
+    let recheck_abs = ir
+        .insts
+        .iter()
+        .enumerate()
+        .skip(get + 1)
+        .find(|(_, i)| i.op == OpCode::IN)
+        .map(|(idx, _)| idx)
+        .expect("getter 读后应复查 HasProperty");
+    assert!(recheck_abs > get, "复查应在 GET_PROP_DYNAMIC 之后");
+    assert_emission_stable(src, false);
+}

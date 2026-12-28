@@ -220,70 +220,112 @@ impl Emitter {
     /// 标识符目标写链：TDZ 写抛 ReferenceError，const 写抛 TypeError（编译期
     /// 拦截）；upvalue 引用走 STORE_UPVALUE；被捕获 cell 走 CELL_SET；其余
     /// 走全局解析（只读内置、顶层 var tier、隐式全局、可写内置、eval 驻留名、
-    /// 词法镜像与模块命名空间写穿）。
+    /// 词法镜像与模块命名空间写穿）。唯一标识符写点：裸赋值、with 回退、
+    /// 解构与 for 左值都经本入口。
     pub(crate) fn emit_target_identifier_store(
         &self, name: &str, src_reg: u32, ctx: &mut CompileCtx,
     ) -> Result<(), CompileError> {
         self.emit_identifier_tdz_guard(name, ctx)?;
         self.emit_const_write_guard(name, ctx)?;
-        if let Some(uv_idx) = ctx.current_upvalue_captures.iter().position(|u| u.name == name) {
-            ctx.inst(Inst::new(
-                OpCode::STORE_UPVALUE,
-                Operand::Imm(0),
-                Operand::Reg(src_reg),
-                Operand::Imm(uv_idx as u16),
-            ));
-            self.emit_global_lex_mirror_write(name, src_reg, ctx);
-            self.emit_module_write_through(name, src_reg, ctx)?;
+        self.emit_identifier_store_dispatch(name, src_reg, ctx)
+    }
+
+    /// upvalue / 被捕获 cell / 全局（tier、隐式、内置、只读、eval 驻留）分派，
+    /// 不含守卫。裸赋值、with 回退、复合/逻辑/自增写回共用。const_flag 与
+    /// in_loop_update 在此解析：循环 update 段写寄存器豁免 const，其余走 const 标志。
+    pub(crate) fn emit_identifier_store_dispatch(
+        &self, name: &str, val_reg: u32, ctx: &mut CompileCtx,
+    ) -> Result<(), CompileError> {
+        let const_flag: u16 = if ctx.lookup_const_flag(name) { 1 } else { 0 };
+        let in_loop_update = ctx.bindings.register_update_names.iter().any(|n| n == name);
+        // 函数名不可写绑定（sloppy）：put 永不成功，跳过写指令（值照算）。
+        // strict 已在 emit_const_write_guard 抛 TypeError（不可达）。
+        if !in_loop_update && ctx.lookup_non_writable_flag(name) {
             return Ok(());
         }
+        // 循环 update 段：被捕获绑定走寄存器而非 cell（机制见 compile_ctx.rs 的
+        // register_update_names 字段文档）。
+        if in_loop_update {
+            if let Some(reg) = ctx.scopes.symbols.lookup_any(name) {
+                if ctx.targets_readonly_builtin(name, reg) && !ctx.is_eval_local_binding(name) {
+                    if ctx.is_strict {
+                        let _ = self.emit_throw_error("TypeError", "cannot assign to read-only property", ctx);
+                    }
+                    return Ok(());
+                }
+                ctx.inst(Inst::new(OpCode::STORE_VAR, Operand::Reg(reg), Operand::Reg(val_reg), Operand::Imm(0)));
+                if ctx.targets_writable_builtin(name, reg) && !ctx.is_eval_local_binding(name) {
+                    self.emit_global_put_write(name, reg, ctx);
+                }
+                return Ok(());
+            }
+        }
+        // upvalue 引用：STORE_UPVALUE。带环境 sloppy eval 的 varEnv 驻留名写回调用方
+        // 变量环境；const 门先于 cell 写（switch-case 支臂不匹配时声明写回整体跳过）。
+        if let Some(uv_idx) = ctx.current_upvalue_captures.iter().position(|u| u.name == name) {
+            if ctx.is_eval_env_resident_name(name) {
+                self.emit_eval_env_decl_write(name, val_reg, ctx);
+            }
+            ctx.inst(Inst::new(
+                OpCode::STORE_UPVALUE,
+                Operand::Imm(const_flag),
+                Operand::Reg(val_reg),
+                Operand::Imm(uv_idx as u16),
+            ));
+            self.emit_global_lex_mirror_write(name, val_reg, ctx);
+            self.emit_module_write_through(name, val_reg, ctx)?;
+            return Ok(());
+        }
+        // 被捕获 cell：CELL_SET。仅当名字当前可解析为真实词法绑定时才写 cell。
         if let Some((cell_idx, _)) = ctx.visible_cell(name) {
             ctx.inst(Inst::new(
                 OpCode::CELL_SET,
                 Operand::None,
-                Operand::Reg(src_reg),
+                Operand::Reg(val_reg),
                 Operand::Imm(cell_idx as u16),
             ));
             if ctx.is_eval_env_resident_name(name) {
-                self.emit_eval_env_decl_write(name, src_reg, ctx);
+                self.emit_eval_env_decl_write(name, val_reg, ctx);
             }
-            self.emit_global_lex_mirror_write(name, src_reg, ctx);
-            self.emit_module_write_through(name, src_reg, ctx)?;
+            self.emit_global_lex_mirror_write(name, val_reg, ctx);
+            self.emit_module_write_through(name, val_reg, ctx)?;
             return Ok(());
         }
         let var_reg = ctx.lookup_or_global(name);
+        // 全局不可写内置：sloppy 跳过寄存器写（静默 no-op）；strict 抛 TypeError。
         if ctx.targets_readonly_builtin(name, var_reg) && !ctx.is_eval_local_binding(name) {
             if ctx.is_strict {
-                self.emit_throw_error("TypeError", "cannot assign to read-only property", ctx)?;
+                let _ = self.emit_throw_error("TypeError", "cannot assign to read-only property", ctx);
             }
             return Ok(());
         }
         let is_tier = self.is_global_tier_name(ctx, name);
         let is_implicit = ctx.is_implicit_global_reg(var_reg);
+        // 顶层已声明 var：写入全局对象属性（顶层 var 的唯一存储）。
         if is_tier {
-            self.emit_tier_global_write(name, src_reg, ctx);
+            self.emit_tier_global_write(name, val_reg, ctx);
             return Ok(());
         }
         ctx.inst(Inst::new(
             OpCode::STORE_VAR,
             Operand::Reg(var_reg),
-            Operand::Reg(src_reg),
-            Operand::Imm(if ctx.lookup_const_flag(name) { 1 } else { 0 }),
+            Operand::Reg(val_reg),
+            Operand::Imm(const_flag),
         ));
         if is_implicit {
             if ctx.is_strict {
                 self.emit_strict_undeclared_write(name, var_reg, ctx)?;
             } else {
-                self.emit_implicit_global_write(name, src_reg, ctx);
+                self.emit_implicit_global_write(name, val_reg, ctx);
             }
         } else if ctx.targets_writable_builtin(name, var_reg) && !ctx.is_eval_local_binding(name) {
             self.emit_global_put_write(name, var_reg, ctx);
         }
         if ctx.is_eval_env_resident_name(name) && !is_implicit {
-            self.emit_eval_env_decl_write(name, src_reg, ctx);
+            self.emit_eval_env_decl_write(name, val_reg, ctx);
         }
-        self.emit_global_lex_mirror_write(name, src_reg, ctx);
-        self.emit_module_write_through(name, src_reg, ctx)?;
+        self.emit_global_lex_mirror_write(name, val_reg, ctx);
+        self.emit_module_write_through(name, val_reg, ctx)?;
         Ok(())
     }
 }

@@ -181,7 +181,7 @@ fn top_level_fn_named_arguments_suppresses_object() {
 fn global_self_increment_preserves_arguments() {
     // 全局自增减（后缀）在槽寄存器内计算，arguments 对象不被别名写冲毁。
     let mut vm = Vm::new();
-    let result = eval(&mut vm, "function f(a){c++; return arguments.length} f(1)").unwrap();
+    let result = eval(&mut vm, "var c=1; function f(a){c++; return arguments.length} f(1)").unwrap();
     assert_eq!(result.as_int(), 1);
 }
 

@@ -423,9 +423,14 @@ fn compile_inc_pre() {
 #[test]
 fn compile_inc_post() {
     let module = compile_source("x++");
+    // 后缀自增走显式 ADD 算新值（INC_POST 双写 a 槽在寄存器紧张时错色），不再发 INC_POST。
     assert!(
-        module.bytecode.iter().any(|&i| opcode::opcode(i) == OpCode::INC_POST),
-        "x++ should emit INC_POST opcode"
+        module.bytecode.iter().any(|&i| opcode::opcode(i) == OpCode::ADD),
+        "x++ should emit ADD opcode"
+    );
+    assert!(
+        !module.bytecode.iter().any(|&i| opcode::opcode(i) == OpCode::INC_POST),
+        "x++ should not emit INC_POST opcode"
     );
 }
 

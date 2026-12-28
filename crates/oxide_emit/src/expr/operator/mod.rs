@@ -677,7 +677,9 @@ impl Emitter {
                     let end_label = ctx.next_label_id();
                     ctx.inst(Inst::jmp_if_false(has_reg, fallback_label));
 
-                    // 对象有该属性：读属性 → 增减 → 写回对象。
+                    // 对象有该属性：读属性（getter 副作用可能删属性）→ 复查仍在 →
+                    // 增减 → 写回对象。复查为假时 strict 抛 ReferenceError（PutValue
+                    // 的 HasProperty 门），sloppy 仍物化写回。
                     let old_reg = ctx.alloc_reg();
                     ctx.inst(Inst::new(
                         OpCode::GET_PROP_DYNAMIC,
@@ -685,6 +687,17 @@ impl Emitter {
                         Operand::Reg(key_reg),
                         Operand::Reg(old_reg),
                     ));
+                    let recheck_reg = ctx.alloc_reg();
+                    ctx.inst(Inst::new(
+                        OpCode::IN,
+                        Operand::Reg(recheck_reg),
+                        Operand::Reg(key_reg),
+                        Operand::Reg(obj_reg),
+                    ));
+                    let recheck_false_label = ctx.next_label_id();
+                    ctx.inst(Inst::jmp_if_false(recheck_reg, recheck_false_label));
+
+                    // 属性仍在：增减后写回对象。
                     let new_reg = ctx.alloc_reg();
                     let one_idx = ctx.add_constant(Constant::Int(1));
                     let one_reg = ctx.alloc_reg();
@@ -708,6 +721,37 @@ impl Emitter {
                         Operand::Reg(if update.prefix { new_reg } else { old_reg }),
                         Operand::None,
                     ));
+                    ctx.inst(Inst::jmp(end_label));
+
+                    // getter 删了属性：strict 抛 ReferenceError；sloppy 物化写回。
+                    ctx.labels.set_label_pos(recheck_false_label, ctx.insts.len());
+                    let result_reg = ctx.alloc_reg();
+                    if ctx.is_strict {
+                        let _ = self.emit_tdz_throw(&format!("{name} is not defined"), ctx)?;
+                    } else {
+                        let one_idx = ctx.add_constant(Constant::Int(1));
+                        let one_reg = ctx.alloc_reg();
+                        ctx.inst(Inst::load_const(Operand::Reg(one_reg), one_idx));
+                        let op = if update.operator == UpdateOperator::Increment {
+                            OpCode::ADD
+                        } else {
+                            OpCode::SUB
+                        };
+                        let new_reg = ctx.alloc_reg();
+                        ctx.inst(Inst::new(op, Operand::Reg(new_reg), Operand::Reg(old_reg), Operand::Reg(one_reg)));
+                        ctx.inst(Inst::new(
+                            OpCode::SET_PROP_DYNAMIC,
+                            Operand::Reg(obj_reg),
+                            Operand::Reg(key_reg),
+                            Operand::Reg(new_reg),
+                        ));
+                        ctx.inst(Inst::new(
+                            OpCode::LOAD_VAR,
+                            Operand::Reg(result_reg),
+                            Operand::Reg(if update.prefix { new_reg } else { old_reg }),
+                            Operand::None,
+                        ));
+                    }
                     ctx.inst(Inst::jmp(end_label));
 
                     // 对象无该属性：回退静态自增/自减，结果写入同一 result_reg。
@@ -917,12 +961,6 @@ impl Emitter {
         // 闭包捕获的 cell（机制见 `compile_ctx.rs` 的 `register_update_names` 字段文档）。
         if ctx.bindings.register_update_names.iter().any(|n| n == name) {
             if let Some(reg) = ctx.scopes.symbols.lookup_any(name) {
-                let op = match (update.operator, update.prefix) {
-                    (UpdateOperator::Increment, true) => OpCode::INC_PRE,
-                    (UpdateOperator::Increment, false) => OpCode::INC_POST,
-                    (UpdateOperator::Decrement, true) => OpCode::DEC_PRE,
-                    (UpdateOperator::Decrement, false) => OpCode::DEC_POST,
-                };
                 if ctx.targets_readonly_builtin(name, reg) {
                     if ctx.is_strict {
                         return self.emit_throw_error("TypeError", "cannot assign to read-only property", ctx);
@@ -930,53 +968,10 @@ impl Emitter {
                     // 全局不可写内置：值照算（前缀返回新值、后缀返回旧值），跳过槽写。
                     let tmp_reg = ctx.alloc_reg();
                     ctx.inst(Inst::new(OpCode::LOAD_VAR, Operand::Reg(tmp_reg), Operand::Reg(reg), Operand::None));
-                    // 后缀形：增减指令把转换后旧值写临时寄存器、新值写新鲜寄存器
-                    //（新鲜寄存器活区间跨指令，别名写不冲毁活值），结果返旧值。
-                    let result_reg = if update.prefix {
-                        // 前缀形：新值直接落临时寄存器，a 槽别名 rd 合并双写。
-                        ctx.inst(Inst::new(op, Operand::Reg(tmp_reg), Operand::Reg(tmp_reg), Operand::None));
-                        tmp_reg
-                    } else {
-                        let old_reg = ctx.alloc_reg();
-                        ctx.inst(Inst::new(
-                            OpCode::LOAD_VAR,
-                            Operand::Reg(old_reg),
-                            Operand::Reg(tmp_reg),
-                            Operand::None,
-                        ));
-                        ctx.inst(Inst::new(op, Operand::Reg(old_reg), Operand::Reg(tmp_reg), Operand::None));
-                        let result_reg = ctx.alloc_reg();
-                        ctx.inst(Inst::new(
-                            OpCode::LOAD_VAR,
-                            Operand::Reg(result_reg),
-                            Operand::Reg(tmp_reg),
-                            Operand::None,
-                        ));
-                        ctx.inst(Inst::new(
-                            OpCode::LOAD_VAR,
-                            Operand::Reg(tmp_reg),
-                            Operand::Reg(old_reg),
-                            Operand::None,
-                        ));
-                        result_reg
-                    };
+                    let result_reg = self.emit_update_rmw_reg(tmp_reg, update, ctx);
                     return Ok(result_reg);
                 }
-                // 后缀形：增减指令把转换后旧值写循环变量寄存器、新值写新鲜寄存器
-                //（新鲜寄存器活区间跨指令，别名写不冲毁活值），结果返旧值。
-                let result_reg = if update.prefix {
-                    // 前缀形：新值直接落循环变量寄存器，a 槽别名 rd 合并双写。
-                    ctx.inst(Inst::new(op, Operand::Reg(reg), Operand::Reg(reg), Operand::None));
-                    reg
-                } else {
-                    let old_reg = ctx.alloc_reg();
-                    ctx.inst(Inst::new(OpCode::LOAD_VAR, Operand::Reg(old_reg), Operand::Reg(reg), Operand::None));
-                    ctx.inst(Inst::new(op, Operand::Reg(old_reg), Operand::Reg(reg), Operand::None));
-                    let result_reg = ctx.alloc_reg();
-                    ctx.inst(Inst::new(OpCode::LOAD_VAR, Operand::Reg(result_reg), Operand::Reg(reg), Operand::None));
-                    ctx.inst(Inst::new(OpCode::LOAD_VAR, Operand::Reg(reg), Operand::Reg(old_reg), Operand::None));
-                    result_reg
-                };
+                let result_reg = self.emit_update_rmw_reg(reg, update, ctx);
                 // 可写内置名：RMW 新值同步落全局对象属性。
                 if ctx.targets_writable_builtin(name, reg) {
                     self.emit_global_put_write(name, reg, ctx);
@@ -1004,22 +999,7 @@ impl Emitter {
             };
             let new_reg = ctx.alloc_reg();
             ctx.inst(Inst::new(op, Operand::Reg(new_reg), Operand::Reg(old_reg), Operand::Reg(one_reg)));
-            let const_flag = if ctx.lookup_const_flag(name) { 1 } else { 0 };
-            ctx.inst(Inst::new(
-                OpCode::STORE_UPVALUE,
-                Operand::Imm(const_flag),
-                Operand::Reg(new_reg),
-                Operand::Imm(uv as u16),
-            ));
-            // 带环境 sloppy eval 的 varEnv 驻留名自增/自减写回调用方变量环境：
-            // upvalue 写已落调用方绑定，环境对象与 overlay 同值同步，与裸赋值
-            // 写点同形。外层词法绑定（let/const）经驻留判定排除，upvalue 写
-            // 本身已对调用方可见。
-            if ctx.is_eval_env_resident_name(name) {
-                self.emit_eval_env_decl_write(name, new_reg, ctx);
-            }
-            self.emit_global_lex_mirror_write(name, new_reg, ctx);
-            self.emit_module_write_through(name, new_reg, ctx)?;
+            self.emit_identifier_store_dispatch(name, new_reg, ctx)?;
             Ok(if update.prefix { new_reg } else { old_reg })
         } else if let Some((cell_idx, binding_reg)) = ctx.visible_cell(name) {
             // 被捕获 cell：CELL_GET 旧值 + 常量 1 + ADD/SUB + CELL_SET。
@@ -1041,20 +1021,7 @@ impl Emitter {
             };
             let new_reg = ctx.alloc_reg();
             ctx.inst(Inst::new(op, Operand::Reg(new_reg), Operand::Reg(old_reg), Operand::Reg(one_reg)));
-            ctx.inst(Inst::new(
-                OpCode::CELL_SET,
-                Operand::None,
-                Operand::Reg(new_reg),
-                Operand::Imm(cell_idx as u16),
-            ));
-            // 带环境 sloppy eval 的 varEnv 驻留名（eval 内闭包捕获的 var/函数
-            // 声明）自增/自减写回调用方变量环境：cell 是 eval 帧内真源，overlay
-            // 是调用返回后自由读的命中目标，与裸赋值写点同形。
-            if ctx.is_eval_env_resident_name(name) {
-                self.emit_eval_env_decl_write(name, new_reg, ctx);
-            }
-            self.emit_global_lex_mirror_write(name, new_reg, ctx);
-            self.emit_module_write_through(name, new_reg, ctx)?;
+            self.emit_identifier_store_dispatch(name, new_reg, ctx)?;
             Ok(if update.prefix { new_reg } else { old_reg })
         } else {
             let var_reg = ctx.lookup_or_global(name);
@@ -1066,43 +1033,17 @@ impl Emitter {
                 }
                 let tmp_reg = ctx.alloc_reg();
                 ctx.inst(Inst::new(OpCode::LOAD_VAR, Operand::Reg(tmp_reg), Operand::Reg(var_reg), Operand::None));
-                let op = match (update.operator, update.prefix) {
-                    (UpdateOperator::Increment, true) => OpCode::INC_PRE,
-                    (UpdateOperator::Increment, false) => OpCode::INC_POST,
-                    (UpdateOperator::Decrement, true) => OpCode::DEC_PRE,
-                    (UpdateOperator::Decrement, false) => OpCode::DEC_POST,
-                };
-                // 后缀形：增减指令把转换后旧值写临时寄存器、新值写新鲜寄存器
-                //（新鲜寄存器活区间跨指令，别名写不冲毁活值），结果返旧值。
-                let result_reg = if update.prefix {
-                    // 前缀形：新值直接落临时寄存器，a 槽别名 rd 合并双写。
-                    ctx.inst(Inst::new(op, Operand::Reg(tmp_reg), Operand::Reg(tmp_reg), Operand::None));
-                    tmp_reg
-                } else {
-                    let old_reg = ctx.alloc_reg();
-                    ctx.inst(Inst::new(OpCode::LOAD_VAR, Operand::Reg(old_reg), Operand::Reg(tmp_reg), Operand::None));
-                    ctx.inst(Inst::new(op, Operand::Reg(old_reg), Operand::Reg(tmp_reg), Operand::None));
-                    let result_reg = ctx.alloc_reg();
-                    ctx.inst(Inst::new(
-                        OpCode::LOAD_VAR,
-                        Operand::Reg(result_reg),
-                        Operand::Reg(tmp_reg),
-                        Operand::None,
-                    ));
-                    ctx.inst(Inst::new(OpCode::LOAD_VAR, Operand::Reg(tmp_reg), Operand::Reg(old_reg), Operand::None));
-                    result_reg
-                };
+                let result_reg = self.emit_update_rmw_reg(tmp_reg, update, ctx);
                 return Ok(result_reg);
             }
             let is_tier = self.is_global_tier_name(ctx, name);
             let is_implicit = ctx.is_implicit_global_reg(var_reg);
             let is_builtin = ctx.is_builtin(name) && !ctx.is_local_shadowing_builtin(name);
-            // RMW 前从全局对象属性取旧值：tier 名（顶层已声明 var）与未声明名同，
-            // 属性缺失按 undefined（update 旧值角落，GetBaseValue 语义，不抛）；
-            // 已知 builtin 名（非局部遮蔽）读 A 侧属性，属性缺失（delete 真删后）
-            // 抛 ReferenceError，与裸读同形——镜像槽不反映删除，无法自区分缺位
-            // 与在位 undefined。
-            if is_tier || is_implicit {
+            // RMW 前从全局对象属性取旧值：tier 名（顶层已声明 var）属性缺失按
+            // undefined（update 旧值角落，GetBaseValue 语义，不抛）；未声明名
+            // （隐式全局）与已知 builtin 名（非局部遮蔽）同形抛错读：属性缺失抛
+            // ReferenceError，与裸读及复合赋值旧值读同形——未声明引用不可 GetValue。
+            if is_tier {
                 let key_idx = ctx.add_constant(Constant::String(name.to_string()));
                 ctx.inst(Inst::new(
                     OpCode::LOAD_GLOBAL_TYPEOF,
@@ -1110,72 +1051,56 @@ impl Emitter {
                     Operand::Const(key_idx),
                     Operand::None,
                 ));
-            } else if is_builtin {
+            } else if is_implicit || is_builtin {
+                // 未声明名与已知 builtin 名读镜像优先的全局词法装载：命中镜像（顶层
+                // let/const 与间接 eval 内已初始化绑定）读镜像值，未命中回退全局对象
+                // 属性，两者皆缺抛 ReferenceError，与裸读同形。
                 let key_idx = ctx.add_constant(Constant::String(name.to_string()));
                 ctx.inst(Inst::new(
-                    OpCode::LOAD_GLOBAL,
+                    OpCode::LOAD_GLOBAL_LEX,
                     Operand::Reg(var_reg),
                     Operand::Const(key_idx),
                     Operand::None,
                 ));
             }
-            let op = match (update.operator, update.prefix) {
-                (UpdateOperator::Increment, true) => OpCode::INC_PRE,
-                (UpdateOperator::Increment, false) => OpCode::INC_POST,
-                (UpdateOperator::Decrement, true) => OpCode::DEC_PRE,
-                (UpdateOperator::Decrement, false) => OpCode::DEC_POST,
-            };
-            // 后缀形：增减指令把转换后旧值写槽寄存器（取数之后）、新值写新鲜寄存器
-            //（新鲜寄存器活区间跨指令，别名写不冲毁活值），结果返旧值。
-            let result_reg = if update.prefix {
-                // 前缀形：新值直接落槽寄存器，a 槽别名 rd 合并双写。
-                ctx.inst(Inst::new(op, Operand::Reg(var_reg), Operand::Reg(var_reg), Operand::None));
-                var_reg
-            } else {
-                let old_reg = ctx.alloc_reg();
-                ctx.inst(Inst::new(OpCode::LOAD_VAR, Operand::Reg(old_reg), Operand::Reg(var_reg), Operand::None));
-                ctx.inst(Inst::new(op, Operand::Reg(old_reg), Operand::Reg(var_reg), Operand::None));
-                let result_reg = ctx.alloc_reg();
-                ctx.inst(Inst::new(
-                    OpCode::LOAD_VAR,
-                    Operand::Reg(result_reg),
-                    Operand::Reg(var_reg),
-                    Operand::None,
-                ));
-                ctx.inst(Inst::new(OpCode::LOAD_VAR, Operand::Reg(var_reg), Operand::Reg(old_reg), Operand::None));
-                result_reg
-            };
-            if is_tier {
-                // 顶层已声明 var 自增/自减：新值写入全局对象属性（顶层 var 的唯一存储，
-                // 引擎侧不保留镜像副本）。
-                self.emit_tier_global_write(name, var_reg, ctx);
-            } else if is_implicit {
-                if ctx.is_strict {
-                    // 严格未声明更新写：运行期回退查全局对象自有属性，缺失抛
-                    // ReferenceError（旧值读侧已按 undefined 起步，不重复抛）。
-                    self.emit_strict_undeclared_write(name, var_reg, ctx)?;
-                } else {
-                    self.emit_implicit_global_write(name, var_reg, ctx);
-                }
-            } else if ctx.targets_writable_builtin(name, var_reg) {
-                // 可写内置名：RMW 新值同步落全局对象属性。
-                self.emit_global_put_write(name, var_reg, ctx);
-            }
-            // 带环境 sloppy eval 的 varEnv 驻留名自增/自减写回调用方变量环境：
-            // var_reg 承载更新后的新值（前缀形即结果寄存器，后缀形已还原回槽），
-            // 环境对象与 overlay 同步写，与裸赋值写点同形。未声明名走隐式全局臂，
-            // 驻留判定经 is_implicit 门排除。
-            if ctx.is_eval_env_resident_name(name) && !is_implicit {
-                self.emit_eval_env_decl_write(name, var_reg, ctx);
-            }
-            // 顶层词法双写镜像：更新后新值同步写镜像，使跨脚本（间接 eval）读经
-            // 镜像见当前值。
-            self.emit_global_lex_mirror_write(name, var_reg, ctx);
-            // 槽位寄存器承载更新后的新值：写穿必须取 var_reg，
-            // 否则命名空间条目被写回旧值。
-            self.emit_module_write_through(name, var_reg, ctx)?;
+            let result_reg = self.emit_update_rmw_reg(var_reg, update, ctx);
+            self.emit_identifier_store_dispatch(name, var_reg, ctx)?;
             Ok(result_reg)
         }
+    }
+
+    /// 标识符自增/自减的显式读-改-写：前缀新值直接落槽寄存器并返回新值；后缀槽寄存器
+    /// 保留旧值，ADD/SUB 算新值回写槽寄存器，返回旧值。后缀不用 INC_POST 的双写 a 槽：
+    /// 存活语义表只记 rd def，a 槽写入的旧值不可见，寄存器紧张时 RegAlloc 给槽寄存器
+    /// 错色（读到未初始化物理槽，旧值成 undefined，自增得 NaN）。
+    fn emit_update_rmw_reg(&self, slot_reg: u32, update: &oxide_parser::UpdateExpression, ctx: &mut CompileCtx) -> u32 {
+        if update.prefix {
+            let op = match update.operator {
+                UpdateOperator::Increment => OpCode::INC_PRE,
+                UpdateOperator::Decrement => OpCode::DEC_PRE,
+            };
+            ctx.inst(Inst::new(op, Operand::Reg(slot_reg), Operand::Reg(slot_reg), Operand::None));
+            return slot_reg;
+        }
+        let one_idx = ctx.add_constant(Constant::Int(1));
+        let one_reg = ctx.alloc_reg();
+        ctx.inst(Inst::load_const(Operand::Reg(one_reg), one_idx));
+        let new_reg = ctx.alloc_reg();
+        let arith = if update.operator == UpdateOperator::Increment {
+            OpCode::ADD
+        } else {
+            OpCode::SUB
+        };
+        ctx.inst(Inst::new(arith, Operand::Reg(new_reg), Operand::Reg(slot_reg), Operand::Reg(one_reg)));
+        let result_reg = ctx.alloc_reg();
+        ctx.inst(Inst::new(
+            OpCode::LOAD_VAR,
+            Operand::Reg(result_reg),
+            Operand::Reg(slot_reg),
+            Operand::None,
+        ));
+        ctx.inst(Inst::new(OpCode::LOAD_VAR, Operand::Reg(slot_reg), Operand::Reg(new_reg), Operand::None));
+        result_reg
     }
 
     pub(crate) fn emit_operator(&self, expr: &Expression, ctx: &mut CompileCtx) -> Result<u32, CompileError> {
