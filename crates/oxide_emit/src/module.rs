@@ -1503,6 +1503,10 @@ impl Emitter {
                 // 按 path 取图缓存的完整 IR，push 进入口自己的 `ctx.nested` 再发
                 // `CREATE_CLOSURE`（下标为 push 后的 `ctx.nested.len()`）。
                 let tla_modules = graph.gather_tla(&data.path);
+                // deferred 模块自身即 TLA（在 gather_tla 首项）时，提升副本闭包即其求值
+                // 入口：deferred 对象复用同一闭包，触发求值与提升求值共享 per-module 状态，
+                // 不再各持一份副本（双求值）。
+                let mut defer_self_fn: Option<u32> = None;
                 for tla_path in tla_modules {
                     if !hoisted_tla.insert(tla_path.clone()) {
                         continue;
@@ -1516,6 +1520,9 @@ impl Emitter {
                     let tla_path_reg = self.load_string_const(&tla_path, ctx);
                     let tla_promise = self.emit_module_call(ctx, "__moduleEval", &[tla_fn_reg, tla_path_reg])?;
                     hoisted_tla_promises.push(tla_promise);
+                    if tla_path == data.path {
+                        defer_self_fn = Some(tla_fn_reg);
+                    }
                 }
                 if !phase.eager {
                     // defer-only：deferred 模块本身不求值，发 deferred 对象。
@@ -1529,7 +1536,8 @@ impl Emitter {
                         ctx.module_defer_ns_regs.insert(spec.clone(), defer_ns);
                         ctx.module_dep_paths.insert(spec.clone(), data.path.clone());
                     } else {
-                        let fn_reg = data.fn_reg.expect("非祖先 defer-only 依赖必有闭包寄存器");
+                        // deferred 模块自身 TLA 时复用提升副本闭包，否则用阶段一编译的闭包。
+                        let fn_reg = defer_self_fn.or(data.fn_reg).expect("非祖先 defer-only 依赖必有闭包寄存器");
                         let undef = self.emit_undefined(ctx);
                         let path_reg = self.load_string_const(&data.path, ctx);
                         let defer_ns = self.emit_module_call(ctx, "__moduleDeferObject", &[fn_reg, undef, path_reg])?;

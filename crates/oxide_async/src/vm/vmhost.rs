@@ -9,7 +9,9 @@ use oxide_builtins_host::message_value::MessageValue;
 use oxide_kernel::KernelCore;
 use oxide_kernel::SharedBuffer;
 use oxide_runtime_api::module_ns::{ns_table_ptr, ModuleNsOrigin};
-use oxide_runtime_api::{to_string, EvalCallForm, HostKernel, HostProperties, ModuleEvalState, ProtoKind, ShapeNode};
+use oxide_runtime_api::{
+    to_string, EvalCallForm, HostCalls, HostKernel, HostProperties, ModuleEvalState, ProtoKind, ShapeNode,
+};
 use oxide_types::error::VmError;
 use oxide_types::mem::P;
 use oxide_types::object::{Cell, JsObject, PropAttributes};
@@ -622,10 +624,52 @@ impl oxide_runtime_api::HostCalls for Vm {
                     self.last_uncaught_value = Some(error);
                     return Err(VmError::Flattened(self.error_text(error)));
                 }
-                // pending 且未结算：落入下方正常求值（聚合 gate 后不应发生，兜底）。
-                None => {}
+                // pending 且未结算：先排空微任务复查（外层 gate 可能已把模块函数驱动到
+                // 结算），仍 pending 则挂起等待既有 capability promise，不重跑模块函数
+                //（重跑会令嵌套 TLA 依赖二次求值）。
+                None => {
+                    self.drain_microtasks();
+                    match self.promise_settled_value(ms.namespace) {
+                        Some((true, value)) => {
+                            self.set_module_eval_state(&path, true, value);
+                            state.namespace = value;
+                            state.evaluated = true;
+                            self.sync_module_record_exports(&path, value);
+                            return Ok(());
+                        }
+                        Some((false, reason)) => {
+                            let error = oxide_runtime_api::error::create_from_text(self, &to_string(reason));
+                            self.set_module_eval_state(&path, true, JsValue::undefined());
+                            let carry_meta = self.module_registry.get(&path).and_then(|r| r.import_meta);
+                            self.set_module_record(
+                                &path,
+                                ModuleRecord {
+                                    namespace: JsValue::undefined(),
+                                    error: Some(error),
+                                    export_names: Vec::new(),
+                                    status: ModuleStatus::Error,
+                                    import_meta: carry_meta,
+                                    declared_exports: Vec::new(),
+                                },
+                            );
+                            state.error = Some(error);
+                            state.evaluated = true;
+                            self.last_uncaught_value = Some(error);
+                            return Err(VmError::Flattened(self.error_text(error)));
+                        }
+                        // 排空后仍 pending（宏任务挂起）：标 deferred 已求值（读回落预注册
+                        // 占位），往 capability promise 挂内部反应，结算后写状态盒与记录。
+                        None => {
+                            state.evaluated = true;
+                            let ns_obj = JsValue::from_js_object(obj as *const JsObject as *mut JsObject);
+                            self.hang_deferred_capability(&path, ms.namespace, ns_obj);
+                            return Ok(());
+                        }
+                    }
+                }
             }
         }
+        // 状态盒缺失（模块从未启动）：兜底重跑模块函数（唯一重跑场景）。
         self.set_module_record_status(&path, ModuleStatus::Evaluating);
         // EvaluateSync：调依赖模块函数（异步驱动到静止），缓存结果命名空间或失败错误。
         // 置 deferred 同步求值标志：环回依赖目标仍在求值时 __moduleNsByPath 抛 cyclic。
@@ -711,6 +755,121 @@ impl Vm {
             record.export_names = export_names;
         }
     }
+
+    /// pending 挂起：deferred 命名空间触发的模块求值仍在途（capability promise 未结算）时，
+    /// 不重跑模块函数，改为往该 promise 推内部 fulfill/reject 反应：结算后写状态盒与记录，
+    /// 并回填 deferred 命名空间（保 `[[Module]]`/`[[Evaluated]]`/`[[Namespace]]` 三槽一致）。
+    fn hang_deferred_capability(&mut self, path: &str, capability: JsValue, ns_obj: JsValue) {
+        let ful = self.make_deferred_settle_closure(deferred_ns_fulfill, path, ns_obj);
+        let rej = self.make_deferred_settle_closure(deferred_ns_reject, path, ns_obj);
+        let state_ptr = self.promise_state_ptr(capability);
+        // SAFETY: promise_state_ptr 返回存活状态盒指针；推两条反应期间无 GC 搬移。
+        unsafe {
+            let state = &mut *state_ptr;
+            state.reactions.push(oxide_types::promise::PromiseReaction {
+                promise: capability,
+                resolve: ful,
+                reject: JsValue::undefined(),
+                handler: JsValue::undefined(),
+                is_fulfill: true,
+            });
+            state.reactions.push(oxide_types::promise::PromiseReaction {
+                promise: capability,
+                resolve: JsValue::undefined(),
+                reject: rej,
+                handler: JsValue::undefined(),
+                is_fulfill: false,
+            });
+        }
+    }
+
+    fn make_deferred_settle_closure(
+        &mut self, native: crate::native::NativeFn, path: &str, ns_obj: JsValue,
+    ) -> JsValue {
+        let fn_proto = self.realm.session.borrow().builtin_world().fn_proto_val();
+        let mut func = JsObject::new_empty(oxide_kernel::shape_forge::EMPTY_SHAPE_ID, fn_proto);
+        func.set_function(true);
+        // SAFETY: native 是合法 NativeFn 函数项。
+        func.set_native_fn(Some(unsafe { oxide_types::object::NativeFnPtr::from_raw(native as *const ()) }));
+        func.set_native_arg_count(1);
+        let ptr = self.alloc_object(func);
+        // SAFETY: ptr 由 alloc_object 新建，返回非空 arena 指针。
+        let obj = unsafe { &mut *ptr };
+        let path_si = self.perm_intern("defer_ns_path");
+        let path_val = self.new_string(path);
+        <Vm as PropOps>::set_or_create_prop_value(self, obj, path_si, path_val);
+        let ns_si = self.perm_intern("defer_ns_obj");
+        <Vm as PropOps>::set_or_create_prop_value(self, obj, ns_si, ns_obj);
+        self.add_fn_name_length(obj, "", 1);
+        JsValue::from_js_object(ptr)
+    }
+
+    /// 读 deferred 结算闭包携带的 (path, ns 对象)。
+    fn deferred_settle_props(&mut self) -> (String, JsValue) {
+        let callee = self.regs[254];
+        if !callee.is_object() {
+            return (String::new(), JsValue::undefined());
+        }
+        let obj = unsafe { &*callee.as_js_object_ptr() };
+        let path_si = self.perm_intern("defer_ns_path");
+        let path = <Vm as PropOps>::resolve_property(self, obj, path_si)
+            .map(oxide_runtime_api::to_string)
+            .unwrap_or_default();
+        let ns_si = self.perm_intern("defer_ns_obj");
+        let ns_obj = <Vm as PropOps>::resolve_property(self, obj, ns_si).unwrap_or(JsValue::undefined());
+        (path, ns_obj)
+    }
+}
+
+/// deferred capability fulfill 反应：结算值（命名空间）写状态盒与记录，回填 deferred
+/// 命名空间三槽。结算值在实参区第 1 槽（第 0 槽 receiver）。
+fn deferred_ns_fulfill(vm: &mut Vm, args: &[u8]) -> oxide_runtime_api::NativeResult {
+    let (path, ns_obj) = vm.deferred_settle_props();
+    let value = vm.reg(if args.len() > 1 { args[1] } else { 0 });
+    vm.set_module_eval_state(&path, true, value);
+    vm.sync_module_record_exports(&path, value);
+    if let Some(ns_ptr) = if ns_obj.is_object() { Some(ns_obj.as_js_object_ptr()) } else { None } {
+        // SAFETY: is_object 保证指针非空；deferred 状态盒经 native_data 裸指针稳定。
+        if let Some(state) = oxide_runtime_api::module_ns::deferred_state_mut(unsafe { &mut *ns_ptr }) {
+            state.namespace = value;
+            state.evaluated = true;
+            state.error = None;
+        }
+    }
+    oxide_runtime_api::NativeResult::Ok(JsValue::undefined())
+}
+
+/// deferred capability reject 反应：原拒绝原因建错误对象，写 Error 记录与状态盒，
+/// 回填 deferred 命名空间错误缓存。拒绝原因在实参区第 1 槽。
+fn deferred_ns_reject(vm: &mut Vm, args: &[u8]) -> oxide_runtime_api::NativeResult {
+    let (path, ns_obj) = vm.deferred_settle_props();
+    let reason = vm.reg(if args.len() > 1 { args[1] } else { 0 });
+    let error = if reason.is_object() {
+        reason
+    } else {
+        oxide_runtime_api::error::create_from_text(vm, &oxide_runtime_api::to_string(reason))
+    };
+    vm.set_module_eval_state(&path, true, JsValue::undefined());
+    let import_meta = vm.get_module_record(&path).and_then(|r| r.import_meta);
+    vm.set_module_record(
+        &path,
+        ModuleRecord {
+            namespace: JsValue::undefined(),
+            error: Some(error),
+            export_names: Vec::new(),
+            status: ModuleStatus::Error,
+            import_meta,
+            declared_exports: Vec::new(),
+        },
+    );
+    if let Some(ns_ptr) = if ns_obj.is_object() { Some(ns_obj.as_js_object_ptr()) } else { None } {
+        // SAFETY: is_object 保证指针非空。
+        if let Some(state) = oxide_runtime_api::module_ns::deferred_state_mut(unsafe { &mut *ns_ptr }) {
+            state.error = Some(error);
+            state.evaluated = true;
+        }
+    }
+    oxide_runtime_api::NativeResult::Ok(JsValue::undefined())
 }
 
 impl oxide_runtime_api::HostErrors for Vm {

@@ -154,8 +154,8 @@ impl Vm {
     ///    Compiler 置 is_eval_script=true）。调用方词法环境对象存在（对象形态，
     ///    直接调用且调用方帧存在）时另置 has_eval_env：emit 声明合成形参承接
     ///    环境对象，自由标识符读取经环境对象属性优先解析。
-    /// 3. 整棵模块树（根 flat_id=0 + 嵌套函数）追加进平表：`rehome_subtree(&module, base+1)`，
-    ///    使根落 base、子函数 old→base+old，CREATE_CLOSURE imm16 同步重写。
+    /// 3. 整棵模块树（根 flat_id=0 + 嵌套函数）追加进平表：`rehome_subtree(&module, base)`，
+    ///    使根落 base、子函数按 DFS 前序顺延，CREATE_CLOSURE imm16 同步重写。
     /// 4. 扩容当前代际的常量缓存，建函数对象（sub_module_index = base）返回。
     /// 5. 调用方词法环境对象（仅直接调用形态非空）与 with 对象链数组经隐藏实参
     ///    通道进入本入口；环境对象在对象形态时编译期接收（合成形参），调用期经
@@ -244,7 +244,7 @@ impl Vm {
             .compiler
             .compile_eval_script(&source, has_eval_env, with_chain_len, chain_inner, super_derived)
             .map_err(|e| VmError::Flattened(e.to_string()))?;
-        // 根模块 flat_id=0 传 base+1，重编号后落 base（避开 sub_module_index()==0
+        // 根模块 flat_id=0 传 base，重编号后落 base（避开 sub_module_index()==0
         // 守卫）。make_mut 彼时平表 Arc 强引用唯一持有者是本表，原地扩展不分叉。
         let table = self.current_table_mut();
         // 空表（新 Vm / full_reset 后首段动态脚本）补占位模块：首个动态脚本的根
@@ -256,7 +256,7 @@ impl Vm {
         }
         let base = table.modules.len() as u32;
         let mut added = Vec::new();
-        rehome_subtree(&module, base + 1, &mut added);
+        rehome_subtree(&module, base, &mut added);
         Arc::make_mut(&mut table.modules).extend(added);
         // 平表变长后同步扩容常量缓存与 si 侧表，否则激活新模块常量时越界 panic。
         table.immutables.resize(table.modules.len(), OnceLock::new());
@@ -297,7 +297,7 @@ impl Vm {
     /// 1. parse（脚本模式）→ compile（emit_program 置 is_global_scope=true，
     ///    不设 is_eval_script，与普通脚本同一编译臂）。
     /// 2. 整棵模块树追加进平表：同 [`create_dynamic_script`]
-    ///    （`rehome_subtree(&module, base+1)`，根落 base、子函数 old→base+old）。
+    ///    （`rehome_subtree(&module, base)`，根落 base、子函数按 DFS 前序顺延）。
     /// 3. 扩容当前代际的常量缓存，建函数对象（sub_module_index = base）返回。
     ///
     /// # 边界与前提
@@ -315,7 +315,7 @@ impl Vm {
             .compiler
             .compile_script(code)
             .map_err(|e| VmError::Flattened(e.to_string()))?;
-        // 根模块 flat_id=0 传 base+1，重编号后落 base（避开 sub_module_index()==0
+        // 根模块 flat_id=0 传 base，重编号后落 base（避开 sub_module_index()==0
         // 守卫）。make_mut 彼时平表 Arc 强引用唯一持有者是本表，原地扩展不分叉。
         let table = self.current_table_mut();
         // 空表（新 Vm / full_reset 后首段动态脚本）补占位模块：首个动态脚本的根
@@ -327,7 +327,7 @@ impl Vm {
         }
         let base = table.modules.len() as u32;
         let mut added = Vec::new();
-        rehome_subtree(&module, base + 1, &mut added);
+        rehome_subtree(&module, base, &mut added);
         Arc::make_mut(&mut table.modules).extend(added);
         // 平表变长后同步扩容常量缓存与 si 侧表，否则激活新模块常量时越界 panic。
         table.immutables.resize(table.modules.len(), OnceLock::new());
@@ -853,7 +853,7 @@ impl Vm {
         }
         let base = table.modules.len() as u32;
         let mut added = Vec::new();
-        rehome_subtree(module, base + 1, &mut added);
+        rehome_subtree(module, base, &mut added);
         Arc::make_mut(&mut table.modules).extend(added);
         table.immutables.resize(table.modules.len(), OnceLock::new());
         table.si_tables.resize(table.modules.len(), OnceLock::new());
@@ -1098,29 +1098,43 @@ impl oxide_compiler_api::ModuleSourceLoader for DynamicImportLoader {
 }
 
 /// 把 flatten 后的子模块子树重编号到平表偏移 `base`：DFS 前序拷贝进 `out`，
-/// 新 flat_id = base + (old - 1)，子树内每条 `CREATE_CLOSURE` 的 imm16 同步重写。
-/// 原子树 flat_id 自 1 连续，因此拷贝顺序即新 id 顺序，`out` 下标对齐平表槽位。
+/// 槽位 = base + DFS 前序下标。原子树 flat_id 不保证自 1 连续（同步根为 0、
+/// 异步占位槽为 0），故先按 DFS 前序建「旧 flat_id → 新槽位」映射，再逐节点
+/// 重写 `CREATE_CLOSURE` 的 imm16，`out` 下标对齐平表槽位。
 fn rehome_subtree(module: &CompiledModule, base: u32, out: &mut Vec<Arc<CompiledModule>>) {
-    let new_id = base + module.flat_id - 1;
-    let mut bytecode = module.bytecode.to_vec();
-    for instr in &mut bytecode {
-        if opcode::opcode(*instr) == OpCode::CREATE_CLOSURE {
-            let old = opcode::imm16(*instr) as u32;
-            let new_flat = base + (old - 1);
-            *instr = opcode::encode(
-                OpCode::CREATE_CLOSURE,
-                opcode::rd(*instr),
-                (new_flat & 0xFF) as u8,
-                ((new_flat >> 8) & 0xFF) as u8,
-            );
-        }
+    let mut dfs: Vec<&CompiledModule> = Vec::new();
+    collect_dfs_preorder(module, &mut dfs);
+    let mut slot_of: std::collections::HashMap<u32, u32> = std::collections::HashMap::new();
+    for (i, node) in dfs.iter().enumerate() {
+        slot_of.insert(node.flat_id, base + i as u32);
     }
-    let mut rehomed = module.clone();
-    rehomed.bytecode = Arc::from(bytecode);
-    rehomed.flat_id = new_id;
-    out.push(Arc::new(rehomed));
+    for (i, node) in dfs.iter().enumerate() {
+        let new_slot = base + i as u32;
+        let mut bytecode = node.bytecode.to_vec();
+        for instr in &mut bytecode {
+            if opcode::opcode(*instr) == OpCode::CREATE_CLOSURE {
+                let old = opcode::imm16(*instr) as u32;
+                let new_flat = slot_of.get(&old).copied().unwrap_or(new_slot);
+                *instr = opcode::encode(
+                    OpCode::CREATE_CLOSURE,
+                    opcode::rd(*instr),
+                    (new_flat & 0xFF) as u8,
+                    ((new_flat >> 8) & 0xFF) as u8,
+                );
+            }
+        }
+        let mut rehomed = (*node).clone();
+        rehomed.bytecode = Arc::from(bytecode);
+        rehomed.flat_id = new_slot;
+        out.push(Arc::new(rehomed));
+    }
+}
+
+/// DFS 前序收集节点（节点自身先于其子树），与 `rehome_subtree` 的 `out` 拷贝序一致。
+fn collect_dfs_preorder<'a>(module: &'a CompiledModule, out: &mut Vec<&'a CompiledModule>) {
+    out.push(module);
     for sub in &module.sub_modules {
-        rehome_subtree(sub, base, out);
+        collect_dfs_preorder(sub, out);
     }
 }
 

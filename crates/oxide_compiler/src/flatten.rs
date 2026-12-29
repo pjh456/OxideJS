@@ -121,4 +121,45 @@ mod tests {
         // entry 的 CREATE_CLOSURE 相对 1 → 占位槽插入后指向 flat 2
         assert_eq!(opcode::imm16(tla.bytecode[0]), 2);
     }
+
+    #[test]
+    fn flatten_rewrites_nested_hoisted_closures() {
+        // 合成 importer 形态：async 根 + 占位槽 + 两份提升副本（各带一个子模块）。
+        // 根字节码两条 CREATE_CLOSURE 指向 copyA / copyB（rel 1-based）。
+        let mut dep_a = CompiledModule::new();
+        dep_a.bytecode = Arc::from(Vec::<u32>::new());
+        let mut copy_a = CompiledModule::new();
+        copy_a.is_async = true;
+        copy_a.sub_modules = vec![Arc::new(dep_a)];
+        copy_a.bytecode = Arc::from(vec![opcode::encode(OpCode::CREATE_CLOSURE, 1, 1, 0)]);
+        let mut dep_b = CompiledModule::new();
+        dep_b.bytecode = Arc::from(Vec::<u32>::new());
+        let mut copy_b = CompiledModule::new();
+        copy_b.is_async = true;
+        copy_b.sub_modules = vec![Arc::new(dep_b)];
+        copy_b.bytecode = Arc::from(vec![opcode::encode(OpCode::CREATE_CLOSURE, 1, 1, 0)]);
+        let mut root = CompiledModule::new();
+        root.is_async = true;
+        root.sub_modules = vec![Arc::new(copy_a), Arc::new(copy_b)];
+        root.bytecode = Arc::from(vec![
+            opcode::encode(OpCode::CREATE_CLOSURE, 1, 1, 0),
+            opcode::encode(OpCode::CREATE_CLOSURE, 2, 2, 0),
+        ]);
+
+        flatten_submodules(&mut root);
+
+        // 占位槽 0、根 1、copyA 2、copyB 3、depA 4、depB 5。
+        assert_eq!(root.flat_id, 1);
+        assert_eq!(root.sub_modules[0].flat_id, 0); // 占位槽
+        assert_eq!(root.sub_modules[1].flat_id, 2); // copyA
+        assert_eq!(root.sub_modules[2].flat_id, 3); // copyB
+        assert_eq!(root.sub_modules[1].sub_modules[0].flat_id, 4); // depA
+        assert_eq!(root.sub_modules[2].sub_modules[0].flat_id, 5); // depB
+                                                                   // 根的两条 CREATE_CLOSURE：rel 1→copyA(2)、rel 2→copyB(3)（占位槽插入后 +1）。
+        assert_eq!(opcode::imm16(root.bytecode[0]), 2);
+        assert_eq!(opcode::imm16(root.bytecode[1]), 3);
+        // 副本各自的 CREATE_CLOSURE 指向其子模块 flat_id。
+        assert_eq!(opcode::imm16(root.sub_modules[1].bytecode[0]), 4);
+        assert_eq!(opcode::imm16(root.sub_modules[2].bytecode[0]), 5);
+    }
 }
