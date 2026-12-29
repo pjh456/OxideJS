@@ -17,9 +17,13 @@ impl Emitter {
         accessor_info: &[(usize, BackingKey, String)], ctx: &mut CompileCtx,
     ) -> Result<(), CompileError> {
         let saved_static_this = ctx.static_block_this_reg;
+        let saved_class_keys_reg = ctx.class_keys_reg;
         // ctor_reg 是 vreg 号（RegAlloc 期压缩到物理域），直接存 u32，不截断。
         ctx.static_block_this_reg = Some(ctor_reg);
         for (idx, (element, &key_slot)) in elements.iter().zip(key_slots).enumerate() {
+            // 每个元素发射前恢复本类键数组：前一元素值里的类表达式会在同帧覆写
+            // class_keys_reg，不恢复则后续计算键回退读到内类键数组。
+            ctx.class_keys_reg = saved_class_keys_reg;
             match element {
                 ClassElement::PropertyDefinition(prop) => {
                     let prop = prop.as_ref();
@@ -78,6 +82,7 @@ impl Emitter {
             }
         }
         ctx.static_block_this_reg = saved_static_this;
+        ctx.class_keys_reg = saved_class_keys_reg;
         Ok(())
     }
 }

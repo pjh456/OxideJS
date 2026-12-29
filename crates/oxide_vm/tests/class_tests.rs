@@ -193,6 +193,33 @@ fn class_accessor_private_still_errors() {
     assert!(err.contains("private class accessor"), "expected private accessor error, got: {err}");
 }
 
+// 静态字段里的类表达式覆写键数组后，同类后续静态计算 accessor 仍读本类键：
+// 可见键 KA2、backing 键 @@acc_KA2 正确，内类键 BK 不混入，内类自身读写不受影响。
+#[test]
+fn static_field_class_expression_keeps_outer_accessor_keys() {
+    let mut vm = support::new_vm();
+    let result = eval(
+        &mut vm,
+        "var bk='BK'; var k2='KA2'; class A { static x = class B { static accessor [bk]=9; }; static accessor [k2]=2; } A.KA2=5; [A.KA2, Object.getOwnPropertyNames(A).join(','), A.x.BK].join('|')",
+    )
+    .unwrap();
+    let s = vm.lookup_str(result).expect("join should be string");
+    assert_eq!(s, "5|length,name,prototype,x,KA2,@@acc_KA2|9");
+}
+
+// 静态块变体：块内类表达式同样覆写键数组，恢复后静态计算 accessor 键正确。
+#[test]
+fn static_block_class_expression_keeps_outer_accessor_keys() {
+    let mut vm = support::new_vm();
+    let result = eval(
+        &mut vm,
+        "var bk='BK'; var k2='KA2'; class A { static { globalThis.B = class B { static accessor [bk]=9; }; } static accessor [k2]=2; } A.KA2=5; [A.KA2, Object.getOwnPropertyNames(A).join(','), globalThis.B.BK].join('|')",
+    )
+    .unwrap();
+    let s = vm.lookup_str(result).expect("join should be string");
+    assert_eq!(s, "5|length,name,prototype,KA2,@@acc_KA2|9");
+}
+
 #[test]
 fn class_constructor_initializes_instance_state() {
     let mut vm = support::new_vm();
