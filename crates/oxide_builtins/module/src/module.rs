@@ -414,10 +414,14 @@ pub fn module_get_path<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let owner = match resolve_declared_chain(vm, &path, &name, &mut Vec::new()) {
         Ok(Some(owner)) => owner,
         Ok(None) => {
+            // `~source~` 哨兵名链无解析：来源模块自身即绑定目标，返回其 ModuleSource 对象。
+            if name == oxide_types::MODULE_SOURCE_BINDING {
+                return module_source_object(vm, &[]);
+            }
             return NativeResult::Err(oxide_runtime_api::error::create_syntax_error(
                 vm,
                 "requested module export is not exported",
-            ))
+            ));
         }
         Err(e) => return NativeResult::Err(e),
     };

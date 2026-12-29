@@ -147,3 +147,39 @@ fn abstract_module_source_to_string_tag_getter() {
         "实例类名串可读，非实例 getter 返 undefined"
     );
 }
+
+/// 面 6：live 模块（`export let` 重赋触发提前铺垫）source-phase 默认导入，
+/// 来源有默认导出：x 绑定 ModuleSource 对象而非默认导出值，嵌套帧读同走哨兵。
+#[test]
+fn live_source_phase_default_import_with_default_export() {
+    let r = run_module(
+        "import source x from './d.mjs';\n \
+         export let m = 1;\n \
+         function f() { return x; }\n \
+         globalThis.__t = [typeof x, x instanceof $262.AbstractModuleSource, typeof f(), f() instanceof $262.AbstractModuleSource].join(',');",
+        &[("./d.mjs", "export default 'DVAL'; export let n = 1;")],
+        "globalThis.__t",
+    );
+    assert_eq!(
+        r, "object,true,object,true",
+        "live 模块 source 默认导入应绑定 ModuleSource 对象，顶层与嵌套帧读一致"
+    );
+}
+
+/// 面 7：live 模块 source-phase 默认导入，来源无默认导出：x 仍绑定 ModuleSource
+/// 对象，不落「requested module export is not exported」SyntaxError。
+#[test]
+fn live_source_phase_default_import_without_default_export() {
+    let r = run_module(
+        "import source x from './d.mjs';\n \
+         export let m = 1;\n \
+         function f() { return x; }\n \
+         globalThis.__t = [typeof x, x instanceof $262.AbstractModuleSource, typeof f(), f() instanceof $262.AbstractModuleSource].join(',');",
+        &[("./d.mjs", "export let n = 1;")],
+        "globalThis.__t",
+    );
+    assert_eq!(
+        r, "object,true,object,true",
+        "来源无默认导出时 live 模块 source 默认导入仍应绑定 ModuleSource 对象"
+    );
+}

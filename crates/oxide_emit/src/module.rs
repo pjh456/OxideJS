@@ -1330,9 +1330,11 @@ impl Emitter {
             // 活读映射登记（编译期，与导入绑定初始化幂等）：全部导入名登记活读，
             // 同名并入环回活读集合，嵌套函数帧继承活读。提前物化的 hoisted 函数
             // 在依赖求值期读导入名（含 const 非环依赖）不落全局读。dep_ns 槽寄存器
-            // 在路径活读面不使用（传本模块 ns 占位）。
+            // 在路径活读面不使用（传本模块 ns 占位）。source 相位的全部局部名绑定
+            // 来源模块的 ModuleSource 对象，按 `~source~` 哨兵登记，不按导出名。
             for stmt in body {
                 if let Statement::ImportDeclaration(imp) = stmt {
+                    let source_phase = imp.phase == Some(ImportPhase::Source);
                     let dep_spec = imp.source.value.to_string();
                     let dep_path = dep_path_by_spec.get(&dep_spec).cloned().unwrap_or_default();
                     let has_reexport = ctx.module_dep_has_reexport.get(dep_spec.as_str()).copied().unwrap_or(false);
@@ -1347,6 +1349,7 @@ impl Emitter {
                                 }
                                 _ => continue,
                             };
+                            let imported = if source_phase { MODULE_SOURCE_BINDING.to_string() } else { imported };
                             ctx.module_live_imports.insert(local.clone(), (ns_reg, imported.clone()));
                             ctx.module_live_import_paths.insert(local.clone(), dep_path.clone());
                             ctx.module_cycle_live_names.insert(local.clone());
