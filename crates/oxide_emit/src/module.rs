@@ -1327,18 +1327,15 @@ impl Emitter {
             && (has_cycle || has_nonself_dep);
         if live_active_early {
             ctx.module_live_ns_active = true;
-            // 活读映射登记（编译期，与导入绑定初始化幂等）：环回再导出走路径活读，
-            // 可重赋依赖同样登记；dep_ns 槽寄存器在路径活读面不使用（传本模块 ns 占位）。
+            // 活读映射登记（编译期，与导入绑定初始化幂等）：全部导入名登记活读，
+            // 同名并入环回活读集合，嵌套函数帧继承活读。提前物化的 hoisted 函数
+            // 在依赖求值期读导入名（含 const 非环依赖）不落全局读。dep_ns 槽寄存器
+            // 在路径活读面不使用（传本模块 ns 占位）。
             for stmt in body {
                 if let Statement::ImportDeclaration(imp) = stmt {
                     let dep_spec = imp.source.value.to_string();
                     let dep_path = dep_path_by_spec.get(&dep_spec).cloned().unwrap_or_default();
-                    let is_cycle_dep = dep_path != module_path && path_stack.contains(&dep_path);
                     let has_reexport = ctx.module_dep_has_reexport.get(dep_spec.as_str()).copied().unwrap_or(false);
-                    let reassign = ctx.module_dep_reassignable.get(&dep_spec).copied().unwrap_or(false) || has_reexport;
-                    if !is_cycle_dep && !reassign {
-                        continue;
-                    }
                     if let Some(specifiers) = &imp.specifiers {
                         for sp in specifiers {
                             let (local, imported) = match sp {
@@ -1352,9 +1349,7 @@ impl Emitter {
                             };
                             ctx.module_live_imports.insert(local.clone(), (ns_reg, imported.clone()));
                             ctx.module_live_import_paths.insert(local.clone(), dep_path.clone());
-                            if is_cycle_dep {
-                                ctx.module_cycle_live_names.insert(local.clone());
-                            }
+                            ctx.module_cycle_live_names.insert(local.clone());
                             if has_reexport {
                                 ctx.module_reexport_live_names.insert(local);
                             }

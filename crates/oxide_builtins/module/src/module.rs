@@ -402,7 +402,8 @@ pub fn module_get<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 }
 
 /// `__moduleGetPath(path, name)`：按模块路径活读导出。声明表链解析到属主后
-/// 读属主命名空间条目：未初始化按 TDZ 抛 ReferenceError，无命中 SyntaxError。
+/// 读属主命名空间条目：未初始化按 TDZ 抛 ReferenceError，无命中 SyntaxError；
+/// 属主命名空间无槽（未建或条目表无名）时按声明表判定，声明过即 TDZ。
 /// 嵌套函数帧与顶层活读共用此入口。
 pub fn module_get_path<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     if args.len() < 3 {
@@ -451,10 +452,7 @@ pub fn module_get_path<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     };
     let ns = record.namespace;
     if !ns.is_object() {
-        return NativeResult::Err(oxide_runtime_api::error::create_syntax_error(
-            vm,
-            "requested module export is not exported",
-        ));
+        return NativeResult::Err(module_tdz_or_missing(vm, &record, &owner));
     }
     let obj = unsafe { &*ns.as_js_object_ptr() };
     let name_val = vm.new_string(&owner.1);
@@ -469,11 +467,26 @@ pub fn module_get_path<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         }
         None => match vm.get_own_property_slot(obj, name_si) {
             Some(pos) => NativeResult::Ok(obj.get_prop_at(pos)),
-            None => NativeResult::Err(oxide_runtime_api::error::create_syntax_error(
-                vm,
-                "requested module export is not exported",
-            )),
+            None => NativeResult::Err(module_tdz_or_missing(vm, &record, &owner)),
         },
+    }
+}
+
+/// 命名空间无槽（记录在场但命名空间未建或条目表无名）时的判定：声明表命中属主
+/// 绑定名（含 star 条目）按 TDZ 抛 ReferenceError（声明执行前读），否则按非导出
+/// 抛 SyntaxError。
+fn module_tdz_or_missing<H: VmHost>(vm: &mut H, record: &ModuleRecord, owner: &(String, String)) -> JsValue {
+    let declared = record
+        .declared_exports
+        .iter()
+        .any(|(exported, _, _, _)| exported == &owner.1 || exported == "*");
+    if declared {
+        oxide_runtime_api::error::create_from_text(
+            vm,
+            &format!("ReferenceError: {}", oxide_runtime_api::module_ns::NS_UNINITIALIZED_MESSAGE),
+        )
+    } else {
+        oxide_runtime_api::error::create_syntax_error(vm, "requested module export is not exported")
     }
 }
 

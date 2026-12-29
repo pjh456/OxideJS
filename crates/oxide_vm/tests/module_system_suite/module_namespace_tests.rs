@@ -453,6 +453,66 @@ fn circular_import_live_binding_tdz() {
     );
 }
 
+/// 循环 M↔D：M 导出提升函数（读 D 的 const 导入），D 只导出 const 并在求值期
+/// 回调 M 的提升函数。函数读 D 的 const 导入时 D 导出尚在 TDZ，抛 ReferenceError
+/// （Node 对照 `Cannot access 'c' before initialization`）；求值结束后读到活值。
+#[test]
+fn circular_hoisted_function_reads_const_import_tdz() {
+    let cwd = std::env::current_dir().expect("cwd");
+    let dir = cwd.join("__module_circular_hoisted_const__");
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    std::fs::write(
+        dir.join("d.mjs"),
+        "import { f } from './main.mjs';\n \
+         export const c = (() => { try { return f(); } catch (e) { globalThis.__during = e.name; return 41; } })();",
+    )
+    .expect("write d");
+    std::fs::write(
+        dir.join("main.mjs"),
+        "import { c } from './d.mjs';\n \
+         export function f() { return c + 1; }\n \
+         globalThis.__ns = [globalThis.__during, c, f()].join('|');",
+    )
+    .expect("write main");
+    let _cleanup = Cleanup(dir.clone());
+
+    let result = run_namespace_module(&dir);
+    assert_eq!(
+        result, "ReferenceError|41|42",
+        "循环 hoisted 函数读 const 导入：求值期 TDZ 抛 ReferenceError，求值后取活值"
+    );
+}
+
+/// 循环 M↔E 且主模块另依赖非环 D（const）：E 求值期回调主模块提升函数读 D 导入，
+/// D 记录在场但命名空间未建（依赖尚未求值），按声明表判 TDZ 抛 ReferenceError；
+/// D 求值后读到活值。
+#[test]
+fn circular_hoisted_read_unevaluated_dep_tdz() {
+    let cwd = std::env::current_dir().expect("cwd");
+    let dir = cwd.join("__module_circular_unevaluated_dep__");
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    std::fs::write(dir.join("d.mjs"), "export const c = 41;").expect("write d");
+    std::fs::write(
+        dir.join("e.mjs"),
+        "import { f } from './main.mjs';\n \
+         export function g() { try { globalThis.__mid = String(f()); } catch (e) { globalThis.__mid = e.name; } }\n \
+         g();",
+    )
+    .expect("write e");
+    std::fs::write(
+        dir.join("main.mjs"),
+        "import { g } from './e.mjs';\n \
+         import { c } from './d.mjs';\n \
+         export function f() { return c + 1; }\n \
+         globalThis.__ns = [globalThis.__mid, c, f()].join('|');",
+    )
+    .expect("write main");
+    let _cleanup = Cleanup(dir.clone());
+
+    let result = run_namespace_module(&dir);
+    assert_eq!(result, "ReferenceError|41|42", "依赖未求值时活读应按声明表判 TDZ，而非 SyntaxError");
+}
+
 /// 循环再导出解析：两个模块互相 `export { x } from` 对方，声明表链解析环回
 /// 即抛 SyntaxError（规范 IndirectExportEntries 校验），错误在 body 求值前。
 #[test]

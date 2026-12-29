@@ -223,7 +223,8 @@ pub struct CompileCtx {
     /// 活读导入名 → 来源模块路径：嵌套函数帧无模块寄存器，读取改走
     /// `__moduleGetPath` 按路径取命名空间。
     pub(crate) module_live_import_paths: HashMap<String, String>,
-    /// 环回绑定局部名：嵌套函数继承活读（TDZ），普通可重赋依赖嵌套读保持快照。
+    /// 提前铺垫登记的活读局部名：嵌套函数帧继承活读（TDZ 与依赖求值期读），
+    /// 覆盖环回导入、可重赋依赖与 const 非环依赖。
     pub(crate) module_cycle_live_names: HashSet<String>,
     /// 再导出链绑定局部名：来源依赖含 `export ... from`，导入名解析为跨模块链
     /// （可回指本模块自身导出），嵌套函数继承活读以保链上 TDZ；与环回名同待遇。
