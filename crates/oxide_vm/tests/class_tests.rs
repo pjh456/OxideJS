@@ -220,6 +220,34 @@ fn static_block_class_expression_keeps_outer_accessor_keys() {
     assert_eq!(s, "5|length,name,prototype,KA2,@@acc_KA2|9");
 }
 
+// 静态 accessor 初值是类表达式：先取 backing 键再发初值，初值不丢，own 键用本类键 KA2，
+// 内类键 BK 不混入，内类自身键 BK 可读。
+#[test]
+fn static_accessor_initializer_class_expression_keeps_keys() {
+    let mut vm = support::new_vm();
+    let result = eval(
+        &mut vm,
+        "var bk='BK'; var k2='KA2'; class A { static accessor [k2] = class B { static [bk]=3; }; } [A.KA2.name, Object.getOwnPropertyNames(A).join(','), A.KA2.BK].join('|')",
+    )
+    .unwrap();
+    let s = vm.lookup_str(result).expect("join should be string");
+    assert_eq!(s, "B|length,name,prototype,KA2,@@acc_KA2|3");
+}
+
+// 实例变体：初值类表达式不破坏 backing cell，实例 own 键为 backing @@acc_p，accessor p 在原型，
+// 初值与内类键 BK 均可读。
+#[test]
+fn instance_accessor_initializer_class_expression_keeps_keys() {
+    let mut vm = support::new_vm();
+    let result = eval(
+        &mut vm,
+        "var bk='BK'; var p='p'; class A { accessor [p] = class B { static [bk]=3; }; } var a = new A(); [a.p.name, Object.getOwnPropertyNames(a).join(','), Object.getOwnPropertyNames(A.prototype).slice(1).join(','), a.p.BK].join('|')",
+    )
+    .unwrap();
+    let s = vm.lookup_str(result).expect("join should be string");
+    assert_eq!(s, "B|@@acc_p|p|3");
+}
+
 // ── 实例字段与 accessor 源码序初始化（1028.1.18.2 P2 回归） ──
 
 // 字段声明在 accessor 之后：字段读 this.x 时 backing 已初始化。

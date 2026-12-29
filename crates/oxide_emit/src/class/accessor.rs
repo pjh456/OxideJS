@@ -183,7 +183,8 @@ impl Emitter {
     ) -> Result<(), CompileError> {
         let ClassElement::AccessorProperty(acc) = element else { unreachable!() };
         let acc = acc.as_ref();
-        let value_reg = self.emit_field_value(acc.value.as_ref(), ctx)?;
+        // 先取 backing 键再发初值：初值里的类表达式会在同帧覆写 class_keys_reg，
+        // 取键若排在初值之后会读到内类键数组，backing 键错成内类键名。
         let key_reg = match backing {
             BackingKey::Const(s) => {
                 let idx = ctx.add_constant(Constant::String(s.clone()));
@@ -215,6 +216,7 @@ impl Emitter {
                 }
             }
         };
+        let value_reg = self.emit_field_value(acc.value.as_ref(), ctx)?;
         ctx.inst(Inst::define_prop_attrs(
             target,
             Operand::Reg(value_reg),
