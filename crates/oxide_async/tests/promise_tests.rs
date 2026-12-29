@@ -453,3 +453,59 @@ fn async_gen_yield_subclass_promise_skips_species() {
     assert_eq!(obj.get_prop_at(0).as_int(), 1, "yield value should pass through");
     assert_eq!(obj.get_prop_at(1).as_int(), 1, "internal await must not derive via subclass ctor");
 }
+
+#[test]
+fn all_invokes_overridden_then_per_element() {
+    // 公共聚合经 Invoke 读可覆盖的 then：每元素调用一次 then，结算值按元素序写入结果数组。
+    let mut vm = Vm::new();
+    let (ok, val) = settled(
+        &mut vm,
+        "var calls = 0; \
+         Promise.all([ \
+           { then: function(res) { calls++; res(1); } }, \
+           { then: function(res) { calls++; res(2); } }, \
+           { then: function(res) { calls++; res(3); } } \
+         ]).then(function(v) { return calls + ':' + v[0] + v[1] + v[2]; })",
+    );
+    assert!(ok);
+    assert_eq!(vm.lookup_str(val).as_deref(), Some("3:123"));
+}
+
+#[test]
+fn all_resolve_returns_thenable_invokes_its_then() {
+    // C.resolve 返回 thenable 时走 Invoke 路径：thenable 的 then 被读取并调用，
+    // 结算值按元素序写入聚合结果数组（经 Constructor 捕获的 resolve 交付）。
+    let mut vm = Vm::new();
+    let result = eval(
+        &mut vm,
+        "var got; \
+         function C(exec) { exec(function(values) { got = values; }, function() {}); } \
+         C.resolve = function(v) { return { then: function(res) { res(v * 10); } }; }; \
+         Promise.all.call(C, [1, 2]); \
+         got[0] + ':' + got[1]",
+    )
+    .expect("run should succeed");
+    assert_eq!(vm.lookup_str(result).as_deref(), Some("10:20"));
+}
+
+#[test]
+fn all_resolve_element_function_shape() {
+    // resolve 元素函数：length 1、匿名 name、非构造器（无 prototype、new 抛 TypeError）、
+    // proto 为 Function.prototype、length 紧邻 name 之前（CreateBuiltinFunction 属性序）。
+    let mut vm = Vm::new();
+    let result = eval(
+        &mut vm,
+        "var fn; var newThrew = false; \
+         function C(exec) { exec(function() {}, function() {}); } \
+         C.resolve = function(v) { return v; }; \
+         var thenable = { then: function(fulfill) { fn = fulfill; } }; \
+         Promise.all.call(C, [thenable]); \
+         try { new fn(); } catch (e) { newThrew = e instanceof TypeError; } \
+         var names = Object.getOwnPropertyNames(fn); \
+         var li = names.indexOf('length'); var ni = names.indexOf('name'); \
+         [fn.length, fn.name, typeof fn.prototype, newThrew, \
+          Object.getPrototypeOf(fn) === Function.prototype, ni === li + 1].join('|')",
+    )
+    .expect("run should succeed");
+    assert_eq!(vm.lookup_str(result).as_deref(), Some("1||undefined|true|true|true"));
+}

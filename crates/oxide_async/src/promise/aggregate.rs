@@ -186,7 +186,7 @@ impl Vm {
         }
         let array = self.make_plain_array(promises);
         let ctor = JsValue::from_js_object(self.realm.promise_constructor.borrow().as_ptr() as *mut JsObject);
-        match perform_promise_combine(self, ctor, array, AggregateKind::All) {
+        match perform_promise_combine(self, ctor, array, AggregateKind::All, true) {
             Ok(promise) => NativeResult::Ok(promise),
             Err(err) => NativeResult::Err(err),
         }
@@ -414,7 +414,7 @@ pub(super) fn promise_static_with_resolvers(vm: &mut Vm, args: &[u8]) -> NativeR
 pub(super) fn promise_static_all(vm: &mut Vm, args: &[u8]) -> NativeResult {
     let ctor = vm.reg(if args.is_empty() { 0 } else { args[0] });
     let iterable = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
-    match perform_promise_combine(vm, ctor, iterable, AggregateKind::All) {
+    match perform_promise_combine(vm, ctor, iterable, AggregateKind::All, false) {
         Ok(promise) => NativeResult::Ok(promise),
         Err(err) => NativeResult::Err(err),
     }
@@ -424,7 +424,7 @@ pub(super) fn promise_static_all(vm: &mut Vm, args: &[u8]) -> NativeResult {
 pub(super) fn promise_static_race(vm: &mut Vm, args: &[u8]) -> NativeResult {
     let ctor = vm.reg(if args.is_empty() { 0 } else { args[0] });
     let iterable = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
-    match perform_promise_combine(vm, ctor, iterable, AggregateKind::Race) {
+    match perform_promise_combine(vm, ctor, iterable, AggregateKind::Race, false) {
         Ok(promise) => NativeResult::Ok(promise),
         Err(err) => NativeResult::Err(err),
     }
@@ -434,7 +434,7 @@ pub(super) fn promise_static_race(vm: &mut Vm, args: &[u8]) -> NativeResult {
 pub(super) fn promise_static_all_settled(vm: &mut Vm, args: &[u8]) -> NativeResult {
     let ctor = vm.reg(if args.is_empty() { 0 } else { args[0] });
     let iterable = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
-    match perform_promise_combine(vm, ctor, iterable, AggregateKind::AllSettled) {
+    match perform_promise_combine(vm, ctor, iterable, AggregateKind::AllSettled, false) {
         Ok(promise) => NativeResult::Ok(promise),
         Err(err) => NativeResult::Err(err),
     }
@@ -444,7 +444,7 @@ pub(super) fn promise_static_all_settled(vm: &mut Vm, args: &[u8]) -> NativeResu
 pub(super) fn promise_static_any(vm: &mut Vm, args: &[u8]) -> NativeResult {
     let ctor = vm.reg(if args.is_empty() { 0 } else { args[0] });
     let iterable = if args.len() > 1 { vm.reg(args[1]) } else { JsValue::undefined() };
-    match perform_promise_combine(vm, ctor, iterable, AggregateKind::Any) {
+    match perform_promise_combine(vm, ctor, iterable, AggregateKind::Any, false) {
         Ok(promise) => NativeResult::Ok(promise),
         Err(err) => NativeResult::Err(err),
     }
@@ -478,7 +478,9 @@ pub(super) fn promise_static_all_settled_keyed(vm: &mut Vm, args: &[u8]) -> Nati
 /// # 步骤
 /// 1. 建能力（NewPromiseCapability(C) 抛错同步上抛），取 C.resolve 一次（不可调用 → 拒绝）。
 /// 2. 建共享记录（剩余计数 = 1 + 元素数，结果数组，能力 resolve/reject）。
-/// 3. 迭代元素：逐元素 `Call(C.resolve, C, «elem»)` 后 `Invoke(promise.then, 元素处理器)`。
+/// 3. 迭代元素：逐元素 `Call(C.resolve, C, «elem»)` 后注册反应。gate=false（公共入口）
+///    走 `Invoke(promise.then, 元素处理器)`，读可覆盖的 then；gate=true（TLA 门）
+///    走 `perform_promise_then_cap` 内部路径，不经 Promise.prototype.then。
 /// 4. 迭代完成时哨兵计数递减；为 0 时结算（all/allSettled 完成数组，any 拒绝 AggregateError）。
 ///
 /// # 边界与前提
@@ -487,7 +489,7 @@ pub(super) fn promise_static_all_settled_keyed(vm: &mut Vm, args: &[u8]) -> Nati
 /// - 元素处理器同步触发时（thenable 直接调 onFulfilled），剩余计数先 +1 再注册，
 ///   保证中途结算仍能等齐全部元素。
 fn perform_promise_combine(
-    vm: &mut Vm, ctor: JsValue, iterable: JsValue, kind: AggregateKind,
+    vm: &mut Vm, ctor: JsValue, iterable: JsValue, kind: AggregateKind, gate: bool,
 ) -> Result<JsValue, JsValue> {
     let (promise, resolve, reject) = vm.new_promise_capability_with_ctor(ctor)?;
 
@@ -578,29 +580,50 @@ fn perform_promise_combine(
             // 剩余计数先 +1 再注册：thenable 同步结算时 handler 依赖该计数已含自身。
             let cur = agg_read_remaining(vm, record);
             agg_write_remaining(vm, record, cur + 1);
-            match kind {
-                AggregateKind::All => {
-                    let re = vm.make_agg_element_fn(promise_all_resolve_element, record, index);
-                    let cap = vm.new_promise_capability();
-                    let _ = vm.perform_promise_then_cap(next_promise, re, reject, cap);
+            if gate {
+                match kind {
+                    AggregateKind::All => {
+                        let re = vm.make_agg_element_fn(promise_all_resolve_element, record, index);
+                        let cap = vm.new_promise_capability();
+                        let _ = vm.perform_promise_then_cap(next_promise, re, reject, cap);
+                    }
+                    AggregateKind::Race => {
+                        // race 直接把能力 resolve/reject 作为反应处理器（规范无元素函数包装，
+                        // 能力结算一次后其余调用为 no-op）。
+                        let cap = vm.new_promise_capability();
+                        let _ = vm.perform_promise_then_cap(next_promise, resolve, reject, cap);
+                    }
+                    AggregateKind::AllSettled => {
+                        let re = vm.make_agg_element_fn(promise_all_settled_resolve_element, record, index);
+                        let rj = vm.make_agg_element_fn(promise_all_settled_reject_element, record, index);
+                        let cap = vm.new_promise_capability();
+                        let _ = vm.perform_promise_then_cap(next_promise, re, rj, cap);
+                    }
+                    AggregateKind::Any => {
+                        // any 的完成侧直接用能力 resolve；拒绝侧用带 AlreadyCalled 的 reject 元素。
+                        let rj = vm.make_agg_element_fn(promise_any_reject_element, record, index);
+                        let cap = vm.new_promise_capability();
+                        let _ = vm.perform_promise_then_cap(next_promise, resolve, rj, cap);
+                    }
                 }
-                AggregateKind::Race => {
-                    // race 直接把能力 resolve/reject 作为反应处理器（规范无元素函数包装，
-                    // 能力结算一次后其余调用为 no-op）。
-                    let cap = vm.new_promise_capability();
-                    let _ = vm.perform_promise_then_cap(next_promise, resolve, reject, cap);
-                }
-                AggregateKind::AllSettled => {
-                    let re = vm.make_agg_element_fn(promise_all_settled_resolve_element, record, index);
-                    let rj = vm.make_agg_element_fn(promise_all_settled_reject_element, record, index);
-                    let cap = vm.new_promise_capability();
-                    let _ = vm.perform_promise_then_cap(next_promise, re, rj, cap);
-                }
-                AggregateKind::Any => {
-                    // any 的完成侧直接用能力 resolve；拒绝侧用带 AlreadyCalled 的 reject 元素。
-                    let rj = vm.make_agg_element_fn(promise_any_reject_element, record, index);
-                    let cap = vm.new_promise_capability();
-                    let _ = vm.perform_promise_then_cap(next_promise, resolve, rj, cap);
+            } else {
+                match kind {
+                    AggregateKind::All => {
+                        let re = vm.make_agg_element_fn(promise_all_resolve_element, record, index);
+                        vm.invoke_then(next_promise, &[re, reject]).map_err(IterAbrupt::Close)?;
+                    }
+                    AggregateKind::Race => {
+                        vm.invoke_then(next_promise, &[resolve, reject]).map_err(IterAbrupt::Close)?;
+                    }
+                    AggregateKind::AllSettled => {
+                        let re = vm.make_agg_element_fn(promise_all_settled_resolve_element, record, index);
+                        let rj = vm.make_agg_element_fn(promise_all_settled_reject_element, record, index);
+                        vm.invoke_then(next_promise, &[re, rj]).map_err(IterAbrupt::Close)?;
+                    }
+                    AggregateKind::Any => {
+                        let rj = vm.make_agg_element_fn(promise_any_reject_element, record, index);
+                        vm.invoke_then(next_promise, &[resolve, rj]).map_err(IterAbrupt::Close)?;
+                    }
                 }
             }
             index += 1;
