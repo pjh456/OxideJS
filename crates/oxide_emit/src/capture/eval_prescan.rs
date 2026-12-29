@@ -353,7 +353,15 @@ fn scan_class_body(class_body: &ClassBody, layers: &mut Vec<PrescanLayer>, out: 
                 }
             }
             ClassElement::StaticBlock(block) => scan_stmts(&block.body, layers, out),
-            ClassElement::AccessorProperty(_) | ClassElement::TSIndexSignature(_) => {}
+            ClassElement::AccessorProperty(prop) => {
+                if let Some(expr) = prop.key.as_expression() {
+                    scan_expr(expr, layers, out);
+                }
+                if let Some(value) = &prop.value {
+                    scan_expr(value, layers, out);
+                }
+            }
+            ClassElement::TSIndexSignature(_) => {}
         }
     }
 }

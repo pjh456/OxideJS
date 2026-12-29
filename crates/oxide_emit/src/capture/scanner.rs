@@ -396,8 +396,15 @@ pub(crate) fn collect_class_capture_names(class_body: &ClassBody, eng: &mut Capt
             ClassElement::StaticBlock(block) => {
                 collect_capture_names_shadowed(&block.body, eng);
             }
-            // 无扫描需求变体：访问器属性与 TS 索引签名。
-            ClassElement::AccessorProperty(_) => {}
+            ClassElement::AccessorProperty(prop) => {
+                if let Some(expr) = prop.key.as_expression() {
+                    collect_capture_names_expr(expr, eng);
+                }
+                if let Some(value) = &prop.value {
+                    collect_capture_names_expr(value, eng);
+                }
+            }
+            // 无扫描需求变体：TS 索引签名。
             ClassElement::TSIndexSignature(_) => {}
         }
     }

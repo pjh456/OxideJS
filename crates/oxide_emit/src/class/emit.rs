@@ -2,6 +2,7 @@
 //!
 //! 函数：`emit_class`。
 
+use crate::class::accessor::BackingKey;
 use crate::{symbol_table::ScopeKind, ClassElementHooks, CompileCtx, Emitter, FunctionBodyContext, FunctionFlags};
 use oxide_bytecode::module::Constant;
 use oxide_bytecode::opcode::OpCode;
@@ -71,6 +72,8 @@ impl Emitter {
         let elements = &class.body.body;
         let mut constructor_method = None;
         let mut instance_field_indices = Vec::new();
+        let mut instance_accessor_indices = Vec::new();
+        let mut static_accessor_indices = Vec::new();
         let mut private_names = Vec::<(String, u32, Option<MethodDefinitionKind>, bool)>::new();
         let is_derived = class.super_class.is_some();
 
@@ -123,10 +126,19 @@ impl Emitter {
                         instance_field_indices.push(idx);
                     }
                 }
-                ClassElement::AccessorProperty(_) => {
-                    return Err(CompileError::Unsupported {
-                        detail: "class accessor properties not yet supported".into(),
-                    })
+                ClassElement::AccessorProperty(prop) => {
+                    let prop = prop.as_ref();
+                    if matches!(prop.key, PropertyKey::PrivateIdentifier(_)) {
+                        // 私有 accessor 归阶段 2 的 P2.5：保留报错入口。
+                        return Err(CompileError::Unsupported {
+                            detail: "private class accessor properties not yet supported".into(),
+                        });
+                    }
+                    if prop.r#static {
+                        static_accessor_indices.push(idx);
+                    } else {
+                        instance_accessor_indices.push(idx);
+                    }
                 }
                 ClassElement::StaticBlock(_) | ClassElement::TSIndexSignature(_) => {}
             }
@@ -140,6 +152,9 @@ impl Emitter {
                 let computed = match e {
                     ClassElement::MethodDefinition(m) => m.computed,
                     ClassElement::PropertyDefinition(p) => {
+                        p.computed && !matches!(p.key, PropertyKey::PrivateIdentifier(_))
+                    }
+                    ClassElement::AccessorProperty(p) => {
                         p.computed && !matches!(p.key, PropertyKey::PrivateIdentifier(_))
                     }
                     _ => false,
@@ -227,6 +242,24 @@ impl Emitter {
         ctx.scopes.private_name_map = stacked_names;
         ctx.scopes.private_element_kinds = stacked_kinds;
 
+        // accessor backing：非计算键用常量键 `@@acc_<名字>`；计算键在类定义期求值
+        // 存入 cell，闭包与构造器经 upvalue 读取。cell 名用 `@@acc_key_` 前缀，避开
+        // `@@class_brand_` 编号空间。
+        let mut accessor_info: Vec<(usize, BackingKey, String)> = Vec::new();
+        for &idx in instance_accessor_indices.iter().chain(static_accessor_indices.iter()) {
+            let ClassElement::AccessorProperty(p) = &elements[idx] else { unreachable!() };
+            let p = p.as_ref();
+            if p.computed {
+                let cell_idx = ctx.alloc_cell_idx();
+                let cell_name = format!("@@acc_key_{cell_idx}");
+                ctx.bindings.captured_bindings.insert(cell_name.clone(), cell_idx);
+                accessor_info.push((idx, BackingKey::Cell(cell_name, cell_idx), String::new()));
+            } else {
+                let name = self.class_property_name(&p.key)?;
+                accessor_info.push((idx, BackingKey::Const(format!("@@acc_{name}")), name));
+            }
+        }
+
         // 实例公有字段 computed key 求值于构造器帧外，须类定义期存入数组。构造器以
         // upvalue 捕获该数组：父作用域登记 `@@field_keys`（索引经共享计数器追加，
         // 与块级遮蔽绑定的追加索引不碰撞）。
@@ -251,13 +284,20 @@ impl Emitter {
             cell_idx
         });
         // 字段值表达式运行于构造器帧：其自由变量须纳入构造器 upvalue 捕获。
-        let field_value_exprs: Vec<&Expression> = instance_field_indices
+        let mut field_value_exprs: Vec<&Expression> = instance_field_indices
             .iter()
             .filter_map(|&i| match &elements[i] {
                 ClassElement::PropertyDefinition(p) => p.value.as_ref(),
                 _ => None,
             })
             .collect();
+        for &idx in &instance_accessor_indices {
+            if let ClassElement::AccessorProperty(p) = &elements[idx] {
+                if let Some(v) = p.as_ref().value.as_ref() {
+                    field_value_exprs.push(v);
+                }
+            }
+        }
         let mut extra_upvalue_names: Vec<(String, u8)> = Vec::new();
         if let Some(c) = field_key_cell {
             extra_upvalue_names.push(("@@field_keys".to_string(), c));
@@ -267,6 +307,11 @@ impl Emitter {
         }
         if let (Some(name), Some(c)) = (ctor_name.as_deref(), class_self_cell) {
             extra_upvalue_names.push((name.to_string(), c));
+        }
+        for &idx in &instance_accessor_indices {
+            if let Some((_, BackingKey::Cell(cell_name, c), _)) = accessor_info.iter().find(|(i, _, _)| *i == idx) {
+                extra_upvalue_names.push((cell_name.clone(), *c));
+            }
         }
 
         let emit_instance_fields = |compiler: &Emitter, field_ctx: &mut CompileCtx| -> Result<(), CompileError> {
@@ -323,6 +368,12 @@ impl Emitter {
                         key_slots[idx],
                         field_ctx,
                     )?;
+                }
+            }
+            // 实例 accessor backing：define_prop(this, init, backing)，构造器钩子内初始化。
+            for &idx in &instance_accessor_indices {
+                if let Some((_, backing, _)) = accessor_info.iter().find(|(i, _, _)| *i == idx) {
+                    compiler.emit_accessor_backing(Operand::This, &elements[idx], backing, field_ctx)?;
                 }
             }
             Ok(())
@@ -436,6 +487,7 @@ impl Emitter {
                 let key_expr = match element {
                     ClassElement::MethodDefinition(m) => m.key.as_expression(),
                     ClassElement::PropertyDefinition(p) => p.key.as_expression(),
+                    ClassElement::AccessorProperty(p) => p.key.as_expression(),
                     _ => None,
                 };
                 let Some(expr) = key_expr else { continue };
@@ -462,6 +514,30 @@ impl Emitter {
                 ));
             }
             ctx.class_keys_reg = Some(keys_reg);
+        }
+
+        // 计算 accessor 的 backing 键串：从键数组取键，拼 `@@acc_` 前缀存入 backing
+        // cell。闭包与构造器经 upvalue 读取。
+        for &(idx, ref backing, _) in &accessor_info {
+            if let BackingKey::Cell(_, cell_idx) = backing {
+                let key_reg = self.emit_class_array_key_reg(key_slots[idx].unwrap_or(0), ctx)?;
+                let prefix_idx = ctx.add_constant(Constant::String("@@acc_".to_string()));
+                let prefix_reg = ctx.alloc_reg();
+                ctx.inst(Inst::load_const(Operand::Reg(prefix_reg), prefix_idx));
+                let backing_reg = ctx.alloc_reg();
+                ctx.inst(Inst::new(
+                    OpCode::ADD,
+                    Operand::Reg(backing_reg),
+                    Operand::Reg(prefix_reg),
+                    Operand::Reg(key_reg),
+                ));
+                ctx.inst(Inst::new(
+                    OpCode::MAKE_CELL,
+                    Operand::Reg(backing_reg),
+                    Operand::Imm(*cell_idx as u16),
+                    Operand::None,
+                ));
+            }
         }
 
         self.emit_class_prototype(ctor_reg, proto_reg, super_reg, ctor_sub_idx, ctx)?;
@@ -493,6 +569,20 @@ impl Emitter {
             &key_slots,
             ctx,
         )?;
+        // 实例 accessor 的 get/set 定义到 proto（类定义期）。
+        for &idx in &instance_accessor_indices {
+            if let Some((_, backing, name)) = accessor_info.iter().find(|(i, _, _)| *i == idx) {
+                self.emit_class_accessor(
+                    &elements[idx],
+                    Operand::Reg(proto_reg),
+                    key_slots[idx],
+                    backing.clone(),
+                    name,
+                    &self_binding,
+                    ctx,
+                )?;
+            }
+        }
         // 静态元素（静态字段/静态块）在类构建期求值：类名绑定须在静态作用域内
         // 可见（const 且已初始化），class_self_cell 须在此前解除 TDZ，否则静态块
         // 读类名落 TDZ、写类名绕过 const 守卫落外层同名绑定或隐式全局。
@@ -515,7 +605,7 @@ impl Emitter {
                 Operand::None,
             ));
         }
-        self.emit_class_static_elements(&class.body.body, ctor_reg, &key_slots, ctx)?;
+        self.emit_class_static_elements(&class.body.body, ctor_reg, &key_slots, &accessor_info, ctx)?;
         if static_class_scope_pushed {
             ctx.pop_scope();
         }

@@ -60,6 +60,76 @@ fn class_static_getter_returns_value() {
 }
 
 #[test]
+fn class_accessor_instance_returns_initializer() {
+    let mut vm = support::new_vm();
+    let result = eval(&mut vm, "class A { accessor x = 1; } new A().x").unwrap();
+    assert_eq!(result.as_int(), 1);
+}
+
+#[test]
+fn class_accessor_instance_set_round_trips() {
+    let mut vm = support::new_vm();
+    let result = eval(&mut vm, "class A { accessor x = 1; } var a = new A(); a.x = 2; a.x").unwrap();
+    assert_eq!(result.as_int(), 2);
+}
+
+#[test]
+fn class_accessor_instance_without_initializer_is_undefined() {
+    let mut vm = support::new_vm();
+    let result = eval(&mut vm, "class A { accessor x; } typeof new A().x").unwrap();
+    let ty = vm.lookup_str(result).expect("typeof result should be string");
+    assert_eq!(ty, "undefined");
+}
+
+#[test]
+fn class_accessor_instances_have_independent_backing() {
+    let mut vm = support::new_vm();
+    let result = eval(&mut vm, "class A { accessor x = 0; } var a = new A(); var b = new A(); a.x = 7; b.x").unwrap();
+    assert_eq!(result.as_int(), 0);
+}
+
+#[test]
+fn class_accessor_is_own_property_on_prototype() {
+    let mut vm = support::new_vm();
+    let result = eval(&mut vm, "class A { accessor x = 1; } A.prototype.hasOwnProperty('x') ? 1 : 0").unwrap();
+    assert_eq!(result.as_int(), 1);
+}
+
+#[test]
+fn class_accessor_static_returns_initializer() {
+    let mut vm = support::new_vm();
+    let result = eval(&mut vm, "class A { static accessor x = 3; } A.x").unwrap();
+    assert_eq!(result.as_int(), 3);
+}
+
+#[test]
+fn class_accessor_static_set_round_trips() {
+    let mut vm = support::new_vm();
+    let result = eval(&mut vm, "class A { static accessor x = 3; } A.x = 4; A.x").unwrap();
+    assert_eq!(result.as_int(), 4);
+}
+
+#[test]
+fn class_accessor_backing_is_hidden_from_instance_keys() {
+    let mut vm = support::new_vm();
+    let result = eval(
+        &mut vm,
+        "class A { accessor x = 1; } var a = new A(); Object.keys(a).join(',') + '|' + a.x",
+    )
+    .unwrap();
+    let joined = vm.lookup_str(result).expect("join should be string");
+    assert_eq!(joined, "|1");
+}
+
+#[test]
+fn class_accessor_instance_backing_initialized_with_fields() {
+    let mut vm = support::new_vm();
+    let result = eval(&mut vm, "class A { accessor x = 1; y = 2; } var a = new A(); [a.x, a.y].join(',')").unwrap();
+    let joined = vm.lookup_str(result).expect("join should be string");
+    assert_eq!(joined, "1,2");
+}
+
+#[test]
 fn class_constructor_initializes_instance_state() {
     let mut vm = support::new_vm();
     let result = eval(&mut vm, "class A { constructor(x) { this.x = x; } } new A(3).x").unwrap();

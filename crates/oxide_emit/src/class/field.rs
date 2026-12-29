@@ -1,5 +1,6 @@
 //! 类静态字段/元素 emit：`emit_class_static_elements`。
 
+use crate::class::accessor::BackingKey;
 use crate::{CompileCtx, Emitter};
 use oxide_diag::CompileError;
 use oxide_ir::inst::Inst;
@@ -7,17 +8,18 @@ use oxide_ir::operand::Operand;
 use oxide_parser::{ClassElement, PropertyKey};
 
 impl Emitter {
-    /// 按源码顺序发静态字段初始化与静态块。
+    /// 按源码顺序发静态字段初始化、静态 accessor 与静态块。
     /// JS 类语义要求两者交织执行（如 `static x = 1; static { this.y = 1 }
     /// static z = this.y + 1` 必须按此顺序），若全部字段先于静态块发出，
     /// `z` 会在 `y` 赋值前读到它。
     pub(crate) fn emit_class_static_elements(
-        &self, elements: &[ClassElement], ctor_reg: u32, key_slots: &[Option<u8>], ctx: &mut CompileCtx,
+        &self, elements: &[ClassElement], ctor_reg: u32, key_slots: &[Option<u8>],
+        accessor_info: &[(usize, BackingKey, String)], ctx: &mut CompileCtx,
     ) -> Result<(), CompileError> {
         let saved_static_this = ctx.static_block_this_reg;
         // ctor_reg 是 vreg 号（RegAlloc 期压缩到物理域），直接存 u32，不截断。
         ctx.static_block_this_reg = Some(ctor_reg);
-        for (element, &key_slot) in elements.iter().zip(key_slots) {
+        for (idx, (element, &key_slot)) in elements.iter().zip(key_slots).enumerate() {
             match element {
                 ClassElement::PropertyDefinition(prop) => {
                     let prop = prop.as_ref();
@@ -43,6 +45,21 @@ impl Emitter {
                                 Operand::Reg(key_reg),
                             ));
                         }
+                    }
+                }
+                ClassElement::AccessorProperty(_) => {
+                    if let Some((_, backing, name)) = accessor_info.iter().find(|(i, _, _)| *i == idx) {
+                        // 静态 accessor：get/set 定义到 ctor，backing 初始化到 ctor，源码序交织。
+                        self.emit_class_accessor(
+                            element,
+                            Operand::Reg(ctor_reg),
+                            key_slot,
+                            backing.clone(),
+                            name,
+                            &[],
+                            ctx,
+                        )?;
+                        self.emit_accessor_backing(Operand::Reg(ctor_reg), element, backing, ctx)?;
                     }
                 }
                 ClassElement::StaticBlock(block) => {
