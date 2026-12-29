@@ -47,19 +47,24 @@ impl Emitter {
                         }
                     }
                 }
-                ClassElement::AccessorProperty(_) => {
-                    if let Some((_, backing, name)) = accessor_info.iter().find(|(i, _, _)| *i == idx) {
-                        // 静态 accessor：get/set 定义到 ctor，backing 初始化到 ctor，源码序交织。
-                        self.emit_class_accessor(
-                            element,
-                            Operand::Reg(ctor_reg),
-                            key_slot,
-                            backing.clone(),
-                            name,
-                            &[],
-                            ctx,
-                        )?;
-                        self.emit_accessor_backing(Operand::Reg(ctor_reg), element, backing, ctx)?;
+                ClassElement::AccessorProperty(prop) => {
+                    let prop = prop.as_ref();
+                    // 实例 accessor 的 get/set 在类定义期定义到 proto，backing 由构造器
+                    // 初始化；静态阶段只处理静态形态，否则实例 accessor 泄漏成 ctor 静态访问器。
+                    if prop.r#static {
+                        if let Some((_, backing, name)) = accessor_info.iter().find(|(i, _, _)| *i == idx) {
+                            // 静态 accessor：get/set 定义到 ctor，backing 初始化到 ctor，源码序交织。
+                            self.emit_class_accessor(
+                                element,
+                                Operand::Reg(ctor_reg),
+                                key_slot,
+                                backing.clone(),
+                                name,
+                                &[],
+                                ctx,
+                            )?;
+                            self.emit_accessor_backing(Operand::Reg(ctor_reg), element, backing, key_slot, ctx)?;
+                        }
                     }
                 }
                 ClassElement::StaticBlock(block) => {

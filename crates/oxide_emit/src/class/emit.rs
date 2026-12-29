@@ -373,7 +373,13 @@ impl Emitter {
             // 实例 accessor backing：define_prop(this, init, backing)，构造器钩子内初始化。
             for &idx in &instance_accessor_indices {
                 if let Some((_, backing, _)) = accessor_info.iter().find(|(i, _, _)| *i == idx) {
-                    compiler.emit_accessor_backing(Operand::This, &elements[idx], backing, field_ctx)?;
+                    compiler.emit_accessor_backing(
+                        Operand::This,
+                        &elements[idx],
+                        backing,
+                        key_slots[idx],
+                        field_ctx,
+                    )?;
                 }
             }
             Ok(())

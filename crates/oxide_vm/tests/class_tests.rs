@@ -129,6 +129,70 @@ fn class_accessor_instance_backing_initialized_with_fields() {
     assert_eq!(joined, "1,2");
 }
 
+// ── auto-accessor 实例/静态分离与计算键（1028.1.18.1 两 P1 回归） ──
+
+// 实例 accessor 不进静态阶段：ctor 上无 x，A.x 为 undefined。
+#[test]
+fn class_accessor_instance_absent_from_constructor() {
+    let mut vm = support::new_vm();
+    let result = eval(
+        &mut vm,
+        "class A { accessor x = 1; } typeof A.x + '|' + (Object.getOwnPropertyDescriptor(A, 'x') === undefined ? 1 : 0)",
+    )
+    .unwrap();
+    let joined = vm.lookup_str(result).expect("concat should be string");
+    assert_eq!(joined, "undefined|1");
+}
+
+// 静态与实例同名 accessor 分离：各自读写互不影响。
+#[test]
+fn class_accessor_static_and_instance_separate() {
+    let mut vm = support::new_vm();
+    let result = eval(
+        &mut vm,
+        "class A { accessor x = 1; static accessor x = 2; } var a = new A(); [A.x, a.x].join(',')",
+    )
+    .unwrap();
+    let joined = vm.lookup_str(result).expect("join should be string");
+    assert_eq!(joined, "2,1");
+}
+
+// 计算键实例 accessor：类定义期键求值，backing 经 cell upvalue，实例读写正常。
+#[test]
+fn class_accessor_computed_key_instance_round_trips() {
+    let mut vm = support::new_vm();
+    let result = eval(&mut vm, "var k = 'p'; class A { accessor [k] = 1; } var a = new A(); a.p = 5; a.p").unwrap();
+    assert_num(result, 5.0);
+}
+
+// 计算键静态 accessor：类定义帧无 upvalue 捕获，backing 从键数组重建。
+#[test]
+fn class_accessor_computed_key_static_round_trips() {
+    let mut vm = support::new_vm();
+    let result = eval(&mut vm, "var k = 'q'; class A { static accessor [k] = 3; } A.q = 8; A.q").unwrap();
+    assert_num(result, 8.0);
+}
+
+// 计算键只求值一次：实例与静态各一个键，类定义期键数组构建后不再重求。
+#[test]
+fn class_accessor_computed_key_evaluated_once() {
+    let mut vm = support::new_vm();
+    let result = eval(
+        &mut vm,
+        "var n = 0; class A { accessor [(n++, 'i')] = 1; static accessor [(n++, 's')] = 2; } new A().i; A.s; n",
+    )
+    .unwrap();
+    assert_eq!(result.as_int(), 2);
+}
+
+// 私有 accessor 仍保留报错入口。
+#[test]
+fn class_accessor_private_still_errors() {
+    let mut vm = support::new_vm();
+    let err = eval(&mut vm, "class A { accessor #x = 1; }").unwrap_err();
+    assert!(err.contains("private class accessor"), "expected private accessor error, got: {err}");
+}
+
 #[test]
 fn class_constructor_initializes_instance_state() {
     let mut vm = support::new_vm();

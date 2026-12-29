@@ -174,9 +174,12 @@ impl Emitter {
     }
 
     /// accessor backing 初始化：define_prop(target, init, backing)。实例 target=this，
-    /// 静态 target=ctor。计算键 backing 经 cell upvalue 读取。
+    /// 静态 target=ctor。计算键 backing 优先经 cell upvalue 读取；当前帧无该 upvalue
+    /// （类定义帧 upvalue 表为空）时从类定义期键数组按 slot 取键，拼 `@@acc_` 前缀重建。
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn emit_accessor_backing(
-        &self, target: Operand, element: &ClassElement, backing: &BackingKey, ctx: &mut CompileCtx,
+        &self, target: Operand, element: &ClassElement, backing: &BackingKey, key_slot: Option<u8>,
+        ctx: &mut CompileCtx,
     ) -> Result<(), CompileError> {
         let ClassElement::AccessorProperty(acc) = element else { unreachable!() };
         let acc = acc.as_ref();
@@ -189,14 +192,27 @@ impl Emitter {
                 r
             }
             BackingKey::Cell(cell_name, _) => {
-                let uv = ctx.current_upvalue_captures.iter().position(|u| u.name == *cell_name).ok_or(
-                    CompileError::Unsupported {
-                        detail: "accessor backing cell upvalue missing".to_string(),
-                    },
-                )?;
-                let r = ctx.alloc_reg();
-                ctx.inst(Inst::new(OpCode::LOAD_UPVALUE, Operand::Reg(r), Operand::Imm(uv as u16), Operand::None));
-                r
+                match ctx.current_upvalue_captures.iter().position(|u| u.name == *cell_name) {
+                    Some(uv) => {
+                        let r = ctx.alloc_reg();
+                        ctx.inst(Inst::new(
+                            OpCode::LOAD_UPVALUE,
+                            Operand::Reg(r),
+                            Operand::Imm(uv as u16),
+                            Operand::None,
+                        ));
+                        r
+                    }
+                    None => {
+                        let key = self.emit_class_array_key_reg(key_slot.unwrap_or(0), ctx)?;
+                        let prefix_idx = ctx.add_constant(Constant::String("@@acc_".to_string()));
+                        let prefix_reg = ctx.alloc_reg();
+                        ctx.inst(Inst::load_const(Operand::Reg(prefix_reg), prefix_idx));
+                        let r = ctx.alloc_reg();
+                        ctx.inst(Inst::new(OpCode::ADD, Operand::Reg(r), Operand::Reg(prefix_reg), Operand::Reg(key)));
+                        r
+                    }
+                }
             }
         };
         ctx.inst(Inst::define_prop_attrs(
