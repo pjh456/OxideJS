@@ -185,6 +185,10 @@ impl Vm {
             if let Some(meta) = record.import_meta {
                 f(RootGroup::ModuleEvalStates, meta);
             }
+            // 来源模块 ModuleSource 缓存对象随记录存活：漏根 → sweep 回收后哨兵读点悬垂。
+            if let Some(src) = record.source_object {
+                f(RootGroup::ModuleEvalStates, src);
+            }
         }
         // WrappedFunction 保活表（影子 realm 侧）：原函数是 GC 根，漏根 →
         // 影子 GC 回收 → WrappedFunction 持悬垂引用。

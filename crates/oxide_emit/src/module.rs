@@ -1696,12 +1696,21 @@ impl Emitter {
                         match sp {
                             ImportDeclarationSpecifier::ImportSpecifier(s) => {
                                 let imported = module_export_name_str(&s.imported);
+                                // source 相位命名导入：活读与环回按 `~source~` 哨兵登记
+                                // （与提前铺垫同款）；环回预注册与链接快照仍用导出名，
+                                // 非 live 模块保持导出名，产物逐字节一致。
+                                let source_phase = imp.phase == Some(ImportPhase::Source);
+                                let live_imported = if source_phase && (ctx.module_live_ns_active || is_cycle_dep) {
+                                    MODULE_SOURCE_BINDING.to_string()
+                                } else {
+                                    imported.clone()
+                                };
                                 if is_cycle_dep {
                                     // 环回绑定：先按祖先声明表预注册该导出（幂等；祖先
                                     // 可以不是环模块，其预注册晚于依赖求值），再链接期
                                     // 快照祖先命名空间条目 + 登记活读。
                                     ctx.module_import_origins
-                                        .insert(s.local.name.to_string(), (dep_path.clone(), imported.clone()));
+                                        .insert(s.local.name.to_string(), (dep_path.clone(), live_imported.clone()));
                                     let pp_reg = self.load_string_const(&dep_path, ctx);
                                     let pn_reg = self.load_string_const(&imported, ctx);
                                     self.emit_module_call(ctx, "__modulePreregPath", &[pp_reg, pn_reg])?;
@@ -1722,14 +1731,14 @@ impl Emitter {
                                     // 祖先导出可能未初始化（lexical TDZ）：顶层读点
                                     // 走 `__moduleGet` 活读，未初始化抛 ReferenceError。
                                     ctx.module_live_imports
-                                        .insert(s.local.name.to_string(), (dep_ns_reg, imported.clone()));
+                                        .insert(s.local.name.to_string(), (dep_ns_reg, live_imported.clone()));
                                     ctx.module_live_import_paths.insert(s.local.name.to_string(), dep_path.clone());
                                     ctx.module_cycle_live_names.insert(s.local.name.to_string());
                                     continue;
                                 }
                                 if !is_self {
                                     ctx.module_import_origins
-                                        .insert(s.local.name.to_string(), (dep_path.clone(), imported.clone()));
+                                        .insert(s.local.name.to_string(), (dep_path.clone(), live_imported.clone()));
                                 }
                                 let alias_source = is_self.then(|| export_name_map.get(&imported)).flatten();
                                 if is_self && !own_export_names.contains(&imported) && !has_unnamed_star {
@@ -1769,7 +1778,7 @@ impl Emitter {
                                         || ctx.module_dep_has_reexport.get(dep_spec.as_str()).copied().unwrap_or(false)
                                     {
                                         ctx.module_live_imports
-                                            .insert(s.local.name.to_string(), (dep_ns_reg, imported.clone()));
+                                            .insert(s.local.name.to_string(), (dep_ns_reg, live_imported.clone()));
                                         ctx.module_live_import_paths.insert(s.local.name.to_string(), dep_path.clone());
                                         // 再导出链绑定：嵌套闭包读继承活读（链上 TDZ）。
                                         if ctx.module_dep_has_reexport.get(dep_spec.as_str()).copied().unwrap_or(false)

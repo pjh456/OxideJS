@@ -401,6 +401,33 @@ pub fn module_get<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     module_get_inner(vm, vm.reg(args[1]), vm.reg(args[2]))
 }
 
+/// `~source~` 哨兵读点的 ModuleSource 对象缓存：按来源模块路径查记录，未命中
+/// 构造新对象并写回记录（记录缺失建 Linking 记录，与 `__moduleMeta` 同款），
+/// 同一来源多次读取恒同对象。
+fn cached_module_source_object<H: VmHost>(vm: &mut H, source_path: &str) -> NativeResult {
+    if let Some(record) = vm.get_module_record(source_path) {
+        if let Some(obj) = record.source_object {
+            return NativeResult::Ok(obj);
+        }
+    }
+    let obj = match module_source_object(vm, &[]) {
+        NativeResult::Ok(v) => v,
+        other => return other,
+    };
+    let mut record = vm.get_module_record(source_path).unwrap_or(ModuleRecord {
+        namespace: JsValue::undefined(),
+        error: None,
+        export_names: Vec::new(),
+        status: ModuleStatus::Linking,
+        import_meta: None,
+        source_object: None,
+        declared_exports: Vec::new(),
+    });
+    record.source_object = Some(obj);
+    vm.set_module_record(source_path, record);
+    NativeResult::Ok(obj)
+}
+
 /// `__moduleGetPath(path, name)`：按模块路径活读导出。声明表链解析到属主后
 /// 读属主命名空间条目：未初始化按 TDZ 抛 ReferenceError，无命中 SyntaxError；
 /// 属主命名空间无槽（未建或条目表无名）时按声明表判定，声明过即 TDZ。
@@ -416,7 +443,7 @@ pub fn module_get_path<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         Ok(None) => {
             // `~source~` 哨兵名链无解析：来源模块自身即绑定目标，返回其 ModuleSource 对象。
             if name == oxide_types::MODULE_SOURCE_BINDING {
-                return module_source_object(vm, &[]);
+                return cached_module_source_object(vm, &path);
             }
             return NativeResult::Err(oxide_runtime_api::error::create_syntax_error(
                 vm,
@@ -426,7 +453,8 @@ pub fn module_get_path<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         Err(e) => return NativeResult::Err(e),
     };
     // source-phase `~source~` 绑定：值为来源模块的 ModuleSource 对象。读导入方
-    // （原 path）命名空间槽，与命名空间 [[Get]] 读同一对象（保身份相等）。
+    // （原 path）命名空间槽，与命名空间 [[Get]] 读同一对象（保身份相等）；
+    // 槽缺失按来源模块路径缓存兜底，同一来源多次读取恒同对象。
     if owner.1 == oxide_types::MODULE_SOURCE_BINDING {
         if let Some(record) = vm.get_module_record(&path) {
             if record.namespace.is_object() {
@@ -438,7 +466,7 @@ pub fn module_get_path<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
                 }
             }
         }
-        return module_source_object(vm, &[]);
+        return cached_module_source_object(vm, &owner.0);
     }
     // star-as `~namespace~` 绑定：值为来源模块的命名空间对象。
     if owner.1 == oxide_types::MODULE_NAMESPACE_BINDING {
@@ -755,6 +783,12 @@ fn carry_import_meta<H: VmHost>(vm: &H, path: &str) -> Option<JsValue> {
     vm.get_module_record(path).and_then(|r| r.import_meta)
 }
 
+/// 记录替换时携带 `source_object` 字段：`~source~` 哨兵读点已把 ModuleSource
+/// 对象按来源路径持久化进既有记录，各臂重写记录不得因替换丢失缓存。
+fn carry_source_object<H: VmHost>(vm: &H, path: &str) -> Option<JsValue> {
+    vm.get_module_record(path).and_then(|r| r.source_object)
+}
+
 /// 记录改写时继承声明表：链接期写入的表在 body 求值后仍须可用于链解析。
 fn carry_declared_exports<H: VmHost>(vm: &H, path: &str) -> Vec<(String, String, String, String)> {
     vm.get_module_record(path).map(|r| r.declared_exports).unwrap_or_default()
@@ -777,6 +811,7 @@ pub fn module_meta<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         export_names: Vec::new(),
         status: ModuleStatus::Linking,
         import_meta: None,
+        source_object: None,
         declared_exports: Vec::new(),
     });
     if let Some(meta) = record.import_meta {
@@ -857,6 +892,7 @@ pub fn module_eval<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
                         export_names,
                         status: ModuleStatus::Evaluated,
                         import_meta: carry_import_meta(vm, &path),
+                        source_object: carry_source_object(vm, &path),
                         declared_exports: carry_declared_exports(vm, &path),
                     },
                 );
@@ -876,6 +912,7 @@ pub fn module_eval<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
                         export_names: Vec::new(),
                         status: ModuleStatus::Error,
                         import_meta: carry_import_meta(vm, &path),
+                        source_object: carry_source_object(vm, &path),
                         declared_exports: carry_declared_exports(vm, &path),
                     },
                 );
@@ -892,6 +929,7 @@ pub fn module_eval<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
             export_names: Vec::new(),
             status: ModuleStatus::Linking,
             import_meta: carry_import_meta(vm, &path),
+            source_object: carry_source_object(vm, &path),
             declared_exports: Vec::new(),
         },
     );
@@ -914,6 +952,7 @@ pub fn module_eval<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
                         export_names,
                         status: ModuleStatus::Evaluated,
                         import_meta: carry_import_meta(vm, &path),
+                        source_object: carry_source_object(vm, &path),
                         declared_exports: carry_declared_exports(vm, &path),
                     },
                 );
@@ -933,6 +972,7 @@ pub fn module_eval<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
                     export_names: Vec::new(),
                     status: ModuleStatus::Error,
                     import_meta: carry_import_meta(vm, &path),
+                    source_object: carry_source_object(vm, &path),
                     declared_exports: Vec::new(),
                 },
             );
@@ -987,6 +1027,7 @@ pub fn module_begin<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
             export_names: Vec::new(),
             status: ModuleStatus::Linking,
             import_meta: carry_import_meta(vm, &path),
+            source_object: carry_source_object(vm, &path),
             declared_exports: Vec::new(),
         },
     );
@@ -1056,6 +1097,7 @@ pub fn module_declare_exports<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResul
         export_names: Vec::new(),
         status: ModuleStatus::Linking,
         import_meta: None,
+        source_object: None,
         declared_exports: Vec::new(),
     });
     // 环回依赖的导入方对祖先声明表为空（发射期不可得）：空表不得抹掉祖先已登记的
@@ -1279,6 +1321,7 @@ pub fn module_end<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
             export_names,
             status: ModuleStatus::Evaluated,
             import_meta: carry_import_meta(vm, &path),
+            source_object: carry_source_object(vm, &path),
             declared_exports,
         },
     );

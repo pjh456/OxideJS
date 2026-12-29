@@ -380,6 +380,7 @@ fn module_eval_pending_then_settled_success_clears_stale_error() {
             export_names: Vec::new(),
             status: ModuleStatus::Error,
             import_meta: None,
+            source_object: None,
             declared_exports: Vec::new(),
         },
     );
@@ -454,6 +455,7 @@ fn module_begin_rewrites_only_unsettled_records() {
             export_names: Vec::new(),
             status: ModuleStatus::Error,
             import_meta: None,
+            source_object: None,
             declared_exports: Vec::new(),
         },
     );
@@ -477,6 +479,7 @@ fn deferred_ns_evaluation_uses_cached_state_without_rerun() {
             export_names: Vec::new(),
             status: ModuleStatus::Evaluated,
             import_meta: None,
+            source_object: None,
             declared_exports: Vec::new(),
         },
     );

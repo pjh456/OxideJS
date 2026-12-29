@@ -502,6 +502,7 @@ impl Vm {
                 };
                 let factory = self.dyn_flatten_factory(&module);
                 let import_meta = self.get_module_record(&synth_path).and_then(|r| r.import_meta);
+                let import_meta_src = self.get_module_record(&synth_path).and_then(|r| r.source_object);
                 self.set_module_record(
                     &synth_path,
                     ModuleRecord {
@@ -510,6 +511,7 @@ impl Vm {
                         export_names: Vec::new(),
                         status: ModuleStatus::Linking,
                         import_meta,
+                        source_object: import_meta_src,
                         declared_exports: Vec::new(),
                     },
                 );
@@ -546,6 +548,7 @@ impl Vm {
                                 export_names: Vec::new(),
                                 status: ModuleStatus::Error,
                                 import_meta,
+                                source_object: import_meta_src,
                                 declared_exports: Vec::new(),
                             },
                         );
@@ -608,6 +611,7 @@ impl Vm {
         // 记录协议入口：写 Linking 记录（携带既有 import_meta），随后同步调用工厂
         // 函数；cyclic 守卫标记 save/restore 同 `__moduleEval`。
         let import_meta = self.get_module_record(&path).and_then(|r| r.import_meta);
+        let import_meta_src = self.get_module_record(&path).and_then(|r| r.source_object);
         self.set_module_record(
             &path,
             ModuleRecord {
@@ -616,6 +620,7 @@ impl Vm {
                 export_names: Vec::new(),
                 status: ModuleStatus::Linking,
                 import_meta,
+                source_object: import_meta_src,
                 declared_exports: Vec::new(),
             },
         );
@@ -667,6 +672,7 @@ impl Vm {
                         export_names: Vec::new(),
                         status: ModuleStatus::Error,
                         import_meta,
+                        source_object: import_meta_src,
                         declared_exports: Vec::new(),
                     },
                 );
@@ -922,6 +928,7 @@ impl Vm {
         };
         self.set_module_eval_state(&path, true, JsValue::undefined());
         let import_meta = self.get_module_record(&path).and_then(|r| r.import_meta);
+        let import_meta_src = self.get_module_record(&path).and_then(|r| r.source_object);
         self.set_module_record(
             &path,
             ModuleRecord {
@@ -930,6 +937,7 @@ impl Vm {
                 export_names: Vec::new(),
                 status: ModuleStatus::Error,
                 import_meta,
+                source_object: import_meta_src,
                 declared_exports: Vec::new(),
             },
         );

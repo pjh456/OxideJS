@@ -929,6 +929,7 @@ mod tests {
                 export_names: vec!["x".to_string()],
                 status: ModuleStatus::Error,
                 import_meta: None,
+                source_object: None,
                 declared_exports: Vec::new(),
             },
         );

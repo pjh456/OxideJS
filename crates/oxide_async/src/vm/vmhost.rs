@@ -506,6 +506,7 @@ impl oxide_runtime_api::HostCalls for Vm {
             export_names: Vec::new(),
             status: ModuleStatus::Linking,
             import_meta: None,
+            source_object: None,
             declared_exports: Vec::new(),
         });
         record.namespace = namespace;
@@ -529,6 +530,7 @@ impl oxide_runtime_api::HostCalls for Vm {
             export_names: Vec::new(),
             status: ModuleStatus::Linking,
             import_meta: None,
+            source_object: None,
             declared_exports: Vec::new(),
         });
         record.status = status;
@@ -608,6 +610,7 @@ impl oxide_runtime_api::HostCalls for Vm {
                     let error = oxide_runtime_api::error::create_from_text(self, &to_string(reason));
                     self.set_module_eval_state(&path, true, JsValue::undefined());
                     let carry_meta = self.module_registry.get(&path).and_then(|r| r.import_meta);
+                    let carry_meta_src = self.module_registry.get(&path).and_then(|r| r.source_object);
                     self.set_module_record(
                         &path,
                         ModuleRecord {
@@ -616,6 +619,7 @@ impl oxide_runtime_api::HostCalls for Vm {
                             export_names: Vec::new(),
                             status: ModuleStatus::Error,
                             import_meta: carry_meta,
+                            source_object: carry_meta_src,
                             declared_exports: Vec::new(),
                         },
                     );
@@ -641,6 +645,7 @@ impl oxide_runtime_api::HostCalls for Vm {
                             let error = oxide_runtime_api::error::create_from_text(self, &to_string(reason));
                             self.set_module_eval_state(&path, true, JsValue::undefined());
                             let carry_meta = self.module_registry.get(&path).and_then(|r| r.import_meta);
+                            let carry_meta_src = self.module_registry.get(&path).and_then(|r| r.source_object);
                             self.set_module_record(
                                 &path,
                                 ModuleRecord {
@@ -649,6 +654,7 @@ impl oxide_runtime_api::HostCalls for Vm {
                                     export_names: Vec::new(),
                                     status: ModuleStatus::Error,
                                     import_meta: carry_meta,
+                                    source_object: carry_meta_src,
                                     declared_exports: Vec::new(),
                                 },
                             );
@@ -725,6 +731,7 @@ impl Vm {
             export_names: Vec::new(),
             status: ModuleStatus::Linking,
             import_meta: None,
+            source_object: None,
             declared_exports: Vec::new(),
         });
         record.error = error;
@@ -851,6 +858,7 @@ fn deferred_ns_reject(vm: &mut Vm, args: &[u8]) -> oxide_runtime_api::NativeResu
     };
     vm.set_module_eval_state(&path, true, JsValue::undefined());
     let import_meta = vm.get_module_record(&path).and_then(|r| r.import_meta);
+    let import_meta_src = vm.get_module_record(&path).and_then(|r| r.source_object);
     vm.set_module_record(
         &path,
         ModuleRecord {
@@ -859,6 +867,7 @@ fn deferred_ns_reject(vm: &mut Vm, args: &[u8]) -> oxide_runtime_api::NativeResu
             export_names: Vec::new(),
             status: ModuleStatus::Error,
             import_meta,
+            source_object: import_meta_src,
             declared_exports: Vec::new(),
         },
     );

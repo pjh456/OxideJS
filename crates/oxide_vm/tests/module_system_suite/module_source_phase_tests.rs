@@ -183,3 +183,35 @@ fn live_source_phase_default_import_without_default_export() {
         "来源无默认导出时 live 模块 source 默认导入仍应绑定 ModuleSource 对象"
     );
 }
+
+/// 面 8：live 模块 source-phase 默认导入身份稳定——同一来源多次读取（顶层、
+/// 嵌套帧、跨调用）恒同对象，`x === x`、`x === f()`、`f() === f()` 均 true。
+#[test]
+fn live_source_phase_default_import_identity_is_stable() {
+    let r = run_module(
+        "import source x from './d.mjs';\n \
+         export let m = 1;\n \
+         function f() { return x; }\n \
+         globalThis.__t = [x === x, x === f(), f() === f()].join(',');",
+        &[("./d.mjs", "export default 'DVAL'; export let n = 1;")],
+        "globalThis.__t",
+    );
+    assert_eq!(r, "true,true,true", "live 模块 source 默认导入多次读取应恒同对象");
+}
+
+/// 面 9：live 模块 source-phase 导入经再导出链（`export { sx }`）转发，消费方
+/// 命名导入与命名空间读得同一 ModuleSource 对象，身份稳定。
+#[test]
+fn live_reexported_source_import_identity_is_stable() {
+    let r = run_module(
+        "import { x } from './live.js';\n \
+         import * as ns from './live.js';\n \
+         globalThis.__t = [x instanceof $262.AbstractModuleSource, x === ns.x, x === x].join(',');",
+        &[
+            ("./live.js", "import source sx from './d.mjs';\n export let m = 1;\n export { sx as x };"),
+            ("./d.mjs", "export default 'DVAL'; export let n = 1;"),
+        ],
+        "globalThis.__t",
+    );
+    assert_eq!(r, "true,true,true", "live 模块再导出的 source 导入经消费方命名导入与命名空间读应恒同对象");
+}
