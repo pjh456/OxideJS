@@ -37,7 +37,12 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
         BuiltinSpec::global_function("__moduleSet", 3, oxide_builtins_module::module::module_set::<V> as *const ());
         BuiltinSpec::global_function("__moduleSetCell", 3, oxide_builtins_module::module::module_set_cell::<V> as *const ());
         BuiltinSpec::global_function("__moduleSetReexport", 5, oxide_builtins_module::module::module_set_reexport::<V> as *const ());
-        BuiltinSpec::global_function("__moduleBegin", 1, oxide_builtins_module::module::module_begin::<V> as *const ());
+        BuiltinSpec::global_function("__moduleBegin", 2, oxide_builtins_module::module::module_begin::<V> as *const ());
+        BuiltinSpec::global_function("__moduleNsByPath", 1, oxide_builtins_module::module::module_ns_by_path::<V> as *const ());
+        BuiltinSpec::global_function("__moduleDeclareExports", 1, oxide_builtins_module::module::module_declare_exports::<V> as *const ());
+        BuiltinSpec::global_function("__modulePreregPath", 2, oxide_builtins_module::module::module_prereg_path::<V> as *const ());
+        BuiltinSpec::global_function("__modulePreregDeclared", 1, oxide_builtins_module::module::module_prereg_declared::<V> as *const ());
+        BuiltinSpec::global_function("__moduleResolveExport", 2, oxide_builtins_module::module::module_resolve_export::<V> as *const ());
         BuiltinSpec::global_function("__moduleEnd", 2, oxide_builtins_module::module::module_end::<V> as *const ());
         BuiltinSpec::global_function("__moduleMeta", 1, oxide_builtins_module::module::module_meta::<V> as *const ());
         BuiltinSpec::global_function("__moduleRegSet", 3, oxide_builtins_module::module::module_reg_set::<V> as *const ());
@@ -45,6 +50,7 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
         BuiltinSpec::global_function("__moduleRegSetReexport", 5, oxide_builtins_module::module::module_reg_set_reexport::<V> as *const ());
         BuiltinSpec::global_function("__moduleAlias", 3, oxide_builtins_module::module::module_alias::<V> as *const ());
         BuiltinSpec::global_function("__moduleGet", 2, oxide_builtins_module::module::module_get::<V> as *const ());
+        BuiltinSpec::global_function("__moduleGetPath", 2, oxide_builtins_module::module::module_get_path::<V> as *const ());
         BuiltinSpec::global_function("__moduleLinkGet", 2, oxide_builtins_module::module::module_link_get::<V> as *const ());
         BuiltinSpec::global_function("__moduleStar", 3, oxide_builtins_module::module::module_star::<V> as *const ());
         BuiltinSpec::global_function("__moduleSeal", 1, oxide_builtins_module::module::module_seal::<V> as *const ());

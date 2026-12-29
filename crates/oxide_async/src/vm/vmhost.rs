@@ -504,6 +504,7 @@ impl oxide_runtime_api::HostCalls for Vm {
             export_names: Vec::new(),
             status: ModuleStatus::Linking,
             import_meta: None,
+            declared_exports: Vec::new(),
         });
         record.namespace = namespace;
         record.status = if evaluated { ModuleStatus::Evaluated } else { ModuleStatus::Evaluating };
@@ -526,6 +527,7 @@ impl oxide_runtime_api::HostCalls for Vm {
             export_names: Vec::new(),
             status: ModuleStatus::Linking,
             import_meta: None,
+            declared_exports: Vec::new(),
         });
         record.status = status;
         self.module_registry.insert(path.to_string(), record);
@@ -612,6 +614,7 @@ impl oxide_runtime_api::HostCalls for Vm {
                             export_names: Vec::new(),
                             status: ModuleStatus::Error,
                             import_meta: carry_meta,
+                            declared_exports: Vec::new(),
                         },
                     );
                     state.error = Some(error);
@@ -625,7 +628,12 @@ impl oxide_runtime_api::HostCalls for Vm {
         }
         self.set_module_record_status(&path, ModuleStatus::Evaluating);
         // EvaluateSync：调依赖模块函数（异步驱动到静止），缓存结果命名空间或失败错误。
-        match self.evaluate_module_async(state.module) {
+        // 置 deferred 同步求值标志：环回依赖目标仍在求值时 __moduleNsByPath 抛 cyclic。
+        let saved_deferred = self.deferred_sync_eval;
+        self.deferred_sync_eval = true;
+        let eval_result = self.evaluate_module_async(state.module);
+        self.deferred_sync_eval = saved_deferred;
+        match eval_result {
             Ok(ns) => {
                 state.namespace = ns;
                 state.evaluated = true;
@@ -651,6 +659,12 @@ impl oxide_runtime_api::HostCalls for Vm {
     fn set_evaluating_module(&mut self, val: Option<JsValue>) {
         self.evaluating_module = val;
     }
+    fn deferred_sync_eval(&self) -> bool {
+        self.deferred_sync_eval
+    }
+    fn set_deferred_sync_eval(&mut self, val: bool) {
+        self.deferred_sync_eval = val;
+    }
     fn construct_ctor(&mut self, ctor: JsValue, args: &[JsValue]) -> Result<JsValue, JsValue> {
         Vm::construct_ctor(self, ctor, args)
     }
@@ -667,6 +681,7 @@ impl Vm {
             export_names: Vec::new(),
             status: ModuleStatus::Linking,
             import_meta: None,
+            declared_exports: Vec::new(),
         });
         record.error = error;
         record.status = ModuleStatus::Error;

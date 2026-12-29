@@ -63,6 +63,10 @@ pub trait HostCalls {
     fn evaluating_module(&self) -> Option<JsValue>;
     /// 置「正在求值模块」cyclic 守卫标记（save/restore 由调用方负责）。
     fn set_evaluating_module(&mut self, val: Option<JsValue>);
+    /// 读 deferred 同步求值标志（`ensure_deferred_ns_evaluation` 的 EvaluateSync 期间为真）。
+    fn deferred_sync_eval(&self) -> bool;
+    /// 置 deferred 同步求值标志。
+    fn set_deferred_sync_eval(&mut self, val: bool);
     /// 构造调用（Construct(C, args)）：native 构造器以新对象为 receiver 值传递调用，
     /// bytecode 构造器压构造帧执行（含 derived 构造器 super() 语义与 new.target
     /// 传播），返回值非对象时回退到新对象。

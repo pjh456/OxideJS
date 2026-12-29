@@ -421,3 +421,58 @@ fn cross_module_default_export_reads_live_value() {
         "严格模块内函数名不可写绑定自引用重赋抛 TypeError，模块级绑定不被改写"
     );
 }
+
+/// 循环导入运行期：环回绑定登记活读，lexical 导出在祖先 body 初始化前读抛
+/// ReferenceError（TDZ），初始化后经再导出链读到活值。
+#[test]
+fn circular_import_live_binding_tdz() {
+    let cwd = std::env::current_dir().expect("cwd");
+    let dir = cwd.join("__module_circular_tdz__");
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    std::fs::write(
+        dir.join("b.mjs"),
+        "import { x } from './main.mjs';\n \
+         export { x } from './main.mjs';\n \
+         let z; try { z = x; } catch (e) { z = e.name; }\n \
+         export { z };",
+    )
+    .expect("write b");
+    std::fs::write(
+        dir.join("main.mjs"),
+        "import { x as xb, z } from './b.mjs';\n \
+         export let x = 'x-main';\n \
+         globalThis.__ns = [xb, x, z].join('|');",
+    )
+    .expect("write main");
+    let _cleanup = Cleanup(dir.clone());
+
+    let result = run_namespace_module(&dir);
+    assert_eq!(
+        result, "x-main|x-main|ReferenceError",
+        "环回活读：初始化前 TDZ 抛 ReferenceError，初始化后经再导出链取活值"
+    );
+}
+
+/// 循环再导出解析：两个模块互相 `export { x } from` 对方，声明表链解析环回
+/// 即抛 SyntaxError（规范 IndirectExportEntries 校验），错误在 body 求值前。
+#[test]
+fn circular_reexport_resolution_syntax_error() {
+    let cwd = std::env::current_dir().expect("cwd");
+    let dir = cwd.join("__module_circular_reexport__");
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    std::fs::write(dir.join("f1.mjs"), "export { x } from './f2.mjs';").expect("write f1");
+    std::fs::write(dir.join("f2.mjs"), "export { x } from './f1.mjs';").expect("write f2");
+    std::fs::write(dir.join("main.mjs"), "import './f1.mjs';").expect("write main");
+    let _cleanup = Cleanup(dir.clone());
+
+    let allocator = oxide_parser::Allocator::default();
+    let source = std::fs::read_to_string(dir.join("main.mjs")).expect("read main");
+    let program = oxide_parser::parse_module(&allocator, &source).expect("parse module");
+    let module = Compiler::new()
+        .compile_module(&program, dir.join("main.mjs").to_string_lossy().as_ref(), &mut FileLoader)
+        .expect("compile module");
+    let mut vm = Vm::new();
+    let err = vm.run(&Arc::new(module)).expect_err("循环再导出应抛 SyntaxError");
+    let err_text = err.to_string();
+    assert!(err_text.contains("SyntaxError"), "错误应为 SyntaxError：{err_text}");
+}

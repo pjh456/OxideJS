@@ -552,6 +552,36 @@ impl Emitter {
         ctx.next_template_site = parent_ctx.next_template_site;
         // 模块规范路径继承：模块内嵌套函数的 `import.meta` 读同一模块元数据。
         ctx.module_path = parent_ctx.module_path.clone();
+        // 活读导入映射随函数继承：环回绑定与再导出链绑定（TDZ 活读）继承；普通
+        // 可重赋依赖嵌套读保持实例化期快照（顶层读经 module_live_imports 活读）。
+        let nested_live = |name: &String| {
+            parent_ctx.module_cycle_live_names.contains(name) || parent_ctx.module_reexport_live_names.contains(name)
+        };
+        ctx.module_live_imports = parent_ctx
+            .module_live_imports
+            .iter()
+            .filter(|(name, _)| nested_live(name))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        ctx.module_live_import_paths = parent_ctx
+            .module_live_import_paths
+            .iter()
+            .filter(|(name, _)| nested_live(name))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        ctx.module_cycle_live_names = parent_ctx
+            .module_live_imports
+            .keys()
+            .filter(|name| parent_ctx.module_cycle_live_names.contains(*name))
+            .cloned()
+            .collect();
+        ctx.module_reexport_live_names = parent_ctx
+            .module_live_imports
+            .keys()
+            .filter(|name| parent_ctx.module_reexport_live_names.contains(*name))
+            .cloned()
+            .collect();
+        ctx.in_function_frame = true;
         // with 环境标识继承：整棵编译树全局唯一（跨嵌套函数递增），闭包捕获
         // 合成名 `@@with_{env_id}` 与子侧按名回查 with 条目据此不跨层撞名。
         ctx.next_with_env_id = parent_ctx.next_with_env_id;

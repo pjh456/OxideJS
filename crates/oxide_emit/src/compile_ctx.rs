@@ -210,10 +210,26 @@ pub struct CompileCtx {
     /// 依赖 source 字符串 → 依赖模块是否含可重赋导出（`compile_js_dep` 回传；
     /// Json/Text 数据模块恒 false）。导入方据此把命名/默认导入登记为活读。
     pub(crate) module_dep_reassignable: HashMap<String, bool>,
+    /// 依赖含再导出语句（`export ... from`）的 spec：导入方对它的绑定登记活读，
+    /// TDZ 语义经链解析在读取点承担。
+    pub(crate) module_dep_has_reexport: HashMap<String, bool>,
+    /// 本模块导出声明表四元组（导出名, 来源路径, 来源绑定, varlike），
+    /// 供依赖编译方提前发射（链接检查须先于依赖本体求值见导出条目）。
+    pub(crate) module_declared_triples: Vec<(String, String, String, String)>,
     /// 导入本地名 → (依赖命名空间对象寄存器, 导出名)：可重赋依赖的命名/默认导入
     /// 活读映射。顶层读点据此改发 `__moduleGet` 活读；仅模块顶层 ctx 填充，嵌套
     /// 函数 ctx 不继承，闭包内读退化为链接期快照。
     pub(crate) module_live_imports: HashMap<String, (u32, String)>,
+    /// 活读导入名 → 来源模块路径：嵌套函数帧无模块寄存器，读取改走
+    /// `__moduleGetPath` 按路径取命名空间。
+    pub(crate) module_live_import_paths: HashMap<String, String>,
+    /// 环回绑定局部名：嵌套函数继承活读（TDZ），普通可重赋依赖嵌套读保持快照。
+    pub(crate) module_cycle_live_names: HashSet<String>,
+    /// 再导出链绑定局部名：来源依赖含 `export ... from`，导入名解析为跨模块链
+    /// （可回指本模块自身导出），嵌套函数继承活读以保链上 TDZ；与环回名同待遇。
+    pub(crate) module_reexport_live_names: HashSet<String>,
+    /// 当前发射处于嵌套函数帧：live 导入读按路径解析命名空间。
+    pub(crate) in_function_frame: bool,
     /// 本模块是否含可重赋导出。仅在依赖模块（`top_level == false`）且捕获/写穿
     /// 消费者需要时置真；入口模块恒假，保证纯导出入口 IR 零变化。
     pub(crate) module_live_dep: bool,
@@ -222,6 +238,9 @@ pub struct CompileCtx {
     pub(crate) module_live_ns_active: bool,
     /// 自导入（import from 自身）的 source 字符串集合：绑定走别名语义，不能链接期快照。
     pub(crate) module_self_import_specs: HashSet<String>,
+    /// 环回依赖（编译 path_stack 上的祖先）的 source 字符串集合：命名空间经
+    /// `__moduleNsByPath` 取得，导出语句与 star 据此走声明表预注册通道。
+    pub(crate) module_cycle_dep_specs: HashSet<String>,
     /// 自导入别名：导出名 → 本地绑定槽寄存器（export 语句执行时回写绑定值）。
     /// 仅承载无法静态解析源绑定的退化占位路径（star 转发的自导入名）；同名多绑定
     /// （如 default 双绑定）经 Vec 并列回写。
@@ -339,10 +358,17 @@ impl CompileCtx {
             module_dep_paths: HashMap::new(),
             module_import_origins: HashMap::new(),
             module_dep_reassignable: HashMap::new(),
+            module_dep_has_reexport: HashMap::new(),
+            module_declared_triples: Vec::new(),
             module_live_imports: HashMap::new(),
+            module_live_import_paths: HashMap::new(),
+            module_cycle_live_names: HashSet::new(),
+            module_reexport_live_names: HashSet::new(),
+            in_function_frame: false,
             module_live_dep: false,
             module_live_ns_active: false,
             module_self_import_specs: HashSet::new(),
+            module_cycle_dep_specs: HashSet::new(),
             module_self_aliases: HashMap::new(),
             module_alias_pairs: Vec::new(),
             next_template_site: 0,

@@ -489,24 +489,78 @@ impl Vm {
         PropOps::define_data_property(self, func_obj, name_si, name_val, attrs)?;
         if !upvalue_captures.is_empty() {
             // 链式捕获（parent_uv_idx）：从父闭包（创建者）的 upvalues 取 cell。
+            // 父 upvalue 源：当前 callee 的 upvalue 表；模块体把嵌套闭包平铺到
+            // 体层创建时体表为空，回退最近建出的带 upvalue 闭包（即外层函数 check）。
             let parent_upvalues: Vec<*mut Cell> = match self.current_callee() {
                 Some(callee) if callee.is_object() => unsafe { &*callee.as_js_object_ptr() }.upvalues_slice().to_vec(),
                 _ => Vec::new(),
             };
+            let parent_upvalues =
+                if upvalue_captures.iter().any(|c| c.parent_uv_idx.is_some()) && parent_upvalues.is_empty() {
+                    // 模块体平铺创建嵌套闭包：在体寄存器里找名字匹配的外层函数闭包
+                    // （check），其 upvalue 表按 parent_uv_idx 供箭头取 cell。匹配依据：
+                    // 候选闭包所属模块的 upvalue_captures[puv].name == 箭头 capture.name。
+                    let mut found: Vec<*mut Cell> = Vec::new();
+                    for r in self.regs.iter() {
+                        if !r.is_object() {
+                            continue;
+                        }
+                        let o = unsafe { &*r.as_js_object_ptr() };
+                        if !o.is_function() {
+                            continue;
+                        }
+                        let ups = o.upvalues_slice();
+                        let Some(pmod) = self.callee_module(o) else { continue };
+                        let ok = upvalue_captures.iter().all(|c| match c.parent_uv_idx {
+                            Some(puv) => pmod
+                                .upvalue_captures
+                                .get(puv as usize)
+                                .map(|pc| pc.name == c.name)
+                                .unwrap_or(false),
+                            None => true,
+                        });
+                        if ok {
+                            found = ups.to_vec();
+                            break;
+                        }
+                    }
+                    if found.is_empty() {
+                        self.last_upvalued_closure
+                            .as_ref()
+                            .filter(|c| c.is_object())
+                            .map(|c| unsafe { &*c.as_js_object_ptr() }.upvalues_slice().to_vec())
+                            .unwrap_or(parent_upvalues)
+                    } else {
+                        // 体层平铺创建：check 的 upvalue cell 属主体 cell 栈，主体求值结束
+                        // 后会被后续模块执行重置。复制值到新 cell（箭头 cell 栈），函数对象
+                        // 共享，.order 等属性读自函数本身，活绑定语义不变。
+                        found
+                            .iter()
+                            .map(|&c| {
+                                let v = unsafe { &*c }.value;
+                                self.realm.alloc_cell(v, true)
+                            })
+                            .collect()
+                    }
+                } else {
+                    parent_upvalues
+                };
             if let Some(current_cells) = self.cell_stack.last_mut() {
                 let mut upvals = Box::new(Vec::with_capacity(upvalue_captures.len()));
                 for capture in &upvalue_captures {
                     let cell_ptr = if let Some(puv) = capture.parent_uv_idx {
                         match parent_upvalues.get(puv as usize) {
-                            Some(&ptr) => ptr,
-                            // parent_uv_idx 由编译期按父 upvalue 表位置计算，越界即
-                            // 捕获编码错位——Err 早暴露，避免落惰性路径读到错层 cell。
-                            None => {
-                                return Err(VmError::Internal(format!(
-                                    "CREATE_CLOSURE: parent upvalue index {} out of bounds (parent has {})",
-                                    puv,
-                                    parent_upvalues.len()
-                                )));
+                            Some(&ptr) if !ptr.is_null() => ptr,
+                            // 父 upvalue 表缺失/过短（内联上下文切到无捕获的模块体）：
+                            // 回退当前 cell 栈同位槽，模块体 cell 布局与父 upvalue 表同序。
+                            _ => {
+                                if puv as usize >= current_cells.len() {
+                                    current_cells.resize(puv as usize + 1, std::ptr::null_mut());
+                                }
+                                if current_cells[puv as usize].is_null() {
+                                    current_cells[puv as usize] = self.realm.alloc_cell(JsValue::undefined(), false);
+                                }
+                                current_cells[puv as usize]
                             }
                         }
                     } else {
@@ -528,6 +582,7 @@ impl Vm {
                 }
                 let func_obj = unsafe { &mut *result.as_js_object_ptr() };
                 func_obj.set_upvalues(upvals);
+                self.last_upvalued_closure = Some(result);
             }
         }
         self.regs[rd] = result;

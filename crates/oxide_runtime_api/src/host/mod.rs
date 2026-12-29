@@ -69,6 +69,12 @@ pub struct ModuleRecord {
     /// `import.meta` 元数据对象：`__moduleMeta` 按路径懒建并写回，同模块恒同
     /// 对象；记录重写时由写入方携带，不随记录替换丢失。
     pub import_meta: Option<JsValue>,
+    /// 导出声明表（循环链接用）：`(导出名, 来源路径, 来源绑定, varlike)` 四元组，源序。
+    /// 本地声明来源路径为空；star 来源导出名为 `"*"`；star-as 来源绑定为
+    /// 命名空间哨兵；`varlike` 为 `"1"`/`"0"`。`__moduleDeclareExports` 在模块体
+    /// 开始前写入，`__moduleResolveExport`、`__modulePreregPath` 与命名空间读取的
+    /// 链解析据此游走。
+    pub declared_exports: Vec<(String, String, String, String)>,
 }
 
 /// 内建对象种类：session builtin world 中 builtins 读取的原型与构造器槽位。

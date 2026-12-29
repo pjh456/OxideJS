@@ -308,6 +308,11 @@ pub struct Vm {
     /// 在 `call_function_sync` 前置 `Some(fn)`，两者均 save/restore（嵌套安全）。
     /// 触发点据此判自求值/祖先求值中的 cyclic 并抛 TypeError。
     pub evaluating_module: Option<JsValue>,
+    /// deferred namespace 同步求值深度：`ensure_deferred_ns_evaluation` 在
+    /// `EvaluateSync` 依赖模块期间置位。环回依赖的目标模块此时仍在求值
+    /// （状态 Linking/Evaluating），`__moduleNsByPath` 据此抛 cyclic TypeError
+    /// （规范 ReadyForSyncExecution 为假）。普通求值流不置位，环回活读不受影响。
+    pub deferred_sync_eval: bool,
     /// per-module 求值状态（键 = 模块规范路径）：防 hoisted TLA 模块与
     /// deferred 模块 prelude 的双求值。`evaluated` 为真时 `namespace` 为
     /// 已求值命名空间，为假时 `namespace` 承载启动中的 capability promise。
@@ -351,6 +356,10 @@ pub struct Vm {
     /// `current_callee()` 服务冷路径：惰性建 cell 路径建 cell 时回写 callee 对象，
     /// CREATE_CLOSURE 由此取父 upvalue 源。嵌套 inline 由 InlineSyncState 保存/恢复。
     pub inline_callee: Option<JsValue>,
+    /// 最近一次 CREATE_CLOSURE 建出的带非空 upvalue 表的闭包。模块体把嵌套函数
+    /// （如 check 的箭头）平铺到体层创建时，体的 upvalue 表为空，箭头的 parent_uv_idx
+    /// 指向外层函数（check）的 upvalue 槽；此字段回退取该闭包的 upvalue 源。
+    pub last_upvalued_closure: Option<JsValue>,
     /// 当前执行函数的 upvalue cell 表（活动镜像，与 `CallFrame.upvalues` 同型：
     /// 胖指针，非闭包为 null 空切片）。压帧/内联/弹帧/挂起恢复四个边界置位，
     /// run 边界清零；指针恒有效——callee 对象是 GC 根，`upvalues` Box 创建后不
@@ -920,6 +929,7 @@ mod tests {
                 export_names: vec!["x".to_string()],
                 status: ModuleStatus::Error,
                 import_meta: None,
+                declared_exports: Vec::new(),
             },
         );
 

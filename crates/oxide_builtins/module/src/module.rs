@@ -50,20 +50,30 @@ pub fn module_pre_register<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     if !obj.is_module_namespace() {
         return type_error(vm, "__modulePreRegister: target is not a module namespace");
     }
+    match prereg_entry(vm, obj, name_si, var_like) {
+        Ok(()) => NativeResult::Ok(JsValue::undefined()),
+        Err(e) => NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e.to_string())),
+    }
+}
 
+/// 预注册单名：幂等（已有条目 no-op），瞬态可扩展窗口定义真实槽并追加条目。
+fn prereg_entry<H: VmHost>(vm: &mut H, obj: &mut JsObject, name_si: u32, var_like: bool) -> Result<(), BuiltinError> {
     // 幂等：同名条目已存在时不再定义真实槽或重复入表。
     let existing = ns_table_ptr(obj);
-    if !existing.is_null() && unsafe { entry_index(&*existing, name_si) }.is_some() {
-        return NativeResult::Ok(JsValue::undefined());
+    let eidx = if existing.is_null() {
+        None
+    } else {
+        unsafe { entry_index(&*existing, name_si) }
+    };
+    if eidx.is_some() {
+        return Ok(());
     }
 
     // 导出定义窗口：同 module_set，窗口内不运行 JS，错误路径先复位扩展性。
     obj.set_extensible(true);
     let result = vm.define_data_property(obj, name_si, JsValue::undefined(), ns_attrs());
     obj.set_extensible(false);
-    if let Err(e) = result {
-        return NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e.to_string()));
-    }
+    result?;
 
     let table = if existing.is_null() { install_ns_table(obj) } else { existing };
     if var_like {
@@ -72,7 +82,7 @@ pub fn module_pre_register<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         push_uninitialized_entry(table, name_si);
     }
     oxide_builtins_core::object::sort_namespace_exports(vm, obj);
-    NativeResult::Ok(JsValue::undefined())
+    Ok(())
 }
 
 /// `__moduleObject()`：创建模块命名空间对象（null 原型，带 @@toStringTag Symbol 键）。
@@ -143,16 +153,18 @@ fn set_export<H: VmHost>(
     obj.set_extensible(false);
     result?;
 
-    if !table.is_null() {
-        if let Some(idx) = existing {
-            // SAFETY: idx 来自刚完成的表内查找；重定义后同步条目，勿重复入表。
-            unsafe {
-                (&mut (*table).entries)[idx].origin = origin;
-                (&mut (*table).entries)[idx].state = ModuleNsState::Value { value, initialized: true };
-            }
-        } else {
-            push_entry(table, name_si, origin, ModuleNsState::Value { value, initialized: true });
+    let mut table = ns_table_ptr(obj);
+    if table.is_null() {
+        table = install_ns_table(obj);
+    }
+    if let Some(idx) = existing {
+        // SAFETY: idx 来自刚完成的表内查找；重定义后同步条目，勿重复入表。
+        unsafe {
+            (&mut (*table).entries)[idx].origin = origin;
+            (&mut (*table).entries)[idx].state = ModuleNsState::Value { value, initialized: true };
         }
+    } else {
+        push_entry(table, name_si, origin, ModuleNsState::Value { value, initialized: true });
     }
     // 每次键集变化后重排：自导入在 body 内即可见有序的 [[OwnPropertyKeys]]。
     oxide_builtins_core::object::sort_namespace_exports(vm, obj);
@@ -386,13 +398,91 @@ pub fn module_get<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     if args.len() < 3 {
         return type_error(vm, "__moduleGet: 2 arguments required");
     }
-    let ns_val = vm.reg(args[1]);
+    module_get_inner(vm, vm.reg(args[1]), vm.reg(args[2]))
+}
+
+/// `__moduleGetPath(path, name)`：按模块路径活读导出。声明表链解析到属主后
+/// 读属主命名空间条目：未初始化按 TDZ 抛 ReferenceError，无命中 SyntaxError。
+/// 嵌套函数帧与顶层活读共用此入口。
+pub fn module_get_path<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+    if args.len() < 3 {
+        return type_error(vm, "__moduleGetPath: 2 arguments required");
+    }
+    let path = to_string(vm.reg(args[1]));
+    let name = to_string(vm.reg(args[2]));
+    let owner = match resolve_declared_chain(vm, &path, &name, &mut Vec::new()) {
+        Ok(Some(owner)) => owner,
+        Ok(None) => {
+            return NativeResult::Err(oxide_runtime_api::error::create_syntax_error(
+                vm,
+                "requested module export is not exported",
+            ))
+        }
+        Err(e) => return NativeResult::Err(e),
+    };
+    // source-phase `~source~` 绑定：值为来源模块的 ModuleSource 对象。读导入方
+    // （原 path）命名空间槽，与命名空间 [[Get]] 读同一对象（保身份相等）。
+    if owner.1 == oxide_types::MODULE_SOURCE_BINDING {
+        if let Some(record) = vm.get_module_record(&path) {
+            if record.namespace.is_object() {
+                let obj = unsafe { &*record.namespace.as_js_object_ptr() };
+                let name_val = vm.new_string(&name);
+                let name_si = vm.property_key_si(name_val);
+                if let Some(pos) = vm.get_own_property_slot(obj, name_si) {
+                    return NativeResult::Ok(obj.get_prop_at(pos));
+                }
+            }
+        }
+        return module_source_object(vm, &[]);
+    }
+    // star-as `~namespace~` 绑定：值为来源模块的命名空间对象。
+    if owner.1 == oxide_types::MODULE_NAMESPACE_BINDING {
+        if let Some(rec) = vm.get_module_record(&owner.0) {
+            if rec.namespace.is_object() {
+                return NativeResult::Ok(rec.namespace);
+            }
+        }
+    }
+    let Some(record) = vm.get_module_record(&owner.0) else {
+        return NativeResult::Err(oxide_runtime_api::error::create_syntax_error(
+            vm,
+            "requested module export is not exported",
+        ));
+    };
+    let ns = record.namespace;
+    if !ns.is_object() {
+        return NativeResult::Err(oxide_runtime_api::error::create_syntax_error(
+            vm,
+            "requested module export is not exported",
+        ));
+    }
+    let obj = unsafe { &*ns.as_js_object_ptr() };
+    let name_val = vm.new_string(&owner.1);
+    let name_si = vm.property_key_si(name_val);
+    match oxide_runtime_api::module_ns::module_ns_export(obj, name_si) {
+        Some(oxide_runtime_api::module_ns::ModuleNsQuery::Initialized(v)) => NativeResult::Ok(v),
+        Some(oxide_runtime_api::module_ns::ModuleNsQuery::Uninitialized) => {
+            NativeResult::Err(oxide_runtime_api::error::create_from_text(
+                vm,
+                &format!("ReferenceError: {}", oxide_runtime_api::module_ns::NS_UNINITIALIZED_MESSAGE),
+            ))
+        }
+        None => match vm.get_own_property_slot(obj, name_si) {
+            Some(pos) => NativeResult::Ok(obj.get_prop_at(pos)),
+            None => NativeResult::Err(oxide_runtime_api::error::create_syntax_error(
+                vm,
+                "requested module export is not exported",
+            )),
+        },
+    }
+}
+
+fn module_get_inner<H: VmHost>(vm: &mut H, ns_val: JsValue, name_val: JsValue) -> NativeResult {
     let ns_ptr = match vm.checked_object_ptr(ns_val, "__moduleGet: target is not an object") {
         Ok(Some(p)) => p,
         Ok(None) => return type_error(vm, "__moduleGet: target is not an object"),
         Err(e) => return NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e.to_string())),
     };
-    let name_val = vm.reg(args[2]);
     let name_si = vm.property_key_si(name_val);
     let obj = unsafe { &*ns_ptr };
     // 模块命名空间 exotic Get：未导出属性抛 TypeError（而非 undefined）。
@@ -407,7 +497,9 @@ pub fn module_get<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
 
 /// `__moduleLinkGet(ns, name)`：import 绑定初始化（链接期语义）。
 /// 与 `__moduleGet` 的区别：缺失导出抛 SyntaxError（模块声明实例化期的
-/// 绑定解析错误），而非命名空间访问的 TypeError。
+/// 绑定解析错误），而非命名空间访问的 TypeError。命中时直读属性槽值，
+/// 不走命名空间 exotic get：环回祖先的未初始化条目（TDZ）在链接期不抛，
+/// 活值与 TDZ 语义由读取点（`__moduleGet`）承担。
 pub fn module_link_get<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     if args.len() < 3 {
         return type_error(vm, "__moduleLinkGet: 2 arguments required");
@@ -421,16 +513,34 @@ pub fn module_link_get<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let name_val = vm.reg(args[2]);
     let name_si = vm.property_key_si(name_val);
     let obj = unsafe { &*ns_ptr };
-    if vm.get_own_property_slot(obj, name_si).is_none() {
+    let Some(pos) = vm.get_own_property_slot(obj, name_si) else {
+        // 条目缺失（star 歧义剔除、star 未复制等）：沿声明表链解析属主，读属主
+        // 命名空间条目快照。第三参为所属模块路径（发射期已知）。
+        if args.len() >= 4 {
+            let path = to_string(vm.reg(args[3]));
+            if let Ok(Some((owner_path, owner_name))) =
+                resolve_declared_chain(vm, &path, &to_string(name_val), &mut Vec::new())
+            {
+                if let Some(owner_record) = vm.get_module_record(&owner_path) {
+                    let owner_ns = owner_record.namespace;
+                    if owner_ns.is_object() {
+                        let owner_obj = unsafe { &*owner_ns.as_js_object_ptr() };
+                        let owner_name_val = vm.new_string(&owner_name);
+                        let owner_si = vm.property_key_si(owner_name_val);
+                        if let Some(owner_pos) = vm.get_own_property_slot(owner_obj, owner_si) {
+                            return NativeResult::Ok(owner_obj.get_prop_at(owner_pos));
+                        }
+                    }
+                }
+            }
+        }
         return NativeResult::Err(oxide_runtime_api::error::create_syntax_error(
             vm,
             "requested module export is not exported",
         ));
-    }
-    match vm.ordinary_get(obj, name_si, ns_val) {
-        Ok(v) => NativeResult::Ok(v),
-        Err(e) => NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e.to_string())),
-    }
+    };
+    let v = obj.get_prop_at(pos);
+    NativeResult::Ok(v)
 }
 
 /// 取 src 命名空间某导出名的来源身份。
@@ -515,9 +625,24 @@ pub fn module_star<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         match dst_idx {
             Some(idx) => {
                 // SAFETY: idx 来自刚完成的表内查找，仍在界内。
-                let dst_origin = unsafe { (&(*dst_table).entries)[idx].origin };
+                let dst_entries: &[oxide_runtime_api::module_ns::ModuleNsEntry] = unsafe { &(*dst_table).entries };
+                let dst_entry = unsafe { dst_entries.get_unchecked(idx) };
+                let dst_origin = dst_entry.origin;
+                let dst_uninit = matches!(&dst_entry.state, ModuleNsState::Value { initialized: false, .. });
                 match dst_origin {
                     ModuleNsOrigin::Ambiguous => continue,
+                    // 预注册占位的未初始化 Local 条目（环回 PreregPath / 环回模块
+                    // 提前预注册）：star 来源填活值并记来源身份，读点经链解析。
+                    ModuleNsOrigin::Local if dst_uninit => {
+                        let value = src.get_prop_at(pos);
+                        unsafe {
+                            (&mut (*dst_table).entries)[idx].origin = src_origin;
+                            (&mut (*dst_table).entries)[idx].state = ModuleNsState::Value { value, initialized: true };
+                        }
+                        if let Some(slot) = vm.get_own_property_slot(dst, name_si) {
+                            dst.set_prop_at(slot, value);
+                        }
+                    }
                     ModuleNsOrigin::Local | ModuleNsOrigin::Reexport { direct: true, .. } => continue,
                     ModuleNsOrigin::Reexport { path_id, binding_id, .. } => {
                         let ModuleNsOrigin::Reexport {
@@ -613,6 +738,11 @@ fn carry_import_meta<H: VmHost>(vm: &H, path: &str) -> Option<JsValue> {
     vm.get_module_record(path).and_then(|r| r.import_meta)
 }
 
+/// 记录改写时继承声明表：链接期写入的表在 body 求值后仍须可用于链解析。
+fn carry_declared_exports<H: VmHost>(vm: &H, path: &str) -> Vec<(String, String, String, String)> {
+    vm.get_module_record(path).map(|r| r.declared_exports).unwrap_or_default()
+}
+
 /// `__moduleMeta(path)`：模块规范路径的 `import.meta` 元数据对象读写。首次调用
 /// 懒建普通可扩展对象（`url` 属性为路径字符串）并写回模块记录持久化，同模块
 /// 后续调用返回同一对象；记录不存在时建 Linking 记录携带元数据。
@@ -630,6 +760,7 @@ pub fn module_meta<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
         export_names: Vec::new(),
         status: ModuleStatus::Linking,
         import_meta: None,
+        declared_exports: Vec::new(),
     });
     if let Some(meta) = record.import_meta {
         return NativeResult::Ok(meta);
@@ -709,6 +840,7 @@ pub fn module_eval<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
                         export_names,
                         status: ModuleStatus::Evaluated,
                         import_meta: carry_import_meta(vm, &path),
+                        declared_exports: carry_declared_exports(vm, &path),
                     },
                 );
                 NativeResult::Ok(value)
@@ -727,6 +859,7 @@ pub fn module_eval<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
                         export_names: Vec::new(),
                         status: ModuleStatus::Error,
                         import_meta: carry_import_meta(vm, &path),
+                        declared_exports: carry_declared_exports(vm, &path),
                     },
                 );
                 NativeResult::Err(error)
@@ -742,6 +875,7 @@ pub fn module_eval<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
             export_names: Vec::new(),
             status: ModuleStatus::Linking,
             import_meta: carry_import_meta(vm, &path),
+            declared_exports: Vec::new(),
         },
     );
     // 置位标记，调用返回后无条件还原（异常展开亦不残留）。
@@ -763,6 +897,7 @@ pub fn module_eval<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
                         export_names,
                         status: ModuleStatus::Evaluated,
                         import_meta: carry_import_meta(vm, &path),
+                        declared_exports: carry_declared_exports(vm, &path),
                     },
                 );
             }
@@ -781,6 +916,7 @@ pub fn module_eval<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
                     export_names: Vec::new(),
                     status: ModuleStatus::Error,
                     import_meta: carry_import_meta(vm, &path),
+                    declared_exports: Vec::new(),
                 },
             );
             NativeResult::Err(error)
@@ -808,18 +944,19 @@ pub fn dynamic_import<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     }
 }
 
-/// `__moduleBegin(path)`：记录协议入口，按规范路径写 Linking 记录。命名空间与
-/// 导出名留空，Evaluated 记录由 `__moduleEnd` 补写；与 `__moduleEval` 写的
-/// Linking 记录同值，重复写入幂等。记录已 Error 或 Evaluated 时不覆盖：
-/// 二次导入不得清掉错误状态与已求值结果。
+/// `__moduleBegin(path, ns)`：记录协议入口，按规范路径写 Linking 记录并登记
+/// 命名空间（循环回边经 `__moduleNsByPath` 取该命名空间）。Evaluated 记录由
+/// `__moduleEnd` 补写；与 `__moduleEval` 写的 Linking 记录同值，重复写入幂等。
+/// 记录已 Error 或 Evaluated 时不覆盖：二次导入不得清掉错误状态与已求值结果。
 ///
 /// # 副作用
 /// - 写模块记录表（键 = path），仅当记录不存在或处于 Linking/Evaluating。
 pub fn module_begin<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    if args.len() < 2 {
-        return type_error(vm, "__moduleBegin: 1 argument required");
+    if args.len() < 3 {
+        return type_error(vm, "__moduleBegin: 2 arguments required");
     }
     let path = to_string(vm.reg(args[1]));
+    let ns = vm.reg(args[2]);
     if let Some(record) = vm.get_module_record(&path) {
         if matches!(record.status, ModuleStatus::Error | ModuleStatus::Evaluated) {
             return NativeResult::Ok(JsValue::undefined());
@@ -828,14 +965,279 @@ pub fn module_begin<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     vm.set_module_record(
         &path,
         ModuleRecord {
-            namespace: JsValue::undefined(),
+            namespace: ns,
             error: None,
             export_names: Vec::new(),
             status: ModuleStatus::Linking,
             import_meta: carry_import_meta(vm, &path),
+            declared_exports: Vec::new(),
         },
     );
     NativeResult::Ok(JsValue::undefined())
+}
+
+/// `__moduleNsByPath(path)`：取路径对应模块记录中的命名空间（循环回边用：
+/// 祖先模块体已 `__moduleBegin` 登记，记录处于 Linking/Evaluating）。记录为
+/// Error 时原错误值重抛（保 sameValue 身份）；记录缺失或命名空间未登记返回
+/// undefined。
+///
+/// # 副作用
+/// - 无：只读模块记录表。
+pub fn module_ns_by_path<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+    if args.len() < 2 {
+        return type_error(vm, "__moduleNsByPath: 1 argument required");
+    }
+    let path = to_string(vm.reg(args[1]));
+    match vm.get_module_record(&path) {
+        Some(record) if record.status == ModuleStatus::Error => match record.error {
+            Some(err) => NativeResult::Err(err),
+            None => NativeResult::Ok(JsValue::undefined()),
+        },
+        // deferred 同步求值中：环回依赖目标仍在求值（Linking/Evaluating），
+        // ReadyForSyncExecution 为假，抛 cyclic TypeError。
+        Some(record)
+            if vm.deferred_sync_eval()
+                && (record.status == ModuleStatus::Linking || record.status == ModuleStatus::Evaluating) =>
+        {
+            NativeResult::Err(oxide_runtime_api::error::create_type_error(vm, "cyclic module evaluation"))
+        }
+        Some(record) => NativeResult::Ok(record.namespace),
+        None => NativeResult::Ok(JsValue::undefined()),
+    }
+}
+
+/// `__moduleDeclareExports(path, exported0, source0, imported0, varlike0, ...)`：
+/// 写模块导出声明表入记录（循环链接期解析用）。四元组源序原样落表：本地声明
+/// 来源路径为空；star 来源导出名为 `"*"`；star-as 来源绑定为命名空间哨兵；
+/// `varlike` 为 `"1"`/`"0"`（var/函数类导出实例化期即 undefined，其余 TDZ）。
+///
+/// # 副作用
+/// - 写模块记录表（键 = path）的 `declared_exports`；记录缺失时建 Linking
+///   记录携带声明表。
+pub fn module_declare_exports<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+    if args.len() < 2 {
+        return type_error(vm, "__moduleDeclareExports: path required");
+    }
+    let path = to_string(vm.reg(args[1]));
+    let mut declared: Vec<(String, String, String, String)> = Vec::new();
+    let mut i = 2;
+    while i + 3 < args.len() {
+        let exported = to_string(vm.reg(args[i]));
+        let source = to_string(vm.reg(args[i + 1]));
+        let imported = to_string(vm.reg(args[i + 2]));
+        // varlike 归一为 "1"/"0"：发射侧布尔分支写 "true"/"false"。
+        let var_like = match to_string(vm.reg(args[i + 3])).as_str() {
+            "true" | "1" => "1".to_string(),
+            _ => "0".to_string(),
+        };
+        declared.push((exported, source, imported, var_like));
+        i += 4;
+    }
+    let mut record = vm.get_module_record(&path).unwrap_or(ModuleRecord {
+        namespace: JsValue::undefined(),
+        error: None,
+        export_names: Vec::new(),
+        status: ModuleStatus::Linking,
+        import_meta: None,
+        declared_exports: Vec::new(),
+    });
+    // 环回依赖的导入方对祖先声明表为空（发射期不可得）：空表不得抹掉祖先已登记的
+    // 声明，否则活读链解析丢条目。
+    if !declared.is_empty() || record.declared_exports.is_empty() {
+        record.declared_exports = declared;
+    }
+    vm.set_module_record(&path, record);
+    NativeResult::Ok(JsValue::undefined())
+}
+
+/// `__modulePreregPath(path, name)`：按路径模块的声明表预注册其本地导出名
+/// （环回导入方在链接祖先命名空间前调用，幂等）。声明表无该本地名或记录
+/// 缺失时 no-op；`varlike` 取声明表标记。
+///
+/// # 副作用
+/// - 在祖先命名空间上定义真实槽并追加条目（同 `__modulePreRegister`）。
+pub fn module_prereg_path<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+    if args.len() < 3 {
+        return type_error(vm, "__modulePreregPath: 2 arguments required");
+    }
+    let path = to_string(vm.reg(args[1]));
+    let name = to_string(vm.reg(args[2]));
+    let Some(record) = vm.get_module_record(&path) else {
+        return NativeResult::Ok(JsValue::undefined());
+    };
+    // 声明表任意来源（本地声明或再导出）都预注册：环回读取方在祖先 body
+    // 执行前就要看到条目（值 undefined，body 求值后经链解析取活值）。
+    // star-only 祖先（声明表无该名但有 star 条目）：名字经 star 链可达，直接
+    // 预注册占位条目，链接读取命中后由读点链解析取活值。
+    let has_star = record.declared_exports.iter().any(|(e, _, _, _)| e == "*");
+    let var_like = match record.declared_exports.iter().find(|(e, _, _, _)| e == &name) {
+        Some((_, _, _, v)) => v.clone(),
+        None if has_star => "0".to_string(),
+        None => return NativeResult::Ok(JsValue::undefined()),
+    };
+    let ns = record.namespace;
+    if !ns.is_object() {
+        return NativeResult::Ok(JsValue::undefined());
+    }
+    // SAFETY: ns 由记录持有，本调用期间不搬移。
+    let obj = unsafe { &mut *ns.as_js_object_ptr() };
+    if !obj.is_module_namespace() {
+        return NativeResult::Ok(JsValue::undefined());
+    }
+    let name_val = vm.new_string(&name);
+    let name_si = vm.property_key_si(name_val);
+    match prereg_entry(vm, obj, name_si, var_like == "1") {
+        Ok(()) => NativeResult::Ok(JsValue::undefined()),
+        Err(e) => NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e.to_string())),
+    }
+}
+
+/// `__modulePreregDeclared(path)`：按路径模块的声明表预注册全部本地导出名
+/// （环回 star 在复制祖先命名空间前调用，幂等）。记录缺失或声明表为空
+/// 时 no-op。
+///
+/// # 副作用
+/// - 在祖先命名空间上逐名定义真实槽并追加条目（同 `__modulePreRegister`）。
+pub fn module_prereg_declared<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+    if args.len() < 2 {
+        return type_error(vm, "__modulePreregDeclared: 1 argument required");
+    }
+    let path = to_string(vm.reg(args[1]));
+    let Some(record) = vm.get_module_record(&path) else {
+        return NativeResult::Ok(JsValue::undefined());
+    };
+    let ns = record.namespace;
+    if !ns.is_object() {
+        return NativeResult::Ok(JsValue::undefined());
+    }
+    // SAFETY: ns 由记录持有，本调用期间不搬移。
+    let obj = unsafe { &mut *ns.as_js_object_ptr() };
+    if !obj.is_module_namespace() {
+        return NativeResult::Ok(JsValue::undefined());
+    }
+    for (exported, _, _, var_like) in &record.declared_exports {
+        if exported == "*" {
+            continue;
+        }
+        let name_val = vm.new_string(exported);
+        let name_si = vm.property_key_si(name_val);
+        if let Err(e) = prereg_entry(vm, obj, name_si, var_like == "1") {
+            return NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e.to_string()));
+        }
+    }
+    NativeResult::Ok(JsValue::undefined())
+}
+
+/// 导出声明表链解析（规范 ResolveExport 的记录协议等价）：返回属主
+/// `(模块路径, 绑定名)`；环回（resolveSet 命中）解析为 `None`（规范
+/// ResolveExport 环回返 null，调用方按无解析处理）。
+///
+/// # 步骤
+/// 1. `(path, name)` 已在 resolveSet：环回，`None`。
+/// 2. 记录 Error：原错误值重抛。记录缺失：SyntaxError（未导出）。
+/// 3. 直接条目（`exported == name`）逐个解析：本地声明即属主；再导出递归
+///    来源，`None` 跳过；多属主不同即歧义 SyntaxError。
+/// 4. star 条目逐个递归（集合克隆），首个非 `None` 即返回；全无 `None`。
+fn resolve_declared_chain<H: VmHost>(
+    vm: &mut H, path: &str, name: &str, resolve_set: &mut Vec<(String, String)>,
+) -> Result<Option<(String, String)>, JsValue> {
+    if resolve_set.iter().any(|(p, n)| p == path && n == name) {
+        return Ok(None);
+    }
+    resolve_set.push((path.to_string(), name.to_string()));
+    // 记录缺失（依赖尚未求值登记）：该来源此链不可解析，跳过不抛。
+    let Some(record) = vm.get_module_record(path) else {
+        return Ok(None);
+    };
+    if record.status == ModuleStatus::Error {
+        if let Some(err) = record.error {
+            return Err(err);
+        }
+    }
+    let mut first: Option<(String, String)> = None;
+    for (exported, source, imported, _) in &record.declared_exports {
+        if exported != name {
+            continue;
+        }
+        let owner = if source.is_empty() {
+            Some((path.to_string(), name.to_string()))
+        } else {
+            // 来源链解析无命中且来源记录在场但声明表为空（source-phase `~source~`
+            // 哨兵绑定即来源模块自身，来源模块无常规导出声明）：回退来源模块同名
+            // 绑定。环回（声明表非空但 resolve_set 命中）与常规缺名不回退。
+            match resolve_declared_chain(vm, source, imported, resolve_set)? {
+                Some(o) => Some(o),
+                None if imported == oxide_types::MODULE_NAMESPACE_BINDING
+                    || imported == oxide_types::MODULE_SOURCE_BINDING
+                    || vm
+                        .get_module_record(source)
+                        .map(|r| r.declared_exports.is_empty())
+                        .unwrap_or(false) =>
+                {
+                    Some((source.clone(), imported.clone()))
+                }
+                None => None,
+            }
+        };
+        if let Some(owner) = owner {
+            match &first {
+                None => first = Some(owner),
+                Some(prev) if prev != &owner => {
+                    return Err(oxide_runtime_api::error::create_syntax_error(vm, "ambiguous module export resolution"))
+                }
+                Some(_) => {}
+            }
+        }
+    }
+    if first.is_some() {
+        return Ok(first);
+    }
+    let mut star_first: Option<(String, String)> = None;
+    // star 不转发 default：`export * from` 的命名空间无 default 条目，star 链
+    // 解析 default 恒为 null（规范 StarExportEntries 不含 default）。
+    if name != "default" {
+        for (exported, source, _, _) in &record.declared_exports {
+            if exported != "*" {
+                continue;
+            }
+            let mut sub_set = resolve_set.clone();
+            if let Some(owner) = resolve_declared_chain(vm, source, name, &mut sub_set)? {
+                match &star_first {
+                    None => star_first = Some(owner),
+                    Some(prev) if prev != &owner => {
+                        return Err(oxide_runtime_api::error::create_syntax_error(
+                            vm,
+                            "ambiguous module export resolution",
+                        ))
+                    }
+                    Some(_) => {}
+                }
+            }
+        }
+    }
+    Ok(star_first)
+}
+
+/// `__moduleResolveExport(path, name)`：链接期导出解析（规范 IndirectExportEntries
+/// 校验与 ImportEntries 解析）。声明表链解析环回、歧义或无命中即抛 SyntaxError。
+///
+/// # 副作用
+/// - 无：只读模块记录表。
+pub fn module_resolve_export<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
+    if args.len() < 3 {
+        return type_error(vm, "__moduleResolveExport: 2 arguments required");
+    }
+    let path = to_string(vm.reg(args[1]));
+    let name = to_string(vm.reg(args[2]));
+    let rcheck = resolve_declared_chain(vm, &path, &name, &mut Vec::new());
+    match rcheck {
+        Ok(Some(_)) => NativeResult::Ok(JsValue::undefined()),
+        Ok(None) => NativeResult::Err(oxide_runtime_api::error::create_syntax_error(
+            vm,
+            "requested module export is not exported",
+        )),
+        Err(e) => NativeResult::Err(e),
+    }
 }
 
 /// `__moduleEnd(path, ns)`：记录协议收尾，按规范路径写 Evaluated 记录，导出名
@@ -850,6 +1252,8 @@ pub fn module_end<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     let path = to_string(vm.reg(args[1]));
     let ns = vm.reg(args[2]);
     let export_names = module_ns_export_snapshot(vm, ns);
+    // 声明表沿记录继承：链接期写入的表在 body 求值后仍须可用于链解析。
+    let declared_exports = carry_declared_exports(vm, &path);
     vm.set_module_record(
         &path,
         ModuleRecord {
@@ -858,6 +1262,7 @@ pub fn module_end<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
             export_names,
             status: ModuleStatus::Evaluated,
             import_meta: carry_import_meta(vm, &path),
+            declared_exports,
         },
     );
     NativeResult::Ok(ns)

@@ -524,6 +524,9 @@ impl Emitter {
             // ReferenceError（typeof 对 unresolvable 引用不抛）。
             let implicit_global = binding.is_some_and(|(b, _)| ctx.is_implicit_global_reg(b.reg));
             let is_tier = self.is_global_tier_name(ctx, name);
+            // 活读导入绑定（命名空间 exotic 读承担 TDZ）：嵌套函数作用域表不含
+            // 模块绑定，不能落全局 typeof 路，须走标识符读的活读路径。
+            let live_import = ctx.module_live_imports.contains_key(name);
             // 已知 builtin 名（非局部遮蔽）同走属性路：delete 真删后缺失 →
             // "undefined" 而非经镜像槽读 undefined 同值巧合。
             let is_builtin_slot = ctx.is_builtin(name) && !ctx.is_local_shadowing_builtin(name);
@@ -533,7 +536,7 @@ impl Emitter {
             if in_with_dynamic {
                 return self.emit_with_dynamic_read(name, ctx, true);
             }
-            if !captured && (is_tier || binding.is_none() || implicit_global || is_builtin_slot) {
+            if !captured && !live_import && (is_tier || binding.is_none() || implicit_global || is_builtin_slot) {
                 let key_idx = ctx.add_constant(Constant::String(name.to_string()));
                 let r = ctx.alloc_reg();
                 ctx.inst(Inst::new(

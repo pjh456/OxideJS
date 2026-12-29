@@ -153,6 +153,16 @@ fn run_test_inner(
 
     // 编译模块：module 臂单模块（前缀 + 测试体），script 臂两模块（缓存前缀模块 + 测试体模块）。
     let modules: Vec<Arc<oxide_bytecode::CompiledModule>> = if is_module {
+        // async module 测试：动态导入会把测试模块连同依赖独立重编译（不经 harness
+        // 前缀），模块作用域的 $DONE/assert 在新编译里落到全局词法面；先以 script
+        // 求值 harness 前缀把同名绑定放进全局对象，重编译的 LOAD_GLOBAL_LEX 回退
+        // 即可命中。同步 module 测试无此问题，保持单模块。
+        let mut pre: Vec<Arc<oxide_bytecode::CompiledModule>> = Vec::new();
+        if is_async {
+            if let Ok(hm) = get_harness_module(meta, harness, engine, &compiler, harness_module_cache) {
+                pre.push(hm);
+            }
+        }
         let code = match get_harness_prefix(meta, harness, harness_cache) {
             Ok(prefix) => {
                 let mut code = prefix;
@@ -171,7 +181,11 @@ fn run_test_inner(
         // 自定义加载器解析相对导入。解析失败按 negative 元数据判定 pass/fail，短路返回。
         let mut loader = Test262ModuleLoader;
         match engine.compile_module_with(&code, path.to_string_lossy().as_ref(), &compiler, &mut loader) {
-            Ok(m) => vec![m],
+            Ok(m) => {
+                let mut v = pre;
+                v.push(m);
+                v
+            }
             Err(ModuleCompileError::Parse(msg)) => {
                 let dur = start.elapsed().as_millis() as u64;
                 let msg = format!("parse error: {msg}");

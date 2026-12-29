@@ -65,15 +65,15 @@ impl Vm {
                 // 求值后活值在真实 ns 条目表，deferred 对象自身槽位是预注册占位。
                 let target = oxide_runtime_api::module_ns::deferred_ns_read_target(obj);
                 if let Some(state) = oxide_runtime_api::module_ns::module_ns_export(target, prop_name_si) {
+                    // 环回再导出/star 条目：来源记录未求值时沿声明表链读属主活值。
+                    if let Some(chain) = self.ns_reexport_chain_read(target, prop_name_si) {
+                        return chain;
+                    }
                     return match state {
                         oxide_runtime_api::module_ns::ModuleNsQuery::Initialized(v) => Ok(v),
                         oxide_runtime_api::module_ns::ModuleNsQuery::Uninitialized => {
                             let msg = oxide_runtime_api::module_ns::NS_UNINITIALIZED_MESSAGE;
-                            if self.native_call_depth == 0 {
-                                self.raise_error_kind("ReferenceError", msg)?;
-                            } else {
-                                return Err(self.error_message_text("ReferenceError", msg).into());
-                            }
+                            self.raise_error_kind("ReferenceError", msg)?;
                             Ok(JsValue::undefined())
                         }
                     };
@@ -183,6 +183,151 @@ impl Vm {
             }
         }
         Ok(JsValue::undefined())
+    }
+    /// 环回再导出/star 读取时链解析：条目来源为 `Reexport` 时沿导出声明表链
+    /// 走到属主命名空间读活值；属主条目未初始化按 TDZ 抛 ReferenceError（与本
+    /// 地未初始化读同口径）。条目非再导出、链解析无命中或记录缺失返回 `None`，
+    /// 调用方落普通快照读取。
+    fn ns_reexport_chain_read(&mut self, target: &JsObject, name_si: u32) -> Option<Result<JsValue, VmError>> {
+        use oxide_runtime_api::module_ns::{entry_index, ns_table_ptr, ModuleNsOrigin};
+        let table = ns_table_ptr(target);
+        if table.is_null() {
+            return None;
+        }
+        // SAFETY: table 归 target 持有，读取期间不搬移。
+        let idx = unsafe { entry_index(&*table, name_si) }?;
+        // SAFETY: idx 来自刚完成的表内查找，仍在界内。
+        let ModuleNsOrigin::Reexport { path_id, binding_id, .. } = (unsafe { (&(*table).entries)[idx].origin }) else {
+            return None;
+        };
+        let path = self.perm_lookup(path_id)?.to_string();
+        let binding = self.perm_lookup(binding_id)?.to_string();
+        let record = self.get_module_record(&path)?;
+        if record.status == oxide_runtime_api::ModuleStatus::Error {
+            if let Some(err) = record.error {
+                return Some(Err(VmError::Flattened(self.error_text(err))));
+            }
+        }
+        // 链解析失败（来源未声明该名等）回退普通快照读取；TDZ 未初始化
+        // 错误透传（属主条目未初始化是真实语义，不被快照掩盖）。
+        match self.resolve_record_chain(&path, &binding, &mut Vec::new()) {
+            Ok(Some((owner_path, owner_name))) => Some(self.read_record_ns_entry(&owner_path, &owner_name)),
+            Ok(None) => None,
+            Err(e) => {
+                let text = e.to_string();
+                if text.contains("before initialization") {
+                    Some(Err(e))
+                } else {
+                    None
+                }
+            }
+        }
+    }
+    /// 记录声明表链解析读活值：环回（resolveSet 命中）解析为 `None`；本地命中读
+    /// 属主命名空间条目；直接条目多属主不同即歧义；star 来源逐个递归，首个
+    /// 非 `None` 即返回；全无 `None`。
+    fn resolve_record_chain(
+        &mut self, path: &str, name: &str, set: &mut Vec<(String, String)>,
+    ) -> Result<Option<(String, String)>, VmError> {
+        let syntax = |vm: &mut Self, msg: &str| {
+            let err = oxide_runtime_api::error::create_syntax_error(vm, msg);
+            VmError::Flattened(vm.error_text(err))
+        };
+        if set.iter().any(|(p, n)| p == path && n == name) {
+            return Ok(None);
+        }
+        set.push((path.to_string(), name.to_string()));
+        let Some(record) = self.get_module_record(path) else {
+            return Err(syntax(self, "requested module export is not exported"));
+        };
+        if record.status == oxide_runtime_api::ModuleStatus::Error {
+            if let Some(err) = record.error {
+                return Err(VmError::Flattened(self.error_text(err)));
+            }
+        }
+        let mut first: Option<(String, String)> = None;
+        for (exported, source, imported, _) in &record.declared_exports {
+            if exported != name {
+                continue;
+            }
+            let owner = if source.is_empty() {
+                Some((path.to_string(), name.to_string()))
+            } else {
+                match self.resolve_record_chain(source, imported, set)? {
+                    Some(o) => Some(o),
+                    None if imported == oxide_types::MODULE_NAMESPACE_BINDING
+                        || imported == oxide_types::MODULE_SOURCE_BINDING
+                        || self
+                            .get_module_record(source)
+                            .map(|r| r.declared_exports.is_empty())
+                            .unwrap_or(false) =>
+                    {
+                        Some((source.clone(), imported.clone()))
+                    }
+                    None => None,
+                }
+            };
+            if let Some(owner) = owner {
+                match &first {
+                    None => first = Some(owner),
+                    Some(prev) if prev != &owner => return Err(syntax(self, "ambiguous module export resolution")),
+                    Some(_) => {}
+                }
+            }
+        }
+        if let Some(owner) = first {
+            return Ok(Some(owner));
+        }
+        let mut star_first: Option<(String, String)> = None;
+        // star 不转发 default：star 链解析 default 恒为 null。
+        if name != "default" {
+            for (exported, source, _, _) in &record.declared_exports {
+                if exported != "*" {
+                    continue;
+                }
+                let mut sub = set.clone();
+                if let Some(owner) = self.resolve_record_chain(source, name, &mut sub)? {
+                    match &star_first {
+                        None => star_first = Some(owner),
+                        Some(prev) if prev != &owner => return Err(syntax(self, "ambiguous module export resolution")),
+                        Some(_) => {}
+                    }
+                }
+            }
+        }
+        Ok(star_first)
+    }
+    /// 读属主命名空间条目的活值：未初始化按 TDZ 抛 ReferenceError。
+    fn read_record_ns_entry(&mut self, path: &str, name: &str) -> Result<JsValue, VmError> {
+        let not_exported = |vm: &mut Self| {
+            let err = oxide_runtime_api::error::create_syntax_error(vm, "requested module export is not exported");
+            VmError::Flattened(vm.error_text(err))
+        };
+        let Some(record) = self.get_module_record(path) else {
+            return Err(not_exported(self));
+        };
+        // star-as `~namespace~` 绑定：值为来源模块的命名空间对象。
+        if name == oxide_types::MODULE_NAMESPACE_BINDING && record.namespace.is_object() {
+            return Ok(record.namespace);
+        }
+        let ns = record.namespace;
+        if !ns.is_object() {
+            return Err(not_exported(self));
+        }
+        // SAFETY: ns 由记录持有，求值期间不搬移。
+        let obj = unsafe { &*ns.as_js_object_ptr() };
+        let name_si = self.perm_intern(name);
+        match oxide_runtime_api::module_ns::module_ns_export(obj, name_si) {
+            Some(oxide_runtime_api::module_ns::ModuleNsQuery::Initialized(v)) => Ok(v),
+            Some(oxide_runtime_api::module_ns::ModuleNsQuery::Uninitialized) => Err(VmError::Flattened(
+                self.error_message_text("ReferenceError", oxide_runtime_api::module_ns::NS_UNINITIALIZED_MESSAGE),
+            )),
+            // 无条目表（非 live 命名空间）：落属性槽读取，槽缺失即未导出。
+            None => match PropOps::get_own_property_slot(self, obj, name_si) {
+                Some(pos) => Ok(obj.get_prop_at(pos)),
+                None => Err(not_exported(self)),
+            },
+        }
     }
     pub fn inherited_property_meta(
         &mut self, obj: &JsObject, prop_name_si: u32,

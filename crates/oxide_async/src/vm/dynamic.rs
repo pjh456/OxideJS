@@ -510,6 +510,7 @@ impl Vm {
                         export_names: Vec::new(),
                         status: ModuleStatus::Linking,
                         import_meta,
+                        declared_exports: Vec::new(),
                     },
                 );
                 let saved = self.evaluating_module();
@@ -545,6 +546,7 @@ impl Vm {
                                 export_names: Vec::new(),
                                 status: ModuleStatus::Error,
                                 import_meta,
+                                declared_exports: Vec::new(),
                             },
                         );
                         let _ = self.reject_promise(promise, error);
@@ -588,11 +590,8 @@ impl Vm {
         }
         // 在途求值（记录 Linking 且无状态盒）：外层正在求值同路径模块（自导入/
         // 重复导入），经轮询微任务等待其结算，避免重复求值。
-        if self
-            .get_module_record(&path)
-            .map(|r| r.status == ModuleStatus::Linking)
-            .unwrap_or(false)
-        {
+        let rec_probe = self.get_module_record(&path);
+        if rec_probe.map(|r| r.status == ModuleStatus::Linking).unwrap_or(false) {
             self.dyn_enqueue_poll(promise, &path);
             return Ok(promise);
         }
@@ -617,6 +616,7 @@ impl Vm {
                 export_names: Vec::new(),
                 status: ModuleStatus::Linking,
                 import_meta,
+                declared_exports: Vec::new(),
             },
         );
         let saved = self.evaluating_module();
@@ -667,6 +667,7 @@ impl Vm {
                         export_names: Vec::new(),
                         status: ModuleStatus::Error,
                         import_meta,
+                        declared_exports: Vec::new(),
                     },
                 );
                 let _ = self.reject_promise(promise, error);
@@ -929,6 +930,7 @@ impl Vm {
                 export_names: Vec::new(),
                 status: ModuleStatus::Error,
                 import_meta,
+                declared_exports: Vec::new(),
             },
         );
         let _ = self.reject_promise(import_p, reason);

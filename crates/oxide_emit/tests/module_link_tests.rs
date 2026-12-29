@@ -132,23 +132,41 @@ fn export_all_from() {
     assert_eq!(ir.nested.len(), 1);
 }
 
-/// 面 4：循环导入在编译期报错，错误文本即循环检测点产物。
+/// 面 4：循环导入编译为环回哨兵：导入方不编译祖先嵌套副本，求值期经
+/// `__moduleNsByPath` 取祖先进行中命名空间；环回模块发射导出声明表，
+/// 预注册提前到依赖求值前。
 #[test]
-fn circular_import_compile_error() {
+fn circular_import_backedge_sentinel() {
     let src_a = "import { y } from \"./b.js\"; export var x = 1;";
-    let result = emit_module(
+    let (ir, _loader) = emit_module(
         src_a,
         "./a.js",
         &[
             ("./a.js", ModuleKind::Js, src_a),
             ("./b.js", ModuleKind::Js, "import { x } from \"./a.js\"; export var y = 2;"),
         ],
-    );
-    assert_eq!(
-        result.err().map(|err| err.to_string()).as_deref(),
-        Some("circular module import not supported: ./a.js"),
-        "Err 应来自循环检测点（自导入身份比较命中）"
-    );
+    )
+    .expect("循环导入应编译通过");
+    // b 是环回模块（其依赖 a 在编译栈上）：环回命名空间读取、声明表与预注册在其 IR 内。
+    let b_ir = ir
+        .nested
+        .iter()
+        .find(|m| builtin_names(m).contains("__moduleNsByPath"))
+        .expect("环回模块 IR 应含 __moduleNsByPath");
+    assert!(builtin_names(b_ir).contains("__moduleDeclareExports"), "环回模块应发射声明表");
+    assert!(builtin_names(b_ir).contains("__modulePreregPath"), "环回绑定应先预注册祖先导出");
+    // 预注册提前：__modulePreRegister 先于 __moduleNsByPath（依赖求值点）。
+    let pre_idx = first_native_idx(b_ir, "__modulePreRegister").expect("应有预注册");
+    let ns_idx = first_native_idx(b_ir, "__moduleNsByPath").expect("应有环回命名空间读取");
+    assert!(pre_idx < ns_idx, "预注册应先于环回命名空间读取");
+}
+
+/// 首个以指定 built-in 为 callee 的 CALL_NATIVE 指令下标。
+fn first_native_idx(ir: &IRFunction, name: &str) -> Option<usize> {
+    let reg = builtin_reg(ir, name)?;
+    ir.insts
+        .iter()
+        .position(|i| i.op == OpCode::CALL_NATIVE && matches!(i.rd, oxide_ir::operand::Operand::Reg(r) if r == reg))
 }
 
 /// 面 5：json 数据模块经 `__moduleData` 物化，数据源文本入子模块常量池。
@@ -383,7 +401,7 @@ fn write_through_only_for_live_modules() {
 }
 
 /// 面 12：可重赋依赖激活活读与 Cell——依赖预注册并挂共享 cell，导入方顶层读走
-/// `__moduleGet`；const-only 依赖零变化，导入方仍走链接期快照、依赖不预注册。
+/// `__moduleGetPath`（链解析活读）；const-only 依赖零变化，导入方仍走链接期快照、依赖不预注册。
 #[test]
 fn reassignable_dep_activates_live_read_and_cell() {
     let (ir, _) = emit_module(
@@ -411,7 +429,7 @@ fn reassignable_dep_activates_live_read_and_cell() {
     let dep = &ir.nested[0];
     assert!(native_calls_to(dep, "__modulePreRegister") >= 1, "可重赋依赖应预注册导出");
     assert!(native_calls_to(dep, "__moduleRegSetCell") >= 1, "被捕获导出应挂共享 cell");
-    assert!(native_calls_to(&ir, "__moduleGet") >= 1, "导入方顶层读应活读");
+    assert!(native_calls_to(&ir, "__moduleGetPath") >= 1, "导入方顶层读应活读");
 }
 
 /// 面 13：入口模块的可重赋导出激活 live 预注册与写穿：动态 import 把模块编译为根，

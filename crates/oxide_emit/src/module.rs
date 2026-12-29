@@ -10,7 +10,10 @@
 //! source-phase 导入（`import source x from`）的局部名绑定目标模块的 ModuleSource
 //! 对象（宿主内建），再导出链按 `~source~` 来源身份转发。
 //! 未支持：嵌套闭包内读 import 名（仍为链接期快照）；
-//! star 转发与经再导出链的活值仍为快照；eager 环导入在编译期跳过。
+//! star 转发与经再导出链的活值仍为快照。
+//! 循环导入：环回祖先不编译嵌套副本，求值期经 `__moduleNsByPath` 取祖先进行中的
+//! 命名空间；环模块强制 live、预注册与导出声明表提前到依赖求值前，回边绑定登记
+//! 活读保 TDZ，再导出经声明表链解析（环回即 SyntaxError）。
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -81,6 +84,8 @@ struct DepNode {
     deps: Vec<String>,
     has_tla: bool,
     ir: Option<IRFunction>,
+    parent: Option<String>,
+    seq: usize,
 }
 
 /// 编译期依赖图：`GatherAsynchronousTransitiveDependencies` 的 DFS 游走载体。
@@ -90,16 +95,73 @@ struct DepNode {
 /// 的 TLA 传递依赖据此按发现序收集并提升求值。
 struct ModuleDepGraph {
     nodes: HashMap<String, DepNode>,
+    next_seq: usize,
 }
 
 impl ModuleDepGraph {
     fn new() -> Self {
-        Self { nodes: HashMap::new() }
+        Self {
+            nodes: HashMap::new(),
+            next_seq: 0,
+        }
     }
 
     /// 登记模块节点：依赖路径集按源序、`has_tla` 为模块自身顶层 `await` 标志。
-    fn record_module(&mut self, path: &str, deps: Vec<String>, has_tla: bool) {
-        self.nodes.insert(path.to_string(), DepNode { deps, has_tla, ir: None });
+    /// `parent` 取首次登记的编译父模块，`seq` 取首次登记序（环根判定用）。
+    fn record_module(&mut self, path: &str, deps: Vec<String>, has_tla: bool, parent: Option<String>) {
+        let (seq, parent) = match self.nodes.get(path) {
+            Some(n) => (n.seq, n.parent.clone().or(parent)),
+            None => (self.next_seq, parent),
+        };
+        self.next_seq += 1;
+        self.nodes.insert(
+            path.to_string(),
+            DepNode {
+                deps,
+                has_tla,
+                ir: None,
+                parent,
+                seq,
+            },
+        );
+    }
+
+    /// 环根（规范 11.c.iv.1 的 AsyncEvaluationOrder 首遇模块）：从 `path` 的编译父链
+    /// 向上，首个与 `path` 互相可达（同一环）的祖先。无环返 `None`。
+    fn cycle_root(&self, path: &str) -> Option<String> {
+        let mut cur = self.nodes.get(path).and_then(|n| n.parent.clone());
+        let mut guard = 0;
+        while let Some(a) = cur {
+            if self.reaches(&a, path) && self.reaches(path, &a) {
+                return Some(a);
+            }
+            cur = self.nodes.get(&a).and_then(|n| n.parent.clone());
+            guard += 1;
+            if guard > 100000 {
+                break;
+            }
+        }
+        None
+    }
+
+    /// `from` 沿依赖边是否可达 `target`。
+    fn reaches(&self, from: &str, target: &str) -> bool {
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut stack = vec![from.to_string()];
+        while let Some(p) = stack.pop() {
+            if p == target {
+                return true;
+            }
+            if !seen.insert(p.clone()) {
+                continue;
+            }
+            if let Some(node) = self.nodes.get(&p) {
+                for d in &node.deps {
+                    stack.push(d.clone());
+                }
+            }
+        }
+        false
     }
 
     /// 回填 TLA 模块的完整 IR（`compile_js_dep` 组装 IR 后调用，仅 `has_tla` 模块）。
@@ -132,6 +194,11 @@ impl ModuleDepGraph {
         };
         if node.has_tla {
             result.push(path.to_string());
+            // TLA 模块在环中：其 promise 须代表整个环结算。继续游走依赖收齐环上
+            // 其余 TLA 模块（环根），导入方 gate 等待到环根完成（规范 11.c.iv.1）。
+            for dep in &node.deps {
+                self.gather_dfs(dep, seen, result);
+            }
             return;
         }
         for dep in &node.deps {
@@ -408,8 +475,6 @@ fn is_hoisted_function_decl(stmt: &Statement) -> bool {
         Statement::ExportNamedDeclaration(exp) => {
             matches!(&exp.declaration, Some(Declaration::FunctionDeclaration(_)))
         }
-        // export default function 声明形态在实例化期绑定并预初始化（提升至模块求值前），
-        // 与普通函数声明同一发射次序。
         Statement::ExportDefaultDeclaration(exp) => {
             matches!(&exp.declaration, ExportDefaultDeclarationKind::FunctionDeclaration(_))
         }
@@ -811,6 +876,13 @@ impl Emitter {
         &self, program: &oxide_parser::Program, module_path: &str, loader: &mut dyn ModuleSourceLoader,
         path_stack: &mut Vec<String>, ctx: &mut CompileCtx, top_level: bool, graph: &mut ModuleDepGraph,
     ) -> Result<(), CompileError> {
+        // 深循环依赖深度上限：path_stack 逐层递归编译嵌套副本，超限报错防栈溢出。
+        const MAX_PATH_DEPTH: usize = 64;
+        if path_stack.len() > MAX_PATH_DEPTH {
+            return Err(CompileError::Unsupported {
+                detail: format!("module import depth limit exceeded: {}", path_stack.len()),
+            });
+        }
         let body = &program.body;
 
         // 模块作用域六个名字面单趟收集（模块顶层无形参，param_names 传空）：
@@ -861,7 +933,7 @@ impl Emitter {
         if MODULE_RECORD_PROTOCOL {
             let path_reg = self.load_string_const(module_path, ctx);
             ctx.module_path_reg = Some(path_reg);
-            self.emit_module_call(ctx, "__moduleBegin", &[path_reg])?;
+            self.emit_module_call(ctx, "__moduleBegin", &[path_reg, ns_reg])?;
         }
 
         // —— 依赖收集（import + re-export/star 的 source，按首次出现去重，记 phase）——
@@ -927,6 +999,7 @@ impl Emitter {
         // 聚合 gate 消费。defer-only 依赖不求值、不产生 promise，不入此集。
         let mut async_dep_promises: Vec<(String, u32)> = Vec::new();
         let mut hoisted_tla_promises: Vec<u32> = Vec::new();
+        let mut cycle_roots_hoisted: HashSet<String> = HashSet::new();
 
         // 逐依赖发射数据：编译期（旧序）记录闭包寄存器与求值信息，求值期
         // （evaluationList 序）消费。
@@ -939,8 +1012,16 @@ impl Emitter {
             path: String,
             is_self: bool,
             is_defer: bool,
+            /// 环回祖先路径：依赖在编译 path_stack 上（祖先模块），不编译嵌套
+            /// 副本，求值期经 `__moduleNsByPath` 取祖先进行中的命名空间。
+            cycle_path: Option<String>,
+            /// 依赖静态导出声明表四元组：导入方在依赖求值前发射，链接检查
+            /// （再导出链接、导入绑定解析）先于依赖本体见导出条目。
+            triples: Vec<(String, String, String, String)>,
         }
         let mut dep_data: HashMap<String, DepEmitData> = HashMap::new();
+        // spec → 依赖规范路径（阶段一解析回填，声明表发射消费）。
+        let mut dep_path_by_spec: HashMap<String, String> = HashMap::new();
 
         // —— 阶段一：编译依赖（旧序：eager 组按 eager 语句序、defer-only 组随后），
         // 发 CREATE_CLOSURE 并登记子模块树；求值发射推迟到阶段二（evaluationList 序）。——
@@ -948,47 +1029,57 @@ impl Emitter {
             let phase = &phase_map[&spec];
             let attr_refs: Vec<(&str, &str)> = phase.attrs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
             let resolved = loader.resolve(&base_dir, &spec, &attr_refs)?;
+            dep_path_by_spec.insert(spec.clone(), resolved.path.clone());
             let is_self = resolved.path == module_path;
-            let (fn_reg, dep_eval_async, dep_own_names, dep_var_scoped) = if is_self {
+            let is_cycle = !is_self && path_stack.contains(&resolved.path);
+            let (fn_reg, dep_eval_async, dep_own_names, dep_var_scoped, dep_triples) = if is_self {
                 // 自导入：读自身命名空间（依赖即本模块，勿递归）。
-                (None, false, own_export_names.clone(), var_scoped_export_names.clone())
+                (None, false, own_export_names.clone(), var_scoped_export_names.clone(), Vec::new())
+            } else if is_cycle {
+                // 环回祖先：不编译嵌套副本，求值期经 `__moduleNsByPath` 取祖先
+                // 进行中的命名空间；导入方强制 live，预注册提前到依赖求值前。
+                (None, false, HashSet::new(), HashSet::new(), Vec::new())
             } else {
-                if path_stack.contains(&resolved.path) {
-                    return Err(CompileError::Unsupported {
-                        detail: format!("circular module import not supported: {}", resolved.path),
-                    });
-                }
                 path_stack.push(resolved.path.clone());
-                let (dep_ir, dep_reassignable, dep_own_names, dep_var_scoped, dep_eval_async) = match resolved.kind {
-                    ModuleKind::Js => self.compile_js_dep(&resolved, loader, path_stack, graph)?,
-                    ModuleKind::Json => (
-                        self.compile_data_dep("json", &resolved.source)?,
-                        false,
-                        HashSet::from([DEFAULT_EXPORT_NAME.to_string()]),
-                        HashSet::from([DEFAULT_EXPORT_NAME.to_string()]),
-                        false,
-                    ),
-                    ModuleKind::Text => (
-                        self.compile_data_dep("text", &resolved.source)?,
-                        false,
-                        HashSet::from([DEFAULT_EXPORT_NAME.to_string()]),
-                        HashSet::from([DEFAULT_EXPORT_NAME.to_string()]),
-                        false,
-                    ),
-                    ModuleKind::Bytes => (
-                        self.compile_data_dep("bytes", &resolved.source)?,
-                        false,
-                        HashSet::from([DEFAULT_EXPORT_NAME.to_string()]),
-                        HashSet::from([DEFAULT_EXPORT_NAME.to_string()]),
-                        false,
-                    ),
-                };
+                let (dep_ir, dep_reassignable, dep_own_names, dep_var_scoped, dep_eval_async, dep_triples) =
+                    match resolved.kind {
+                        ModuleKind::Js => self.compile_js_dep(&resolved, loader, path_stack, graph)?,
+                        ModuleKind::Json => (
+                            self.compile_data_dep("json", &resolved.source)?,
+                            false,
+                            HashSet::from([DEFAULT_EXPORT_NAME.to_string()]),
+                            HashSet::from([DEFAULT_EXPORT_NAME.to_string()]),
+                            false,
+                            Vec::new(),
+                        ),
+                        ModuleKind::Text => (
+                            self.compile_data_dep("text", &resolved.source)?,
+                            false,
+                            HashSet::from([DEFAULT_EXPORT_NAME.to_string()]),
+                            HashSet::from([DEFAULT_EXPORT_NAME.to_string()]),
+                            false,
+                            Vec::new(),
+                        ),
+                        ModuleKind::Bytes => (
+                            self.compile_data_dep("bytes", &resolved.source)?,
+                            false,
+                            HashSet::from([DEFAULT_EXPORT_NAME.to_string()]),
+                            HashSet::from([DEFAULT_EXPORT_NAME.to_string()]),
+                            false,
+                            Vec::new(),
+                        ),
+                    };
                 path_stack.pop();
+                let dep_has_reexport = dep_ir
+                    .builtin_reg_map
+                    .iter()
+                    .any(|(n, _)| matches!(n.as_str(), "__moduleRegSetReexport" | "__moduleStar" | "__moduleNsByPath"));
                 ctx.nested.push(dep_ir);
                 ctx.module_dep_reassignable.insert(spec.clone(), dep_reassignable);
+                ctx.module_dep_has_reexport.insert(spec.clone(), dep_has_reexport);
                 let fn_reg = ctx.alloc_reg();
                 ctx.inst(Inst::create_closure(Operand::Reg(fn_reg), ctx.nested.len() as u16));
-                (Some(fn_reg), dep_eval_async, dep_own_names, dep_var_scoped)
+                (Some(fn_reg), dep_eval_async, dep_own_names, dep_var_scoped, dep_triples)
             };
             dep_data.insert(
                 spec.clone(),
@@ -998,8 +1089,10 @@ impl Emitter {
                     var_scoped: dep_var_scoped,
                     eval_async: dep_eval_async,
                     path: resolved.path,
-                    is_self,
+                    is_self: is_self || is_cycle,
                     is_defer: phase.defer,
+                    cycle_path: is_cycle.then(|| dep_path_by_spec[&spec].clone()),
+                    triples: dep_triples,
                 },
             );
         }
@@ -1027,34 +1120,40 @@ impl Emitter {
                         path: resolved.path,
                         is_self: true,
                         is_defer: true,
+                        cycle_path: None,
+                        triples: Vec::new(),
                     },
                 );
             } else {
                 path_stack.push(resolved.path.clone());
-                let (dep_ir, _dep_reassignable, dep_own_names, dep_var_scoped, _dep_eval_async) = match resolved.kind {
-                    ModuleKind::Js => self.compile_js_dep(&resolved, loader, path_stack, graph)?,
-                    ModuleKind::Json => (
-                        self.compile_data_dep("json", &resolved.source)?,
-                        false,
-                        HashSet::from([DEFAULT_EXPORT_NAME.to_string()]),
-                        HashSet::from([DEFAULT_EXPORT_NAME.to_string()]),
-                        false,
-                    ),
-                    ModuleKind::Text => (
-                        self.compile_data_dep("text", &resolved.source)?,
-                        false,
-                        HashSet::from([DEFAULT_EXPORT_NAME.to_string()]),
-                        HashSet::from([DEFAULT_EXPORT_NAME.to_string()]),
-                        false,
-                    ),
-                    ModuleKind::Bytes => (
-                        self.compile_data_dep("bytes", &resolved.source)?,
-                        false,
-                        HashSet::from([DEFAULT_EXPORT_NAME.to_string()]),
-                        HashSet::from([DEFAULT_EXPORT_NAME.to_string()]),
-                        false,
-                    ),
-                };
+                let (dep_ir, _dep_reassignable, dep_own_names, dep_var_scoped, _dep_eval_async, dep_triples) =
+                    match resolved.kind {
+                        ModuleKind::Js => self.compile_js_dep(&resolved, loader, path_stack, graph)?,
+                        ModuleKind::Json => (
+                            self.compile_data_dep("json", &resolved.source)?,
+                            false,
+                            HashSet::from([DEFAULT_EXPORT_NAME.to_string()]),
+                            HashSet::from([DEFAULT_EXPORT_NAME.to_string()]),
+                            false,
+                            Vec::new(),
+                        ),
+                        ModuleKind::Text => (
+                            self.compile_data_dep("text", &resolved.source)?,
+                            false,
+                            HashSet::from([DEFAULT_EXPORT_NAME.to_string()]),
+                            HashSet::from([DEFAULT_EXPORT_NAME.to_string()]),
+                            false,
+                            Vec::new(),
+                        ),
+                        ModuleKind::Bytes => (
+                            self.compile_data_dep("bytes", &resolved.source)?,
+                            false,
+                            HashSet::from([DEFAULT_EXPORT_NAME.to_string()]),
+                            HashSet::from([DEFAULT_EXPORT_NAME.to_string()]),
+                            false,
+                            Vec::new(),
+                        ),
+                    };
                 path_stack.pop();
                 ctx.nested.push(dep_ir);
                 let fn_reg = ctx.alloc_reg();
@@ -1069,8 +1168,276 @@ impl Emitter {
                         path: resolved.path,
                         is_self: false,
                         is_defer: true,
+                        cycle_path: None,
+                        triples: dep_triples,
                     },
                 );
+            }
+        }
+
+        // —— 循环模块：导出声明表全模块发射，预注册提前到依赖求值前 ——
+        // 环回导入方经 `__modulePreregPath` 按祖先声明表预注册祖先导出（幂等），
+        // 祖先可以不是环模块，声明表须全模块可用。环回模块自身预注册同样提前：
+        // 环回绑定与 star 复制在依赖求值期即读祖先条目。非循环模块仅多一条
+        // 声明表调用，行为不变。
+        let has_cycle = dep_data.values().any(|d| d.cycle_path.is_some());
+        if MODULE_RECORD_PROTOCOL {
+            // source-phase 导入的局部名先登记来源身份（`~source~` 哨兵），供下方
+            // `export { local }` 声明表把该局部名解析到来源模块，使同名异源经星号
+            // 汇合时身份可比（source-phase 两导入指向同一 ModuleSource 即不歧义）。
+            for stmt in body {
+                if let Statement::ImportDeclaration(imp) = stmt {
+                    if imp.phase == Some(ImportPhase::Source) {
+                        let dp = dep_path_by_spec.get(imp.source.value.as_str()).cloned().unwrap_or_default();
+                        if let Some(specs) = &imp.specifiers {
+                            for sp in specs {
+                                let local = match sp {
+                                    ImportDeclarationSpecifier::ImportDefaultSpecifier(s) => {
+                                        Some(s.local.name.to_string())
+                                    }
+                                    ImportDeclarationSpecifier::ImportSpecifier(s) => Some(s.local.name.to_string()),
+                                    _ => None,
+                                };
+                                if let Some(l) = local {
+                                    ctx.module_import_origins
+                                        .insert(l, (dp.clone(), MODULE_SOURCE_BINDING.to_string()));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            // 导出声明表：源序四元组（导出名, 来源路径, 来源绑定, varlike）。
+            let mut triples: Vec<(String, String, String, String)> = Vec::new();
+            for stmt in body {
+                match stmt {
+                    Statement::ExportNamedDeclaration(exp) => {
+                        if let Some(decl) = &exp.declaration {
+                            match decl {
+                                Declaration::VariableDeclaration(vd) => {
+                                    for d in &vd.declarations {
+                                        if let BindingPattern::BindingIdentifier(bi) = &d.id {
+                                            let name = bi.name.as_str();
+                                            let varlike = var_scoped_export_names.contains(name);
+                                            triples.push((
+                                                name.to_string(),
+                                                String::new(),
+                                                name.to_string(),
+                                                varlike.to_string(),
+                                            ));
+                                        }
+                                    }
+                                }
+                                Declaration::FunctionDeclaration(fd) => {
+                                    if let Some(id) = &fd.id {
+                                        let name = id.name.as_str();
+                                        triples.push((name.to_string(), String::new(), name.to_string(), "1".into()));
+                                    }
+                                }
+                                Declaration::ClassDeclaration(cl) => {
+                                    if let Some(id) = &cl.id {
+                                        let name = id.name.as_str();
+                                        triples.push((name.to_string(), String::new(), name.to_string(), "0".into()));
+                                    }
+                                }
+                                _ => {}
+                            }
+                        } else if let Some(src) = &exp.source {
+                            let dep_path = dep_path_by_spec.get(src.value.as_str()).cloned().unwrap_or_default();
+                            for spec in &exp.specifiers {
+                                let exported = module_export_name_str(&spec.exported);
+                                let local = module_export_name_str(&spec.local);
+                                triples.push((exported, dep_path.clone(), local, "0".into()));
+                            }
+                        } else {
+                            for spec in &exp.specifiers {
+                                let exported = module_export_name_str(&spec.exported);
+                                let local = module_export_name_str(&spec.local);
+                                // source-phase 导入局部名再导出：声明表解析到来源模块
+                                // 的 `~source~` 绑定（与星号汇合的身份比较一致）。
+                                let (tsource, timported, tvarlike) = match ctx.module_import_origins.get(&local) {
+                                    Some((p, b)) => (p.clone(), b.clone(), "0".to_string()),
+                                    None => (
+                                        String::new(),
+                                        local.clone(),
+                                        var_scoped_export_names.contains(&local).to_string(),
+                                    ),
+                                };
+                                triples.push((exported, tsource, timported, tvarlike));
+                            }
+                        }
+                    }
+                    Statement::ExportDefaultDeclaration(_) => {
+                        triples.push((
+                            DEFAULT_EXPORT_NAME.to_string(),
+                            String::new(),
+                            DEFAULT_EXPORT_NAME.to_string(),
+                            "0".into(),
+                        ));
+                    }
+                    Statement::ExportAllDeclaration(exp) => {
+                        let dep_path = dep_path_by_spec.get(exp.source.value.as_str()).cloned().unwrap_or_default();
+                        match &exp.exported {
+                            Some(exported) => triples.push((
+                                module_export_name_str(exported),
+                                dep_path,
+                                MODULE_NAMESPACE_BINDING.to_string(),
+                                "0".into(),
+                            )),
+                            None => triples.push(("*".to_string(), dep_path, "*".to_string(), "0".into())),
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let path_reg = ctx.module_path_reg.expect("循环模块必有路径寄存器");
+            let mut args = vec![path_reg];
+            for (exported, source, imported, varlike) in &triples {
+                args.push(self.load_string_const(exported, ctx));
+                args.push(self.load_string_const(source, ctx));
+                args.push(self.load_string_const(imported, ctx));
+                args.push(self.load_string_const(varlike, ctx));
+            }
+            self.emit_module_call(ctx, "__moduleDeclareExports", &args)?;
+            ctx.module_declared_triples = triples;
+            // 预注册提前（仅环回模块）：依赖求值前按名序注册全部本地导出名，
+            // var/函数类已初始化，lexical/class 保持 TDZ。
+            if has_cycle {
+                let mut export_names: Vec<String> = own_export_names.iter().cloned().collect();
+                export_names.sort();
+                for name in &export_names {
+                    let name_reg = self.load_string_const(name, ctx);
+                    let var_like_reg = self.load_bool_const(var_scoped_export_names.contains(name), ctx);
+                    self.emit_module_call(ctx, "__modulePreRegister", &[ns_reg, name_reg, var_like_reg])?;
+                }
+            }
+        }
+
+        // 循环模块提前铺垫：函数声明闭包、捕获 cell 与活读映射须在依赖求值前就绪。
+        // 环回依赖在自身求值期即调用本模块提升函数（规范在实例化期初始化函数绑定），
+        // 环回绑定与 star 复制在依赖求值期读捕获 cell 与命名空间条目。live 模块
+        // （含可重赋导出或环回）一律提前：物化闭包写入 cell/ns，活读登记置于
+        // PRE-HOIST 前使函数体走活读。非 live 模块（const-only）不发射，IR 不变。
+        let export_name_map_early = module_export_name_map(body, &ctx.module_self_import_specs);
+        // 提前铺垫触发：环回模块，或存在非自身依赖（依赖在依赖求值期即可能回调本
+        // 模块导出/捕获 cell）。仅自依赖（self-import）的模块无需提前，走依赖求值后
+        // 的常规铺垫（导入绑定已声明，函数体可解析导入名）。
+        let has_nonself_dep = dep_data.values().any(|d| !d.is_self);
+        let live_active_early = (module_has_reassignable_export(body, &export_name_map_early) || has_cycle)
+            && (has_cycle || has_nonself_dep);
+        if live_active_early {
+            ctx.module_live_ns_active = true;
+            // 活读映射登记（编译期，与导入绑定初始化幂等）：环回再导出走路径活读，
+            // 可重赋依赖同样登记；dep_ns 槽寄存器在路径活读面不使用（传本模块 ns 占位）。
+            for stmt in body {
+                if let Statement::ImportDeclaration(imp) = stmt {
+                    let dep_spec = imp.source.value.to_string();
+                    let dep_path = dep_path_by_spec.get(&dep_spec).cloned().unwrap_or_default();
+                    let is_cycle_dep = dep_path != module_path && path_stack.contains(&dep_path);
+                    let has_reexport = ctx.module_dep_has_reexport.get(dep_spec.as_str()).copied().unwrap_or(false);
+                    let reassign = ctx.module_dep_reassignable.get(&dep_spec).copied().unwrap_or(false) || has_reexport;
+                    if !is_cycle_dep && !reassign {
+                        continue;
+                    }
+                    if let Some(specifiers) = &imp.specifiers {
+                        for sp in specifiers {
+                            let (local, imported) = match sp {
+                                ImportDeclarationSpecifier::ImportSpecifier(s) => {
+                                    (s.local.name.to_string(), module_export_name_str(&s.imported))
+                                }
+                                ImportDeclarationSpecifier::ImportDefaultSpecifier(s) => {
+                                    (s.local.name.to_string(), DEFAULT_EXPORT_NAME.to_string())
+                                }
+                                _ => continue,
+                            };
+                            ctx.module_live_imports.insert(local.clone(), (ns_reg, imported.clone()));
+                            ctx.module_live_import_paths.insert(local.clone(), dep_path.clone());
+                            if is_cycle_dep {
+                                ctx.module_cycle_live_names.insert(local.clone());
+                            }
+                            if has_reexport {
+                                ctx.module_reexport_live_names.insert(local);
+                            }
+                        }
+                    }
+                }
+            }
+            // 导出声明表反演：循环模块恒 live；self-import spec 在导入绑定初始化后
+            // 由下方非循环臂细化，此处按现有 spec 集构建。
+            let mut pairs_early: Vec<(&String, &String)> = export_name_map_early
+                .iter()
+                .map(|(exported, source)| (source, exported))
+                .collect();
+            pairs_early.sort();
+            for (source, exported) in pairs_early {
+                let Some(reg) = ctx.scopes.symbols.lookup_any(source) else {
+                    continue;
+                };
+                ctx.module_local_export_regs.entry(reg).or_default().push(exported.clone());
+            }
+            // live 模块导出预注册提前到依赖求值前：环回依赖在依赖求值期读命名空间槽，
+            // 槽须先存在。var/函数类初始化为 undefined，lexical/class 保持 TDZ。
+            // 幂等：环回预注册臂（上方）可能已注册同名条目。
+            {
+                let mut export_names_early: Vec<String> = own_export_names.iter().cloned().collect();
+                export_names_early.sort();
+                for name in &export_names_early {
+                    let name_reg = self.load_string_const(name, ctx);
+                    let var_like_reg = self.load_bool_const(var_scoped_export_names.contains(name), ctx);
+                    self.emit_module_call(ctx, "__modulePreRegister", &[ns_reg, name_reg, var_like_reg])?;
+                }
+            }
+            // 捕获 cell 占位 + 别名归并提前：环回依赖在依赖求值期读捕获 cell。
+            self.reconcile_alias_captures(ctx);
+            {
+                let mut var_names: Vec<String> = scope_names
+                    .var_binding_names
+                    .iter()
+                    .filter(|n| !ctx.param_names.contains(n.as_str()))
+                    .filter(|n| ctx.bindings.captured_bindings.contains_key(n.as_str()))
+                    .cloned()
+                    .collect();
+                var_names.sort();
+                if !var_names.is_empty() {
+                    let undef_reg = self.emit_undefined(ctx);
+                    for name in var_names {
+                        if let Some(&cell_idx) = ctx.bindings.captured_bindings.get(&name) {
+                            ctx.inst(Inst::new(
+                                OpCode::MAKE_CELL,
+                                Operand::Reg(undef_reg),
+                                Operand::Imm(cell_idx as u16),
+                                Operand::None,
+                            ));
+                        }
+                    }
+                }
+                let mut lex_names: Vec<String> = scope_names
+                    .direct_lexical_names
+                    .iter()
+                    .filter(|n| !ctx.param_names.contains(n.as_str()))
+                    .filter(|n| ctx.bindings.captured_bindings.contains_key(n.as_str()))
+                    .cloned()
+                    .collect();
+                lex_names.sort();
+                if !lex_names.is_empty() {
+                    let undef_reg = self.emit_undefined(ctx);
+                    for name in lex_names {
+                        if let Some(&cell_idx) = ctx.bindings.captured_bindings.get(&name) {
+                            ctx.inst(Inst::new(
+                                OpCode::MAKE_CELL,
+                                Operand::Reg(undef_reg),
+                                Operand::Imm(cell_idx as u16 | 0x0100),
+                                Operand::None,
+                            ));
+                        }
+                    }
+                }
+            }
+            // 提升的函数声明提前物化：闭包写入 cell/ns，环回依赖求值期即可调用。
+            for stmt in body {
+                if is_hoisted_function_decl(stmt) {
+                    self.emit_statement(stmt, ctx)?;
+                }
             }
         }
 
@@ -1079,6 +1446,40 @@ impl Emitter {
         // 依赖的求值点落在其 eager 语句位而非首次出现位）。——
         let mut evaluated_specs: HashSet<String> = HashSet::new();
         let mut hoisted_tla: HashSet<String> = HashSet::new();
+        // 依赖静态声明表全量提前发射：链接检查（再导出链接、导入绑定解析、
+        // star 链解析）在任一依赖求值前须见全部依赖导出条目。
+        {
+            let mut dep_specs: Vec<&String> = dep_data.keys().collect();
+            dep_specs.sort();
+            for spec in dep_specs {
+                let data = &dep_data[spec];
+                // triples 为空的依赖也要落记录：动态导入按路径查在途记录轮询，
+                // 缺记录会触发独立重编译（模块实例分裂，绑定身份错乱）。
+                if data.path.is_empty() {
+                    continue;
+                }
+                let dargs = {
+                    let mut a = vec![self.load_string_const(&data.path, ctx)];
+                    for (exported, source, imported, varlike) in &data.triples {
+                        a.push(self.load_string_const(exported, ctx));
+                        a.push(self.load_string_const(source, ctx));
+                        a.push(self.load_string_const(imported, ctx));
+                        a.push(self.load_string_const(varlike, ctx));
+                    }
+                    a
+                };
+                self.emit_module_call(ctx, "__moduleDeclareExports", &dargs)?;
+            }
+        }
+        // 环回依赖就绪预检：deferred 同步求值（EnsureDeferredNamespaceEvaluation）在
+        // 求值任何依赖前对环回目标做 ReadyForSyncExecution 检查（目标仍在求值即抛
+        // cyclic TypeError）。置于依赖求值循环前，确保 dep-3 等同步依赖不被提前求值。
+        for (spec, _) in &stmt_order {
+            if let Some(cyc) = dep_data.get(spec).and_then(|d| d.cycle_path.clone()) {
+                let cyc_reg = self.load_string_const(&cyc, ctx);
+                self.emit_module_call(ctx, "__moduleNsByPath", &[cyc_reg])?;
+            }
+        }
         for (spec, is_defer) in &stmt_order {
             let phase = &phase_map[spec];
             let data = dep_data.get(spec).cloned().unwrap_or_else(|| DepEmitData {
@@ -1089,6 +1490,8 @@ impl Emitter {
                 path: String::new(),
                 is_self: false,
                 is_defer: false,
+                cycle_path: None,
+                triples: Vec::new(),
             });
             if *is_defer {
                 // defer 语句：提升本模块的 TLA 传递依赖（去重，已提升者不重发）。
@@ -1141,7 +1544,11 @@ impl Emitter {
             } else {
                 // eager 语句：求值模块本体（去重，mixed 依赖仅在其 eager 语句位求值一次）。
                 if !evaluated_specs.contains(spec) {
-                    let (dep_ns_reg, fn_reg) = if data.is_self {
+                    let (dep_ns_reg, fn_reg) = if let Some(cyc) = data.cycle_path.clone() {
+                        // 环回祖先：取祖先进行中的命名空间（`__moduleBegin` 已登记）。
+                        let cyc_reg = self.load_string_const(&cyc, ctx);
+                        (self.emit_module_call(ctx, "__moduleNsByPath", &[cyc_reg])?, None)
+                    } else if data.is_self {
                         // 自导入：读自身命名空间（依赖即本模块，勿递归）。
                         (ns_reg, None)
                     } else {
@@ -1152,11 +1559,33 @@ impl Emitter {
                         // 登记进聚合 gate；命名空间在 gate 后从 promise 结算值提取。
                         if data.eval_async {
                             async_dep_promises.push((spec.clone(), real_ns));
+                            // 环叶导入方等环根完成（规范 11.c.iv.1）：依赖在环中且环根
+                            // 非自身时，提升环根的进行中 promise 入聚合 gate，使本模块体
+                            // 排在环根结算之后。环根已提升者不重发。
+                            if let Some(root) = graph.cycle_root(&data.path) {
+                                if root != data.path && cycle_roots_hoisted.insert(root.clone()) {
+                                    if let Some(root_ir) = graph.ir(&root) {
+                                        ctx.nested.push(root_ir);
+                                        let root_fn_reg = ctx.alloc_reg();
+                                        ctx.inst(Inst::create_closure(
+                                            Operand::Reg(root_fn_reg),
+                                            ctx.nested.len() as u16,
+                                        ));
+                                        let root_path_reg = self.load_string_const(&root, ctx);
+                                        let root_promise =
+                                            self.emit_module_call(ctx, "__moduleEval", &[root_fn_reg, root_path_reg])?;
+                                        hoisted_tla_promises.push(root_promise);
+                                    }
+                                }
+                            }
                         }
                         (real_ns, Some(fn_reg))
                     };
                     ctx.module_dep_ns_regs.insert(spec.clone(), dep_ns_reg);
                     ctx.module_dep_paths.insert(spec.clone(), data.path.clone());
+                    if data.cycle_path.is_some() {
+                        ctx.module_cycle_dep_specs.insert(spec.clone());
+                    }
                     if data.is_self {
                         // 自导入：绑定走别名语义（源导出在 body 执行中才就绪），
                         // 不能像普通依赖那样链接期快照。
@@ -1188,7 +1617,8 @@ impl Emitter {
             .iter()
             .filter_map(|s| dep_data.get(s).map(|d| d.path.clone()))
             .collect();
-        graph.record_module(module_path, dep_paths_in_source_order, own_tla);
+        let parent_of_module = path_stack.len().checked_sub(2).map(|i| path_stack[i].clone());
+        graph.record_module(module_path, dep_paths_in_source_order, own_tla, parent_of_module);
 
         // 本模块异步求值标志：自身含顶层 `await`，或任一 eager 依赖按异步求值
         // （传递异步经 `dep_eval_async` 递归回传），或存在提升的 TLA 传递依赖
@@ -1238,8 +1668,9 @@ impl Emitter {
         let export_name_map = module_export_name_map(body, &ctx.module_self_import_specs);
         // 可重赋导出标志：入口模块同样参与判定（动态 import 把模块编译为根，
         // 其命名空间被外部当依赖观测，需 live 写穿与预注册；纯导出入口的
-        // 预注册与写穿对依赖语义无副作用）。
-        ctx.module_live_dep = module_has_reassignable_export(body, &export_name_map);
+        // 预注册与写穿对依赖语义无副作用）。循环模块恒 live：环回绑定须活读
+        // 保 TDZ，外部依赖方读环模块命名空间也须活值。
+        ctx.module_live_dep = module_has_reassignable_export(body, &export_name_map) || has_cycle;
         // live 命名空间门控：仅自导入 `import * as ns from './self'` 的模块需要预注册
         // 真实导出槽，其余模块（含普通外部命名空间导入）编译产物逐字节不变。
         let mut has_self_ns_import = false;
@@ -1252,11 +1683,44 @@ impl Emitter {
                 let is_self = ctx.module_self_import_specs.contains(&dep_spec);
                 // 再导出重分类依据：非自导入局部名 → (依赖路径, 导入名)。
                 let dep_path = ctx.module_dep_paths.get(&dep_spec).cloned().unwrap_or_default();
+                // 环回依赖：编译栈上的非自身祖先，命名空间经 `__moduleNsByPath` 取得。
+                let is_cycle_dep = dep_path != module_path && path_stack.contains(&dep_path);
                 if let Some(specifiers) = &imp.specifiers {
                     for sp in specifiers {
                         match sp {
                             ImportDeclarationSpecifier::ImportSpecifier(s) => {
                                 let imported = module_export_name_str(&s.imported);
+                                if is_cycle_dep {
+                                    // 环回绑定：先按祖先声明表预注册该导出（幂等；祖先
+                                    // 可以不是环模块，其预注册晚于依赖求值），再链接期
+                                    // 快照祖先命名空间条目 + 登记活读。
+                                    ctx.module_import_origins
+                                        .insert(s.local.name.to_string(), (dep_path.clone(), imported.clone()));
+                                    let pp_reg = self.load_string_const(&dep_path, ctx);
+                                    let pn_reg = self.load_string_const(&imported, ctx);
+                                    self.emit_module_call(ctx, "__modulePreregPath", &[pp_reg, pn_reg])?;
+                                    let name_reg = self.load_string_const(&imported, ctx);
+                                    let lpg_path_reg = self.load_string_const(&dep_path, ctx);
+                                    let val_reg = self.emit_module_call(
+                                        ctx,
+                                        "__moduleLinkGet",
+                                        &[dep_ns_reg, name_reg, lpg_path_reg],
+                                    )?;
+                                    self.emit_bind_target(
+                                        s.local.name.as_str(),
+                                        val_reg,
+                                        VariableDeclarationKind::Const,
+                                        false,
+                                        ctx,
+                                    )?;
+                                    // 祖先导出可能未初始化（lexical TDZ）：顶层读点
+                                    // 走 `__moduleGet` 活读，未初始化抛 ReferenceError。
+                                    ctx.module_live_imports
+                                        .insert(s.local.name.to_string(), (dep_ns_reg, imported.clone()));
+                                    ctx.module_live_import_paths.insert(s.local.name.to_string(), dep_path.clone());
+                                    ctx.module_cycle_live_names.insert(s.local.name.to_string());
+                                    continue;
+                                }
                                 if !is_self {
                                     ctx.module_import_origins
                                         .insert(s.local.name.to_string(), (dep_path.clone(), imported.clone()));
@@ -1280,8 +1744,12 @@ impl Emitter {
                                     ctx.module_self_aliases.entry(imported).or_default().push(alias_reg);
                                 } else {
                                     let name_reg = self.load_string_const(&imported, ctx);
-                                    let val_reg =
-                                        self.emit_module_call(ctx, "__moduleLinkGet", &[dep_ns_reg, name_reg])?;
+                                    let lpg_path_reg = self.load_string_const(&dep_path, ctx);
+                                    let val_reg = self.emit_module_call(
+                                        ctx,
+                                        "__moduleLinkGet",
+                                        &[dep_ns_reg, name_reg, lpg_path_reg],
+                                    )?;
                                     self.emit_bind_target(
                                         s.local.name.as_str(),
                                         val_reg,
@@ -1291,9 +1759,17 @@ impl Emitter {
                                     )?;
                                     // 依赖含可重赋导出：登记活读映射，顶层读点改走
                                     // `__moduleGet`，快照绑定仅服务嵌套闭包读。
-                                    if ctx.module_dep_reassignable.get(&dep_spec).copied().unwrap_or(false) {
+                                    if ctx.module_dep_reassignable.get(&dep_spec).copied().unwrap_or(false)
+                                        || ctx.module_dep_has_reexport.get(dep_spec.as_str()).copied().unwrap_or(false)
+                                    {
                                         ctx.module_live_imports
                                             .insert(s.local.name.to_string(), (dep_ns_reg, imported.clone()));
+                                        ctx.module_live_import_paths.insert(s.local.name.to_string(), dep_path.clone());
+                                        // 再导出链绑定：嵌套闭包读继承活读（链上 TDZ）。
+                                        if ctx.module_dep_has_reexport.get(dep_spec.as_str()).copied().unwrap_or(false)
+                                        {
+                                            ctx.module_reexport_live_names.insert(s.local.name.to_string());
+                                        }
                                     }
                                 }
                             }
@@ -1315,6 +1791,37 @@ impl Emitter {
                                         false,
                                         ctx,
                                     )?;
+                                    continue;
+                                }
+                                if is_cycle_dep {
+                                    // 环回默认绑定：预注册 + 链接期快照 + 活读登记同命名导入。
+                                    ctx.module_import_origins.insert(
+                                        s.local.name.to_string(),
+                                        (dep_path.clone(), DEFAULT_EXPORT_NAME.to_string()),
+                                    );
+                                    let pp_reg = self.load_string_const(&dep_path, ctx);
+                                    let pn_reg = self.load_string_const(DEFAULT_EXPORT_NAME, ctx);
+                                    self.emit_module_call(ctx, "__modulePreregPath", &[pp_reg, pn_reg])?;
+                                    let name_reg = self.load_string_const(DEFAULT_EXPORT_NAME, ctx);
+                                    let lpg_path_reg = self.load_string_const(&dep_path, ctx);
+                                    let val_reg = self.emit_module_call(
+                                        ctx,
+                                        "__moduleLinkGet",
+                                        &[dep_ns_reg, name_reg, lpg_path_reg],
+                                    )?;
+                                    self.emit_bind_target(
+                                        s.local.name.as_str(),
+                                        val_reg,
+                                        VariableDeclarationKind::Const,
+                                        false,
+                                        ctx,
+                                    )?;
+                                    ctx.module_live_imports.insert(
+                                        s.local.name.to_string(),
+                                        (dep_ns_reg, DEFAULT_EXPORT_NAME.to_string()),
+                                    );
+                                    ctx.module_live_import_paths.insert(s.local.name.to_string(), dep_path.clone());
+                                    ctx.module_cycle_live_names.insert(s.local.name.to_string());
                                     continue;
                                 }
                                 if !is_self {
@@ -1355,8 +1862,12 @@ impl Emitter {
                                         .push(alias_reg);
                                 } else {
                                     let name_reg = self.load_string_const(DEFAULT_EXPORT_NAME, ctx);
-                                    let val_reg =
-                                        self.emit_module_call(ctx, "__moduleLinkGet", &[dep_ns_reg, name_reg])?;
+                                    let lpg_path_reg = self.load_string_const(&dep_path, ctx);
+                                    let val_reg = self.emit_module_call(
+                                        ctx,
+                                        "__moduleLinkGet",
+                                        &[dep_ns_reg, name_reg, lpg_path_reg],
+                                    )?;
                                     self.emit_bind_target(
                                         s.local.name.as_str(),
                                         val_reg,
@@ -1365,11 +1876,18 @@ impl Emitter {
                                         ctx,
                                     )?;
                                     // 默认导入同命名导入：可重赋依赖的 default 导出活读。
-                                    if ctx.module_dep_reassignable.get(&dep_spec).copied().unwrap_or(false) {
+                                    if ctx.module_dep_reassignable.get(&dep_spec).copied().unwrap_or(false)
+                                        || ctx.module_dep_has_reexport.get(dep_spec.as_str()).copied().unwrap_or(false)
+                                    {
                                         ctx.module_live_imports.insert(
                                             s.local.name.to_string(),
                                             (dep_ns_reg, DEFAULT_EXPORT_NAME.to_string()),
                                         );
+                                        ctx.module_live_import_paths.insert(s.local.name.to_string(), dep_path.clone());
+                                        if ctx.module_dep_has_reexport.get(dep_spec.as_str()).copied().unwrap_or(false)
+                                        {
+                                            ctx.module_reexport_live_names.insert(s.local.name.to_string());
+                                        }
                                     }
                                 }
                             }
@@ -1417,8 +1935,9 @@ impl Emitter {
         // —— 写穿反演：源绑定槽寄存器 → 导出名集合。仅 live 模块填充：
         // 非 live 模块不激活写穿，编译产物逐字节零 IR 变化。以槽位为键使块级/catch
         // 同名遮蔽解析到内层槽时不命中；按名排序保证多导出名映射到同一源绑定的
-        // 发射顺序确定。——
-        if live_active {
+        // 发射顺序确定。live_active_early 已在依赖求值前构建（提前铺垫臂），此处
+        // 仅对提前臂未覆盖的模块补建，避免重复 push。——
+        if live_active && !live_active_early {
             let mut pairs: Vec<(&String, &String)> =
                 export_name_map.iter().map(|(exported, source)| (source, exported)).collect();
             pairs.sort();
@@ -1433,8 +1952,9 @@ impl Emitter {
         // —— live 命名空间预注册：早于 hoisted 函数声明的 __moduleSet 与 body 求值，
         // 按名序预注册全部本地导出名，使自导入 ns 在读点先观察到未初始化状态。
         // var/函数类导出（VarScopedDeclarations）在实例化期即初始化为 undefined，
-        // lexical/class 保持未初始化（TDZ）。 ——
-        if live_active {
+        // lexical/class 保持未初始化（TDZ）。循环模块已在依赖求值前预注册，此处跳过；
+        // 提前铺垫臂（live_active_early）已预注册的模块亦跳过。——
+        if live_active && !has_cycle && !live_active_early {
             let mut export_names: Vec<String> = own_export_names.into_iter().collect();
             export_names.sort();
             for name in export_names {
@@ -1446,54 +1966,58 @@ impl Emitter {
 
         // —— 别名捕获后处理：源绑定被嵌套函数捕获时，别名必须落到同一 cell，
         // 否则两处各持一份值。无捕获时别名读经源寄存器天然活。此后源被捕获的
-        // var 名在模块入口统一 MAKE_CELL(undefined)，与脚本顶层实例化同语义。——
-        self.reconcile_alias_captures(ctx);
-        {
-            let mut var_names: Vec<String> = scope_names
-                .var_binding_names
-                .iter()
-                .filter(|n| !ctx.param_names.contains(n.as_str()))
-                .filter(|n| ctx.bindings.captured_bindings.contains_key(n.as_str()))
-                .cloned()
-                .collect();
-            var_names.sort();
-            if !var_names.is_empty() {
-                let undef_reg = self.emit_undefined(ctx);
-                for name in var_names {
-                    if let Some(&cell_idx) = ctx.bindings.captured_bindings.get(&name) {
-                        ctx.inst(Inst::new(
-                            OpCode::MAKE_CELL,
-                            Operand::Reg(undef_reg),
-                            Operand::Imm(cell_idx as u16),
-                            Operand::None,
-                        ));
+        // var 名在模块入口统一 MAKE_CELL(undefined)，与脚本顶层实例化同语义。
+        // 提前铺垫臂（live_active_early）已在依赖求值前处理捕获 cell，此处仅对
+        // 未提前处理的模块执行。——
+        if !has_cycle && !live_active_early {
+            self.reconcile_alias_captures(ctx);
+            {
+                let mut var_names: Vec<String> = scope_names
+                    .var_binding_names
+                    .iter()
+                    .filter(|n| !ctx.param_names.contains(n.as_str()))
+                    .filter(|n| ctx.bindings.captured_bindings.contains_key(n.as_str()))
+                    .cloned()
+                    .collect();
+                var_names.sort();
+                if !var_names.is_empty() {
+                    let undef_reg = self.emit_undefined(ctx);
+                    for name in var_names {
+                        if let Some(&cell_idx) = ctx.bindings.captured_bindings.get(&name) {
+                            ctx.inst(Inst::new(
+                                OpCode::MAKE_CELL,
+                                Operand::Reg(undef_reg),
+                                Operand::Imm(cell_idx as u16),
+                                Operand::None,
+                            ));
+                        }
                     }
                 }
-            }
-            // 被捕获模块词法（let/const/class）入口 TDZ 占位 cell：模块词法导出
-            // 既有预注册保持未初始化 TDZ（命名空间对象面，按导出名），入口 cell
-            // 只覆盖被嵌套函数捕获的名（按捕获名），两面名集独立。声明语句的
-            // MAKE_CELL 按占位更新语义原位翻转；直接子级 only，块级名不提升。
-            let mut lex_names: Vec<String> = scope_names
-                .direct_lexical_names
-                .iter()
-                .filter(|n| !ctx.param_names.contains(n.as_str()))
-                .filter(|n| ctx.bindings.captured_bindings.contains_key(n.as_str()))
-                .cloned()
-                .collect();
-            lex_names.sort();
-            if !lex_names.is_empty() {
-                let undef_reg = self.emit_undefined(ctx);
-                for name in lex_names {
-                    if let Some(&cell_idx) = ctx.bindings.captured_bindings.get(&name) {
-                        // 未初始化标志折入 16 位立即数高字节（0x0100），dispatch 侧
-                        // 按字节拆回两字段。
-                        ctx.inst(Inst::new(
-                            OpCode::MAKE_CELL,
-                            Operand::Reg(undef_reg),
-                            Operand::Imm(cell_idx as u16 | 0x0100),
-                            Operand::None,
-                        ));
+                // 被捕获模块词法（let/const/class）入口 TDZ 占位 cell：模块词法导出
+                // 既有预注册保持未初始化 TDZ（命名空间对象面，按导出名），入口 cell
+                // 只覆盖被嵌套函数捕获的名（按捕获名），两面名集独立。声明语句的
+                // MAKE_CELL 按占位更新语义原位翻转；直接子级 only，块级名不提升。
+                let mut lex_names: Vec<String> = scope_names
+                    .direct_lexical_names
+                    .iter()
+                    .filter(|n| !ctx.param_names.contains(n.as_str()))
+                    .filter(|n| ctx.bindings.captured_bindings.contains_key(n.as_str()))
+                    .cloned()
+                    .collect();
+                lex_names.sort();
+                if !lex_names.is_empty() {
+                    let undef_reg = self.emit_undefined(ctx);
+                    for name in lex_names {
+                        if let Some(&cell_idx) = ctx.bindings.captured_bindings.get(&name) {
+                            // 未初始化标志折入 16 位立即数高字节（0x0100），dispatch 侧
+                            // 按字节拆回两字段。
+                            ctx.inst(Inst::new(
+                                OpCode::MAKE_CELL,
+                                Operand::Reg(undef_reg),
+                                Operand::Imm(cell_idx as u16 | 0x0100),
+                                Operand::None,
+                            ));
+                        }
                     }
                 }
             }
@@ -1509,6 +2033,18 @@ impl Emitter {
                 }
                 if let Some(src) = &exp.source {
                     let dep_spec = src.value.to_string();
+                    let dep_path_chk = ctx.module_dep_paths.get(&dep_spec).cloned().unwrap_or_default();
+                    let is_cycle_dep = dep_path_chk != module_path && path_stack.contains(&dep_path_chk);
+                    if is_cycle_dep {
+                        // 环回再导出：声明表链解析，环回、歧义或无命中即 SyntaxError。
+                        for spec in &exp.specifiers {
+                            let local_name = module_export_name_str(&spec.local);
+                            let path_reg = self.load_string_const(&dep_path_chk, ctx);
+                            let name_reg = self.load_string_const(&local_name, ctx);
+                            self.emit_module_call(ctx, "__moduleResolveExport", &[path_reg, name_reg])?;
+                        }
+                        continue;
+                    }
                     if ctx.module_self_import_specs.contains(&dep_spec) {
                         continue; // 自身导出未就绪，body 执行中再解析
                     }
@@ -1516,9 +2052,22 @@ impl Emitter {
                         for spec in &exp.specifiers {
                             let local_name = module_export_name_str(&spec.local);
                             let name_reg = self.load_string_const(&local_name, ctx);
-                            self.emit_module_call(ctx, "__moduleLinkGet", &[dep_ns_reg, name_reg])?;
+                            let lpg_path_reg = self.load_string_const(&dep_path_chk, ctx);
+                            self.emit_module_call(ctx, "__moduleLinkGet", &[dep_ns_reg, name_reg, lpg_path_reg])?;
                         }
                     }
+                }
+            }
+        }
+
+        // 提升的函数声明提前发射：规范在实例化期初始化函数绑定，环回导入方与
+        // 依赖求值期闭包可在本体求值前调用。提前铺垫臂（live_active_early）已在
+        // 依赖求值前物化；此处仅对未提前处理的非循环模块执行，置于导入绑定初始化、
+        // 捕获 cell 占位与别名归并之后、body 其余语句之前。
+        if !has_cycle && !live_active_early {
+            for stmt in body {
+                if is_hoisted_function_decl(stmt) {
+                    self.emit_statement(stmt, ctx)?;
                 }
             }
         }
@@ -1529,11 +2078,7 @@ impl Emitter {
         for dir in &program.directives {
             self.emit_string_literal_expression(&dir.expression, ctx)?;
         }
-        for stmt in body {
-            if is_hoisted_function_decl(stmt) {
-                self.emit_statement(stmt, ctx)?;
-            }
-        }
+        // hoisted 函数声明已由 PRE-HOIST 发射，body 不重复（避免第二份闭包与平铺下标错位）。
         for stmt in body {
             if is_hoisted_function_decl(stmt) {
                 continue;
@@ -1588,7 +2133,17 @@ impl Emitter {
     fn compile_js_dep(
         &self, resolved: &ResolvedModule, loader: &mut dyn ModuleSourceLoader, path_stack: &mut Vec<String>,
         graph: &mut ModuleDepGraph,
-    ) -> Result<(IRFunction, bool, HashSet<String>, HashSet<String>, bool), CompileError> {
+    ) -> Result<
+        (
+            IRFunction,
+            bool,
+            HashSet<String>,
+            HashSet<String>,
+            bool,
+            Vec<(String, String, String, String)>,
+        ),
+        CompileError,
+    > {
         // 线程本地分配器：依赖模块递归解析共享同一分配器，
         // 重入深度守卫防止嵌套 reset 销毁外层 AST。
         oxide_parser::with_parse_allocator(|alloc| {
@@ -1614,7 +2169,14 @@ impl Emitter {
             if module_has_top_level_await(&program.body) {
                 graph.set_ir(&resolved.path, ir.clone());
             }
-            Ok((ir, reassignable, own_export_names, var_scoped, eval_async))
+            Ok((
+                ir,
+                reassignable,
+                own_export_names,
+                var_scoped,
+                eval_async,
+                ctx.module_declared_triples.clone(),
+            ))
         })
     }
 
@@ -1967,8 +2529,17 @@ impl Emitter {
                                     detail: format!("export from unknown module: {source}"),
                                 }
                             })?;
+                            if ctx.module_cycle_dep_specs.contains(source.as_str()) {
+                                // 环回再导出：先按祖先声明表预注册来源名（幂等），
+                                // 链接读取不依赖祖先自身预注册时序。
+                                let pp = self.load_string_const(&dep_path, ctx);
+                                let pn = self.load_string_const(&local_name, ctx);
+                                self.emit_module_call(ctx, "__modulePreregPath", &[pp, pn])?;
+                            }
                             let name_reg = self.load_string_const(&local_name, ctx);
-                            let val_reg = self.emit_module_call(ctx, "__moduleLinkGet", &[dep_ns_reg, name_reg])?;
+                            let lpg_path_reg = self.load_string_const(&dep_path, ctx);
+                            let val_reg =
+                                self.emit_module_call(ctx, "__moduleLinkGet", &[dep_ns_reg, name_reg, lpg_path_reg])?;
                             self.emit_module_set_reexport(ctx, &exported_name, val_reg, &dep_path, &local_name)?;
                             // 自导入名可能来自 star 转发（占位路径）：导出语句执行时
                             // 就地刷新本地槽，覆盖同模块 body 内导出后读取的形态。
@@ -2103,6 +2674,12 @@ impl Emitter {
                     self.emit_self_alias_write(ctx, &exported_name, dep_ns_reg);
                 } else {
                     // 来源传播：star 复制按 (dep_path, 绑定) 判同名冲突。
+                    if ctx.module_cycle_dep_specs.contains(source) {
+                        // 环回 star：先按祖先声明表预注册全部本地导出（幂等），
+                        // 复制时祖先条目已就位。
+                        let pd = self.load_string_const(&dep_path, ctx);
+                        self.emit_module_call(ctx, "__modulePreregDeclared", &[pd])?;
+                    }
                     let path_reg = self.load_string_const(&dep_path, ctx);
                     self.emit_module_call(ctx, "__moduleStar", &[ns_reg, dep_ns_reg, path_reg])?;
                     // star 复制后 star 转发的自导入名已就位：就地刷新占位槽，

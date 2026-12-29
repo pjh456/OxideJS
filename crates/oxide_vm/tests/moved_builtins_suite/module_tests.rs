@@ -380,6 +380,7 @@ fn module_eval_pending_then_settled_success_clears_stale_error() {
             export_names: Vec::new(),
             status: ModuleStatus::Error,
             import_meta: None,
+            declared_exports: Vec::new(),
         },
     );
     let NativeResult::Ok(v) = module_eval(&mut vm, &[0, 1, 2]) else {
@@ -431,16 +432,17 @@ fn module_begin_rewrites_only_unsettled_records() {
     let (mut vm, _) = vm_with_function();
     let path = vm.new_string("p");
     vm.set_reg(1, path);
+    vm.set_reg(2, JsValue::undefined());
 
-    module_begin(&mut vm, &[0, 1]).unwrap();
+    module_begin(&mut vm, &[0, 1, 2]).unwrap();
     assert_eq!(vm.get_module_record("p").unwrap().status, ModuleStatus::Linking);
 
     vm.set_module_eval_state("p", false, JsValue::undefined());
-    module_begin(&mut vm, &[0, 1]).unwrap();
+    module_begin(&mut vm, &[0, 1, 2]).unwrap();
     assert_eq!(vm.get_module_record("p").unwrap().status, ModuleStatus::Linking);
 
     vm.set_module_eval_state("p", true, JsValue::undefined());
-    module_begin(&mut vm, &[0, 1]).unwrap();
+    module_begin(&mut vm, &[0, 1, 2]).unwrap();
     assert_eq!(vm.get_module_record("p").unwrap().status, ModuleStatus::Evaluated);
 
     let old_err = vm.new_string("old");
@@ -452,9 +454,10 @@ fn module_begin_rewrites_only_unsettled_records() {
             export_names: Vec::new(),
             status: ModuleStatus::Error,
             import_meta: None,
+            declared_exports: Vec::new(),
         },
     );
-    module_begin(&mut vm, &[0, 1]).unwrap();
+    module_begin(&mut vm, &[0, 1, 2]).unwrap();
     let record = vm.get_module_record("p").unwrap();
     assert_eq!(record.status, ModuleStatus::Error);
     assert_eq!(record.error, Some(old_err));
@@ -474,6 +477,7 @@ fn deferred_ns_evaluation_uses_cached_state_without_rerun() {
             export_names: Vec::new(),
             status: ModuleStatus::Evaluated,
             import_meta: None,
+            declared_exports: Vec::new(),
         },
     );
     // 模块函数换成必抛错版本：若重跑必失败。
