@@ -314,6 +314,14 @@ impl Emitter {
             }
         }
 
+        // 实例字段与实例 accessor 各自源码序，合并排序得单一源码序发射序。
+        let mut instance_init_indices: Vec<usize> = instance_field_indices
+            .iter()
+            .chain(instance_accessor_indices.iter())
+            .copied()
+            .collect();
+        instance_init_indices.sort_unstable();
+
         let emit_instance_fields = |compiler: &Emitter, field_ctx: &mut CompileCtx| -> Result<(), CompileError> {
             // 先写 brand 槽（私有方法/访问器的 brand 检查依据），再初始化字段。
             if let Some(bid) = private_brand_id {
@@ -347,39 +355,43 @@ impl Emitter {
                     false,
                 ));
             }
-            for &idx in &instance_field_indices {
-                let ClassElement::PropertyDefinition(field) = &elements[idx] else {
-                    unreachable!()
-                };
-                let field = field.as_ref();
-                if let PropertyKey::PrivateIdentifier(private) = &field.key {
-                    compiler.emit_private_field_init(
-                        Operand::This,
-                        private.name.as_str(),
-                        field.value.as_ref(),
-                        field_ctx,
-                    )?;
-                } else {
-                    compiler.emit_public_field_init(
-                        Operand::This,
-                        &field.key,
-                        field.computed,
-                        field.value.as_ref(),
-                        key_slots[idx],
-                        field_ctx,
-                    )?;
-                }
-            }
-            // 实例 accessor backing：define_prop(this, init, backing)，构造器钩子内初始化。
-            for &idx in &instance_accessor_indices {
-                if let Some((_, backing, _)) = accessor_info.iter().find(|(i, _, _)| *i == idx) {
-                    compiler.emit_accessor_backing(
-                        Operand::This,
-                        &elements[idx],
-                        backing,
-                        key_slots[idx],
-                        field_ctx,
-                    )?;
+            // 字段与 accessor backing 按源码序交错发射：字段读 accessor 拿到已初始化
+            // 值，字段期 setter 写不再被后续 backing 初始化覆盖。
+            for &idx in &instance_init_indices {
+                match &elements[idx] {
+                    ClassElement::PropertyDefinition(field) => {
+                        let field = field.as_ref();
+                        if let PropertyKey::PrivateIdentifier(private) = &field.key {
+                            compiler.emit_private_field_init(
+                                Operand::This,
+                                private.name.as_str(),
+                                field.value.as_ref(),
+                                field_ctx,
+                            )?;
+                        } else {
+                            compiler.emit_public_field_init(
+                                Operand::This,
+                                &field.key,
+                                field.computed,
+                                field.value.as_ref(),
+                                key_slots[idx],
+                                field_ctx,
+                            )?;
+                        }
+                    }
+                    // 实例 accessor backing：define_prop(this, init, backing)，构造器钩子内初始化。
+                    ClassElement::AccessorProperty(_) => {
+                        if let Some((_, backing, _)) = accessor_info.iter().find(|(i, _, _)| *i == idx) {
+                            compiler.emit_accessor_backing(
+                                Operand::This,
+                                &elements[idx],
+                                backing,
+                                key_slots[idx],
+                                field_ctx,
+                            )?;
+                        }
+                    }
+                    _ => unreachable!(),
                 }
             }
             Ok(())

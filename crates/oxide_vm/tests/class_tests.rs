@@ -220,6 +220,58 @@ fn static_block_class_expression_keeps_outer_accessor_keys() {
     assert_eq!(s, "5|length,name,prototype,KA2,@@acc_KA2|9");
 }
 
+// ── 实例字段与 accessor 源码序初始化（1028.1.18.2 P2 回归） ──
+
+// 字段声明在 accessor 之后：字段读 this.x 时 backing 已初始化。
+#[test]
+fn class_accessor_field_reads_backing_in_source_order() {
+    let mut vm = support::new_vm();
+    let result = eval(&mut vm, "class A { accessor x = 1; y = this.x; } new A().y").unwrap();
+    assert_num(result, 1.0);
+}
+
+// 字段期 setter 写不被后续 backing 初始化覆盖。
+#[test]
+fn class_accessor_field_setter_write_survives_backing_init() {
+    let mut vm = support::new_vm();
+    let result = eval(&mut vm, "class A { accessor x = 1; y = (this.x = 5, this.x); } var a = new A(); a.x").unwrap();
+    assert_num(result, 5.0);
+}
+
+// 反序声明：accessor 初始化器读先声明字段。
+#[test]
+fn class_accessor_initializer_reads_earlier_field() {
+    let mut vm = support::new_vm();
+    let result = eval(&mut vm, "class A { y = 2; accessor x = this.y; } new A().x").unwrap();
+    assert_num(result, 2.0);
+}
+
+// 计算键 accessor 与字段交错：键求值与初始化序均按源码序。
+#[test]
+fn class_accessor_computed_key_field_source_order() {
+    let mut vm = support::new_vm();
+    let result = eval(
+        &mut vm,
+        "var k = 'p'; class A { accessor [k] = 1; y = this.p; } var a = new A(); [a.p, a.y].join(',')",
+    )
+    .unwrap();
+    let s = vm.lookup_str(result).expect("join should be string");
+    assert_eq!(s, "1,1");
+}
+
+// 隐式派生构造器重发路径同样源码序：字段钩子经 fields_after_super 重发。
+#[test]
+fn class_derived_accessor_field_source_order() {
+    let mut vm = support::new_vm();
+    let result = eval(
+        &mut vm,
+        "class A { constructor() {} } class B extends A { accessor x = 1; y = this.x; } var b = new B(); [b.x, b.y].join(',')",
+    )
+    .unwrap();
+    let s = vm.lookup_str(result).expect("join should be string");
+    assert_eq!(s, "1,1");
+}
+
 #[test]
 fn class_constructor_initializes_instance_state() {
     let mut vm = support::new_vm();
