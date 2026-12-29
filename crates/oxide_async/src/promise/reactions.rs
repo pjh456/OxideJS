@@ -35,7 +35,7 @@ impl Vm {
     /// `PerformPromiseThen` 核心：以调用方给定能力注册 fulfill/reject 两条反应；
     /// 已 settle 则直接入队。能力三元组由调用方提供——`promise_then_species`
     /// 传 species 派生能力，内部 await 路径经薄包装传内置能力。
-    fn perform_promise_then_cap(
+    pub(super) fn perform_promise_then_cap(
         &mut self, this_val: JsValue, on_fulfilled: JsValue, on_rejected: JsValue,
         capability: (JsValue, JsValue, JsValue),
     ) -> Result<JsValue, JsValue> {

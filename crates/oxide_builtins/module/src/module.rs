@@ -790,16 +790,19 @@ pub fn module_eval<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
     result
 }
 
-/// `__dynamicImport(spec, base_dir)`：动态 `import()` 表达式入口。说明符 ToString、
-/// 路径解析、读文件、编译求值与 Promise 装配全在 VM 入口完成：强转失败、加载/
-/// 编译/求值失败均转 Promise 拒绝，恒不抛同步异常，返回值恒为 Promise。
+/// `__dynamicImport(spec, options, phase, base_dir)`：动态 `import()` 表达式入口。
+/// 说明符 ToString、options 校验、路径解析、读文件、编译求值与 Promise 装配全在
+/// VM 入口完成：强转失败、options 校验失败、加载/编译/求值失败均转 Promise 拒绝，
+/// 恒不抛同步异常，返回值恒为 Promise。`phase` 为 `default`/`source`/`defer`。
 pub fn dynamic_import<H: VmHost>(vm: &mut H, args: &[u8]) -> NativeResult {
-    if args.len() < 3 {
-        return type_error(vm, "__dynamicImport: 2 arguments required");
+    if args.len() < 5 {
+        return type_error(vm, "__dynamicImport: 4 arguments required");
     }
     let spec = vm.reg(args[1]);
-    let base_dir = to_string(vm.reg(args[2]));
-    match vm.dynamic_import(spec, &base_dir) {
+    let options = vm.reg(args[2]);
+    let phase = to_string(vm.reg(args[3]));
+    let base_dir = to_string(vm.reg(args[4]));
+    match vm.dynamic_import(spec, options, &phase, &base_dir) {
         Ok(promise) => NativeResult::Ok(promise),
         Err(e) => NativeResult::Err(oxide_runtime_api::error::create_from_text(vm, &e.to_string())),
     }

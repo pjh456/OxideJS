@@ -201,6 +201,28 @@ fn bytes_data_module() {
     assert!(pool.contains("bytes") && pool.contains(&payload), "bytes latin-1 载荷应入池");
 }
 
+/// 面 5c：动态 `import()` 表达式发射 phase 常量与 options 实参，`__dynamicImport`
+/// 经 LOAD_GLOBAL 现物化。语法 phase（`import.source` / `import.defer`）烤成对应
+/// 常量，缺省 `default`；options 表达式参与求值入池。
+#[test]
+fn dynamic_import_phase_and_options_emit() {
+    let deps = [("./dep.js", ModuleKind::Js, "export default 1;")];
+    let (ir, _) = emit_module("import('./dep.js');", "./entry.js", &deps).expect("import() 应编译");
+    let pool = pool_strings(&ir);
+    assert!(pool.contains("__dynamicImport"), "应链接 __dynamicImport: {pool:?}");
+    assert!(pool.contains("default"), "缺省 phase 常量 default 应入池: {pool:?}");
+
+    let (ir, _) = emit_module("import.source('./dep.js');", "./entry.js", &deps).expect("import.source 应编译");
+    assert!(pool_strings(&ir).contains("source"), "source phase 常量应入池");
+
+    let (ir, _) = emit_module("import.defer('./dep.js');", "./entry.js", &deps).expect("import.defer 应编译");
+    assert!(pool_strings(&ir).contains("defer"), "defer phase 常量应入池");
+
+    let (ir, _) = emit_module("import('./dep.js', { phase: 'source' });", "./entry.js", &deps).expect("options 应编译");
+    let pool = pool_strings(&ir);
+    assert!(pool.contains("phase") && pool.contains("source"), "options 表达式应入池: {pool:?}");
+}
+
 /// 面 6：`export default` 匿名函数/生成器/箭头/类经 SetFunctionName 落隐式名 "default"。
 /// 带方法的类必须命中构造器，而不是构造器之后 push 的方法子模块。
 #[test]

@@ -581,22 +581,26 @@ fn perform_promise_combine(
             match kind {
                 AggregateKind::All => {
                     let re = vm.make_agg_element_fn(promise_all_resolve_element, record, index);
-                    vm.invoke_then(next_promise, &[re, reject]).map_err(IterAbrupt::Close)?;
+                    let cap = vm.new_promise_capability();
+                    let _ = vm.perform_promise_then_cap(next_promise, re, reject, cap);
                 }
                 AggregateKind::Race => {
                     // race 直接把能力 resolve/reject 作为反应处理器（规范无元素函数包装，
                     // 能力结算一次后其余调用为 no-op）。
-                    vm.invoke_then(next_promise, &[resolve, reject]).map_err(IterAbrupt::Close)?;
+                    let cap = vm.new_promise_capability();
+                    let _ = vm.perform_promise_then_cap(next_promise, resolve, reject, cap);
                 }
                 AggregateKind::AllSettled => {
                     let re = vm.make_agg_element_fn(promise_all_settled_resolve_element, record, index);
                     let rj = vm.make_agg_element_fn(promise_all_settled_reject_element, record, index);
-                    vm.invoke_then(next_promise, &[re, rj]).map_err(IterAbrupt::Close)?;
+                    let cap = vm.new_promise_capability();
+                    let _ = vm.perform_promise_then_cap(next_promise, re, rj, cap);
                 }
                 AggregateKind::Any => {
                     // any 的完成侧直接用能力 resolve；拒绝侧用带 AlreadyCalled 的 reject 元素。
                     let rj = vm.make_agg_element_fn(promise_any_reject_element, record, index);
-                    vm.invoke_then(next_promise, &[resolve, rj]).map_err(IterAbrupt::Close)?;
+                    let cap = vm.new_promise_capability();
+                    let _ = vm.perform_promise_then_cap(next_promise, resolve, rj, cap);
                 }
             }
             index += 1;

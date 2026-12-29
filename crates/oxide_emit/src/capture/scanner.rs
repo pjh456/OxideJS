@@ -798,7 +798,14 @@ pub(crate) fn collect_capture_names_expr(expr: &Expression, eng: &mut CaptureEng
         Expression::StringLiteral(_) => {}
         Expression::MetaProperty(_) => {}
         Expression::Super(_) => {}
-        Expression::ImportExpression(_) => {}
+        // import() 表达式：说明符与 options 实参里引用的父变量须纳入捕获
+        // （嵌套闭包经 cell 读取，缺捕获会落 TDZ 占位读）。
+        Expression::ImportExpression(ie) => {
+            collect_capture_names_expr(&ie.source, eng);
+            if let Some(options) = &ie.options {
+                collect_capture_names_expr(options, eng);
+            }
+        }
         Expression::ThisExpression(_) => {}
         Expression::PrivateInExpression(_) => {}
         Expression::JSXElement(_) => {}

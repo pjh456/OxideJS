@@ -10,9 +10,10 @@ use std::sync::{Arc, OnceLock};
 
 use oxide_bytecode::module::CompiledModule;
 use oxide_bytecode::opcode::{self, OpCode};
-use oxide_compiler_api::{CompilerService, ModuleSourceLoader};
-use oxide_runtime_api::{EvalCallForm, HostCalls, ModuleRecord, ModuleStatus, NativeResult};
+use oxide_compiler_api::{CompilerService, ModuleKind, ModuleSourceLoader};
+use oxide_runtime_api::{EvalCallForm, HostCalls, HostKernel, ModuleRecord, ModuleStatus, NativeResult};
 use oxide_types::object::{JsObject, NativeFnPtr, PropAttributes};
+use oxide_types::promise::Microtask;
 use oxide_types::value::JsValue;
 
 use super::Vm;
@@ -334,104 +335,277 @@ impl Vm {
         Ok(self.create_function_object(base, self.current_gen, FunctionFlags::none()))
     }
 
-    /// 动态 `import()` 表达式：解析说明符（相对 base_dir）、读文件编译 ES module、
-    /// 子树落平表、建工厂函数同步调用并复用模块记录缓存，结果包 capability promise
-    /// 返回：同步成功立即 resolve，TLA 模块经 then 链接，同路径重导入链接缓存。
-    /// ToString 强转失败、加载/编译失败与求值同步抛错均转 Promise 拒绝，恒不抛
-    /// 同步异常。
+    /// 动态 `import()` 表达式：解析说明符（相对 base_dir）与 options（phase / with /
+    /// assert），读文件编译 ES module 或数据模块，子树落平表、建工厂函数同步调用
+    /// 并复用模块记录缓存，结果包 capability promise 返回。phase 取 `default` /
+    /// `source` / `defer`（options.phase 可覆盖语法 phase）：source 阶段 JS 模块按
+    /// 宿主口径拒绝 SyntaxError、数据模块返回 ModuleSource 对象；defer 阶段返回
+    /// Deferred Namespace（读取再求值）；default 阶段同步成功立即 resolve、TLA 经
+    /// then 链接、同路径重导入链接缓存。模块正在外层求值（记录 Linking 且无状态盒）
+    /// 时经轮询微任务等待其结算，避免自导入重复求值。ToString、options 校验、加载、
+    /// 编译与求值失败均转 Promise 拒绝（保原抛出值身份），恒不抛同步异常。
     ///
     /// # 步骤
-    /// 1. ToString 说明符，失败拒绝 capability 返回。
-    /// 2. 解析规范路径：绝对说明符去前导斜杠原样用，相对说明符 join base_dir 后
-    ///    canonicalize，失败拒绝。
-    /// 3. 查模块记录缓存：已求值直接以缓存命名空间 resolve（记录 Error 时原值
-    ///    拒绝，保 sameValue 身份），启动中链接在途 capability promise。
-    /// 4. 读文件经 compile_module 编译（依赖经文件加载器解析），子树落当前代际平表
-    ///    （同 `create_dynamic_function` 契约：重编号 + 追加 + 扩容常量缓存），
-    ///    建工厂函数。
-    /// 5. 写 Linking 记录（携带既有 import_meta）后同步调用工厂函数：成功写状态盒
-    ///    与记录并 resolve；TLA 写挂起状态盒并链接；同步抛错写 Error 记录并拒绝。
+    /// 1. ToString 说明符，失败以原抛出值拒绝 capability 返回。
+    /// 2. 解析 options：非对象拒绝；phase 键覆盖语法 phase；with/assert 枚举自有
+    ///    可枚举字符串键，值非字符串拒绝；type 属性映射数据模块种类。
+    /// 3. 解析规范路径（`<module source>` 哨兵为空模块），按种类读源码（bytes 走
+    ///    latin-1）。
+    /// 4. 按 phase 分派：source / defer / default；default 先查模块记录缓存与在途
+    ///    轮询，再编译求值。
     ///
     /// # 副作用
     /// - 扩展当前代际平表（`tables[current_gen]`）与常量缓存。
     /// - 写 per-module 状态与模块记录（键 = 规范路径）。
-    pub fn dynamic_import(&mut self, spec: JsValue, base_dir: &str) -> Result<JsValue, VmError> {
+    pub fn dynamic_import(
+        &mut self, spec: JsValue, options: JsValue, phase: &str, base_dir: &str,
+    ) -> Result<JsValue, VmError> {
         let (promise, _resolve, _reject) = self.new_promise_capability();
+        // 1. ToString 说明符：用户转换抛出时保原值身份。
         let specifier = match oxide_runtime_api::to_string_full(spec, self) {
             Ok(s) => s,
             Err(e) => {
-                let error = oxide_runtime_api::error::create_from_text(self, &e.to_string());
-                self.reject_promise(promise, error)?;
+                let err = match self.last_uncaught_value.take() {
+                    Some(v) => v,
+                    None => oxide_runtime_api::error::create_from_text(self, &e.to_string()),
+                };
+                let _ = self.reject_promise(promise, err);
                 return Ok(promise);
             }
         };
-        let full = if specifier.starts_with('/') {
-            std::path::PathBuf::from(specifier.trim_start_matches('/'))
+        // 2. options 解析：语法 phase 打底，options.phase 覆盖；with/assert 收集属性。
+        let (eff_phase, attrs) = match self.dyn_parse_options(options, phase) {
+            Ok(v) => v,
+            Err(reason) => {
+                let _ = self.reject_promise(promise, reason);
+                return Ok(promise);
+            }
+        };
+        let kind = match attrs.iter().find(|(k, _)| k == "type").map(|(_, v)| v.as_str()) {
+            Some("json") => ModuleKind::Json,
+            Some("text") => ModuleKind::Text,
+            Some("bytes") => ModuleKind::Bytes,
+            _ => ModuleKind::Js,
+        };
+        // 3. 解析规范路径与源码。`<module source>` 哨兵解析为空模块。
+        let is_sentinel = specifier == "<module source>";
+        let (path, source) = if is_sentinel {
+            ("<module source>".to_string(), String::new())
         } else {
-            std::path::Path::new(base_dir).join(&specifier)
+            let full = if specifier.starts_with('/') {
+                std::path::PathBuf::from(specifier.trim_start_matches('/'))
+            } else {
+                std::path::Path::new(base_dir).join(&specifier)
+            };
+            let canonical = match full.canonicalize() {
+                Ok(p) => p,
+                Err(e) => {
+                    let error = oxide_runtime_api::error::create_from_text(
+                        self,
+                        &format!("cannot resolve module {specifier}: {e}"),
+                    );
+                    let _ = self.reject_promise(promise, error);
+                    return Ok(promise);
+                }
+            };
+            let path = canonical.to_string_lossy().to_string();
+            let source = if kind == ModuleKind::Bytes {
+                match std::fs::read(&canonical) {
+                    Ok(bytes) => bytes.iter().map(|&b| char::from(b)).collect::<String>(),
+                    Err(e) => {
+                        let error = oxide_runtime_api::error::create_from_text(
+                            self,
+                            &format!("cannot read module {specifier}: {e}"),
+                        );
+                        let _ = self.reject_promise(promise, error);
+                        return Ok(promise);
+                    }
+                }
+            } else {
+                match std::fs::read_to_string(&canonical) {
+                    Ok(s) => s,
+                    Err(e) => {
+                        let error = oxide_runtime_api::error::create_from_text(
+                            self,
+                            &format!("cannot read module {specifier}: {e}"),
+                        );
+                        let _ = self.reject_promise(promise, error);
+                        return Ok(promise);
+                    }
+                }
+            };
+            (path, source)
         };
-        let canonical = match full.canonicalize() {
-            Ok(p) => p,
-            Err(e) => {
-                let error = oxide_runtime_api::error::create_from_text(
-                    self,
-                    &format!("cannot resolve module {specifier}: {e}"),
+        // 4. phase 分派。
+        match eff_phase {
+            DynImportPhase::Source => {
+                if kind == ModuleKind::Js {
+                    // 宿主口径：SourceTextModule 的 GetModuleSource 恒拒绝 SyntaxError。
+                    let err = oxide_runtime_api::error::create_syntax_error(
+                        self,
+                        "source phase import is not available for JS modules",
+                    );
+                    let _ = self.reject_promise(promise, err);
+                    return Ok(promise);
+                }
+                let ms = self.dyn_call_global("__moduleSourceObject", &[]);
+                match ms {
+                    Ok(v) => {
+                        let _ = self.resolve_promise(promise, v);
+                    }
+                    Err(e) => {
+                        let r = self.dyn_err_reason(e);
+                        let _ = self.reject_promise(promise, r);
+                    }
+                }
+                return Ok(promise);
+            }
+            DynImportPhase::Defer => {
+                if kind != ModuleKind::Js {
+                    // 数据模块：同步求值出命名空间，deferred 对象承载已求值态。
+                    let ns = match self.dyn_data_namespace(kind, &source) {
+                        Ok(ns) => ns,
+                        Err(e) => {
+                            let r = self.dyn_err_reason(e);
+                            let _ = self.reject_promise(promise, r);
+                            return Ok(promise);
+                        }
+                    };
+                    self.dyn_resolve_defer(promise, JsValue::undefined(), ns, &path);
+                    return Ok(promise);
+                }
+                // 合成 importer 模块：`import defer * as __ns from "<path>"; export { __ns };`
+                // 复用静态 defer 机制：TLA 传递依赖提升急求、根本体推迟到首次命名空间
+                // 访问、deferred 对象经合成模块导出携带；合成路径带序号防记录键碰撞。
+                let synth_id = {
+                    use std::sync::atomic::{AtomicU64, Ordering};
+                    static SYNTH_COUNTER: AtomicU64 = AtomicU64::new(0);
+                    SYNTH_COUNTER.fetch_add(1, Ordering::Relaxed)
+                };
+                let synth_path = format!("<dyn-defer-{synth_id}:{path}>");
+                let escaped = path.replace('\\', "\\\\").replace('"', "\\\"");
+                let synth_src = format!("import defer * as __ns from \"{escaped}\";\nexport {{ __ns }};\n");
+                let module = match self.compiler.compile_module(
+                    &synth_src,
+                    &synth_path,
+                    &mut DynDeferLoader {
+                        root_source: source.clone(),
+                        root_path: path.clone(),
+                    },
+                ) {
+                    Ok(m) => m,
+                    Err(e) => {
+                        let error = self.dyn_compile_error(&e.to_string());
+                        let _ = self.reject_promise(promise, error);
+                        return Ok(promise);
+                    }
+                };
+                let factory = self.dyn_flatten_factory(&module);
+                let import_meta = self.get_module_record(&synth_path).and_then(|r| r.import_meta);
+                self.set_module_record(
+                    &synth_path,
+                    ModuleRecord {
+                        namespace: JsValue::undefined(),
+                        error: None,
+                        export_names: Vec::new(),
+                        status: ModuleStatus::Linking,
+                        import_meta,
+                    },
                 );
-                self.reject_promise(promise, error)?;
+                let saved = self.evaluating_module();
+                self.set_evaluating_module(Some(factory));
+                let result = self.call_function_sync(factory, JsValue::undefined(), &[]);
+                self.set_evaluating_module(saved);
+                match result {
+                    Ok(v) if self.is_promise_value(v) => {
+                        // 合成模块异步（含提升 TLA 依赖）：内部反应桥接，不经
+                        // Promise.prototype.then（import.defer 内部不得调用它）。
+                        self.set_module_eval_state(&synth_path, false, v);
+                        self.dyn_bridge_promise(v, promise, &synth_path, &synth_path);
+                    }
+                    Ok(v) => {
+                        let ns = match self.get_module_record(&synth_path) {
+                            Some(r) if r.status == ModuleStatus::Evaluated => r.namespace,
+                            _ => v,
+                        };
+                        self.set_module_eval_state(&synth_path, true, ns);
+                        self.dyn_resolve_synthetic_defer(promise, ns);
+                    }
+                    Err(e) => {
+                        let error = match self.last_uncaught_value.take() {
+                            Some(val) => val,
+                            None => oxide_runtime_api::error::create_from_text(self, &e.to_string()),
+                        };
+                        self.set_module_eval_state(&synth_path, true, JsValue::undefined());
+                        self.set_module_record(
+                            &synth_path,
+                            ModuleRecord {
+                                namespace: JsValue::undefined(),
+                                error: Some(error),
+                                export_names: Vec::new(),
+                                status: ModuleStatus::Error,
+                                import_meta,
+                            },
+                        );
+                        let _ = self.reject_promise(promise, error);
+                    }
+                }
                 return Ok(promise);
             }
-        };
-        let path = canonical.to_string_lossy().to_string();
-        let source = match std::fs::read_to_string(&canonical) {
-            Ok(s) => s,
-            Err(e) => {
-                let error =
-                    oxide_runtime_api::error::create_from_text(self, &format!("cannot read module {specifier}: {e}"));
-                self.reject_promise(promise, error)?;
-                return Ok(promise);
-            }
-        };
-        // 模块记录缓存：已求值直接以缓存命名空间 resolve；启动中链接在途 capability
-        // promise（与静态依赖 `__moduleEval` 同键同契约）。
+            DynImportPhase::Default => {}
+        }
+        // default 阶段：数据模块直接求值命名空间。
+        if kind != ModuleKind::Js {
+            let ns = match self.dyn_data_namespace(kind, &source) {
+                Ok(ns) => ns,
+                Err(e) => {
+                    let r = self.dyn_err_reason(e);
+                    let _ = self.reject_promise(promise, r);
+                    return Ok(promise);
+                }
+            };
+            self.set_module_eval_state(&path, true, ns);
+            let _ = self.resolve_promise(promise, ns);
+            return Ok(promise);
+        }
+        // 模块记录缓存：已求值直接以缓存命名空间 resolve（记录 Error 时原值拒绝，
+        // 保 sameValue 身份），启动中链接在途 capability promise。
         if let Some(state) = self.get_module_eval_state(&path) {
             if state.evaluated {
                 if let Some(record) = self.get_module_record(&path) {
                     if record.status == ModuleStatus::Error {
                         if let Some(err) = record.error {
-                            self.reject_promise(promise, err)?;
+                            let _ = self.reject_promise(promise, err);
                             return Ok(promise);
                         }
                     }
                 }
-                self.resolve_promise(promise, state.namespace)?;
+                let _ = self.resolve_promise(promise, state.namespace);
                 return Ok(promise);
             }
-            self.resolve_promise(promise, state.namespace)?;
+            let _ = self.resolve_promise(promise, state.namespace);
+            return Ok(promise);
+        }
+        // 在途求值（记录 Linking 且无状态盒）：外层正在求值同路径模块（自导入/
+        // 重复导入），经轮询微任务等待其结算，避免重复求值。
+        if self
+            .get_module_record(&path)
+            .map(|r| r.status == ModuleStatus::Linking)
+            .unwrap_or(false)
+        {
+            self.dyn_enqueue_poll(promise, &path);
             return Ok(promise);
         }
         let module = match self.compiler.compile_module(&source, &path, &mut DynamicImportLoader) {
             Ok(m) => m,
             Err(e) => {
-                let error = oxide_runtime_api::error::create_from_text(self, &e.to_string());
-                self.reject_promise(promise, error)?;
+                // 模块编译失败：解析失败为宿主解析错误，文法错误为 SyntaxError。
+                let error = self.dyn_compile_error(&e.to_string());
+                let _ = self.reject_promise(promise, error);
                 return Ok(promise);
             }
         };
-        // 子树落平表：同 `create_dynamic_function` 契约（重编号 + 追加 + 扩容当前
-        // 代际常量缓存与 si 侧表）。
-        let table = self.current_table_mut();
-        if table.modules.is_empty() {
-            Arc::make_mut(&mut table.modules).insert(0, Arc::new(CompiledModule::new()));
-            table.immutables.insert(0, OnceLock::new());
-            table.si_tables.insert(0, OnceLock::new());
-        }
-        let base = table.modules.len() as u32;
-        let mut added = Vec::new();
-        rehome_subtree(&module, base + 1, &mut added);
-        Arc::make_mut(&mut table.modules).extend(added);
-        table.immutables.resize(table.modules.len(), OnceLock::new());
-        table.si_tables.resize(table.modules.len(), OnceLock::new());
-        let factory = self.create_function_object(base, self.current_gen, FunctionFlags::none());
+        let factory = self.dyn_flatten_factory(&module);
         // 记录协议入口：写 Linking 记录（携带既有 import_meta），随后同步调用工厂
         // 函数；cyclic 守卫标记 save/restore 同 `__moduleEval`。
         let import_meta = self.get_module_record(&path).and_then(|r| r.import_meta);
@@ -453,8 +627,7 @@ impl Vm {
             Ok(v) => {
                 if self.is_promise_value(v) {
                     // TLA 模块：写挂起状态盒，经 then 桥接：模块 promise 结算后从模块
-                    // 记录取命名空间 resolve import promise（根模块完成值为空记录，
-                    // 命名空间以记录为准）。
+                    // 记录取命名空间 resolve import promise 并写回状态盒与记录。
                     self.set_module_eval_state(&path, false, v);
                     let ful = self.make_dyn_import_closure(Self::dyn_import_fulfill, promise, &path);
                     let rej = self.make_dyn_import_closure(Self::dyn_import_reject, promise, &path);
@@ -477,11 +650,14 @@ impl Vm {
                         _ => v,
                     };
                     self.set_module_eval_state(&path, true, ns);
-                    self.resolve_promise(promise, ns)?;
+                    let _ = self.resolve_promise(promise, ns);
                 }
             }
             Err(e) => {
-                let error = oxide_runtime_api::error::create_from_text(self, &e.to_string());
+                let error = match self.last_uncaught_value.take() {
+                    Some(v) => v,
+                    None => oxide_runtime_api::error::create_from_text(self, &e.to_string()),
+                };
                 self.set_module_eval_state(&path, true, JsValue::undefined());
                 self.set_module_record(
                     &path,
@@ -493,10 +669,208 @@ impl Vm {
                         import_meta,
                     },
                 );
-                self.reject_promise(promise, error)?;
+                let _ = self.reject_promise(promise, error);
             }
         }
         Ok(promise)
+    }
+
+    /// options 属性读：getter 抛出时保原值经侧通道上交，调用方转 Promise 拒绝。
+    fn dyn_opt_get(&mut self, options: &JsValue, key_si: u32) -> Result<JsValue, VmError> {
+        // SAFETY: 调用方保证 options 为对象。
+        let obj = unsafe { &*options.as_js_object_ptr() };
+        self.ordinary_get(obj, key_si, *options)
+    }
+
+    /// VmError 转 Promise 拒绝原因：用户代码抛出时取侧通道原值保身份，否则按
+    /// 文本建错误对象。
+    fn dyn_err_reason(&mut self, e: VmError) -> JsValue {
+        match self.last_uncaught_value.take() {
+            Some(v) => v,
+            None => oxide_runtime_api::error::create_from_text(self, &e.to_string()),
+        }
+    }
+
+    /// `Result<T, VmError>` 转 `Result<T, JsValue>`（拒绝原因）。
+    fn dyn_try<T>(&mut self, r: Result<T, VmError>) -> Result<T, JsValue> {
+        match r {
+            Ok(v) => Ok(v),
+            Err(e) => Err(self.dyn_err_reason(e)),
+        }
+    }
+
+    /// 解析 import() options 第二参数：语法 phase 打底，options.phase 覆盖；with /
+    /// assert 兼容并收，枚举自有可枚举字符串键，值非字符串拒绝。返回生效 phase 与
+    /// 属性对，校验失败返回拒绝原因。
+    fn dyn_parse_options(
+        &mut self, options: JsValue, syntax_phase: &str,
+    ) -> Result<(DynImportPhase, Vec<(String, String)>), JsValue> {
+        let mut eff_phase = match syntax_phase {
+            "source" => DynImportPhase::Source,
+            "defer" => DynImportPhase::Defer,
+            _ => DynImportPhase::Default,
+        };
+        let mut attrs: Vec<(String, String)> = Vec::new();
+        if options.is_undefined() {
+            return Ok((eff_phase, attrs));
+        }
+        if !options.is_object() {
+            return Err(oxide_runtime_api::error::create_type_error(
+                self,
+                "import() options must be an object or undefined",
+            ));
+        }
+        // options.phase
+        let phase_key = self.kernel_core.perm_interner().intern("phase").0;
+        let phase_r = self.dyn_opt_get(&options, phase_key);
+        let phase_val = self.dyn_try(phase_r)?;
+        if !phase_val.is_undefined() {
+            if !phase_val.is_string() {
+                return Err(oxide_runtime_api::error::create_type_error(self, "import() phase must be a string"));
+            }
+            eff_phase = match oxide_runtime_api::to_string(phase_val).as_str() {
+                "source" => DynImportPhase::Source,
+                "defer" => DynImportPhase::Defer,
+                _ => {
+                    return Err(oxide_runtime_api::error::create_type_error(
+                        self,
+                        "import() phase must be \"source\" or \"defer\"",
+                    ))
+                }
+            };
+        }
+        // with / assert：both 兼容，值只收字符串。
+        for name in ["with", "assert"] {
+            let key = self.kernel_core.perm_interner().intern(name).0;
+            let obj_r = self.dyn_opt_get(&options, key);
+            let obj = self.dyn_try(obj_r)?;
+            if obj.is_undefined() {
+                continue;
+            }
+            if !obj.is_object() {
+                return Err(oxide_runtime_api::error::create_type_error(
+                    self,
+                    "import() attribute container must be an object or undefined",
+                ));
+            }
+            // SAFETY: is_object 保证指针非空；own_keys/get 不跨 GC 搬移。
+            let obj_ptr = obj.as_js_object_ptr();
+            let keys_r = oxide_runtime_api::HostProperties::own_keys(self, unsafe { &*obj_ptr });
+            let keys = self.dyn_try(keys_r)?;
+            for k in keys {
+                if !k.is_string() {
+                    continue;
+                }
+                let ks = oxide_runtime_api::to_string(k);
+                let ksi = self.kernel_core.perm_interner().intern(&ks).0;
+                // 仅自有可枚举键入属性集：无自有描述符（非自有键）跳过。
+                let desc_r = oxide_runtime_api::HostProperties::get_own_property_desc(self, unsafe { &*obj_ptr }, ksi);
+                let desc = self.dyn_try(desc_r)?;
+                let Some(d) = desc else { continue };
+                if d.is_object() {
+                    let enum_key = self.kernel_core.perm_interner().intern("enumerable").0;
+                    // SAFETY: desc 为对象。
+                    let ev_r = self.ordinary_get(unsafe { &*d.as_js_object_ptr() }, enum_key, d);
+                    let ev = self.dyn_try(ev_r)?;
+                    if !oxide_runtime_api::to_boolean(ev) {
+                        continue;
+                    }
+                }
+                let val_r = self.ordinary_get(unsafe { &*obj_ptr }, ksi, obj);
+                let val = self.dyn_try(val_r)?;
+                if !val.is_string() {
+                    return Err(oxide_runtime_api::error::create_type_error(
+                        self,
+                        "import() attribute values must be strings",
+                    ));
+                }
+                attrs.push((ks, oxide_runtime_api::to_string(val)));
+            }
+        }
+        Ok((eff_phase, attrs))
+    }
+
+    /// 取全局内建函数并以 undefined receiver 调用（数据模块/deferred/ModuleSource 装配）。
+    fn dyn_call_global(&mut self, name: &str, args: &[JsValue]) -> Result<JsValue, VmError> {
+        let g = self.global_object();
+        // SAFETY: global_object 返回存活全局对象指针。
+        let gobj = unsafe { &mut *(oxide_types::mem::P::as_ptr(&g) as *mut JsObject) };
+        let si = self.kernel_core.perm_interner().intern(name).0;
+        let recv = JsValue::from_js_object(gobj);
+        let f = self.ordinary_get(gobj, si, recv)?;
+        self.call_function_sync(f, recv, args)
+    }
+
+    /// 数据模块（json/text/bytes）同步求值命名空间。
+    fn dyn_data_namespace(&mut self, kind: ModuleKind, content: &str) -> Result<JsValue, VmError> {
+        let kind_str = match kind {
+            ModuleKind::Json => "json",
+            ModuleKind::Text => "text",
+            ModuleKind::Bytes => "bytes",
+            ModuleKind::Js => "js",
+        };
+        let kind_val = self.new_string(kind_str);
+        let content_val = self.new_string(content);
+        self.dyn_call_global("__moduleData", &[kind_val, content_val])
+    }
+
+    /// 模块编译失败转错误对象：解析/链接阶段的说明符解析失败（`cannot resolve
+    /// module`）为宿主解析错误（非 SyntaxError），module code 文法错误为 SyntaxError。
+    fn dyn_compile_error(&mut self, msg: &str) -> JsValue {
+        // 解析/链接阶段失败（说明符解析、导出名缺失）为宿主错误（非 SyntaxError）；
+        // module code 文法错误（重复声明等）与循环导入为 SyntaxError。
+        if msg.starts_with("cannot resolve module") || msg.starts_with("requested module export is not exported") {
+            oxide_runtime_api::error::create_from_text(self, msg)
+        } else {
+            oxide_runtime_api::error::create_syntax_error(self, msg)
+        }
+    }
+
+    /// 建 deferred namespace 对象（`__moduleDeferObject(fn, real_ns, path)`）并
+    /// resolve/reject 目标 promise。
+    fn dyn_resolve_defer(&mut self, target: JsValue, fn_val: JsValue, real_ns: JsValue, path: &str) {
+        let path_val = self.new_string(path);
+        let defer = self.dyn_call_global("__moduleDeferObject", &[fn_val, real_ns, path_val]);
+        match defer {
+            Ok(d) => {
+                let _ = self.resolve_promise(target, d);
+            }
+            Err(e) => {
+                let r = self.dyn_err_reason(e);
+                let _ = self.reject_promise(target, r);
+            }
+        }
+    }
+
+    /// 子树落平当前代际平表并建工厂函数（同 `create_dynamic_function` 契约）。
+    fn dyn_flatten_factory(&mut self, module: &CompiledModule) -> JsValue {
+        let table = self.current_table_mut();
+        if table.modules.is_empty() {
+            Arc::make_mut(&mut table.modules).insert(0, Arc::new(CompiledModule::new()));
+            table.immutables.insert(0, OnceLock::new());
+            table.si_tables.insert(0, OnceLock::new());
+        }
+        let base = table.modules.len() as u32;
+        let mut added = Vec::new();
+        rehome_subtree(module, base + 1, &mut added);
+        Arc::make_mut(&mut table.modules).extend(added);
+        table.immutables.resize(table.modules.len(), OnceLock::new());
+        table.si_tables.resize(table.modules.len(), OnceLock::new());
+        self.create_function_object(base, self.current_gen, FunctionFlags::none())
+    }
+
+    /// 在途求值轮询入队：登记携带 import promise 与路径的轮询闭包，记录结算后
+    /// resolve/reject import promise，未结算则再排一轮。
+    fn dyn_enqueue_poll(&mut self, import_p: JsValue, path: &str) {
+        let (_dp, dr, dj) = self.new_promise_capability();
+        let handler = self.make_dyn_import_closure(Self::dyn_import_poll, import_p, path);
+        self.job_queue.push_back(Microtask::Reaction {
+            is_fulfill: true,
+            handler,
+            argument: JsValue::undefined(),
+            resolve: dr,
+            reject: dj,
+        });
     }
 
     /// 动态 import TLA 桥接闭包构造：携带 import promise 与模块路径的 native
@@ -520,47 +894,151 @@ impl Vm {
         JsValue::from_js_object(ptr)
     }
 
-    /// TLA 桥接 fulfill：模块 promise 结算后从模块记录取命名空间，resolve
-    /// import promise。
+    /// TLA 桥接 fulfill：模块 promise 结算后从模块记录取命名空间，写回状态盒与
+    /// 记录（保留既有导出名快照），resolve import promise。
     fn dyn_import_fulfill(&mut self, _args: &[u8]) -> NativeResult {
-        let callee = self.regs[254];
-        let (import_p, path) = if callee.is_object() {
-            // SAFETY: is_object 保证指针非空；只读两 prop，不跨 GC。
-            let obj = unsafe { &*callee.as_js_object_ptr() };
-            let si = self.kernel_core.perm_interner().intern(DYN_IMPORT_PROMISE_PROP).0;
-            let p = self.resolve_property(obj, si).unwrap_or(JsValue::undefined());
-            let psi = self.kernel_core.perm_interner().intern(DYN_IMPORT_PATH_PROP).0;
-            let path = self
-                .resolve_property(obj, psi)
-                .map(oxide_runtime_api::to_string)
-                .unwrap_or_default();
-            (p, path)
-        } else {
-            (JsValue::undefined(), String::new())
-        };
+        let (import_p, path) = self.dyn_import_closure_props();
         let ns = self
             .get_module_record(&path)
             .map(|r| r.namespace)
             .unwrap_or(JsValue::undefined());
+        // 写回状态盒与记录：TLA 结算后二次导入走缓存分支取同一命名空间。
+        self.set_module_eval_state(&path, true, ns);
         let _ = self.resolve_promise(import_p, ns);
         NativeResult::Ok(JsValue::undefined())
     }
 
-    /// TLA 桥接 reject：模块 promise 拒绝时以拒绝原因拒绝 import promise。
+    /// TLA 桥接 reject：模块 promise 拒绝时以拒绝原因（保原值身份）拒绝 import
+    /// promise，并写回状态盒与 Error 记录。拒绝原因在实参区第 0 槽（args[1]，
+    /// args[0] 为 receiver 槽）。
     fn dyn_import_reject(&mut self, args: &[u8]) -> NativeResult {
-        let callee = self.regs[254];
-        let import_p = if callee.is_object() {
-            // SAFETY: is_object 保证指针非空；只读一 prop，不跨 GC。
-            let obj = unsafe { &*callee.as_js_object_ptr() };
-            let si = self.kernel_core.perm_interner().intern(DYN_IMPORT_PROMISE_PROP).0;
-            self.resolve_property(obj, si).unwrap_or(JsValue::undefined())
+        let (import_p, path) = self.dyn_import_closure_props();
+        let reason = self.reg(if args.len() > 1 { args[1] } else { 0 });
+        let err = if reason.is_object() {
+            reason
         } else {
-            JsValue::undefined()
+            oxide_runtime_api::error::create_from_text(self, &oxide_runtime_api::to_string(reason))
         };
-        let reason = self.reg(if args.is_empty() { 0 } else { args[0] });
+        self.set_module_eval_state(&path, true, JsValue::undefined());
+        let import_meta = self.get_module_record(&path).and_then(|r| r.import_meta);
+        self.set_module_record(
+            &path,
+            ModuleRecord {
+                namespace: JsValue::undefined(),
+                error: Some(err),
+                export_names: Vec::new(),
+                status: ModuleStatus::Error,
+                import_meta,
+            },
+        );
         let _ = self.reject_promise(import_p, reason);
         NativeResult::Ok(JsValue::undefined())
     }
+
+    /// TLA defer 桥接 fulfill：合成模块 promise 结算后取其命名空间（含 `__ns`
+    /// deferred 导出），写回状态盒并 resolve import promise。
+    fn dyn_import_defer_fulfill(&mut self, _args: &[u8]) -> NativeResult {
+        let (import_p, path) = self.dyn_import_closure_props();
+        let ns = self
+            .get_module_record(&path)
+            .map(|r| r.namespace)
+            .unwrap_or(JsValue::undefined());
+        self.set_module_eval_state(&path, true, ns);
+        self.dyn_resolve_synthetic_defer(import_p, ns);
+        NativeResult::Ok(JsValue::undefined())
+    }
+
+    /// 内部反应桥接：直接往 promise 状态盒推 fulfill/reject 两条反应，不经
+    /// `Promise.prototype.then`（import.defer 内部调用它会计入用户可见计数）。
+    /// handler 置空直通：结算值原样交给能力闭包。
+    fn dyn_bridge_promise(&mut self, v: JsValue, import_p: JsValue, fulfill_path: &str, reject_path: &str) {
+        let ful = self.make_dyn_import_closure(Self::dyn_import_defer_fulfill, import_p, fulfill_path);
+        let rej = self.make_dyn_import_closure(Self::dyn_import_reject, import_p, reject_path);
+        let state_ptr = self.promise_state_ptr(v);
+        // SAFETY: promise_state_ptr 返回存活状态盒指针；推两条反应，写期间无 GC 搬移。
+        unsafe {
+            let state = &mut *state_ptr;
+            state.reactions.push(oxide_types::promise::PromiseReaction {
+                promise: v,
+                resolve: ful,
+                reject: JsValue::undefined(),
+                handler: JsValue::undefined(),
+                is_fulfill: true,
+            });
+            state.reactions.push(oxide_types::promise::PromiseReaction {
+                promise: v,
+                resolve: JsValue::undefined(),
+                reject: rej,
+                handler: JsValue::undefined(),
+                is_fulfill: false,
+            });
+        }
+    }
+
+    /// 从合成模块命名空间取 `__ns` deferred 导出并 resolve 目标 promise。
+    fn dyn_resolve_synthetic_defer(&mut self, target: JsValue, ns: JsValue) {
+        let ns_si = self.kernel_core.perm_interner().intern("__ns").0;
+        if !ns.is_object() {
+            let _ = self.resolve_promise(target, ns);
+            return;
+        }
+        // SAFETY: is_object 保证指针非空。
+        let get_r = self.ordinary_get(unsafe { &*ns.as_js_object_ptr() }, ns_si, ns);
+        match get_r {
+            Ok(defer_ns) => {
+                let _ = self.resolve_promise(target, defer_ns);
+            }
+            Err(e) => {
+                let r = self.dyn_err_reason(e);
+                let _ = self.reject_promise(target, r);
+            }
+        }
+    }
+
+    /// 在途求值轮询：记录已结算（Evaluated/Error）则 resolve/reject import
+    /// promise，未结算再排一轮轮询。
+    fn dyn_import_poll(&mut self, _args: &[u8]) -> NativeResult {
+        let (import_p, path) = self.dyn_import_closure_props();
+        match self.get_module_record(&path) {
+            Some(r) if r.status == ModuleStatus::Evaluated => {
+                self.set_module_eval_state(&path, true, r.namespace);
+                let _ = self.resolve_promise(import_p, r.namespace);
+            }
+            Some(r) if r.status == ModuleStatus::Error => {
+                if let Some(err) = r.error {
+                    let _ = self.reject_promise(import_p, err);
+                }
+            }
+            _ => self.dyn_enqueue_poll(import_p, &path),
+        }
+        NativeResult::Ok(JsValue::undefined())
+    }
+
+    /// 读桥接闭包上的 import promise 与模块规范路径两隐藏属性。
+    fn dyn_import_closure_props(&mut self) -> (JsValue, String) {
+        let callee = self.regs[254];
+        if !callee.is_object() {
+            return (JsValue::undefined(), String::new());
+        }
+        // SAFETY: is_object 保证指针非空；只读两 prop，不跨 GC。
+        let obj = unsafe { &*callee.as_js_object_ptr() };
+        let si = self.kernel_core.perm_interner().intern(DYN_IMPORT_PROMISE_PROP).0;
+        let p = self.resolve_property(obj, si).unwrap_or(JsValue::undefined());
+        let psi = self.kernel_core.perm_interner().intern(DYN_IMPORT_PATH_PROP).0;
+        let path = self
+            .resolve_property(obj, psi)
+            .map(oxide_runtime_api::to_string)
+            .unwrap_or_default();
+        (p, path)
+    }
+}
+
+/// 动态 import 生效 phase：语法 phase 与 options.phase 合并后的结果。
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DynImportPhase {
+    Default,
+    Source,
+    Defer,
 }
 
 /// 动态 import TLA 桥接闭包的隐藏属性键：import promise 与模块规范路径。
@@ -570,6 +1048,34 @@ const DYN_IMPORT_PATH_PROP: &str = "@@dyn_import_path";
 /// 动态 import 的文件加载器：相对说明符以 base_dir 为基准解析读磁盘源码；被导入
 /// 模块的静态依赖同样经此解析。
 struct DynamicImportLoader;
+
+/// 合成 defer importer 的加载器：根路径精确返回根源码，其余说明符走文件加载
+/// 口径（相对 join base_dir、绝对去前导斜杠），供根本体与传递依赖解析。
+struct DynDeferLoader {
+    root_source: String,
+    root_path: String,
+}
+
+impl oxide_compiler_api::ModuleSourceLoader for DynDeferLoader {
+    fn resolve(&mut self, base_dir: &str, specifier: &str) -> Result<(String, String), oxide_diag::CompileError> {
+        if specifier == self.root_path {
+            return Ok((self.root_source.clone(), self.root_path.clone()));
+        }
+        let base = std::path::Path::new(base_dir);
+        let full = if specifier.starts_with('/') {
+            std::path::PathBuf::from(specifier.trim_start_matches('/'))
+        } else {
+            base.join(specifier)
+        };
+        let canonical = full.canonicalize().map_err(|e| oxide_diag::CompileError::Unsupported {
+            detail: format!("cannot resolve module {specifier}: {e}"),
+        })?;
+        let content = std::fs::read_to_string(&canonical).map_err(|e| oxide_diag::CompileError::Unsupported {
+            detail: format!("cannot read module {specifier}: {e}"),
+        })?;
+        Ok((content, canonical.to_string_lossy().to_string()))
+    }
+}
 
 impl oxide_compiler_api::ModuleSourceLoader for DynamicImportLoader {
     fn resolve(&mut self, base_dir: &str, specifier: &str) -> Result<(String, String), oxide_diag::CompileError> {
@@ -1258,6 +1764,109 @@ mod tests {
         // 不延续形态维持现状：标识符与串走 ASI 指令路径。
         assert_eq!(directive_prologue_end("\"a\"\nb"), (4, 3, true));
         assert_eq!(directive_prologue_end("\"a\"\n\"b\""), (7, 7, true));
+    }
+
+    /// 全功能 VM 引导：宿主钩子 + 内置注册表 + DefaultCompilerService，供动态
+    /// import 运行期用例编译并执行真实模块。
+    fn dyn_test_vm() -> Vm {
+        use std::sync::Arc;
+        oxide_host::register_host_hooks();
+        oxide_test262::test262_host::register_host_hook();
+        if oxide_runtime_api::builtin_registry().is_none() {
+            let mut specs = oxide_builtins_primitives::builtin_specs::build_builtin_specs::<Vm>().into_specs();
+            specs.extend(oxide_vm::bindings::builtin_registry::vm_local_builtin_specs());
+            let registry: &'static oxide_runtime_api::BuiltinRegistry =
+                Box::leak(Box::new(oxide_runtime_api::BuiltinRegistry::new(specs)));
+            oxide_runtime_api::register_builtin_registry(registry);
+            oxide_builtins_primitives::register_ta_vtable::<Vm>();
+        }
+        let mut vm = Vm::new();
+        vm.set_compiler_service(Arc::new(oxide_compiler::DefaultCompilerService));
+        vm
+    }
+
+    /// 在临时目录写模块文件并返回规范路径。
+    fn dyn_write(dir: &std::path::Path, name: &str, src: &str) -> String {
+        std::fs::create_dir_all(dir).unwrap();
+        let p = dir.join(name);
+        std::fs::write(&p, src).unwrap();
+        p.canonicalize().unwrap().to_string_lossy().into_owned()
+    }
+
+    struct DynMemLoader(std::collections::HashMap<String, String>);
+    impl oxide_emit::module::ModuleSourceLoader for DynMemLoader {
+        fn resolve(
+            &mut self, _base: &str, spec: &str, _attrs: &[(&str, &str)],
+        ) -> Result<oxide_emit::module::ResolvedModule, oxide_diag::CompileError> {
+            if spec == "<module source>" {
+                return Ok(oxide_emit::module::ResolvedModule {
+                    source: String::new(),
+                    path: "<module source>".to_string(),
+                    kind: oxide_emit::module::ModuleKind::Js,
+                });
+            }
+            self.0
+                .get(spec)
+                .map(|s| oxide_emit::module::ResolvedModule {
+                    source: s.clone(),
+                    path: spec.to_string(),
+                    kind: oxide_emit::module::ModuleKind::Js,
+                })
+                .ok_or_else(|| oxide_diag::CompileError::Unsupported { detail: format!("no {spec}") })
+        }
+    }
+
+    /// 读全局对象上的字符串属性（探针）。
+    fn dyn_read_global(vm: &mut Vm, name: &str) -> String {
+        use oxide_runtime_api::HostKernel;
+        let g = vm.global_object();
+        let obj = unsafe { &mut *(oxide_types::mem::P::as_ptr(&g) as *mut oxide_types::object::JsObject) };
+        let si = vm.kernel_core.perm_interner().intern(name).0;
+        let v = vm.resolve_property(obj, si).unwrap_or(JsValue::undefined());
+        oxide_runtime_api::to_string(v)
+    }
+
+    // TDZ 变体矩阵：TLA/非 TLA、直接读/import 读、嵌套层级。
+    fn dyn_tdz_variant(main_src: &str, tla: bool) -> String {
+        let dir = std::env::temp_dir().join(format!("oxide_dyn_tdzv_{}_{}", std::process::id(), main_src.len()));
+        let _ = dyn_write(&dir, "dep.mjs", "export default 42;\n");
+        let main = dyn_write(&dir, "main.mjs", main_src);
+        let mut vm = dyn_test_vm();
+        let mut loader = DynMemLoader::new_map(&[]);
+        let allocator = oxide_parser::Allocator::default();
+        let src = std::fs::read_to_string(&main).unwrap();
+        let program = oxide_parser::parse_module(&allocator, &src).unwrap();
+        let module = oxide_compiler::compiler::Compiler::new()
+            .compile_module(&program, &main, &mut loader)
+            .unwrap();
+        let m = std::sync::Arc::new(module);
+        if tla {
+            vm.run_tla(&m).unwrap_or(JsValue::undefined());
+        } else {
+            vm.run(&m).unwrap_or(JsValue::undefined());
+        }
+        dyn_read_global(&mut vm, "__r")
+    }
+
+    #[test]
+    fn dyn_repro_assignment_expression_tdz() {
+        // 模块级 const 作 import() 说明符（含裸标识符与二元运算）在 TLA 模块嵌套
+        // 闭包内读取：捕获扫描须把说明符与 options 实参纳入捕获，否则落 TDZ 占位读。
+        let cases = [
+            ("const a = './dep.mjs';\nasync function fn() { const ns = await import(a); globalThis.__r = String(ns.default); }\ntry { await fn(); } catch (e) { globalThis.__r = 'ERR:' + e.message; }\n", "42"),
+            ("const a = './dep.mjs';\nasync function fn() { const ns = await import(a + ''); globalThis.__r = String(ns.default); }\ntry { await fn(); } catch (e) { globalThis.__r = 'ERR:' + e.message; }\n", "42"),
+            ("const a = './dep.mjs';\nasync function fn() { const o = {}; const ns = await import(a, o); globalThis.__r = String(ns.default); }\ntry { await fn(); } catch (e) { globalThis.__r = 'ERR:' + e.message; }\n", "42"),
+        ];
+        for (i, (src, expect)) in cases.iter().enumerate() {
+            let got = dyn_tdz_variant(src, true);
+            assert_eq!(&got, expect, "case {i}");
+        }
+    }
+
+    impl DynMemLoader {
+        fn new_map(pairs: &[(String, String)]) -> DynMemLoader {
+            DynMemLoader(pairs.iter().cloned().collect())
+        }
     }
 
     // ASI 跨换行延续的插入形态：无前置指令时标记插串前（头部保留分支），有前置

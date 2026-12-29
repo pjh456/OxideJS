@@ -49,7 +49,7 @@ pub fn build_builtin_specs<V: VmHost + oxide_builtins_host::host::HostEventTarge
         BuiltinSpec::global_function("__moduleStar", 3, oxide_builtins_module::module::module_star::<V> as *const ());
         BuiltinSpec::global_function("__moduleSeal", 1, oxide_builtins_module::module::module_seal::<V> as *const ());
         BuiltinSpec::global_function("__moduleEval", 1, oxide_builtins_module::module::module_eval::<V> as *const ());
-        BuiltinSpec::global_function("__dynamicImport", 2, oxide_builtins_module::module::dynamic_import::<V> as *const ());
+        BuiltinSpec::global_function("__dynamicImport", 4, oxide_builtins_module::module::dynamic_import::<V> as *const ());
         BuiltinSpec::global_function("__moduleDeferObject", 3, oxide_builtins_module::module::module_defer_object::<V> as *const ());
         BuiltinSpec::global_function("__moduleData", 2, oxide_builtins_json::json::module_data::<V> as *const ());
         BuiltinSpec::global_function("__moduleSourceObject", 0, oxide_builtins_module::module::module_source_object::<V> as *const ());
